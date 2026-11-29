@@ -164,7 +164,7 @@ const TABS: TabConfig[] = [
   },
   {
     name: 'DocsCows',
-    title: "DOC'S COWS + LIVE LEADERBOARD",
+    title: "DOC'S COWS + LEADERBOARD",
     navLabel: "DOC'S COWS",
     renderIcon: ({ color, size }) => <Ionicons name="trophy-outline" size={size} color={color} />,
     component: DocsCowsScreen,

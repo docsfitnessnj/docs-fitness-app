@@ -2336,7 +2336,7 @@ values
   ('mwf-530a', 'Dawn Patrol', 'Kettlebell Strength', time '05:30', array[1,3,5]::smallint[], 50, false, null, null),
   ('mwf-930a', 'Yawn Patrol', 'Kettlebell Strength', time '09:30', array[1,3,5]::smallint[], 50, false, null, null),
   ('tth-930a', 'Yawn Patrol', 'Kettlebell Cardio', time '09:30', array[2,4]::smallint[], 50, false, null, null),
-  ('sat-815a', 'Savage Saturday', 'Hybrid', time '08:15', array[6]::smallint[], 50, false, null, null),
+  ('sat-815a', 'The Saturday Special', 'Hybrid', time '08:15', array[6]::smallint[], 50, false, null, null),
   ('pilates-wed-830a', 'Downbeach Pilates with Marina', 'Group Mat Pilates', time '08:30', array[3]::smallint[], null, true, 2000, 'price_1UTjj9K8jMUFAOQwhnr7flRh')
 on conflict (class_key) do nothing;
 
