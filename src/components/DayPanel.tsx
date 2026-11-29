@@ -45,6 +45,13 @@ type Props = {
   // swaps them for one quiet line pointing at the same booking flow, in
   // case an online member is ever near Ventnor and wants to drop in.
   showClassCard: boolean;
+  // ONLINE MEMBER JOURNEY ROUND: THIS WEEK CARD. Members who see that new
+  // card (CommunityScreen's own showThisWeekCard) get the exact same
+  // today/completion info there instead -- the collapsible DOC'S WORKOUT OF
+  // THE DAY bar below would otherwise just duplicate it. Defaults false so
+  // every other caller of DayPanel (none of which pass it today) is
+  // completely unaffected.
+  hideWodBar?: boolean;
 };
 
 function TrainingNearVentnorLine() {
@@ -58,7 +65,7 @@ function TrainingNearVentnorLine() {
 // Inline day content shown below the (always-visible) date strip — replaces the old
 // pop-up modal so the strip stays on screen and switching dates feels like one view,
 // not a stack of screens.
-export function DayPanel({ day, wodUnlocked, showClassCard }: Props) {
+export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }: Props) {
   const { isCompleted, toggleCompleted } = useWorkoutLog();
   const { handleSignUp: signUpForClass, handleCancel: cancelClass, isFull } = useClassBooking();
   const { sessions, getSession, getMyBooking } = useClassBookingData();
@@ -242,29 +249,31 @@ export function DayPanel({ day, wodUnlocked, showClassCard }: Props) {
         </>
       )}
 
-      <AppPressable
-        style={styles.wodBar}
-        onPress={() => setWodExpanded((v) => !v)}
-        testID="wod-bar-toggle"
-      >
-        <Text style={[styles.wodBarLabel, isDesktop && styles.wodBarLabelDesktop]}>{barLabel}</Text>
-        <View style={styles.wodBarRight}>
-          {isComplete && (
-            <Ionicons
-              name="checkmark-circle"
-              size={20}
-              color={colors.green}
-              style={styles.wodBarCheck}
-              testID="wod-bar-complete-check"
-            />
-          )}
-          <Ionicons name={wodExpanded ? 'chevron-up' : 'chevron-down'} size={22} color={colors.textMuted} />
-        </View>
-      </AppPressable>
+      {!hideWodBar && (
+        <AppPressable
+          style={styles.wodBar}
+          onPress={() => setWodExpanded((v) => !v)}
+          testID="wod-bar-toggle"
+        >
+          <Text style={[styles.wodBarLabel, isDesktop && styles.wodBarLabelDesktop]}>{barLabel}</Text>
+          <View style={styles.wodBarRight}>
+            {isComplete && (
+              <Ionicons
+                name="checkmark-circle"
+                size={20}
+                color={colors.green}
+                style={styles.wodBarCheck}
+                testID="wod-bar-complete-check"
+              />
+            )}
+            <Ionicons name={wodExpanded ? 'chevron-up' : 'chevron-down'} size={22} color={colors.textMuted} />
+          </View>
+        </AppPressable>
+      )}
 
       {!showClassCard && <TrainingNearVentnorLine />}
 
-      {wodExpanded &&
+      {!hideWodBar && wodExpanded &&
         (isCowDay ? (
           <View style={styles.card}>
             <Text style={styles.cowDayLabel}>IT'S COW DAY</Text>

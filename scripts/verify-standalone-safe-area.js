@@ -16981,6 +16981,598 @@ async function run() {
     await context.close();
   }
 
+  // ---------------------------------------------------------------------
+  // ONLINE MEMBER JOURNEY ROUND: THIS WEEK CARD. On the COMMUNITY tab,
+  // online tiers get a new THIS WEEK card (src/components/ThisWeekCard.tsx)
+  // in place of (or stacked above) the in-person class sign-up card --
+  // five rows, Monday through Friday, Wednesday being the gold Challenge of
+  // the Week row. Built directly off ScheduledContentContext's own
+  // `currentWeek` (the latest RELEASED scheduled week) rather than
+  // getCurrentWeek()'s literal local calendar week, so the card
+  // automatically tracks the real Sunday 6pm ET release engine through a
+  // weekend with zero new scheduling logic of its own -- see
+  // ThisWeekCard.tsx's own top comment for the exact reasoning.
+  //
+  // Tier gating lives in CommunityScreen.tsx: `isOnlineTier` requires BOTH
+  // the right MembershipTier (trial/online_paid/founding_50/online_free)
+  // AND howTrain === 'online' -- confirmed directly against the real
+  // onboarding flow (App.tsx) that every real account reaching one of
+  // those tiers goes through a door that sets howTrain='online' first, so
+  // this can never exclude a real member; it's the same "online_free is
+  // overloaded" disambiguation the app already needed for that one tier,
+  // applied uniformly. `isAdminTier` is `tier === 'admin'` -- the
+  // MembershipContext dev-preview tier literally named 'admin' (selected
+  // via MembershipToggle's own ADMIN PREVIEW step), NOT the real
+  // `profiles.is_admin` flag alone, which only arms the toggle -- confirmed
+  // by reading MembershipContext.tsx/MembershipToggle.tsx directly.
+  function thisWeekCardProfileFixture({ howTrain, isAdmin = false }) {
+    return [
+      {
+        display_name: isAdmin ? 'Doc' : 'Test Member',
+        instagram_handle: '',
+        favorite_quote: '',
+        avatar_url: null,
+        how_train: howTrain,
+        is_admin: isAdmin,
+        show_tomorrows_workout: true,
+        tour_completed_at: new Date(Date.now() - 30 * 86400000).toISOString(),
+        group_chat_muted: false,
+        legacy_starting_count: 0,
+      },
+    ];
+  }
+  async function registerThisWeekCardTier(page, { howTrain, isAdmin = false, subscription = null, classPacks = [] }) {
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(thisWeekCardProfileFixture({ howTrain, isAdmin })) })
+    );
+    await page.route('**/rest/v1/subscriptions*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(subscription ? [subscription] : []) })
+    );
+    await page.route('**/rest/v1/class_packs*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(classPacks) })
+    );
+  }
+  // Doc's own ADMIN PREVIEW toggle selection -- a real admin account's
+  // `tier` does NOT read 'admin' just from profiles.is_admin; it reads
+  // whatever the per-device dev-preview toggle (MembershipToggle.tsx) was
+  // last set to, persisted under this exact localStorage key
+  // (MembershipContext.tsx's SIMULATED_STORAGE_KEY), defaulting to
+  // 'trial' until explicitly changed.
+  async function seedAdminPreviewTier(page) {
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'docsfitness.simulatedMembership.v1',
+        JSON.stringify({
+          tier: 'admin',
+          trialEndsAtMs: null,
+          trialWarningDismissed: false,
+          tenPackClassesRemaining: null,
+          firstClassUsed: false,
+          justPurchased: false,
+          planStartedAt: null,
+          cancellationRequested: false,
+          hasEverTrialed: true,
+        })
+      );
+    });
+  }
+  function thisWeekCardMondayOf(d) {
+    const monday = new Date(d);
+    const jsDay = monday.getDay();
+    monday.setDate(monday.getDate() + (jsDay === 0 ? -6 : 1 - jsDay));
+    monday.setHours(0, 0, 0, 0);
+    return monday;
+  }
+  // A Tuesday and a Saturday in the exact same real calendar week, fixed
+  // regardless of which real day this suite happens to run on (the same
+  // page.clock.setFixedTime discipline the [christmas-classic/*] checks
+  // already established, for the identical reason -- a real-wall-clock-
+  // dependent fixture is exactly the flake class this house has documented
+  // and fixed many times over).
+  const THIS_WEEK_CARD_TUESDAY = new Date('2027-01-19T15:00:00.000Z');
+  const THIS_WEEK_CARD_SATURDAY = new Date('2027-01-23T15:00:00.000Z');
+  async function dismissUpgradeNudge(page) {
+    await page.getByText('Not now', { exact: false }).first().click({ timeout: 3000 }).catch(() => {});
+  }
+  async function gotoThisWeekCard(page) {
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' }).catch(() => {});
+    await page.getByTestId('app-wordmark').waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
+    await page.waitForTimeout(1000);
+    await dismissUpgradeNudge(page);
+    await page.waitForTimeout(200);
+  }
+
+  // [this-week-card/*]: the 8 WHO-SEES-WHAT scenarios, each screenshotted.
+  {
+    const scenarios = [
+      {
+        name: 'online-free',
+        fileName: 'this-week-card-online-free.png',
+        tier: { howTrain: 'online', subscription: null },
+        wantThisWeek: true,
+        wantClassCard: false,
+        wantWodBarHidden: true,
+      },
+      {
+        name: 'online-paid',
+        fileName: 'this-week-card-online-paid.png',
+        tier: {
+          howTrain: 'online',
+          subscription: (ts) => ({ user_id: USER_ID, plan: 'monthly', status: 'active', current_period_end: new Date(ts + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_test' }),
+        },
+        wantThisWeek: true,
+        wantClassCard: false,
+        wantWodBarHidden: true,
+      },
+      {
+        name: 'founding-50',
+        fileName: 'this-week-card-founding-50.png',
+        tier: {
+          howTrain: 'online',
+          subscription: (ts) => ({ user_id: USER_ID, plan: 'founding', status: 'active', current_period_end: new Date(ts + 300 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_test' }),
+        },
+        wantThisWeek: true,
+        wantClassCard: false,
+        wantWodBarHidden: true,
+      },
+      {
+        name: 'online-trial',
+        fileName: 'this-week-card-online-trial.png',
+        tier: {
+          howTrain: 'online',
+          subscription: (ts) => ({ user_id: USER_ID, plan: 'monthly', status: 'trialing', current_period_end: null, trial_end: new Date(ts + 10 * 86400000).toISOString(), cancel_at_period_end: false, stripe_customer_id: 'cus_test' }),
+        },
+        wantThisWeek: true,
+        wantClassCard: false,
+        wantWodBarHidden: true,
+      },
+      {
+        name: 'monthly-unlimited',
+        fileName: 'this-week-card-monthly-unlimited.png',
+        tier: {
+          howTrain: 'boathouse',
+          subscription: (ts) => ({ user_id: USER_ID, plan: 'in_person_monthly', status: 'active', current_period_end: new Date(ts + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_test' }),
+        },
+        wantThisWeek: false,
+        wantClassCard: true,
+        wantWodBarHidden: false,
+      },
+      {
+        name: 'ten-pack-only',
+        fileName: 'this-week-card-ten-pack-only.png',
+        tier: { howTrain: 'boathouse', subscription: null, classPacks: (ts) => [{ credits_remaining: 3, expires_at: new Date(ts + 10 * 86400000).toISOString() }] },
+        wantThisWeek: false,
+        wantClassCard: true,
+        wantWodBarHidden: false,
+      },
+      {
+        name: 'online-plus-ten-pack',
+        fileName: 'this-week-card-online-plus-ten-pack.png',
+        tier: {
+          howTrain: 'online',
+          subscription: (ts) => ({ user_id: USER_ID, plan: 'monthly', status: 'active', current_period_end: new Date(ts + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_test' }),
+          classPacks: (ts) => [{ credits_remaining: 7, expires_at: new Date(ts + 10 * 86400000).toISOString() }],
+        },
+        wantThisWeek: true,
+        wantClassCard: true,
+        wantWodBarHidden: true,
+      },
+      {
+        name: 'admin',
+        fileName: 'this-week-card-admin.png',
+        tier: { howTrain: 'boathouse', isAdmin: true, subscription: null },
+        adminPreview: true,
+        wantThisWeek: true,
+        wantClassCard: true,
+        wantWodBarHidden: true,
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await page.clock.setFixedTime(THIS_WEEK_CARD_TUESDAY);
+      if (scenario.adminPreview) await seedAdminPreviewTier(page);
+      await seedSignedInSession(page);
+      await setupMocks(page);
+      const ts = THIS_WEEK_CARD_TUESDAY.getTime();
+      await registerThisWeekCardTier(page, {
+        howTrain: scenario.tier.howTrain,
+        isAdmin: scenario.tier.isAdmin,
+        subscription: typeof scenario.tier.subscription === 'function' ? scenario.tier.subscription(ts) : scenario.tier.subscription,
+        classPacks: typeof scenario.tier.classPacks === 'function' ? scenario.tier.classPacks(ts) : [],
+      });
+      const monday = thisWeekCardMondayOf(THIS_WEEK_CARD_TUESDAY);
+      await registerScheduledWeeksMock(page, [
+        makeScheduledWeekRow({
+          id: `tw-${scenario.name}`,
+          weekStartDateMs: monday.getTime(),
+          releaseAtMs: monday.getTime() - 86400000,
+          releasedAtMs: monday.getTime() - 86400000,
+          wods: [
+            { dayOfWeek: 'mon', name: 'MONDAY WOD' },
+            { dayOfWeek: 'tue', name: 'TUESDAY WOD' },
+            { dayOfWeek: 'thu', name: 'THURSDAY WOD' },
+            { dayOfWeek: 'fri', name: 'FRIDAY WOD' },
+          ],
+          cow: { name: 'THE CHALLENGE', scoringType: 'time' },
+        }),
+      ]);
+      await registerNextReleaseMock(page, null);
+      await gotoThisWeekCard(page);
+
+      const thisWeekVisible = await page.getByTestId('this-week-card').isVisible().catch(() => false);
+      const classCardVisible = await page.getByText("DOC'S FITNESS GROUP TRAINING (IN PERSON)").isVisible().catch(() => false);
+      const wodBarVisible = await page.getByTestId('wod-bar-toggle').isVisible().catch(() => false);
+
+      record(
+        `[this-week-card/${scenario.name}] THIS WEEK card ${scenario.wantThisWeek ? 'shows' : 'is absent'}, class sign-up card ${scenario.wantClassCard ? 'shows' : 'is absent'}, DOC'S WORKOUT OF THE DAY bar ${scenario.wantWodBarHidden ? 'is hidden' : 'still shows'}`,
+        thisWeekVisible === scenario.wantThisWeek && classCardVisible === scenario.wantClassCard && wodBarVisible === !scenario.wantWodBarHidden,
+        JSON.stringify({ thisWeekVisible, classCardVisible, wodBarVisible })
+      );
+
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, scenario.fileName) }).catch(() => {});
+      await context.close();
+    }
+  }
+
+  // [this-week-card/today-highlighted] + [this-week-card/free-tier-locks] +
+  // [this-week-card/locked-thursday-popup] + [this-week-card/popup-escape-*]
+  // + [this-week-card/see-memberships-from-popup] +
+  // [this-week-card/back-to-community-from-popup]: one shared online_free,
+  // fixed-Tuesday context.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.clock.setFixedTime(THIS_WEEK_CARD_TUESDAY);
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    await registerThisWeekCardTier(page, { howTrain: 'online', subscription: null });
+    const monday = thisWeekCardMondayOf(THIS_WEEK_CARD_TUESDAY);
+    await registerScheduledWeeksMock(page, [
+      makeScheduledWeekRow({
+        id: 'tw-locks',
+        weekStartDateMs: monday.getTime(),
+        releaseAtMs: monday.getTime() - 86400000,
+        releasedAtMs: monday.getTime() - 86400000,
+        wods: [
+          { dayOfWeek: 'mon', name: 'OPEN MONDAY' },
+          { dayOfWeek: 'tue', name: 'OPEN TUESDAY' },
+          { dayOfWeek: 'thu', name: 'BLACK ICE' },
+          { dayOfWeek: 'fri', name: 'LOCKED FRIDAY' },
+        ],
+        cow: { name: "DOC'S COW CHALLENGE", scoringType: 'time' },
+      }),
+    ]);
+    await registerNextReleaseMock(page, null);
+    await gotoThisWeekCard(page);
+
+    // today-highlighted: the real "today" (Tuesday, per the fixed clock)
+    // reads TODAY'S WORKOUT, and no other row does -- the exact same
+    // isSameDay() comparison getCurrentWeek()'s own WeekDay.isToday (and
+    // therefore the DOC'S WORKOUT OF THE DAY bar it drives) already uses,
+    // so the two can never disagree.
+    const rowTexts = {};
+    for (const key of ['mon', 'tue', 'wed', 'thu', 'fri']) {
+      rowTexts[key] = await page.getByTestId(`this-week-row-${key}`).innerText().catch(() => '');
+    }
+    record(
+      "[this-week-card/today-highlighted] only Tuesday's row (the real fixed-clock \"today\") reads TODAY'S WORKOUT; every other row keeps its own plain weekday label",
+      rowTexts.tue.startsWith("TODAY'S WORKOUT") &&
+        !rowTexts.mon.includes("TODAY'S WORKOUT") &&
+        !rowTexts.wed.includes("TODAY'S WORKOUT") &&
+        !rowTexts.thu.includes("TODAY'S WORKOUT") &&
+        !rowTexts.fri.includes("TODAY'S WORKOUT"),
+      JSON.stringify(rowTexts)
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'this-week-card-today-highlighted.png') }).catch(() => {});
+
+    // free-tier-locks: Monday/Tuesday open, Wednesday/Thursday/Friday
+    // locked -- the exact same isDayWodUnlocked()/cowsAccess the rest of
+    // the app already uses for free-tier gating, never a second rule.
+    const lockState = {};
+    for (const key of ['mon', 'tue', 'wed', 'thu', 'fri']) {
+      lockState[key] = await page.getByTestId(`this-week-row-${key}-lock`).isVisible().catch(() => false);
+    }
+    record(
+      '[this-week-card/free-tier-locks] Monday/Tuesday unlocked, Wednesday/Thursday/Friday show a lock icon, the workout NAME still visible on every locked row',
+      !lockState.mon &&
+        !lockState.tue &&
+        lockState.wed &&
+        lockState.thu &&
+        lockState.fri &&
+        rowTexts.wed.includes("DOC'S COW CHALLENGE") &&
+        rowTexts.thu.includes('BLACK ICE') &&
+        rowTexts.fri.includes('LOCKED FRIDAY'),
+      JSON.stringify({ lockState, rowTexts })
+    );
+
+    // locked-thursday-popup: exact, word-for-word copy.
+    await page.getByTestId('this-week-row-thu').click();
+    await page.waitForTimeout(400);
+    const thuHeadline = await page.getByText('JOIN THE CREW').first().innerText().catch(() => '');
+    const thuLine = await page.getByTestId('this-week-locked-line').innerText().catch(() => '');
+    const thuBody = await page
+      .getByText('Every workout, every week, plus the COW, the Deck, and Doc', { exact: false })
+      .first()
+      .innerText()
+      .catch(() => '');
+    record(
+      '[this-week-card/locked-thursday-popup] exact copy: JOIN THE CREW / THURSDAY · BLACK ICE / "Every workout, every week, plus the COW, the Deck, and Doc\'s Stories."',
+      thuHeadline === 'JOIN THE CREW' &&
+        thuLine === 'THURSDAY · BLACK ICE' &&
+        thuBody === "Every workout, every week, plus the COW, the Deck, and Doc's Stories.",
+      JSON.stringify({ thuHeadline, thuLine, thuBody })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'this-week-card-locked-thursday-popup.png') }).catch(() => {});
+
+    // popup-escape-x: the X closes the popup, inert -- no navigation, no
+    // booking, same house convention as every other popup's escape hatch
+    // (AlertHost.tsx, Round 25).
+    await page.getByTestId('this-week-locked-close').click();
+    await page.waitForTimeout(300);
+    const popupGoneAfterX = !(await page.getByTestId('this-week-locked-line').isVisible().catch(() => false));
+    const stillOnCommunityAfterX = await page.getByTestId('this-week-card').isVisible().catch(() => false);
+    record(
+      '[this-week-card/popup-escape-x] the X closes the locked-row popup and leaves the member exactly on Community, nothing navigated away',
+      popupGoneAfterX && stillOnCommunityAfterX,
+      JSON.stringify({ popupGoneAfterX, stillOnCommunityAfterX })
+    );
+
+    // popup-escape-backdrop: tapping the dimmed backdrop (deliberately
+    // outside the centered sheet's own bounds) also closes it, same
+    // guarantee.
+    await page.getByTestId('this-week-row-fri').click();
+    await page.waitForTimeout(400);
+    await page.getByTestId('this-week-locked-backdrop').click({ position: { x: 10, y: 10 } });
+    await page.waitForTimeout(300);
+    const popupGoneAfterBackdrop = !(await page.getByTestId('this-week-locked-line').isVisible().catch(() => false));
+    record(
+      '[this-week-card/popup-escape-backdrop] tapping the dimmed backdrop also closes the popup, inert the same way',
+      popupGoneAfterBackdrop,
+      JSON.stringify({ popupGoneAfterBackdrop })
+    );
+
+    // locked-wednesday-popup: the one fixed, COW-specific copy block,
+    // never the live challenge's own real title.
+    await page.getByTestId('this-week-row-wed').click();
+    await page.waitForTimeout(400);
+    const wedLine = await page.getByTestId('this-week-locked-line').innerText().catch(() => '');
+    const wedBody = await page.getByText('One challenge. One leaderboard. Every week.', { exact: false }).first().innerText().catch(() => '');
+    record(
+      "[this-week-card/locked-wednesday-popup] exact, fixed copy: WEDNESDAY · DOC'S COW / \"One challenge. One leaderboard. Every week.\" -- never the live Challenge's own real title",
+      wedLine === "WEDNESDAY · DOC'S COW" && wedBody === 'One challenge. One leaderboard. Every week.',
+      JSON.stringify({ wedLine, wedBody })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'this-week-card-locked-wednesday-popup.png') }).catch(() => {});
+
+    // see-memberships-from-popup + back-to-community-from-popup: SEE
+    // MEMBERSHIPS opens the real Memberships screen (in its 'unlock' mode,
+    // same convention as every other locked-content prompt app-wide), with
+    // Community still the tab underneath; its own BACK returns to Community
+    // with THIS WEEK card intact, "because that is the path the member
+    // actually took."
+    await page.getByTestId('this-week-locked-see-memberships').click();
+    await page.waitForTimeout(600);
+    const unlockEverythingVisible = await page.getByText('UNLOCK EVERYTHING').first().isVisible().catch(() => false);
+    const communityTabStillShown = await page.getByText('COMMUNITY', { exact: true }).first().isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'this-week-card-memberships-from-popup.png') }).catch(() => {});
+    await page.getByText('BACK', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const cardVisibleAfterBack = await page.getByTestId('this-week-card').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'this-week-card-back-to-community.png') }).catch(() => {});
+    record(
+      '[this-week-card/see-memberships-from-popup] SEE MEMBERSHIPS opens the real Memberships screen (UNLOCK EVERYTHING) with Community still the tab underneath, and its own BACK returns to Community with THIS WEEK card intact',
+      unlockEverythingVisible && communityTabStillShown && cardVisibleAfterBack,
+      JSON.stringify({ unlockEverythingVisible, communityTabStillShown, cardVisibleAfterBack })
+    );
+
+    await context.close();
+  }
+
+  // [this-week-card/navigation-and-scroll]: an unlocked Mon/Tue/Thu/Fri row
+  // opens that exact workout in YOUR WORKOUTS, the gold Wednesday row opens
+  // the COW room, and returning to the COMMUNITY tab afterward restores the
+  // exact same scroll position -- a full-access (no locks, so every row is
+  // reachable) context.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.clock.setFixedTime(THIS_WEEK_CARD_TUESDAY);
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    await registerThisWeekCardTier(page, {
+      howTrain: 'online',
+      subscription: { user_id: USER_ID, plan: 'monthly', status: 'active', current_period_end: new Date(THIS_WEEK_CARD_TUESDAY.getTime() + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_test' },
+    });
+    const monday = thisWeekCardMondayOf(THIS_WEEK_CARD_TUESDAY);
+    await registerScheduledWeeksMock(page, [
+      makeScheduledWeekRow({
+        id: 'tw-nav',
+        weekStartDateMs: monday.getTime(),
+        releaseAtMs: monday.getTime() - 86400000,
+        releasedAtMs: monday.getTime() - 86400000,
+        wods: [
+          { dayOfWeek: 'mon', name: 'NAV MONDAY' },
+          { dayOfWeek: 'tue', name: 'NAV TUESDAY' },
+          { dayOfWeek: 'thu', name: 'NAV THURSDAY' },
+          { dayOfWeek: 'fri', name: 'NAV FRIDAY' },
+        ],
+        cow: { name: 'NAV COW CHALLENGE', scoringType: 'time' },
+      }),
+    ]);
+    await registerNextReleaseMock(page, null);
+    await gotoThisWeekCard(page);
+
+    await page.locator('[data-testid="community-scroll"]').evaluate((n) => { n.scrollTop = 150; }).catch(() => {});
+    const scrollBefore = await page.locator('[data-testid="community-scroll"]').evaluate((n) => n.scrollTop).catch(() => -1);
+
+    await page.getByTestId('this-week-row-thu').click();
+    await page.waitForTimeout(800);
+    const landedOnThursdayWorkout = await page.getByText('NAV THURSDAY').first().isVisible().catch(() => false);
+
+    await page.getByText('COMMUNITY', { exact: true }).last().click();
+    await page.waitForTimeout(500);
+    const scrollAfterWodReturn = await page.locator('[data-testid="community-scroll"]').evaluate((n) => n.scrollTop).catch(() => -1);
+    const cardStillThereAfterWodReturn = await page.getByTestId('this-week-card').isVisible().catch(() => false);
+
+    await page.getByTestId('this-week-row-wed').click();
+    await page.waitForTimeout(800);
+    const landedOnCowRoom = await page.getByText('NAV COW CHALLENGE').first().isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'this-week-card-cow-room-nav.png') }).catch(() => {});
+
+    record(
+      '[this-week-card/navigation-and-scroll] an unlocked weekday row opens that exact workout in YOUR WORKOUTS, the gold Wednesday row opens the COW room showing the real live Challenge, and returning to COMMUNITY restores the exact scroll position with THIS WEEK card intact',
+      landedOnThursdayWorkout && cardStillThereAfterWodReturn && scrollAfterWodReturn === scrollBefore && landedOnCowRoom,
+      JSON.stringify({ scrollBefore, landedOnThursdayWorkout, scrollAfterWodReturn, cardStillThereAfterWodReturn, landedOnCowRoom })
+    );
+
+    await context.close();
+  }
+
+  // [this-week-card/green-checks]: a completed Monday WOD and a posted COW
+  // score both read back as a real green check -- the exact same
+  // isCompleted()/challenge_entries data MY COMPLETED WORKOUTS and the ON
+  // FIRE badge already use, never a second, parallel completion model.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.clock.setFixedTime(THIS_WEEK_CARD_TUESDAY);
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    await registerThisWeekCardTier(page, {
+      howTrain: 'online',
+      subscription: { user_id: USER_ID, plan: 'monthly', status: 'trialing', current_period_end: null, trial_end: new Date(THIS_WEEK_CARD_TUESDAY.getTime() + 10 * 86400000).toISOString(), cancel_at_period_end: false, stripe_customer_id: 'cus_test' },
+    });
+    const monday = thisWeekCardMondayOf(THIS_WEEK_CARD_TUESDAY);
+    await registerScheduledWeeksMock(page, [
+      makeScheduledWeekRow({
+        id: 'tw-checks',
+        weekStartDateMs: monday.getTime(),
+        releaseAtMs: monday.getTime() - 86400000,
+        releasedAtMs: monday.getTime() - 86400000,
+        wods: [
+          { dayOfWeek: 'mon', name: 'COMPLETED MONDAY' },
+          { dayOfWeek: 'tue', name: 'NOT YET TUESDAY' },
+          { dayOfWeek: 'thu', name: 'NOT YET THURSDAY' },
+          { dayOfWeek: 'fri', name: 'NOT YET FRIDAY' },
+        ],
+        cow: { name: 'COMPLETED COW CHALLENGE', scoringType: 'time' },
+      }),
+    ]);
+    await registerNextReleaseMock(page, null);
+    await page.route('**/rest/v1/wod_completions*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            day_key: 'mon',
+            workout_title: 'COMPLETED MONDAY',
+            date_label: 'Monday',
+            workout_timestamp: monday.getTime(),
+            rounds: '',
+            reps: null,
+            time_taken: '',
+            kettlebell_kg: '',
+            notes: '',
+            media_url: null,
+            media_type: null,
+            is_pb: false,
+            completed_at: new Date().toISOString(),
+          },
+        ]),
+      })
+    );
+    await page.route('**/rest/v1/challenge_entries*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            id: 'tw-check-entry',
+            user_id: USER_ID,
+            challenge_title: 'COMPLETED COW CHALLENGE',
+            kettlebell_kg: '24kg',
+            rounds: '10',
+            reps: null,
+            time_taken: '12:00',
+            level: null,
+            team: null,
+            is_pb: false,
+            created_at: new Date().toISOString(),
+            profiles: { display_name: 'Test Member', how_train: 'online' },
+          },
+        ]),
+      })
+    );
+    await gotoThisWeekCard(page);
+
+    const monCheck = await page.getByTestId('this-week-row-mon-check').isVisible().catch(() => false);
+    const wedCheck = await page.getByTestId('this-week-row-wed-check').isVisible().catch(() => false);
+    const tueCheck = await page.getByTestId('this-week-row-tue-check').isVisible().catch(() => false);
+    const thuCheck = await page.getByTestId('this-week-row-thu-check').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'this-week-card-green-checks.png') }).catch(() => {});
+    record(
+      '[this-week-card/green-checks] a completed Monday WOD and a posted COW score both get the real green check (same checkmark-circle/colors.green style the WOD-of-the-day bar already uses); an un-completed day gets none',
+      monCheck && wedCheck && !tueCheck && !thuCheck,
+      JSON.stringify({ monCheck, wedCheck, tueCheck, thuCheck })
+    );
+
+    await context.close();
+  }
+
+  // [this-week-card/weekend-state]: Saturday keeps showing the week that
+  // just finished -- same release-engine data, every row's own checks
+  // intact -- with NO row highlighted (none of Mon-Fri is literally today).
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.clock.setFixedTime(THIS_WEEK_CARD_SATURDAY);
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    await registerThisWeekCardTier(page, {
+      howTrain: 'online',
+      subscription: { user_id: USER_ID, plan: 'monthly', status: 'active', current_period_end: new Date(THIS_WEEK_CARD_SATURDAY.getTime() + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_test' },
+    });
+    const monday = thisWeekCardMondayOf(THIS_WEEK_CARD_SATURDAY);
+    await registerScheduledWeeksMock(page, [
+      makeScheduledWeekRow({
+        id: 'tw-weekend',
+        weekStartDateMs: monday.getTime(),
+        releaseAtMs: monday.getTime() - 86400000,
+        releasedAtMs: monday.getTime() - 86400000,
+        wods: [
+          { dayOfWeek: 'mon', name: 'WEEKEND MONDAY' },
+          { dayOfWeek: 'tue', name: 'WEEKEND TUESDAY' },
+          { dayOfWeek: 'thu', name: 'WEEKEND THURSDAY' },
+          { dayOfWeek: 'fri', name: 'WEEKEND FRIDAY' },
+        ],
+        cow: { name: 'WEEKEND COW CHALLENGE', scoringType: 'time' },
+      }),
+    ]);
+    await registerNextReleaseMock(page, null);
+    await gotoThisWeekCard(page);
+
+    const rowTexts = {};
+    for (const key of ['mon', 'tue', 'wed', 'thu', 'fri']) {
+      rowTexts[key] = await page.getByTestId(`this-week-row-${key}`).innerText().catch(() => '');
+    }
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'this-week-card-weekend-state.png') }).catch(() => {});
+    record(
+      "[this-week-card/weekend-state] on a Saturday, THIS WEEK card still shows the week that just finished (the latest RELEASED scheduled week, not a blank/next one) with no row reading TODAY'S WORKOUT at all",
+      rowTexts.mon.includes('WEEKEND MONDAY') &&
+        rowTexts.tue.includes('WEEKEND TUESDAY') &&
+        rowTexts.wed.includes('WEEKEND COW CHALLENGE') &&
+        rowTexts.thu.includes('WEEKEND THURSDAY') &&
+        rowTexts.fri.includes('WEEKEND FRIDAY') &&
+        !Object.values(rowTexts).some((t) => t.includes("TODAY'S WORKOUT")),
+      JSON.stringify(rowTexts)
+    );
+
+    await context.close();
+  }
+
   await browser.close();
   console.log('\n=== SUMMARY ===');
   const failed = results.filter((r) => !r.pass);
