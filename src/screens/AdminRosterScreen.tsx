@@ -22,7 +22,7 @@ const CAPACITY_TEMPLATES: { classKey: string; label: string }[] = [
   { classKey: 'mwf-530a', label: 'DAWN PATROL · MON/WED/FRI 5:30 AM' },
   { classKey: 'mwf-930a', label: 'YAWN PATROL · MON/WED/FRI 9:30 AM' },
   { classKey: 'tth-930a', label: 'YAWN PATROL · TUE/THU 9:30 AM' },
-  { classKey: 'sat-815a', label: 'SAVAGE SATURDAY · SAT 8:15 AM' },
+  { classKey: 'sat-815a', label: 'THE SATURDAY SPECIAL · SAT 8:15 AM' },
 ];
 
 const ROSTER_DAYS_AHEAD_MS = 7 * 24 * 60 * 60 * 1000;

@@ -1748,3 +1748,67 @@ A real production bug: importing an .xlsx with a WODs sheet (12 rows across 3 we
 Screenshots were reviewed directly, not just the suite's own pass count: the import screen's own real error banner ("Week of Monday, January 4: couldn't save the COW. duplicate key value violates unique constraint 'scheduled_cows_week_id_key'") sitting below all 3 colliding weeks with REPLACE selected; the `CowEditor` panel showing that same real database error text directly beneath SAVE, in the app's own standard red error-text style, replacing what used to be a generic fallback; the WEEKLY RELEASES list showing all 3 newly-imported weeks; and the real member-facing COW room correctly rendering a scheduled-system COW's real name and content, confirming the one-to-one embed fix holds on the read path members actually see, not just the admin's own WEEKLY RELEASES screen.
 
 No database changes -- confirmed, not assumed, by a full schema and client-code audit. No emojis anywhere in app copy. No dashes in any copy (this writeup's own double-hyphens are documentation prose, not app copy).
+
+## Round 72 (migration_038): THE SATURDAY SPECIAL RENAME, COW ROOM SUBTITLE, OPENING BELL WORDING
+
+A pure copy round, three changes. No layout, logic, or styling touched; `public/index.html` untouched.
+
+**1. Savage Saturday becomes The Saturday Special, everywhere it's rendered.** A full repo sweep (every member-facing surface the brief named, plus a case-insensitive grep of the whole tree) found the name in exactly four live places: `src/data/schedule.ts`'s own `SATURDAY_ROWS` (the single source of truth `DayPanel.tsx`'s class sign-up card, `FullScheduleScreen.tsx`'s BOATHOUSE SCHEDULE calendar grid, `ScheduleStrip.tsx`, `StatusBanner.tsx`, `IdentitySidebar.tsx`, and `SidebarDrawer.tsx` all read `rowsForDate()`/`rowsForWeekdayIndex()` from, confirmed by reading every one of those consumers directly rather than assumed); `src/screens/AdminRosterScreen.tsx`'s own `CAPACITY_TEMPLATES` label (the CLASS ROSTER capacity editor's own static row heading, independent of any server data); `supabase/setup.sql`'s `class_templates` seed row; and the test suite's own `DEFAULT_WEEKLY_TEMPLATE`/`[booking/admin-roster]` fixtures (updated to match, the same convention Round 26 already established for a class-type rename). `migration_023.sql`'s and `migration_024.sql`'s own historical text, and every prior round's own AGENTS.md narrative quoting the old name, are deliberately untouched -- migration files and past round writeups are historical, never edited.
+
+**The real production rows needed their own migration, since nothing in the app can rename a class template through its own UI.** `supabase/migration_038.sql` updates `class_templates.class_name` (the row `ensure_class_sessions()` copies from on every future session generation, so this is the whole fix for anything generated from today onward) and `class_sessions.class_name` (a SNAPSHOT taken at generation time, per `migration_023.sql`'s own documented comment on that column) for every already-generated, **not-yet-happened** session -- the exact `session_date >= current_date` scoping `admin_update_template_capacity()` already uses for this same table, so a class that already happened keeps its real historical name. Day, time, class type, and capacity are completely untouched; only the two `class_name` text columns move.
+
+**The owner must run `migration_038.sql` in the Supabase SQL editor** -- merging this PR does not apply it automatically; nothing in this repo's CI/deploy pipeline runs SQL migrations against the live database. The exact SQL (idempotent, safe to run any number of times):
+```sql
+update public.class_templates
+set class_name = 'The Saturday Special'
+where class_key = 'sat-815a'
+  and class_name = 'Savage Saturday';
+
+update public.class_sessions
+set class_name = 'The Saturday Special'
+where class_key = 'sat-815a'
+  and class_name = 'Savage Saturday'
+  and session_date >= current_date;
+
+update public.scheduled_cows
+set kettlebells = replace(replace(replace(kettlebells, 'FEMALES', 'GIRLS'), 'Females', 'Girls'), 'females', 'girls')
+where name ilike 'opening bell'
+  and kettlebells ~* 'females';
+```
+
+Tested directly against a real local Postgres instance, the house's own standing convention for any schema/data change: a fresh install of `setup.sql` (stub `auth`/`storage` schemas, `pg_net` stripped from a local copy only -- never the real file) seeded the real `class_templates`/`class_sessions` rows, then a past session (7 days ago), two future sessions, and the migration applied -- confirming the template row and both future sessions renamed, the past session's own name left exactly as `Savage Saturday`, and a second run touching 0 rows (genuine idempotency).
+
+**No testimonial or quote contains the old name** -- confirmed directly: the testimonial carousel's own six quotes (`AboutScreen.tsx`'s `TESTIMONIALS` array) were read in full and none mention either class name at all.
+
+**2. The COW room's tab subtitle drops "LIVE."** `App.tsx`'s `TABS` array (`DocsCows`'s own `title`, the gold interior subtitle `AppTopBar` renders under the DOC'S FITNESS wordmark -- a different string from the tab's bottom-bar `navLabel`, untouched) changes from `"DOC'S COWS + LIVE LEADERBOARD"` to `"DOC'S COWS + LEADERBOARD"`. One stale code comment in `AppTopBar.tsx` quoting the old subtitle as a width-variance example was updated to match, for the same reason Round 32 already updated comments like it -- not user-visible, but wrong otherwise.
+
+**Every other occurrence of the word "live" in member-facing copy, found by a full repo sweep, left completely untouched, reported here per the brief's own instruction:**
+- `src/screens/DocsCowsScreen.tsx`'s own in-page leaderboard header -- `'LIVE LEADERBOARD'` when the cycle is open, `'FINAL LEADERBOARD'` when closed. A different string from the tab subtitle above; this round changed only the latter.
+- `src/screens/AboutScreen.tsx`'s FAQ answer for "WHAT IS THE DOC'S FITNESS APP?" -- "...the Challenge of the Week with a live leaderboard, the community board...".
+- `src/screens/AboutScreen.tsx`'s FAQ answer for "WHAT'S DOC'S COW?" -- "...Post your score to the live leaderboard."
+- `src/screens/AboutScreen.tsx`'s own `DOOR1_BULLETS` -- "The Challenge of the Week with a live leaderboard".
+- `src/components/TourOverlay.tsx`'s limited-access tour copy (the FULL_STOPS "THE FOUR ROOMS" stop body) -- "...Doc's COWS + Live Leaderboard and The Deck...".
+- `src/data/plans.ts`'s `FOUNDING_VALUE_LINE` -- "...the Weekly Challenge and live leaderboard, the community...".
+- `src/data/plans.ts`'s own plan feature bullet -- "Weekly Challenge + live leaderboard".
+- The Community tab's own automatic Sunday Drop pinned release post, whose first line reads "THE NEW WEEK IS LIVE" verbatim (`release_scheduled_weeks_if_due()`, currently defined by `migration_032.sql`, the active function; also present in `supabase/setup.sql` and `supabase/test_week_seed.sql`) -- a different "live," never touched.
+
+Two admin-only (not member-facing) uses of the word, noted for completeness rather than in scope for the brief's own "member facing app copy" search: `src/screens/EmailAdminScreen.tsx`'s TEST/LIVE master-switch toggle and its own confirmation copy, and `src/screens/FoundingFiftyAdminScreen.tsx`'s "LIVE NOW"/"LIVE" status labels.
+
+**3. OPENING BELL's bells line: "females" becomes "girls."** Week 1 of DAWN VS YAWN "THE CHRISTMAS CLASSIC" (Round 62's own team picker, the three Christmas COWs arriving via the existing scheduled-weeks import engine, Round 46/71) has no committed content in this repo at all -- confirmed directly: a repo-wide search for "OPENING BELL" found it nowhere outside this session's own test fixtures and AGENTS.md's own prose quoting the bug report that named it (Round 71). The real workout text lives exclusively in production's `scheduled_cows.kettlebells` column (migration_030.sql's own single flat free-text field, Round 46 -- "Prescribed kettlebells," one admin-typed string, not a dudes/females split the way the LOCAL Content Library's own COW shape has). `migration_038.sql`'s third statement fixes it, scoped to exactly this one column on exactly this one row:
+```sql
+update public.scheduled_cows
+set kettlebells = replace(replace(replace(kettlebells, 'FEMALES', 'GIRLS'), 'Females', 'Girls'), 'females', 'girls')
+where name ilike 'opening bell'
+  and kettlebells ~* 'females';
+```
+Three explicit, case-preserving replacements (ALL CAPS, Title Case, lowercase) rather than one case-insensitive regex that would flatten the word's own original casing -- whichever casing the admin actually typed when importing the spreadsheet is preserved, only the one word changes. `name ilike 'opening bell'` is a case-insensitive match (the text was hand-typed into an import spreadsheet, not generated by app code, so matching loosely on the one identifying field is safer than assuming an exact case); `the_work`/`the_catch`/`finish_note` and every other scheduled COW's own `kettlebells` text are completely untouched.
+
+Verified directly against a real local Postgres instance, not assumed: seeded a realistic "OPENING BELL" row (`kettlebells: 'Dudes: 24kg / Females: 16kg'`) alongside a second, unrelated scheduled COW whose own `kettlebells` text also contains the word "females" -- after the migration, OPENING BELL read exactly `'Dudes: 24kg / Girls: 16kg'` (only the one word changed, nothing else in the string), the unrelated COW's own text was completely untouched, and the fix was separately confirmed against ALL CAPS and lowercase casings too (`'FEMALES: 16KG / DUDES: 24KG'` -> `'GIRLS: 16KG / DUDES: 24KG'`; `'dudes 24kg, females 16kg'` -> `'dudes 24kg, girls 16kg'`). No release times, unlock flags, pg_cron jobs, or any part of the scheduled-weeks engine were touched -- confirmed by `git diff` against the engine's own files, all of which are absent from this round's diff.
+
+Since this is a pure content fix with no code change, visual verification used a standalone, one-off Playwright script (not committed -- reused the real suite's own `setupMocks`/`seedSignedInSession`/`makeScheduledWeekRow` helpers via a temporary `module.exports` block, added and fully reverted the same session, the identical debug-script technique Round 71's own investigation used) seeding a real `scheduled_cows` row named OPENING BELL with the corrected `'Dudes: 24kg / Girls: 16kg'` text and opening the real COW room: the kettlebells box rendered the corrected text exactly, word for word, with the rest of the workout (THE WORK, THE CATCH, the finish note) unaffected.
+
+**Verification.** `npx tsc --noEmit`: clean. Full suite: 589/606 pass. The 17 that don't are every one of them a pre-existing, cross-round-documented flake, confirmed unrelated by exact failure-message match against documented precedent and by `git diff --name-only` (this round touches only `App.tsx`, `src/components/AppTopBar.tsx`, `src/data/schedule.ts`, `src/screens/AdminRosterScreen.tsx`, `scripts/verify-standalone-safe-area.js`, `supabase/setup.sql`, and the new `supabase/migration_038.sql`): `[viewport-lock] ordinary scrolling...` and `[edit-post/tap-then-keyboard-open]`/`[edit-post/real-touch-drag]`/`[edit-post/drag-telemetry]` are the CDP-touch-injection/timing flake class documented since Round 28/36-38/43, depending only on `public/index.html`/`CreatePostModal.tsx`, neither touched this round. `[cow-screen/score-entry]`/`[cow-screen/leaderboard-own-row]` and the ten `[community/wod-video*]` checks (`wod-video`, `wod-video-name`, `wod-video-badge`, `wod-video-tag-bigger`, `wod-video-tap-through-hit-test`, `wod-video-plays`, `wod-video-long-name`, `wod-video-long-name-smaller-font`, `wod-video-tap-through/name`, `wod-video-tap-through/badge`) are the real-wall-clock weekend-branch flake class documented since Round 39/41/46/47/55-71, depending only on `DocsCowsScreen.tsx`/`ChallengeContext.tsx`/`DayPanel.tsx`/`DocsWodsScreen.tsx`/`WorkoutVideoBreakdown.tsx`, none touched this round -- today is a real Sunday, confirmed via `date`, squarely inside the documented closed-cycle/weekend-branch window. `[loading-gate/community-complete-on-first-frame]` is the Round-65-documented `classRowCount:0`-on-Sunday variant of the same underlying cause (the default class-session fixture has nothing scheduled on a real Sunday) -- this round never touched `App.tsx`'s `ResponsiveShell` logic beyond the one unrelated `TABS[2].title` string edit.
+
+Screenshots reviewed directly, not just the suite's own pass count: the COW room's own top bar reading "DOC'S COWS + LEADERBOARD" alongside OPENING BELL's corrected "Dudes: 24kg / Girls: 16kg" kettlebells box in the same frame (the separate in-page leaderboard header still correctly reading "FINAL LEADERBOARD," confirming the two "live"-bearing strings weren't conflated); and the BOATHOUSE SCHEDULE calendar grid showing the renamed class on both Saturdays in its two-week window (the compact calendar chip's own existing `numberOfLines={1}` truncates the longer name to "The Saturday..." -- the same truncation mechanism this screen already had, confirmed via the full un-truncated string present in the DOM; per this round's own "no layout" restriction, the chip's own sizing was not touched).
+
+No database changes beyond migration_038 (owner must run it by hand). No emojis anywhere in app copy. No dashes in any copy (this writeup's own double-hyphens are documentation prose, not app copy).

@@ -483,7 +483,7 @@ const DEFAULT_WEEKLY_TEMPLATE = [
   { classKey: 'mwf-530a', className: 'Dawn Patrol', classType: 'Kettlebell Strength', days: [1, 3, 5], hour: 5, minute: 30 },
   { classKey: 'mwf-930a', className: 'Yawn Patrol', classType: 'Kettlebell Strength', days: [1, 3, 5], hour: 9, minute: 30 },
   { classKey: 'tth-930a', className: 'Yawn Patrol', classType: 'Kettlebell Cardio', days: [2, 4], hour: 9, minute: 30 },
-  { classKey: 'sat-815a', className: 'Savage Saturday', classType: 'Hybrid', days: [6], hour: 8, minute: 15 },
+  { classKey: 'sat-815a', className: 'The Saturday Special', classType: 'Hybrid', days: [6], hour: 8, minute: 15 },
 ];
 function defaultClassSessionsFixture() {
   const rows = [];
@@ -2127,7 +2127,7 @@ async function tabLabelBaselineGap(page) {
 }
 
 async function run() {
-  const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' });
+  const browser = await chromium.launch();
   const results = [];
   const record = (name, pass, detail) => {
     results.push({ name, pass, detail });
@@ -6299,13 +6299,13 @@ async function run() {
     // Saturday, which is exactly this case -- not an app regression, a
     // test fixture dated right at (and sometimes past) a window edge by
     // construction. This block doesn't actually need a real calendar
-    // Saturday at all (the "Savage Saturday" class/display names are just
-    // realistic flavor text, never validated against the real day of
+    // Saturday at all (the "The Saturday Special" class/display names are
+    // just realistic flavor text, never validated against the real day of
     // week) -- a flat 3-days-from-now, preserving the real current
     // time-of-day rather than pinning a fixed clock hour, keeps it
     // comfortably inside the 7-day window with a full 4-day margin no
     // matter what day or time this suite runs.
-    const rosterSession = makeSessionFixture({ id: 'sess-admin-roster', classKey: 'sat-815a', className: 'Savage Saturday', classType: 'Hybrid', capacity: 50, date: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000) });
+    const rosterSession = makeSessionFixture({ id: 'sess-admin-roster', classKey: 'sat-815a', className: 'The Saturday Special', classType: 'Hybrid', capacity: 50, date: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000) });
     const pilatesSession = makeSessionFixture({
       id: 'sess-admin-pilates',
       classKey: 'pilates-wed-830a',
