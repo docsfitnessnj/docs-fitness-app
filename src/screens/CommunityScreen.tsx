@@ -14,6 +14,7 @@ import { StatusBanner } from '../components/StatusBanner';
 import { StoryRow } from '../components/StoryRow';
 import { DateStrip } from '../components/DateStrip';
 import { DayPanel } from '../components/DayPanel';
+import { ThisWeekCard } from '../components/ThisWeekCard';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { Post, REACTION_EMOJIS, useCommunity } from '../context/CommunityContext';
 import { useMembership } from '../context/MembershipContext';
@@ -338,9 +339,11 @@ export default function CommunityScreen() {
   const { posts, refetch: refetchPosts } = useCommunity();
   const detailPost = detailPostId ? posts.find((p) => p.id === detailPostId) ?? null : null;
   const {
+    tier,
     wodAccessLevel,
     communityAccess,
     hasActivePack,
+    isAdmin: isAdminTier,
     stateLoading: membershipLoading,
     stateRefetching: membershipRefetching,
   } = useMembership();
@@ -373,7 +376,43 @@ export default function CommunityScreen() {
   // mocked profile response resolves same-tick, so this window never shows
   // up in a simulated test; it only exists once a real network delay is in
   // the picture. See profileLoading below, which is what actually closes it.
-  const showClassCard = howTrain !== 'online' || hasActivePack || hasBookedDropInBefore;
+  const showClassCard = isAdminTier || howTrain !== 'online' || hasActivePack || hasBookedDropInBefore;
+
+  // ONLINE MEMBER JOURNEY ROUND: THIS WEEK CARD. An online tier (online
+  // monthly, online annual, Founding 50, online trial, or online free)
+  // gets the new THIS WEEK card in place of the class sign-up card.
+  // in_person_unlimited/ten_pack/drop_in and a Boathouse guest with no plan
+  // at all are deliberately excluded -- `tier` is a single enum value, so
+  // this list can never overlap with in_person_unlimited.
+  //
+  // Every one of these tiers requires howTrain === 'online' too, not just
+  // tier alone -- confirmed directly against the real onboarding flow
+  // (App.tsx): the ONLY way a real account ever reaches trial/online_paid/
+  // founding_50 is through the TRAIN ONLINE door or the "how do you train"
+  // question's own online branch, both of which call setHowTrain('online')
+  // (or pass howTrainForDoor: 'online' into signUp) BEFORE the real Stripe
+  // Checkout that could ever grant one of those tiers -- so this never
+  // excludes a real member. It's the SAME disambiguation the "online_free
+  // is overloaded" nuance already required for that one tier (a lapsed
+  // online account and a Boathouse guest with no plan both read
+  // 'online_free'), just applied uniformly rather than only there. The one
+  // place this can diverge is Doc's own admin dev-preview toggle
+  // (setDevTier), which flips `tier` alone and never touches her real
+  // howTrain -- previewing a non-admin online tier while her own profile's
+  // howTrain isn't 'online' shows the class card instead, a narrow,
+  // low-stakes dev-tooling gap reported here rather than papered over with
+  // a second, parallel simulation of howTrain. Admin always sees both
+  // cards regardless (isAdminTier, rule 5) -- that's the real 'admin' tier
+  // itself, never conditioned on howTrain at all.
+  const isOnlineTier =
+    (tier === 'trial' || tier === 'online_paid' || tier === 'founding_50' || tier === 'online_free') && howTrain === 'online';
+  const showThisWeekCard = isAdminTier || isOnlineTier;
+  // Hide the collapsible DOC'S WORKOUT OF THE DAY bar for every member who
+  // sees THIS WEEK card (stacked members and admin included) -- it would
+  // otherwise duplicate exactly what the new card already shows for
+  // today's own day. Members who only ever see the class sign-up card keep
+  // the bar exactly as it was.
+  const hideWodBar = showThisWeekCard;
 
   // First-open spotlight tour: fires once per install. tour.start() is the
   // tour's single gated entry point (see TourContext) — it already refuses
@@ -499,7 +538,15 @@ export default function CommunityScreen() {
         // to show that might have to be swapped out a moment later.
         <View testID="community-day-panel-loading" />
       ) : (
-        <DayPanel day={days[selectedIndex]} wodUnlocked={isUnlocked(selectedIndex)} showClassCard={showClassCard} />
+        <>
+          {showThisWeekCard && <ThisWeekCard />}
+          <DayPanel
+            day={days[selectedIndex]}
+            wodUnlocked={isUnlocked(selectedIndex)}
+            showClassCard={showClassCard}
+            hideWodBar={hideWodBar}
+          />
+        </>
       )}
 
       {communityAccess === 'none' ? (
