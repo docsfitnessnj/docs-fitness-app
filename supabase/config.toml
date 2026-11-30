@@ -41,3 +41,18 @@ verify_jwt = true
 # same admin-only gate as admin-send-test-email above.
 [functions.admin-send-test-welcome-emails]
 verify_jwt = true
+
+# Round 76: migration_040.sql's own two new class_bookings triggers
+# (class_bookings_notify_created / class_bookings_notify_cancelled) call
+# these over pg_net, never a signed-in member — same shared-secret shape
+# as notify-new-signup/send-weekly-release-email above.
+[functions.send-booking-email]
+verify_jwt = false
+
+[functions.send-cancellation-email]
+verify_jwt = false
+
+# Round 76: the EMAIL admin screen's SEND TEST BOOKING EMAILS button —
+# same admin-only gate as admin-send-test-email above.
+[functions.admin-send-test-booking-emails]
+verify_jwt = true

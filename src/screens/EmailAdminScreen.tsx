@@ -42,6 +42,8 @@ export function EmailAdminScreen({ visible, onClose }: Props) {
   const [sentWeekLabel, setSentWeekLabel] = useState<string | null>(null);
   const [welcomeSendState, setWelcomeSendState] = useState<SendState>('idle');
   const [welcomeSendError, setWelcomeSendError] = useState<string | null>(null);
+  const [bookingSendState, setBookingSendState] = useState<SendState>('idle');
+  const [bookingSendError, setBookingSendError] = useState<string | null>(null);
 
   if (!visible) return null;
 
@@ -113,6 +115,24 @@ export function EmailAdminScreen({ visible, onClose }: Props) {
       return;
     }
     setWelcomeSendState('sent');
+  };
+
+  const sendTestBookingEmails = async () => {
+    setBookingSendState('sending');
+    setBookingSendError(null);
+    const { data, error } = await supabase.functions.invoke('admin-send-test-booking-emails', { body: {} });
+    if (error) {
+      setBookingSendState('error');
+      setBookingSendError(isBackendUnavailableError(error) ? "Can't reach the backend right now." : error.message);
+      return;
+    }
+    const payload = data as { sent?: boolean; error?: string } | null;
+    if (!payload?.sent) {
+      setBookingSendState('error');
+      setBookingSendError(payload?.error ?? 'Send failed.');
+      return;
+    }
+    setBookingSendState('sent');
   };
 
   return (
@@ -196,6 +216,34 @@ export function EmailAdminScreen({ visible, onClose }: Props) {
         {welcomeSendState === 'error' ? (
           <Text style={styles.sendResultError} testID="send-test-welcome-emails-error">
             {welcomeSendError}
+          </Text>
+        ) : null}
+
+        <Text style={[styles.sectionHeading, styles.sectionHeadingSpaced]}>SEND TEST BOOKING EMAILS</Text>
+        <Text style={styles.sectionSubtext}>
+          Sends all four class booking/cancellation emails — your own booking confirmation, your own cancellation
+          confirmation, and both owner alerts — with sample data, straight to your own inbox, through the same
+          renderers a real booking or cancellation uses. Independent of EMAIL TEST MODE — this always reaches only
+          your inbox, as many times as you like.
+        </Text>
+
+        <Pressable
+          style={[styles.sendButton, bookingSendState === 'sending' && styles.disabled]}
+          disabled={bookingSendState === 'sending'}
+          onPress={sendTestBookingEmails}
+          testID="send-test-booking-emails-button"
+        >
+          <Text style={styles.sendButtonText}>{bookingSendState === 'sending' ? 'SENDING…' : 'SEND TEST BOOKING EMAILS'}</Text>
+        </Pressable>
+
+        {bookingSendState === 'sent' ? (
+          <Text style={styles.sendResultSuccess} testID="send-test-booking-emails-success">
+            Sent all four. Check your inbox.
+          </Text>
+        ) : null}
+        {bookingSendState === 'error' ? (
+          <Text style={styles.sendResultError} testID="send-test-booking-emails-error">
+            {bookingSendError}
           </Text>
         ) : null}
       </ScrollView>

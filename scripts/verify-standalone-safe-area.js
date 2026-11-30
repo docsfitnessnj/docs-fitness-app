@@ -13821,6 +13821,34 @@ async function run() {
       JSON.stringify({ testWelcomeEmailsInvokeCount, welcomeSuccessVisibleAgain })
     );
 
+    // Round 76: SEND TEST BOOKING EMAILS -- beside the other two, same
+    // admin screen, same TEST mode it's currently in -- sends all four
+    // booking/cancellation emails to the owner's own inbox, repeatable.
+    let testBookingEmailsInvokeCount = 0;
+    await page.route('**/functions/v1/admin-send-test-booking-emails*', async (route) => {
+      testBookingEmailsInvokeCount += 1;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sent: true }) });
+    });
+
+    await page.getByTestId('send-test-booking-emails-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const bookingSuccessVisible = await page.getByTestId('send-test-booking-emails-success').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'email-admin-send-test-booking-success.png') }).catch(() => {});
+    record(
+      '[email/booking/admin-send-test-booking-emails] SEND TEST BOOKING EMAILS invokes the real admin-send-test-booking-emails function and shows a success state',
+      testBookingEmailsInvokeCount === 1 && bookingSuccessVisible,
+      JSON.stringify({ testBookingEmailsInvokeCount, bookingSuccessVisible })
+    );
+
+    await page.getByTestId('send-test-booking-emails-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const bookingSuccessVisibleAgain = await page.getByTestId('send-test-booking-emails-success').isVisible().catch(() => false);
+    record(
+      '[email/booking/admin-send-test-booking-emails-repeatable] SEND TEST BOOKING EMAILS can be sent again -- a permanent feature, not a one-time launch step, and independent of EMAIL TEST MODE (reached from the same TEST-mode screen as the other two)',
+      testBookingEmailsInvokeCount === 2 && bookingSuccessVisibleAgain,
+      JSON.stringify({ testBookingEmailsInvokeCount, bookingSuccessVisibleAgain })
+    );
+
     await context.close();
   }
 
@@ -13920,6 +13948,55 @@ async function run() {
       '[email/welcome/admin-send-test-welcome-emails-error] a genuine send failure surfaces a plain error message, never a silent no-op',
       welcomeErrorVisible && welcomeErrorText.length > 0,
       JSON.stringify({ welcomeErrorVisible, welcomeErrorText })
+    );
+    await context.close();
+  }
+
+  // Round 76: SEND TEST BOOKING EMAILS, error path -- same guarantee.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            display_name: 'Test Admin',
+            instagram_handle: '',
+            favorite_quote: '',
+            avatar_url: null,
+            how_train: 'boathouse',
+            is_admin: true,
+            show_tomorrows_workout: true,
+            tour_completed_at: new Date(Date.now() - 30 * 86400000).toISOString(),
+            group_chat_muted: false,
+          },
+        ]),
+      })
+    );
+    await page.route('**/rest/v1/email_settings*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ mode: 'test' }]) })
+    );
+    await page.route('**/functions/v1/admin-send-test-booking-emails*', (route) =>
+      route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'Resend send failed.' }) })
+    );
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByText('EMAIL', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('send-test-booking-emails-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const bookingErrorVisible = await page.getByTestId('send-test-booking-emails-error').isVisible().catch(() => false);
+    const bookingErrorText = await page.getByTestId('send-test-booking-emails-error').innerText().catch(() => '');
+    record(
+      '[email/booking/admin-send-test-booking-emails-error] a genuine send failure surfaces a plain error message, never a silent no-op',
+      bookingErrorVisible && bookingErrorText.length > 0,
+      JSON.stringify({ bookingErrorVisible, bookingErrorText })
     );
     await context.close();
   }
@@ -18247,6 +18324,200 @@ async function run() {
     );
 
     await context.close();
+  }
+
+  // [email/booking/*] -- Round 76's four new booking/cancellation emails.
+  // Every check here is a static source-text read, the exact same
+  // technique every other [email/brand/*]/[email/edge-fn/*] check in this
+  // file already uses, since this feature's own real mechanism (a Postgres
+  // trigger firing over pg_net into a Deno Edge Function) has no
+  // browser-reachable entry point at all -- the real functional/idempotency
+  // proof for this feature lives in this round's own local-Postgres testing
+  // pass instead (see the PR description), not in this suite.
+  {
+    const bookingEmailsSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', '_shared', 'bookingEmails.ts'), 'utf8');
+    const migration040Src = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_040.sql'), 'utf8');
+    const sendBookingSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'send-booking-email', 'index.ts'), 'utf8');
+    const sendCancellationSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'send-cancellation-email', 'index.ts'), 'utf8');
+    const adminTestBookingSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'admin-send-test-booking-emails', 'index.ts'), 'utf8');
+    const linksSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'links.ts'), 'utf8');
+    const themeSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'theme.ts'), 'utf8');
+    const emailAdminScreenSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'EmailAdminScreen.tsx'), 'utf8');
+
+    record(
+      '[email/booking/maps-link] bookingEmails.ts\'s own GYM_MAPS_URL is kept in sync, byte for byte, with src/lib/links.ts\'s LOCATION_MAPS_URL -- computed the same way (the real LOCATION.name/city from theme.ts, encodeURIComponent of "name, city"), never a second, possibly-drifted guess',
+      (() => {
+        const nameMatch = themeSrc.match(/name:\s*"([^"]+)"/);
+        const cityMatch = themeSrc.match(/city:\s*'([^']+)'/);
+        if (!nameMatch || !cityMatch) return false;
+        const expected = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${nameMatch[1]}, ${cityMatch[1]}`)}`;
+        const gymMapsUrlMatch = bookingEmailsSrc.match(/export const GYM_MAPS_URL = '([^']+)';/);
+        const linksHasRealConstant = /export const LOCATION_MAPS_URL = /.test(linksSrc);
+        return !!gymMapsUrlMatch && linksHasRealConstant && gymMapsUrlMatch[1] === expected;
+      })()
+    );
+
+    record(
+      '[email/booking/copy-verbatim/member-booking] MEMBER BOOKING CONFIRMATION carries every piece of the brief\'s own exact copy -- the headline, the cancel-window line, the sign-off, and the subject\'s own exact punctuation',
+      bookingEmailsSrc.includes('YOU\'RE BOOKED') &&
+        bookingEmailsSrc.includes('Need to cancel? Cancel in the app at least 6 hours before class.') &&
+        bookingEmailsSrc.includes('See you at the Boathouse.') &&
+        bookingEmailsSrc.includes("`YOU'RE BOOKED · ${facts.className} · ${day} ${month} ${date}`") &&
+        bookingEmailsSrc.includes('Paid with: ${escapeHtml(paymentLineFor(facts))}')
+    );
+
+    record(
+      '[email/booking/copy-verbatim/member-cancellation] MEMBER CANCELLATION CONFIRMATION carries the brief\'s own exact headline and subject',
+      bookingEmailsSrc.includes('YOUR SPOT IS CANCELED') &&
+        bookingEmailsSrc.includes("`CANCELED · ${facts.className} · ${day} ${month} ${date}`") &&
+        bookingEmailsSrc.includes('BOOK ANOTHER CLASS')
+    );
+
+    record(
+      '[email/booking/payment-line-variants] all five PAYMENT LINE options match the brief\'s own exact wording, each keyed off the real paymentMethod',
+      /return `10 Class Pack credit \(\$\{facts\.packCreditsRemaining \?\? 0\} left\)`;/.test(bookingEmailsSrc) &&
+        /return `Drop In · \$\{formatDollars/.test(bookingEmailsSrc) &&
+        /return 'Monthly Unlimited';/.test(bookingEmailsSrc) &&
+        /return 'First class free';/.test(bookingEmailsSrc) &&
+        /return `Downbeach Pilates · \$\{formatDollars/.test(bookingEmailsSrc)
+    );
+
+    record(
+      '[email/booking/refund-line-variants] all four REFUND LINE cases match the brief\'s own exact wording (pack credit, drop in/pilates refund, Monthly Unlimited = no line, first class free = no line)',
+      bookingEmailsSrc.includes('Your class credit is back. You have ${facts.packCreditsRemaining ?? 0} left.') &&
+        bookingEmailsSrc.includes('is on its way to your card.') &&
+        // Monthly Unlimited and first_class_free both return null (no line)
+        /case 'unlimited':\s*\n\s*return null;/.test(bookingEmailsSrc) &&
+        /case 'first_class_free':\s*\n\s*return null;/.test(bookingEmailsSrc)
+    );
+
+    record(
+      '[email/booking/first-class-free-no-refund-documented] the file\'s own code comment states the real, confirmed finding this round had to report: cancel_class_booking() has no branch for first_class_free, and the partial unique index stays keyed on payment_method regardless of status -- so the existing refund logic genuinely does not restore the free class, and the correct refund line is none at all',
+      /does not restore the\s*\n\/\/ free class/.test(bookingEmailsSrc) &&
+        bookingEmailsSrc.includes('class_bookings_one_first_class_free_ever_idx')
+    );
+
+    record(
+      '[email/booking/owner-alert-copy] both owner alerts carry the brief\'s own exact field labels and subject shapes, including the LATE CANCEL line prepended only when isLateCancel is true',
+      bookingEmailsSrc.includes('`NEW BOOKING · ${facts.memberName} · ${facts.className} ${day} ${month} ${date} ${time}`') &&
+        bookingEmailsSrc.includes('`CANCELED · ${facts.memberName} · ${facts.className} ${day} ${month} ${date} ${time}`') &&
+        bookingEmailsSrc.includes('`Plan: ${facts.memberPlanLabel}`') &&
+        bookingEmailsSrc.includes('`Paid with: ${paymentLineFor(facts)}`') &&
+        bookingEmailsSrc.includes('`Canceled by: ${facts.canceledBy}`') &&
+        bookingEmailsSrc.includes('`Refund: ${ownerRefundTextFor(facts)}`') &&
+        bookingEmailsSrc.includes("'LATE CANCEL (inside 6 hours)'") &&
+        bookingEmailsSrc.includes('if (facts.isLateCancel)')
+    );
+
+    record(
+      '[email/booking/twelve-hour-clock] formatClassDateParts() uses hour12: true -- a 12 hour clock, matching the house rule every other time-of-day surface in this app already follows',
+      /hour12:\s*true/.test(bookingEmailsSrc)
+    );
+
+    record(
+      '[email/booking/no-emojis] none of the four new email renderers contain an emoji character anywhere in their own rendered copy',
+      !/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(bookingEmailsSrc)
+    );
+
+    record(
+      '[email/booking/no-dashes-in-copy] no em dash or en dash anywhere in bookingEmails.ts\'s own rendered strings (comments are allowed to use them, per this house\'s own standing convention for admin/internal prose -- only the four real email bodies/subjects/alerts must be dash free)',
+      (() => {
+        const withoutComments = bookingEmailsSrc
+          .split('\n')
+          .map((line) => line.replace(/\/\/.*$/, ''))
+          .join('\n')
+          .replace(/\/\*[\s\S]*?\*\//g, '');
+        return !/[—–]/.test(withoutComments);
+      })()
+    );
+
+    record(
+      '[email/booking/migration-triggers-present] migration_040.sql defines both new AFTER triggers on class_bookings (insert when booked, update when booked->cancelled), each dropped-and-recreated idempotently, each wrapped in its own exception handler so a dispatch failure can never roll back the real write',
+      migration040Src.includes('after insert on public.class_bookings') &&
+        migration040Src.includes("when (new.status = 'booked')") &&
+        migration040Src.includes('after update on public.class_bookings') &&
+        migration040Src.includes("when (old.status = 'booked' and new.status = 'cancelled')") &&
+        migration040Src.includes('drop trigger if exists class_bookings_notify_created') &&
+        migration040Src.includes('drop trigger if exists class_bookings_notify_cancelled') &&
+        (migration040Src.match(/exception when others then/g) || []).length === 2
+    );
+
+    record(
+      '[email/booking/migration-canceled-by-derivation] notify_booking_cancelled() derives canceled_by from auth.uid() at the moment of the UPDATE -- Member when it matches the booking\'s own user_id, Doc for a null auth.uid() or any other id -- never a hardcoded value',
+      migration040Src.includes('when auth.uid() is null then \'Doc\'') &&
+        migration040Src.includes('when auth.uid() = new.user_id then \'Member\'') &&
+        migration040Src.includes("else 'Doc'")
+    );
+
+    record(
+      '[email/booking/migration-never-touches-booking-logic] migration_040.sql\'s own top comment states explicitly that book_class()/cancel_class_booking() are never modified, and the migration itself defines no function by either of those two names (only the two new notify_* trigger functions)',
+      migration040Src.includes('DOES NOT MODIFY book_class() OR cancel_class_booking()') &&
+        !/create (or replace )?function public\.book_class/.test(migration040Src) &&
+        !/create (or replace )?function public\.cancel_class_booking/.test(migration040Src)
+    );
+
+    record(
+      '[email/booking/edge-fn-wiring/send-booking-email] send-booking-email checks the shared webhook secret, routes the member\'s own confirmation through dispatchToMembers (so EMAIL TEST MODE governs it), and sends the owner alert as a direct sendEmail() call (so it never does)',
+      sendBookingSrc.includes('verifyWebhookSecret') &&
+        /import \{ dispatchToMembers \} from '\.\.\/_shared\/memberEmailDispatch\.ts';/.test(sendBookingSrc) &&
+        /await dispatchToMembers\(confirmation\.subject, confirmation\.html/.test(sendBookingSrc) &&
+        /await sendEmail\(\{ from: FROM_ALERTS, to: OWNER_EMAIL, subject: alert\.subject, text: alert\.text \}\);/.test(sendBookingSrc)
+    );
+
+    record(
+      '[email/booking/edge-fn-wiring/send-cancellation-email] send-cancellation-email checks the shared webhook secret, reads canceled_by from its own trigger payload, routes the member confirmation through dispatchToMembers, and sends the owner alert directly',
+      sendCancellationSrc.includes('verifyWebhookSecret') &&
+        /const canceledBy:\s*'Member' \| 'Doc' = body\.canceled_by/.test(sendCancellationSrc) &&
+        /import \{ dispatchToMembers \} from '\.\.\/_shared\/memberEmailDispatch\.ts';/.test(sendCancellationSrc) &&
+        /await dispatchToMembers\(confirmation\.subject, confirmation\.html/.test(sendCancellationSrc) &&
+        /await sendEmail\(\{ from: FROM_ALERTS, to: OWNER_EMAIL, subject: alert\.subject, text: alert\.text \}\);/.test(sendCancellationSrc)
+    );
+
+    record(
+      '[email/booking/owner-alert-same-destination] both new Edge Functions address the owner alert to the exact same OWNER_EMAIL constant the existing New Member Alert / Payment Alert already use',
+      /const OWNER_EMAIL = 'docsfitnessnj@gmail\.com';/.test(sendBookingSrc) &&
+        /const OWNER_EMAIL = 'docsfitnessnj@gmail\.com';/.test(sendCancellationSrc)
+    );
+
+    record(
+      '[email/booking/stripe-paid-methods-wait-for-webhook] both Edge Functions compute the real dollar amount for drop_in_paid/pilates_paid from the real in_person_purchases row (joined via the booking\'s own stripe_checkout_session_id) -- that column is only ever populated once stripe-webhook has actually run book_class(), confirming these two payment methods can only ever dispatch after webhook finalization, never on the browser\'s own checkout return',
+      /from\('in_person_purchases'\)\s*\n\s*\.select\('amount_cents'\)\s*\n\s*\.eq\('id', booking\.stripe_checkout_session_id\)/.test(sendBookingSrc) &&
+        /from\('in_person_purchases'\)\s*\n\s*\.select\('amount_cents'\)\s*\n\s*\.eq\('id', booking\.stripe_checkout_session_id\)/.test(sendCancellationSrc)
+    );
+
+    record(
+      '[email/booking/admin-test-bypasses-dispatch] admin-send-test-booking-emails never imports the memberEmailDispatch.ts wrapper at all -- every one of its four sends goes straight to the owner\'s inbox through a direct sendEmail() call, completely unaffected by EMAIL TEST MODE in either direction, same convention as admin-send-test-email/admin-send-test-welcome-emails',
+      !/from\s*['"]\.\.\/_shared\/memberEmailDispatch\.ts['"]/.test(adminTestBookingSrc) &&
+        (adminTestBookingSrc.match(/sendEmail\(/g) || []).length === 4 &&
+        adminTestBookingSrc.includes('[BOOKING TEST]') &&
+        adminTestBookingSrc.includes('[CANCELLATION TEST]') &&
+        adminTestBookingSrc.includes('[OWNER BOOKING ALERT TEST]') &&
+        adminTestBookingSrc.includes('[OWNER CANCELLATION ALERT TEST]')
+    );
+
+    record(
+      '[email/booking/admin-test-checks-admin] admin-send-test-booking-emails checks the real signed-in caller is an admin before sending anything, the same gate every other admin-only Edge Function in this app already uses',
+      /if \(!profile\?\.is_admin\) return json\(\{ error: 'Admin only\.' \}, 403\);/.test(adminTestBookingSrc)
+    );
+
+    record(
+      '[email/booking/admin-button-wired] EmailAdminScreen.tsx\'s SEND TEST BOOKING EMAILS button calls the real admin-send-test-booking-emails function and renders its own success/error states, the same shape as the pre-existing SEND TEST EMAIL / SEND TEST WELCOME EMAILS buttons',
+      emailAdminScreenSrc.includes('SEND TEST BOOKING EMAILS') &&
+        emailAdminScreenSrc.includes("supabase.functions.invoke('admin-send-test-booking-emails'") &&
+        emailAdminScreenSrc.includes('send-test-booking-emails-button') &&
+        emailAdminScreenSrc.includes('send-test-booking-emails-success') &&
+        emailAdminScreenSrc.includes('send-test-booking-emails-error')
+    );
+
+    record(
+      '[email/booking/config-toml-verify-jwt] send-booking-email/send-cancellation-email are both verify_jwt=false (no Supabase JWT exists for a Postgres trigger), while admin-send-test-booking-emails is verify_jwt=true (a real signed-in admin triggers it directly)',
+      (() => {
+        const configSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'config.toml'), 'utf8');
+        return /\[functions\.send-booking-email\]\s*\nverify_jwt = false/.test(configSrc) &&
+          /\[functions\.send-cancellation-email\]\s*\nverify_jwt = false/.test(configSrc) &&
+          /\[functions\.admin-send-test-booking-emails\]\s*\nverify_jwt = true/.test(configSrc);
+      })()
+    );
   }
 
   await browser.close();
