@@ -15,11 +15,19 @@ import { colors, fonts } from '../theme';
 // in_person_unlimited, admin get it; online_free, ten_pack, drop_in don't),
 // so this just reads that existing flag and gives it a name. There's no
 // anonymous/guest state — everyone Dockside got there with an email.
-
-type DocksideVariant = 'first_time' | 'free_tier' | 'ten_pack' | 'drop_in';
+//
+// ACCESS ROUND, owner's own copy instruction, final: online_free now uses
+// the existing booking-only subtitle ("NO DOC'S WODS") too — every
+// Dockside plan (free tier, 10 Class Pack, Drop In) shows the exact same
+// "CLASS BOOKING ONLY · NO DOC'S WODS" subtitle, since there's no middle
+// ground left to distinguish them by (Dockside gets zero workouts, full
+// stop, regardless of which Dockside plan it is). "First time visitor"
+// is the one variant kept separate — it's not a workout promise at all,
+// just the real, unrelated "your first class is free" in-person offer.
+type DocksideVariant = 'first_time' | 'booking_only';
 
 // "First time visitor" isn't its own tier — it's the same online_free tier
-// as the plain free-tier variant, told apart only by whether this account
+// as every other Dockside plan, told apart only by whether this account
 // has ever actually trained here (started a trial) or booked/attended a
 // class. That's deliberate: someone who lands from Instagram to book a
 // class shouldn't see a membership pitch before they've ever set foot at
@@ -27,17 +35,15 @@ type DocksideVariant = 'first_time' | 'free_tier' | 'ten_pack' | 'drop_in';
 // ClassBookingContext.hasEverBooked, which (unlike the live sessions
 // map) keeps every booking ever made even after it's later cancelled.
 function useDocksideVariant(): DocksideVariant {
-  const { tier, hasEverTrialed } = useMembership();
+  const { hasEverTrialed } = useMembership();
   const { hasEverBooked } = useClassBookingData();
 
   if (!hasEverTrialed && !hasEverBooked) return 'first_time';
-  if (tier === 'ten_pack') return 'ten_pack';
-  if (tier === 'drop_in') return 'drop_in';
-  return 'free_tier';
+  return 'booking_only';
 }
 
 export function StatusBanner() {
-  const { fullContentAccess, tenPackClassesRemaining } = useMembership();
+  const { fullContentAccess } = useMembership();
   const displayName = useDisplayName();
   const docksideVariant = useDocksideVariant();
 
@@ -61,14 +67,7 @@ export function StatusBanner() {
   }
 
   const isFirstTime = docksideVariant === 'first_time';
-  const subtitle =
-    docksideVariant === 'first_time'
-      ? "YOUR FIRST CLASS AT DOC'S FITNESS IS FREE"
-      : docksideVariant === 'ten_pack'
-        ? `CLASS BOOKING · ${tenPackClassesRemaining ?? 0} CLASSES LEFT · NO DOC'S WODS`
-        : docksideVariant === 'drop_in'
-          ? 'CLASS BOOKING ONLY · NO DOC\'S WODS'
-          : "ONLY 2 DOC'S WODS A WEEK + COMMUNITY";
+  const subtitle = isFirstTime ? "YOUR FIRST CLASS AT DOC'S FITNESS IS FREE" : "CLASS BOOKING ONLY · NO DOC'S WODS";
 
   return (
     <View style={styles.docksideWrap}>

@@ -61,20 +61,20 @@ export function dayHasContent(day: WeekDay): boolean {
   return !!day.wod || !!day.weekendKind;
 }
 
-// Free (online, post-trial) accounts get these two weekdays unlocked out of the 5 — checked
-// by the WOD's stable key so it holds regardless of which real week/date is showing.
-export const FREE_UNLOCKED_WOD_KEYS = ['mon', 'tue'];
-
-export type WodAccessLevel = 'full' | 'partial' | 'none';
+// ACCESS ROUND, owner decision, final: there is no middle ground anymore —
+// Dockside (online_free, 10 Class Pack, Drop In, guest) gets zero workouts,
+// every day of the week, including the two (Monday/Tuesday) this used to
+// unlock for free. FREE_UNLOCKED_WOD_KEYS and the old 'partial' access
+// level are both retired outright, not left dormant — neither has any
+// remaining reader once this function collapses to a plain 'full' check.
+export type WodAccessLevel = 'full' | 'none';
 
 // Also the correct gate for Steady State Saturday and Sunday Setup: a
-// weekend WeekDay's `wod` is always undefined, so a partial (free) account
-// falls through to `false` here for either one, same as any other locked
-// weekday — free members get exactly their 2 of 5 weekdays, nothing more.
+// weekend WeekDay's `wod` is always undefined, so a locked (Dockside)
+// account falls through to `false` here for either one too, same as any
+// other locked weekday.
 export function isDayWodUnlocked(day: WeekDay, wodAccessLevel: WodAccessLevel): boolean {
-  if (wodAccessLevel === 'full') return true;
-  if (wodAccessLevel === 'none') return false;
-  return !!day.wod && FREE_UNLOCKED_WOD_KEYS.includes(day.wod.key);
+  return wodAccessLevel === 'full';
 }
 
 function dayInfoForDate(date: Date, today: Date): WeekDay {

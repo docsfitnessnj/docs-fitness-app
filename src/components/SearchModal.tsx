@@ -76,9 +76,20 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
     // mid-word substring -- see wordStartMatch.ts. A plain `.includes()`
     // (what this used before) made a single common letter return almost
     // everything with that letter anywhere in it.
+    // ACCESS ROUND: the workout NAME stays visible for a search result
+    // regardless of tier (per this round's own "workout names stay
+    // visible, content never shows" rule) -- but the subtitle is a real
+    // piece of the workout's own content (its first movement), so it's
+    // blanked for Dockside, same as every other surface this round locks.
     const wodResults: Result[] = WEEKDAY_WODS.filter(
       (w) => (w.key !== 'wed' || !wednesdayIsCowDay) && (matchesWordStart(w.title, q) || w.moves.some((m) => matchesWordStart(m, q)))
-    ).map((w) => ({ id: `wod-${w.key}`, section: 'WORKOUTS', title: w.title, subtitle: w.moves[0], wodKey: w.key }));
+    ).map((w) => ({
+      id: `wod-${w.key}`,
+      section: 'WORKOUTS',
+      title: w.title,
+      subtitle: fullContentAccess ? w.moves[0] : undefined,
+      wodKey: w.key,
+    }));
 
     // Round 31, owner decision: deck cards do not appear in search results
     // for a limited-access tier at all -- consistent with APPEARS IN being

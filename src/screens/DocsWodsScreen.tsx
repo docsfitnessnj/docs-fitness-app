@@ -7,7 +7,6 @@ import { DateStrip } from '../components/DateStrip';
 import { LockedDayCard } from '../components/LockedDayCard';
 import { ScheduledReleaseCountdown } from '../components/ScheduledReleaseCountdown';
 import { LogResultsModal } from '../components/LogResultsModal';
-import { UpgradeBanner } from '../components/UpgradeBanner';
 import { WorkoutVideoBreakdown } from '../components/WorkoutVideoBreakdown';
 import { TappableMovementText } from '../components/movement/TappableMovementText';
 import { useMembership } from '../context/MembershipContext';
@@ -201,14 +200,11 @@ export default function DocsWodsScreen() {
       ) : !wod && !isSaturday && !isSunday ? (
         <RestDay />
       ) : !isUnlocked(selectedIndex) ? (
-        <>
-          {wodAccessLevel === 'partial' && <UpgradeBanner message="Unlock all 4 kettlebell workouts a week" />}
-          <LockedDayCard
-            line={`${lockedDayLabelFull} · ${lockedDayName}`}
-            body="Every workout, every week, plus the COW, the Deck, and Doc's Stories."
-            testIDPrefix="wods-locked-day"
-          />
-        </>
+        <LockedDayCard
+          line={`${lockedDayLabelFull} · ${lockedDayName}`}
+          body="Every workout, every week, plus the COW, the Deck, and Doc's Stories."
+          testIDPrefix="wods-locked-day"
+        />
       ) : wod ? (
         <View style={styles.card}>
           <View style={styles.cardBody}>

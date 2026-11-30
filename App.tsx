@@ -191,16 +191,24 @@ function TabIcon({
   renderIcon,
   color,
   locked,
+  tabName,
 }: {
   renderIcon: IconRenderer;
   color: string;
   locked: boolean;
+  tabName: string;
 }) {
   return (
     <View style={styles.iconWrap}>
       {renderIcon({ color, size: 22 })}
       {locked && (
-        <View style={styles.lockBadge}>
+        // ACCESS ROUND: no behavior change here at all -- isLocked(m) =>
+        // !m.cowsAccess (and the two sibling tabs' own flags) already did
+        // the right thing for every Dockside tier before this round ever
+        // touched it. This testID is new, purely so the lock badge can be
+        // verified directly per-tab rather than assumed from the icon's
+        // own unscoped presence.
+        <View style={styles.lockBadge} testID={`tab-lock-badge-${tabName}`}>
           <Ionicons name="lock-closed" size={9} color={colors.white} />
         </View>
       )}
@@ -269,7 +277,7 @@ function RootNavigator({ tabBarHidden, onTabPress }: RootNavigatorProps) {
             component={component}
             options={{
               title: navLabel,
-              tabBarIcon: ({ color }) => <TabIcon renderIcon={renderIcon} color={color} locked={locked} />,
+              tabBarIcon: ({ color }) => <TabIcon renderIcon={renderIcon} color={color} locked={locked} tabName={name} />,
               tabBarLabel: ({ color }) => <TabLabel label={navLabel} color={color} />,
             }}
           />

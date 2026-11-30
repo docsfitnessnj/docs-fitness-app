@@ -66,7 +66,10 @@ function describeStoryFailure(error: unknown): string {
 
 type StoryRow = {
   id: string;
-  media_url: string;
+  // ACCESS ROUND: nullable now -- stories_feed() (migration_041.sql) nulls
+  // this for a Dockside account, same "full content locked, existence
+  // signal stays visible" shape as Doc's WODs/COW. See rowToStory below.
+  media_url: string | null;
   media_type: 'photo' | 'video';
   created_at: string;
 };
@@ -75,7 +78,14 @@ function rowToStory(row: StoryRow): StoryItem {
   return {
     id: row.id,
     mediaType: row.media_type === 'video' ? 'video' : 'image',
-    mediaUri: row.media_url,
+    // ACCESS ROUND: stories_feed() nulls media_url for an account without
+    // full content access (the real row/ring still exists, so Dockside
+    // keeps the documented "sees the ring, tapping it shows the lock"
+    // design -- see MembershipContext's own storiesAccess comment) --
+    // StoryViewer/deleteStory never run for that account at all (the ring
+    // opens StoryLockedModal instead, and the delete control is
+    // admin-only), so an empty string here is never actually read.
+    mediaUri: row.media_url ?? '',
     createdAt: new Date(row.created_at).getTime(),
   };
 }
@@ -127,14 +137,13 @@ export function StoriesProvider({ children }: { children: React.ReactNode }) {
       setStories([]);
       return;
     }
-    // Oldest first -- newest last, the real Instagram-story stacking order.
-    // The old local seed array happened to run the opposite way; that was
-    // a harmless quirk of throwaway placeholder data, not a rule to carry
-    // forward into real content.
-    const { data, error } = await supabase
-      .from('stories')
-      .select('id, media_url, media_type, created_at')
-      .order('created_at', { ascending: true });
+    // ACCESS ROUND: reads the stories_feed() RPC (migration_041.sql)
+    // instead of the bare `stories` table directly -- a security definer
+    // function that nulls media_url for an account without full content
+    // access, while keeping the row (and therefore the ring) visible to
+    // everyone, exactly as before. Oldest first -- newest last, the real
+    // Instagram-story stacking order (sorted inside the function itself).
+    const { data, error } = await supabase.rpc('stories_feed');
     if (error || !data) {
       setStories([]);
       return;
