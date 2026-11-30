@@ -105,19 +105,29 @@ export function getTwoWeekCalendar(now: Date = new Date()): WeekDay[] {
   });
 }
 
-// Returns the Monday-Sunday week containing `today`, with each weekday's real WOD attached.
-export function getCurrentWeek(today: Date = new Date()): WeekDay[] {
-  const dayOfWeek = today.getDay(); // 0 = Sunday
-  const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-  const monday = new Date(today);
-  monday.setHours(0, 0, 0, 0);
-  monday.setDate(monday.getDate() + mondayOffset);
-
+// A full Mon-Sun week (with each weekday's real WOD/weekend flags
+// attached), anchored to an EXPLICIT Monday rather than one derived from
+// `today` — used by any screen that must follow a real, released
+// Round 46 scheduled week's own Monday rather than today's literal
+// calendar-week Monday (see weekendContent.ts's own releasedWeekMonday/
+// useReleasedWeek, and FIX ROUND's AGENTS.md writeup on the Sunday-night
+// week mismatch this exists to fix). getCurrentWeek() below is now a thin
+// wrapper that computes today's own Monday and delegates here — nothing
+// about its own behavior changed for any caller that still wants the
+// literal calendar week.
+export function getWeekFromMonday(monday: Date, today: Date = new Date()): WeekDay[] {
+  const base = new Date(monday);
+  base.setHours(0, 0, 0, 0);
   return DAY_LABELS.map((_label, index) => {
-    const date = new Date(monday);
-    date.setDate(monday.getDate() + index);
+    const date = new Date(base);
+    date.setDate(base.getDate() + index);
     return dayInfoForDate(date, today);
   });
+}
+
+// Returns the Monday-Sunday week containing `today`, with each weekday's real WOD attached.
+export function getCurrentWeek(today: Date = new Date()): WeekDay[] {
+  return getWeekFromMonday(getWeekStart(today), today);
 }
 
 // Rolling range starting today and running `count` days forward — used by the booking

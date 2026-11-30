@@ -385,27 +385,31 @@ export default function CommunityScreen() {
   // at all are deliberately excluded -- `tier` is a single enum value, so
   // this list can never overlap with in_person_unlimited.
   //
-  // Every one of these tiers requires howTrain === 'online' too, not just
-  // tier alone -- confirmed directly against the real onboarding flow
-  // (App.tsx): the ONLY way a real account ever reaches trial/online_paid/
-  // founding_50 is through the TRAIN ONLINE door or the "how do you train"
-  // question's own online branch, both of which call setHowTrain('online')
-  // (or pass howTrainForDoor: 'online' into signUp) BEFORE the real Stripe
-  // Checkout that could ever grant one of those tiers -- so this never
-  // excludes a real member. It's the SAME disambiguation the "online_free
-  // is overloaded" nuance already required for that one tier (a lapsed
-  // online account and a Boathouse guest with no plan both read
-  // 'online_free'), just applied uniformly rather than only there. The one
-  // place this can diverge is Doc's own admin dev-preview toggle
-  // (setDevTier), which flips `tier` alone and never touches her real
-  // howTrain -- previewing a non-admin online tier while her own profile's
-  // howTrain isn't 'online' shows the class card instead, a narrow,
-  // low-stakes dev-tooling gap reported here rather than papered over with
-  // a second, parallel simulation of howTrain. Admin always sees both
-  // cards regardless (isAdminTier, rule 5) -- that's the real 'admin' tier
-  // itself, never conditioned on howTrain at all.
+  // FIX ROUND, owner decision, final: the PLAN alone decides for trial/
+  // online_paid/founding_50 -- these tiers only ever come from a real
+  // Stripe-paid online plan, so an account that holds one gets THIS WEEK
+  // card regardless of `howTrain` (a paying online member who's also
+  // dropped into the Boathouse in person, a stacked-plan scenario, still
+  // sees it -- rule 5's own "admin sees both" extends to any plan that
+  // genuinely stacks). online_free is the one tier this round's own brief
+  // keeps the howTrain distinction for, and for the reason the brief
+  // itself gives: that single enum value is shared by a genuine online
+  // free member AND a Boathouse guest with no plan at all (who came in
+  // through BOOK YOUR CLASS and never chose one) -- `tier` alone can't
+  // tell them apart, so howTrain === 'online' is still the one signal that
+  // does. The one place this can still diverge is Doc's own admin
+  // dev-preview toggle (setDevTier), which flips `tier` alone and never
+  // touches her real howTrain -- previewing online_free while her own
+  // profile's howTrain isn't 'online' shows the class card instead, a
+  // narrow, low-stakes dev-tooling gap reported here rather than papered
+  // over with a second, parallel simulation of howTrain. Admin always sees
+  // both cards regardless (isAdminTier, rule 5) -- that's the real 'admin'
+  // tier itself, never conditioned on howTrain at all.
   const isOnlineTier =
-    (tier === 'trial' || tier === 'online_paid' || tier === 'founding_50' || tier === 'online_free') && howTrain === 'online';
+    tier === 'trial' ||
+    tier === 'online_paid' ||
+    tier === 'founding_50' ||
+    (tier === 'online_free' && howTrain === 'online');
   const showThisWeekCard = isAdminTier || isOnlineTier;
   // Hide the collapsible DOC'S WORKOUT OF THE DAY bar for every member who
   // sees THIS WEEK card (stacked members and admin included) -- it would

@@ -4,12 +4,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { ModalHeader } from '../components/ModalHeader';
 import { MovementVideoPlayer } from '../components/movement/MovementVideoPlayer';
 import { useMembership } from '../context/MembershipContext';
-import { getCurrentWeek } from '../data/content';
 import { deckCardLabel } from '../data/deckCards';
 import { Movement, getMovementById, searchMovements } from '../data/movements';
 import { openDeckCard } from '../lib/deckCardModal';
 import { findReferencesForMovement } from '../lib/movementMatcher';
 import { navigateToTab } from '../lib/navigationRef';
+import { useReleasedWeek } from '../lib/weekendContent';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -59,6 +59,12 @@ export function MovementVaultScreen({ visible, onClose, initialMovementId, initi
   // suspenders, since a future caller of findReferencesForMovement
   // shouldn't have to remember this rule to stay safe.
   const { fullContentAccess } = useMembership();
+  // FIX ROUND: built from the released scheduled week's own Monday, not
+  // the literal calendar week -- see SearchModal's identical reasoning.
+  // Right after a real Sunday 6pm ET release, a WOD reference's own
+  // onPress handler (below) must still land on the exact referenced day
+  // in the NEW week, not whichever stale week just ended.
+  const releasedWeek = useReleasedWeek();
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | undefined>(initialMovementId);
   // True while the detail view on screen is still the one the vault was
@@ -171,7 +177,7 @@ export function MovementVaultScreen({ visible, onClose, initialMovementId, initi
                     // underneath. jumpToDate (missing before this fix) is
                     // what makes it land on the exact referenced day, not
                     // whichever day the WODs tab happened to have selected.
-                    const day = getCurrentWeek().find((d) => d.wod?.key === ref.wod.key);
+                    const day = releasedWeek.find((d) => d.wod?.key === ref.wod.key);
                     onClose();
                     if (day) navigateToTab('DocsWods', { jumpToDate: day.date.getTime() });
                   }}

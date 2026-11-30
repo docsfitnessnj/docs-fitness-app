@@ -6,7 +6,7 @@ import { useCommunity } from '../context/CommunityContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { useMembership } from '../context/MembershipContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
-import { getCurrentWeek, WEEKDAY_WODS } from '../data/content';
+import { WEEKDAY_WODS } from '../data/content';
 import { DECK_CARDS, deckCardLabel } from '../data/deckCards';
 import { MOVEMENTS } from '../data/movements';
 import { openDeckCard } from '../lib/deckCardModal';
@@ -15,7 +15,7 @@ import { openMovementVault } from '../lib/movementVaultModal';
 import { navigateToTab } from '../lib/navigationRef';
 import { openPostDetail } from '../lib/postDetailModal';
 import { useFocusRing } from '../lib/useFocusRing';
-import { isCowDayFor } from '../lib/weekendContent';
+import { isCowDayFor, useReleasedWeek } from '../lib/weekendContent';
 import { matchesWordStart } from '../lib/wordStartMatch';
 import { colors, fonts } from '../theme';
 
@@ -57,7 +57,14 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
   // WEEKDAY_WODS constant and the current week's own day keys, never from
   // scheduled_wods/scheduled_weeks), so there's nothing further to hide --
   // the one new piece needed is just this exclusion.
-  const coveredWeek = useMemo(() => getCurrentWeek(), []);
+  //
+  // FIX ROUND: built from the released scheduled week's own Monday
+  // (useReleasedWeek), not the literal calendar week -- otherwise, right
+  // after a real Sunday 6pm ET release, a WORKOUTS result would still
+  // resolve its `wodKey` against the week that just ended (whose Mon/Tue/
+  // Thu/Fri dates are all in the past now), landing the deep link on a day
+  // before today instead of the real, newly-current week.
+  const coveredWeek = useReleasedWeek();
   const wednesdayIsCowDay = isCowDayFor(coveredWeek[2], scheduledCurrentWeek);
 
   const results = useMemo<Result[]>(() => {
@@ -144,7 +151,10 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
   // search land back on the same results afterward.
   const handleSelect = (result: Result) => {
     if (result.section === 'WORKOUTS') {
-      const day = getCurrentWeek().find((d) => d.wod?.key === result.wodKey);
+      // Reuse `coveredWeek` (above) rather than recomputing it -- the same
+      // released week the result list itself was built against, so the
+      // day this lands on is guaranteed consistent with what was shown.
+      const day = coveredWeek.find((d) => d.wod?.key === result.wodKey);
       onClose();
       if (day) navigateToTab('DocsWods', { jumpToDate: day.date.getTime() });
       return;

@@ -85,7 +85,7 @@ export function StatusBanner() {
         </Pressable>
       ) : (
         <Pressable style={styles.joinButton} onPress={() => openMemberships('unlock')} testID="status-banner-join-crew">
-          <Text style={styles.joinButtonText}>JOIN THE CREW — GET FULL ACCESS TO THE APP</Text>
+          <Text style={styles.joinButtonText}>JOIN THE CREW · GET FULL ACCESS TO THE APP</Text>
         </Pressable>
       )}
     </View>
@@ -147,7 +147,7 @@ const styles = StyleSheet.create({
   badgesWrap: {
     marginLeft: 'auto',
   },
-  // No fixed/max height and no numberOfLines — the longer "JOIN THE CREW —
+  // No fixed/max height and no numberOfLines — the longer "JOIN THE CREW ·
   // GET FULL ACCESS TO THE APP" label wraps to a second line at phone width
   // instead of the button ever shrinking its type to fit one line.
   joinButton: {

@@ -294,7 +294,31 @@ async function setupMocks(page, userId = USER_ID) {
         body: JSON.stringify([
           {
             user_id: USER_ID,
-            plan: 'monthly',
+            // FIX ROUND item 4: this used to be plan: 'monthly' (tier
+            // online_paid) alongside profiles' own flat `how_train:
+            // 'boathouse'` above -- harmless under the OLD isOnlineTier
+            // rule (which required howTrain === 'online' for every online
+            // tier, so this combination never showed THIS WEEK card), but
+            // the exact combination the brief's own corrected rule now
+            // makes show it (the plan alone decides for online_paid,
+            // regardless of howTrain) -- which would have silently
+            // swapped nearly every pre-existing check in this file's own
+            // default signed-in fixture from the class-card/WOD-bar
+            // layout to THIS WEEK card, same "generic fixture accidentally
+            // triggers an unrelated feature" class of bug Round 24's own
+            // class_sessions_with_availability fix already documented.
+            // `in_person_monthly` (tier in_person_unlimited) was never in
+            // the online-tier list before this round OR after it, so it's
+            // the one tier swap that restores the exact baseline every
+            // pre-existing check already assumed (FULL ACCESS text, class
+            // card + WOD bar, fullContentAccess=true) with zero risk of
+            // ever being affected by this round's own rule change. A
+            // check that specifically wants ONLINE-PAID+howTrain=boathouse
+            // (the new, real scenario this round's own item 4 verifies)
+            // registers its own override via registerThisWeekCardTier,
+            // same override-priority convention as every other fixture in
+            // this file.
+            plan: 'in_person_monthly',
             status: 'active',
             current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(),
             trial_end: null,
@@ -5994,7 +6018,25 @@ async function run() {
     ]);
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
-    await setupMocks(page, USER_ID); // default tier, no pack -- reaches the first-class-free question.
+    await setupMocks(page, USER_ID);
+    // This check specifically needs a tier that is NOT an instant-book
+    // tier (useClassBooking.ts's own INSTANT_BOOK_TIERS = ['admin',
+    // 'in_person_unlimited']) so a real sign-up actually reaches the
+    // first-class-free question -- setupMocks()'s own generic default
+    // became 'in_person_unlimited' as part of this round's item 4 fix
+    // (see that function's own comment), which would skip this gate
+    // entirely. Overriding back to online_paid here, same override-
+    // priority convention every other dedicated fixture in this file
+    // already uses on top of the generic default.
+    await page.route('**/rest/v1/subscriptions*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          { user_id: USER_ID, plan: 'monthly', status: 'active', current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_test' },
+        ]),
+      })
+    );
     await registerClassBookingMocks(page, bookingState, USER_ID);
     await seedSignedInSession(page, USER_ID);
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
@@ -6090,6 +6132,19 @@ async function run() {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     await setupMocks(page, USER_ID);
+    // Same instant-book-tier override as [popup-escape/*] above -- this
+    // check needs a real paid drop-in checkout to actually fire, which
+    // useClassBooking.ts's INSTANT_BOOK_TIERS skips entirely for
+    // in_person_unlimited (setupMocks()'s own new generic default).
+    await page.route('**/rest/v1/subscriptions*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          { user_id: USER_ID, plan: 'monthly', status: 'active', current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_test' },
+        ]),
+      })
+    );
     await registerClassBookingMocks(page, bookingState, USER_ID);
     await page.route('**/functions/v1/create-checkout*', () => {}); // never resolves.
     await seedSignedInSession(page, USER_ID);
@@ -6148,6 +6203,21 @@ async function run() {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     await setupMocks(page, USER_ID);
+    // Same instant-book-tier override as the two booking checks above --
+    // in_person_unlimited (setupMocks()'s own new generic default) is
+    // checked FIRST in useClassBooking.ts's own handleSignUp, before the
+    // hasActivePack branch this check needs to actually exercise, so a
+    // pack-holding account on that tier would book 'unlimited' and never
+    // spend a credit at all.
+    await page.route('**/rest/v1/subscriptions*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          { user_id: USER_ID, plan: 'monthly', status: 'active', current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_test' },
+        ]),
+      })
+    );
     await registerClassBookingMocks(page, bookingState, USER_ID);
     await seedSignedInSession(page, USER_ID);
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
@@ -10962,14 +11032,14 @@ async function run() {
   // registerClassBookingMocks mechanism the pre-existing
   // [booking/cancel-refund] check already proves for a Stripe-purchased
   // pack -- proving the two are genuinely indistinguishable client-side.
-  // Deliberately keeps setupMocks' own default subscription (same as
-  // [booking/cancel-refund]) rather than forcing subscriptions to [] --
-  // the per-class-day-panel booking UI (sign-up-mwf-530a et al) only
-  // renders for a fullContentAccess tier; a booking-only tier (what forcing
-  // subscriptions:[] would produce, alongside an active pack) instead shows
-  // StatusBanner's own simplified "YOU'RE DOCKSIDE" card, a genuinely
-  // different UI this check isn't about -- confirmed directly via a
-  // standalone repro before trusting it, not assumed from the symptom
+  // Overrides setupMocks' own default subscription to online_paid (see the
+  // instant-book-tier comment right below) rather than forcing subscriptions
+  // to [] -- the per-class-day-panel booking UI (sign-up-mwf-530a et al)
+  // only renders for a fullContentAccess tier; a booking-only tier (what
+  // forcing subscriptions:[] would produce, alongside an active pack)
+  // instead shows StatusBanner's own simplified "YOU'RE DOCKSIDE" card, a
+  // genuinely different UI this check isn't about -- confirmed directly via
+  // a standalone repro before trusting it, not assumed from the symptom
   // (an unmoving credit count) alone. "YOUR PACK"/"ten-pack-classes-left"
   // on Memberships are gated only on hasActivePack, not on fullContentAccess,
   // so the first half of this check is unaffected either way.
@@ -10982,6 +11052,20 @@ async function run() {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     await setupMocks(page, USER_ID);
+    // Same instant-book-tier override as every other pack-credit booking
+    // check above -- setupMocks()'s own new generic default
+    // (in_person_unlimited) would book 'unlimited' instead of spending the
+    // admin-granted credit this check exists to prove, same root cause
+    // documented on [booking/cancel-refund] above.
+    await page.route('**/rest/v1/subscriptions*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          { user_id: USER_ID, plan: 'monthly', status: 'active', current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_test' },
+        ]),
+      })
+    );
     await registerClassBookingMocks(page, bookingState, USER_ID);
     await seedSignedInSession(page, USER_ID);
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
@@ -12047,12 +12131,28 @@ async function run() {
       await page.getByTestId(`scheduled-week-toggle-${newWeekId}`).click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(300);
     }
-    const cowNameVisible = await page.getByText('R46 Import COW', { exact: false }).isVisible().catch(() => false);
-    const notSetVisible = await page.getByText('Not set', { exact: false }).isVisible().catch(() => false);
+    // FIX ROUND: scoped to #scheduled-cow-row specifically -- a page-wide
+    // getByText('R46 Import COW') now ALSO matches THIS WEEK card's own
+    // Wednesday row on the Community screen still mounted underneath
+    // Content Library, since this mock's own newly-created week carries
+    // release_at: Date.now() (already "released" the instant it's
+    // created) and Doc's own admin-preview session defaults to the
+    // 'trial' tier until seedAdminPreviewTier explicitly overrides it --
+    // which this round's item 4 fix correctly shows THIS WEEK card for
+    // (online trial shows it regardless of howTrain, exactly as specified)
+    // alongside the admin screen's own real COW row this check actually
+    // means to read, the exact unscoped-locator-collision shape this
+    // house's own AGENTS.md has documented many times over (Rounds 18, 37,
+    // 45, 57, 71) -- confirmed directly via a standalone repro (a 2-element
+    // strict-mode violation, silently swallowed by the old unscoped
+    // check's own .catch(() => false)) before fixing, not assumed.
+    const cowRowText = await page.getByTestId('scheduled-cow-row').innerText().catch(() => '');
+    const cowNameVisible = cowRowText.includes('R46 Import COW');
+    const notSetVisible = cowRowText.includes('Not set');
     record(
       '[scheduled/import] the imported week shows its real COW name afterward, never "Not set"',
       cowNameVisible && !notSetVisible,
-      JSON.stringify({ cowNameVisible, notSetVisible, postedCow: state.weeks[0]?.cow ?? null })
+      JSON.stringify({ cowRowText, cowNameVisible, notSetVisible, postedCow: state.weeks[0]?.cow ?? null })
     );
     await context.close();
   }
@@ -17205,6 +17305,28 @@ async function run() {
         wantWodBarHidden: true,
       },
       {
+        // FIX ROUND item 4, owner decision, final: online_paid/founding_50/
+        // trial no longer require howTrain === 'online' at all -- the plan
+        // alone decides. This is the one scenario the old rule got wrong:
+        // a real paying online member who ALSO trains at the Boathouse in
+        // person (howTrain: 'boathouse') must still see THIS WEEK card.
+        name: 'online-paid-boathouse-howtrain',
+        fileName: 'this-week-card-online-paid-boathouse-howtrain.png',
+        tier: {
+          howTrain: 'boathouse',
+          subscription: (ts) => ({ user_id: USER_ID, plan: 'monthly', status: 'active', current_period_end: new Date(ts + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_test' }),
+        },
+        wantThisWeek: true,
+        // showClassCard's own formula (howTrain !== 'online' || ...) is
+        // completely untouched by this round -- an online_paid member
+        // whose profile says 'boathouse' still sees the class card too
+        // (a genuine stacked-plan view), stacked above the now-also-
+        // visible THIS WEEK card, same as the existing online-plus-ten-pack
+        // scenario below already proves for a different stacking shape.
+        wantClassCard: true,
+        wantWodBarHidden: true,
+      },
+      {
         name: 'monthly-unlimited',
         fileName: 'this-week-card-monthly-unlimited.png',
         tier: {
@@ -17768,6 +17890,360 @@ async function run() {
         !shortChipText.includes('…') &&
         !shortChipText.includes('...'),
       JSON.stringify({ shortChipText })
+    );
+
+    await context.close();
+  }
+
+  // FIX ROUND -- item 1/2: the Sunday-night week mismatch, and every real
+  // deep link landing on the exact day/workout once it's fixed. Pinned to
+  // a fixed Sunday evening (the real wall-clock-independence discipline
+  // every date-dependent fixture in this file follows, since Round 29) --
+  // specifically a moment AFTER a real scheduled week's own release_at, so
+  // scheduledCurrentWeek resolves to the NEW week (Monday is tomorrow),
+  // while the literal calendar week (getCurrentWeek/getWeekStart) would
+  // still be the week that's ending (today, Sunday, is still part of it).
+  // Before this round's own fix, DocsWodsScreen built its own date strip
+  // from the literal calendar week, so a deep link's absolute target date
+  // (always correctly computed server-side / by ThisWeekCard against the
+  // real released week) would never be found inside it.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    const FIX_ROUND_SUNDAY_EVENING = new Date('2027-01-24T23:30:00.000Z'); // a real Sunday, ~6:30pm ET
+    await page.clock.setFixedTime(FIX_ROUND_SUNDAY_EVENING);
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    await registerThisWeekCardTier(page, {
+      howTrain: 'online',
+      subscription: { user_id: USER_ID, plan: 'monthly', status: 'active', current_period_end: new Date(FIX_ROUND_SUNDAY_EVENING.getTime() + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_test' },
+    });
+    // thisWeekCardMondayOf() on a Sunday returns THIS calendar week's own
+    // Monday (the week that's ending, 6 days ago) -- the NEW, just-released
+    // week is exactly 7 days after that.
+    const endingWeekMonday = thisWeekCardMondayOf(FIX_ROUND_SUNDAY_EVENING);
+    const newWeekMonday = new Date(endingWeekMonday.getTime() + 7 * 86400000);
+    const newWeekTue = new Date(newWeekMonday.getTime() + 1 * 86400000);
+    const newWeekThu = new Date(newWeekMonday.getTime() + 3 * 86400000);
+    const newWeekFri = new Date(newWeekMonday.getTime() + 4 * 86400000);
+    await registerScheduledWeeksMock(page, [
+      makeScheduledWeekRow({
+        id: 'fix-round-new-week',
+        weekStartDateMs: newWeekMonday.getTime(),
+        releaseAtMs: FIX_ROUND_SUNDAY_EVENING.getTime() - 30 * 60000,
+        releasedAtMs: FIX_ROUND_SUNDAY_EVENING.getTime() - 30 * 60000,
+        wods: [
+          { dayOfWeek: 'mon', name: 'NEWWEEK MONDAY' },
+          { dayOfWeek: 'tue', name: 'NEWWEEK TUESDAY' },
+          { dayOfWeek: 'thu', name: 'NEWWEEK THURSDAY' },
+          { dayOfWeek: 'fri', name: 'NEWWEEK FRIDAY' },
+        ],
+        cow: { name: 'NEWWEEK COW CHALLENGE', scoringType: 'time' },
+      }),
+    ]);
+    await registerNextReleaseMock(page, null);
+    // The real pinned Sunday Drop release post for this exact new week --
+    // the one genuine deep link format a member actually taps from the
+    // feed, proving the fix holds for this path too, not just THIS WEEK
+    // card's own rows. community_comments: [] also doubles as the dash
+    // check's own fixture -- PostDetailModal renders "No comments yet. Be
+    // the first." for any post with zero comments.
+    await page.route('**/rest/v1/community_posts*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            id: 'fix-round-release-post',
+            title: '',
+            body:
+              'THE NEW WEEK IS HERE\n\nYOUR WORKOUTS\n\n' +
+              `THURSDAY ${newWeekThu.getMonth() + 1}/${newWeekThu.getDate()}/27: [[NEWWEEK THURSDAY]]|wod:${pgDateOnly(newWeekThu.getTime())}\n\n` +
+              'Start your week off strong.',
+            category: 'General',
+            kind: 'text',
+            media_url: null,
+            media_type: null,
+            workout_title: null,
+            workout_notes: null,
+            workout_results_line: null,
+            is_pb: false,
+            pinned: true,
+            is_weekly_release: true,
+            created_at: new Date(FIX_ROUND_SUNDAY_EVENING.getTime() - 60 * 60000).toISOString(),
+            author_id: USER_ID,
+            profiles: { display_name: 'Doc', how_train: 'boathouse' },
+            community_comments: [],
+            community_reactions: [],
+          },
+        ]),
+      })
+    );
+    await gotoThisWeekCard(page);
+
+    // item 1: YOUR WORKOUTS (reached directly, bypassing THIS WEEK card
+    // entirely) must show the NEW week's own content by default -- proof
+    // the date strip itself, not just a deep link, follows the released
+    // week.
+    await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(700);
+    const yourWorkoutsShowsNewWeekByDefault = await page.getByText('NEWWEEK MONDAY', { exact: true }).first().isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-your-workouts-new-week.png') }).catch(() => {});
+    record(
+      '[fix-round/your-workouts-follows-released-week] on a simulated Sunday evening after release, YOUR WORKOUTS shows the NEW week\'s own content by default, not the week that just ended',
+      yourWorkoutsShowsNewWeekByDefault,
+      JSON.stringify({ yourWorkoutsShowsNewWeekByDefault })
+    );
+
+    // item 2: every THIS WEEK row lands on the exact day/workout.
+    await page.getByRole('tab', { name: /Community/i }).first().click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const rowLandings = {};
+    for (const [key, expectedText, isCow] of [
+      ['mon', 'NEWWEEK MONDAY', false],
+      ['tue', 'NEWWEEK TUESDAY', false],
+      ['thu', 'NEWWEEK THURSDAY', false],
+      ['fri', 'NEWWEEK FRIDAY', false],
+      ['wed', 'NEWWEEK COW CHALLENGE', true],
+    ]) {
+      await page.getByTestId(`this-week-row-${key}`).click({ timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      rowLandings[key] = await page.getByText(expectedText, { exact: true }).first().isVisible().catch(() => false);
+      if (key === 'mon') {
+        if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-this-week-row-landing.png') }).catch(() => {});
+      }
+      await page.getByRole('tab', { name: /Community/i }).first().click({ timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    record(
+      '[fix-round/this-week-row-exact-landing] every THIS WEEK row (Mon/Tue/Wed/Thu/Fri) lands on the exact day/workout in the NEW, just-released week -- never a fallback to today or the week that just ended',
+      Object.values(rowLandings).every(Boolean),
+      JSON.stringify(rowLandings)
+    );
+
+    // item 2: the pinned Sunday Drop release post's own workout link lands
+    // on the exact day too.
+    await page.getByTestId('post-card-fix-round-release-post').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const noCommentsYetCopy = await page.getByText('No comments yet. Be the first.', { exact: true }).first().isVisible().catch(() => false);
+    const oldNoCommentsCopyGone = !(await page.getByText('No comments yet — be the first.', { exact: true }).first().isVisible().catch(() => false));
+    record(
+      '[dash/no-comments-yet] the empty-comments line reads "No comments yet. Be the first." -- the em dash is gone',
+      noCommentsYetCopy && oldNoCommentsCopyGone,
+      JSON.stringify({ noCommentsYetCopy, oldNoCommentsCopyGone })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'dash-no-comments-yet.png') }).catch(() => {});
+    await page.getByText('NEWWEEK THURSDAY', { exact: true }).last().click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(700);
+    const releasePostLinkLanding = await page.getByText('NEWWEEK THURSDAY', { exact: true }).first().isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-release-post-link-landing.png') }).catch(() => {});
+    record(
+      '[fix-round/release-post-link-exact-landing] on the same simulated Sunday evening, tapping the pinned release post\'s own workout link lands on the exact day in the new week',
+      releasePostLinkLanding,
+      JSON.stringify({ releasePostLinkLanding })
+    );
+
+    await context.close();
+  }
+
+  // FIX ROUND item 3: the new in-place locked day card on YOUR WORKOUTS,
+  // for both a locked WOD day and the locked Wednesday COW card -- online
+  // free (howTrain: 'online', so THIS WEEK card -- not the class card --
+  // is what's showing, and YOUR WORKOUTS' own date strip is reachable the
+  // normal way).
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    const tuesday = new Date('2027-01-19T15:00:00.000Z');
+    await page.clock.setFixedTime(tuesday);
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    await registerThisWeekCardTier(page, { howTrain: 'online', subscription: null });
+    const monday = thisWeekCardMondayOf(tuesday);
+    await registerScheduledWeeksMock(page, [
+      makeScheduledWeekRow({
+        id: 'fix-round-locked',
+        weekStartDateMs: monday.getTime(),
+        releaseAtMs: monday.getTime() - 86400000,
+        releasedAtMs: monday.getTime() - 86400000,
+        wods: [
+          { dayOfWeek: 'mon', name: 'LOCKED MONDAY' },
+          { dayOfWeek: 'tue', name: 'LOCKED TUESDAY' },
+          { dayOfWeek: 'thu', name: 'KETTLEBELL CORE LADDER' },
+          { dayOfWeek: 'fri', name: 'LOCKED FRIDAY' },
+        ],
+        cow: { name: 'LOCKED COW CHALLENGE', scoringType: 'time' },
+      }),
+    ]);
+    await registerNextReleaseMock(page, null);
+    await gotoThisWeekCard(page);
+    await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(700);
+
+    // Thursday: a locked WOD day shows the new in-place card, matching the
+    // THIS WEEK locked popup's own exact copy, as a card (no backdrop, no
+    // close X -- there's nothing to dismiss). Community's own rolling
+    // class-booking date strip stays mounted underneath this tab (every
+    // tab React Navigation has ever visited stays mounted, Round 46) and
+    // shares the identical date-strip-cell-N testID shape, so this has to
+    // be scoped to .last() -- DocsWods mounted AFTER Community in this
+    // navigation, so DOM insertion order puts its own cells later in the
+    // tree (the exact fix Round 46 already established for this precise
+    // collision).
+    await page.getByTestId('date-strip-cell-3').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const thuLockedLine = await page.getByTestId('wods-locked-day-line').innerText().catch(() => '');
+    const thuLockedBody = await page.getByText('Every workout, every week, plus the COW, the Deck', { exact: false }).first().isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-locked-thursday-card.png') }).catch(() => {});
+    record(
+      "[fix-round/locked-thursday-card] a locked Thursday on YOUR WORKOUTS shows the new in-place locked day card, exact copy: THURSDAY · KETTLEBELL CORE LADDER",
+      thuLockedLine === 'THURSDAY · KETTLEBELL CORE LADDER' && thuLockedBody,
+      JSON.stringify({ thuLockedLine, thuLockedBody })
+    );
+
+    // Wednesday: the COW day card is ALSO gated now (it used to render the
+    // real "IT'S COW DAY" card unconditionally, bypassing cowsAccess
+    // entirely). Same .last() scoping as the Thursday click above.
+    await page.getByTestId('date-strip-cell-2').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const wedLockedLine = await page.getByTestId('wods-locked-wed-line').innerText().catch(() => '');
+    const wedLockedBody = await page.getByText('One challenge. One leaderboard. Every week.', { exact: false }).first().isVisible().catch(() => false);
+    const realCowCardAbsent = !(await page.getByText("GO TO THIS WEEK'S COW", { exact: false }).first().isVisible().catch(() => false));
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-locked-wednesday-card.png') }).catch(() => {});
+    record(
+      "[fix-round/locked-wednesday-card] a locked Wednesday now shows the locked day card (WEDNESDAY · DOC'S COW), never the real unlocked COW-day card it used to bypass the lock for",
+      wedLockedLine === "WEDNESDAY · DOC'S COW" && wedLockedBody && realCowCardAbsent,
+      JSON.stringify({ wedLockedLine, wedLockedBody, realCowCardAbsent })
+    );
+
+    // SEE MEMBERSHIPS opens the real Memberships screen; back returns to
+    // the exact same day (Wednesday) on YOUR WORKOUTS.
+    await page.getByTestId('wods-locked-wed-see-memberships').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const unlockEverythingVisible = await page.getByText('UNLOCK EVERYTHING').first().isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-see-memberships-from-locked-card.png') }).catch(() => {});
+    await page.getByText('BACK', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const backOnLockedWednesday = await page.getByTestId('wods-locked-wed-line').isVisible().catch(() => false);
+    record(
+      '[fix-round/see-memberships-and-back] SEE MEMBERSHIPS opens the real Memberships screen, and back returns to the exact same locked Wednesday on YOUR WORKOUTS',
+      unlockEverythingVisible && backOnLockedWednesday,
+      JSON.stringify({ unlockEverythingVisible, backOnLockedWednesday })
+    );
+
+    await context.close();
+  }
+
+  // FIX ROUND item 3 (DOC'S WORKOUT OF THE DAY bar): the same in-place
+  // locked day card, reached via DayPanel instead -- a context where
+  // showThisWeekCard is false (howTrain: 'boathouse', so online_free's own
+  // THIS WEEK card doesn't show and the bar is reachable) but the account
+  // still has no WOD/COW access (no subscription, no pack).
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    const tuesday = new Date('2027-01-19T15:00:00.000Z');
+    await page.clock.setFixedTime(tuesday);
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    await registerThisWeekCardTier(page, { howTrain: 'boathouse', subscription: null });
+    const monday = thisWeekCardMondayOf(tuesday);
+    await registerScheduledWeeksMock(page, [
+      makeScheduledWeekRow({
+        id: 'fix-round-daypanel-locked',
+        weekStartDateMs: monday.getTime(),
+        releaseAtMs: monday.getTime() - 86400000,
+        releasedAtMs: monday.getTime() - 86400000,
+        wods: [
+          { dayOfWeek: 'mon', name: 'DP LOCKED MONDAY' },
+          { dayOfWeek: 'tue', name: 'DP LOCKED TUESDAY' },
+          { dayOfWeek: 'thu', name: 'DP LOCKED THURSDAY' },
+          { dayOfWeek: 'fri', name: 'DP LOCKED FRIDAY' },
+        ],
+        cow: { name: 'DP LOCKED COW CHALLENGE', scoringType: 'time' },
+      }),
+    ]);
+    await registerNextReleaseMock(page, null);
+    await gotoThisWeekCard(page);
+
+    // online_free unlocks Mon/Tue (FREE_UNLOCKED_WOD_KEYS) -- "today" in
+    // this fixed clock IS a Tuesday, so the rolling day strip's own
+    // default selection would show a genuinely unlocked day. Select
+    // Thursday (index 2 in Community's own rolling-from-today strip:
+    // Tue=0, Wed=1, Thu=2) first, which this fixture's scheduled week
+    // ties a real, locked WOD to.
+    await page.getByTestId('date-strip-cell-2').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const wodBarVisible = await page.getByTestId('wod-bar-toggle').isVisible().catch(() => false);
+    await page.getByTestId('wod-bar-toggle').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const dayPanelLockedLine = await page.getByTestId('day-panel-locked-line').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-day-panel-locked-bar.png') }).catch(() => {});
+    record(
+      "[fix-round/day-panel-locked-bar] the DOC'S WORKOUT OF THE DAY bar's own locked state shows the new in-place locked day card too (same shared JoinCrewCard component as YOUR WORKOUTS)",
+      wodBarVisible && dayPanelLockedLine.startsWith('THURSDAY · DP LOCKED THURSDAY'),
+      JSON.stringify({ wodBarVisible, dayPanelLockedLine })
+    );
+
+    await context.close();
+  }
+
+  // FIX ROUND item 5: a genuinely pack-only account (an active 10 Class
+  // Pack, NO subscription row at all) resolves to Dockside, never FULL
+  // ACCESS -- the real, unmodified tier-resolution code (MembershipContext/
+  // SubscriptionContext/ClassPackContext/StatusBanner), audited directly
+  // and found structurally correct for this exact state (see this round's
+  // own PR description for the full investigation and why live production
+  // data for the real "Stripe Test 7" account couldn't be inspected from
+  // this sandbox). Also doubles as the other named dash fix's own
+  // regression check -- the Dockside JOIN THE CREW button is the one real
+  // place that string renders.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    // No ACTIVE subscription at all (a lapsed/canceled row, never null) --
+    // null would make hasEverTrialed resolve false, flipping
+    // useDocksideVariant() to 'first_time' ("SEE SCHEDULE") instead of the
+    // real 'ten_pack' Dockside subtitle this check needs to read.
+    await registerThisWeekCardTier(page, {
+      howTrain: 'boathouse',
+      subscription: {
+        user_id: USER_ID,
+        plan: 'monthly',
+        status: 'canceled',
+        current_period_end: new Date(Date.now() - 30 * 86400000).toISOString(),
+        trial_end: null,
+        cancel_at_period_end: false,
+        stripe_customer_id: 'cus_test',
+      },
+      classPacks: [{ credits_remaining: 3, expires_at: new Date(Date.now() + 10 * 86400000).toISOString() }],
+    });
+    await registerScheduledWeeksMock(page, []);
+    await registerNextReleaseMock(page, null);
+    await gotoThisWeekCard(page);
+
+    const docksideVisible = await page.getByText("YOU'RE DOCKSIDE", { exact: false }).first().isVisible().catch(() => false);
+    const fullAccessAbsent = !(await page.getByText('FULL ACCESS', { exact: true }).first().isVisible().catch(() => false));
+    // "NO DOC'S WODS" is the one substring unique to StatusBanner's own
+    // Dockside subtitle -- a bare "CLASSES LEFT" match also collides with
+    // DayPanel's own separate "pack-classes-left" badge on the still-
+    // rendered class sign-up card, the exact unscoped-locator-collision bug
+    // class this house's AGENTS.md has documented repeatedly.
+    const docksideSubtitleText = await page.getByText("NO DOC'S WODS", { exact: false }).first().innerText().catch(() => '');
+    const dashJoinCrewCopy = await page.getByText('JOIN THE CREW · GET FULL ACCESS TO THE APP', { exact: false }).first().isVisible().catch(() => false);
+    const oldDashJoinCrewGone = !(await page.getByText('JOIN THE CREW — GET FULL ACCESS TO THE APP', { exact: false }).first().isVisible().catch(() => false));
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-pack-only-dockside.png') }).catch(() => {});
+    record(
+      "[fix-round/pack-only-dockside] a 10 Class Pack alone (no active subscription) resolves to YOU'RE DOCKSIDE, never FULL ACCESS -- the real tier-resolution code is correct for this state",
+      docksideVisible && fullAccessAbsent && docksideSubtitleText.includes('3') && docksideSubtitleText.includes('CLASSES LEFT'),
+      JSON.stringify({ docksideVisible, fullAccessAbsent, docksideSubtitleText })
+    );
+    record(
+      '[dash/join-crew-middle-dot] the Dockside JOIN THE CREW button reads "JOIN THE CREW · GET FULL ACCESS TO THE APP" -- the em dash is gone',
+      dashJoinCrewCopy && oldDashJoinCrewGone,
+      JSON.stringify({ dashJoinCrewCopy, oldDashJoinCrewGone })
     );
 
     await context.close();

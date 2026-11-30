@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
+import { LockedDayCard } from './LockedDayCard';
 import { LogResultsModal } from './LogResultsModal';
 import { ScheduleStrip } from './ScheduleStrip';
 import { WorkoutVideoBreakdown } from './WorkoutVideoBreakdown';
@@ -23,7 +24,6 @@ import { LOCATION_MAPS_URL } from '../lib/links';
 import { ExternalLinkPressable } from './ExternalLinkPressable';
 import { openCompletionShareCard } from '../lib/completionShareCard';
 import { navigateToTab } from '../lib/navigationRef';
-import { openMemberships } from '../lib/membershipsModal';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { useIsDesktop } from '../lib/responsive';
 import { openFullSchedule } from '../lib/scheduleModal';
@@ -69,7 +69,7 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
   const { isCompleted, toggleCompleted } = useWorkoutLog();
   const { handleSignUp: signUpForClass, handleCancel: cancelClass, isFull } = useClassBooking();
   const { sessions, getSession, getMyBooking } = useClassBookingData();
-  const { hasActivePack, tenPackClassesRemaining } = useMembership();
+  const { hasActivePack, tenPackClassesRemaining, cowsAccess } = useMembership();
   const isDesktop = useIsDesktop();
   const [logOpen, setLogOpen] = useState(false);
   const [wodExpanded, setWodExpanded] = useState(false);
@@ -90,6 +90,12 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
   const dateKey = formatDateKey(day.date);
   const dateLabel = formatFullDate(day.date);
   const weekdayName = day.date.toLocaleDateString('en-US', { weekday: 'long' });
+  // FIX ROUND item 3: the exact copy for a locked WOD day's own "[DAY] ·
+  // [WORKOUT NAME]" line -- real regardless of lock state (useWeekdayWod
+  // never itself gates on access) and real regardless of which real
+  // content type the day holds (a weekday WOD, Steady State Saturday, or
+  // Sunday Setup).
+  const lockedDayName = wod?.title ?? (isSaturday ? STEADY_STATE_SATURDAY_NAME : isSunday ? SUNDAY_SETUP_NAME : '');
   const scheduleRows = rowsForDate(day.date);
   // Downbeach Pilates isn't in the static schedule.ts template at all (it's
   // generated purely from class_templates/class_sessions, migration_023) —
@@ -275,15 +281,23 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
 
       {!hideWodBar && wodExpanded &&
         (isCowDay ? (
-          <View style={styles.card}>
-            <Text style={styles.cowDayLabel}>IT'S COW DAY</Text>
-            <Text style={styles.cowDayText}>
-              This week's Challenge of the Week is open all week — drop in and post your score.
-            </Text>
-            <AppPressable style={styles.completeButton} onPress={() => navigateToTab('DocsCows')} testID="day-panel-go-to-cow">
-              <Text style={styles.completeButtonText}>GO TO THIS WEEK'S COW</Text>
-            </AppPressable>
-          </View>
+          cowsAccess ? (
+            <View style={styles.card}>
+              <Text style={styles.cowDayLabel}>IT'S COW DAY</Text>
+              <Text style={styles.cowDayText}>
+                This week's Challenge of the Week is open all week — drop in and post your score.
+              </Text>
+              <AppPressable style={styles.completeButton} onPress={() => navigateToTab('DocsCows')} testID="day-panel-go-to-cow">
+                <Text style={styles.completeButtonText}>GO TO THIS WEEK'S COW</Text>
+              </AppPressable>
+            </View>
+          ) : (
+            <LockedDayCard
+              line="WEDNESDAY · DOC'S COW"
+              body="One challenge. One leaderboard. Every week."
+              testIDPrefix="day-panel-locked-cow"
+            />
+          )
         ) : wod || isSaturday || isSunday ? (
           wodUnlocked ? (
             wod ? (
@@ -396,13 +410,11 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
               </View>
             )
           ) : (
-            <AppPressable style={styles.lockedCard} onPress={() => openMemberships('unlock')} testID="day-panel-locked-unlock">
-              <Ionicons name="lock-closed" size={24} color={colors.textMuted} />
-              <View style={styles.lockedLinkRow}>
-                <Text style={styles.lockedLinkText}>Join to unlock this workout</Text>
-                <Ionicons name="chevron-forward" size={14} color={colors.green} />
-              </View>
-            </AppPressable>
+            <LockedDayCard
+              line={`${weekdayName.toUpperCase()} · ${lockedDayName}`}
+              body="Every workout, every week, plus the COW, the Deck, and Doc's Stories."
+              testIDPrefix="day-panel-locked"
+            />
           )
         ) : (
           <View style={styles.lockedCard}>
@@ -641,18 +653,6 @@ const styles = StyleSheet.create({
     marginTop: 10,
     textAlign: 'center',
     paddingHorizontal: 24,
-  },
-  lockedLinkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 10,
-  },
-  lockedLinkText: {
-    color: colors.green,
-    fontFamily: fonts.bodySemiBold,
-    fontSize: 15,
-    textDecorationLine: 'underline',
-    marginRight: 4,
   },
   classRow: {
     flexDirection: 'row',
