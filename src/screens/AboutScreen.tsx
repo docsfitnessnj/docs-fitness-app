@@ -72,7 +72,7 @@ const FAQS: FaqItem[] = [
     key: 'what-is-the-app',
     question: "WHAT IS THE DOC'S FITNESS APP?",
     answer:
-      "Your one stop shop for all kettlebell training at Doc's Fitness. Whether you train online or in person, this is where it all lives: your weekly workouts, the Challenge of the Week with a live leaderboard, the community board, the full Deck of WODs, and class booking for upstairs of the boathouse in Ventnor City, NJ.",
+      "Your one stop shop for all kettlebell training at Doc's Fitness. Whether you train online or in person, this is where it all lives: your weekly workouts, the Challenge of the Week with a leaderboard, the community board, the full Deck of WODs, and class booking for upstairs of the boathouse in Ventnor City, NJ.",
   },
   {
     key: 'how-long',
@@ -105,7 +105,7 @@ const FAQS: FaqItem[] = [
     key: 'whats-cow',
     question: "WHAT'S DOC'S COW?",
     answer:
-      "Doc's Challenge of the Week. One extra challenging workout each week, built to push your limits and train your VO2 max. Post your score to the live leaderboard.",
+      "Doc's Challenge of the Week. One extra challenging workout each week, built to push your limits and train your VO2 max. Post your score to the leaderboard.",
   },
   {
     key: 'when-drop',
@@ -134,7 +134,7 @@ const FAQS: FaqItem[] = [
 // for the same reason.
 const DOOR1_BULLETS = [
   '5 workouts a week, 30 minutes or less, one kettlebell',
-  'The Challenge of the Week with a live leaderboard',
+  'The Challenge of the Week with a leaderboard',
   'Every movement opens a breakdown video from Doc',
 ];
 

@@ -565,7 +565,7 @@ function Leaderboard({ entries, isTimeScoring, closed, myUserId }: { entries: En
   return (
     <View>
       <View style={styles.leaderboardHeader}>
-        <Text style={styles.subtitle}>{closed ? 'FINAL LEADERBOARD' : 'LIVE LEADERBOARD'}</Text>
+        <Text style={styles.subtitle}>{closed ? 'FINAL LEADERBOARD' : "THIS WEEK'S LEADERBOARD"}</Text>
         <Text style={styles.leaderboardCount}>
           {closed ? 'FINAL' : 'THIS WEEK'} · {count} SCORE{count === 1 ? '' : 'S'}
         </Text>
@@ -1052,8 +1052,9 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
   },
   // Round 40: the reference's own leaderboard header is a two-ended row --
-  // "LIVE LEADERBOARD" on the left, "THIS WEEK · N SCORES" on the right --
-  // not a single stacked subtitle line.
+  // the open-cycle subtitle on the left (Round 74: "THIS WEEK'S
+  // LEADERBOARD", "live" retired from member-facing copy), "THIS WEEK ·
+  // N SCORES" on the right -- not a single stacked subtitle line.
   leaderboardHeader: {
     flexDirection: 'row',
     alignItems: 'baseline',

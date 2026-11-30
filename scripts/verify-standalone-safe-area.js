@@ -4147,10 +4147,18 @@ async function run() {
     record(
       '[tab-rename/tour-four-rooms] stop 4\'s body names the real current tab labels, not the old "Doc\'s WODs"/"Workout of the Day"/"Challenge of the Week" ones',
       tourCardText.includes('Your Workouts') &&
-        tourCardText.includes("Doc's COWS + Live Leaderboard") &&
+        tourCardText.includes("Doc's COWS + Leaderboard") &&
         !tourCardText.includes("Doc's WODs,") &&
         !tourCardText.includes('Workout of the Day') &&
         !tourCardText.includes('The Challenge of the Week'),
+      JSON.stringify({ tourCardText })
+    );
+    // Round 74: "live" is reserved for possible future live workouts and is
+    // retired from this stop's own copy -- the old "Live Leaderboard"
+    // wording must be gone entirely, not merely superseded.
+    record(
+      '[copy/no-live-tour-four-rooms] stop 4\'s body never says "Live Leaderboard" -- the word "live" is retired from this copy',
+      !tourCardText.includes('Live Leaderboard'),
       JSON.stringify({ tourCardText })
     );
     // Visibility only, not tappability -- the tour's own full-screen root
@@ -5097,6 +5105,36 @@ async function run() {
           ? foundingSpotsVisible && foundingDeadlineVisible && foundingPriceVisible
           : !foundingSpotsVisible && !foundingDeadlineVisible && !foundingPriceVisible,
         JSON.stringify({ foundingSpotsVisible, foundingDeadlineVisible, foundingPriceVisible })
+      );
+
+      // Round 74: while the founding offer is actually live and this real
+      // FOUNDING_VALUE_LINE renders, confirm "live" is gone from it ("the
+      // Weekly Challenge and live leaderboard" -> "...and leaderboard").
+      if (enabledFlag) {
+        const valueLineText = await page.getByText('the Weekly Challenge and leaderboard', { exact: false }).isVisible().catch(() => false);
+        record(
+          '[copy/no-live-founding-value-line] the real FOUNDING_VALUE_LINE copy reads "the Weekly Challenge and leaderboard", never "...and live leaderboard"',
+          valueLineText,
+          JSON.stringify({ valueLineText })
+        );
+      }
+
+      // Round 74: ONLINE_PLAN_BULLETS' own "Weekly Challenge + leaderboard"
+      // line renders unconditionally on this same screen (not gated on the
+      // founding switch), so this check runs regardless of enabledFlag.
+      // .first() is required, not cosmetic -- ONLINE_PLANS has two cards
+      // (monthly, annual), both mapping the SAME ONLINE_PLAN_BULLETS array,
+      // so this exact string renders twice on the page; an unscoped
+      // exact:true locator resolves to 2 elements and throws a strict-mode
+      // violation that .catch(() => false) silently swallows into a false
+      // negative -- confirmed directly before fixing, the identical
+      // collision shape this file has hit and fixed many times before.
+      const planBulletNoLive = await page.getByText('Weekly Challenge + leaderboard', { exact: true }).first().isVisible().catch(() => false);
+      const planBulletOldGone = !(await page.getByText('Weekly Challenge + live leaderboard', { exact: false }).first().isVisible().catch(() => false));
+      record(
+        '[copy/no-live-plan-bullet] ONLINE_PLAN_BULLETS\' own line reads "Weekly Challenge + leaderboard", never "...+ live leaderboard"',
+        planBulletNoLive && planBulletOldGone,
+        JSON.stringify({ planBulletNoLive, planBulletOldGone })
       );
 
       await context.close();
@@ -8701,6 +8739,18 @@ async function run() {
       JSON.stringify({ ownRowVisible, ownRowText, ownRowBorder })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'cow-leaderboard-own-row.png') }).catch(() => {});
+
+    // Round 74: "live" is reserved for possible future live workouts, so
+    // the open-cycle leaderboard header reads "THIS WEEK'S LEADERBOARD",
+    // never "LIVE LEADERBOARD" -- the closed-cycle "FINAL LEADERBOARD"
+    // header is untouched by this round and asserted unchanged elsewhere.
+    const openCycleHeaderVisible = await page.getByText("THIS WEEK'S LEADERBOARD", { exact: true }).isVisible().catch(() => false);
+    const oldLiveHeaderGone = !(await page.getByText('LIVE LEADERBOARD', { exact: false }).isVisible().catch(() => false));
+    record(
+      '[copy/no-live-cow-leaderboard-header] the real, open-cycle leaderboard header reads "THIS WEEK\'S LEADERBOARD", and "LIVE LEADERBOARD" never appears on the page',
+      openCycleHeaderVisible && oldLiveHeaderGone,
+      JSON.stringify({ openCycleHeaderVisible, oldLiveHeaderGone })
+    );
     await context.close();
   }
 
@@ -11448,8 +11498,16 @@ async function run() {
       cow: { name: 'PULL YOURSELF TOGETHER', scoringType: 'time', theWork: '50 Pull Ups, for time.' },
     });
     await registerScheduledWeeksMock(page, [weekRow]);
+    // Round 74: "THE NEW WEEK IS HERE" -- "live" is retired from member-
+    // facing copy; this fixture represents the CURRENT real post shape
+    // (migration_032+ embedded-link format), so it reflects the current
+    // text. The deliberately historical fixtures elsewhere in this file
+    // ([scheduled/release-crossing-post], [release-links/degraded],
+    // [release-links/migration-031-format-still-works]) stay on their own
+    // old text on purpose -- those simulate a real post that was already
+    // created before this round ever ran.
     const releasePostBody =
-      'THE NEW WEEK IS LIVE\n\n' +
+      'THE NEW WEEK IS HERE\n\n' +
       'YOUR WORKOUTS\n\n' +
       `MONDAY ${dateLabel(monday)}: [[THE FIRST TEE]]|wod:${pgDateOnly(monday)}\n` +
       `TUESDAY ${dateLabel(tue)}: [[RIPTIDE EMOM]]|wod:${pgDateOnly(tue)}\n` +
@@ -11518,6 +11576,15 @@ async function run() {
       wodLinkVisible && cowLinkVisible && dayDatePrefixesPresent,
       JSON.stringify({ wodLinkVisible, cowLinkVisible, dayDatePrefixesPresent })
     );
+    // Round 74: THE NEW WEEK IS HERE, never LIVE -- a direct regression
+    // check on the real pinned-post first line, independent of the
+    // migration's own local-Postgres verification (see this round's PR
+    // description).
+    record(
+      '[copy/no-live-sunday-drop-post] the real pinned release post\'s first line reads "THE NEW WEEK IS HERE", never "THE NEW WEEK IS LIVE"',
+      fullBodyText.includes('THE NEW WEEK IS HERE') && !fullBodyText.includes('THE NEW WEEK IS LIVE'),
+      JSON.stringify({ hasNewLine: fullBodyText.includes('THE NEW WEEK IS HERE'), hasOldLine: fullBodyText.includes('THE NEW WEEK IS LIVE') })
+    );
 
     // Tap the Thursday workout's own name -- should close the post and
     // land exactly on Thursday's real date on the WODs tab.
@@ -11568,7 +11635,9 @@ async function run() {
       const context = await browser.newContext({ viewport: VIEWPORT });
       const page = await context.newPage();
       await setupMocks(page, USER_ID);
-      const body = `THE NEW WEEK IS LIVE\n\nYOUR WORKOUTS\n\nMONDAY 1/1/27: [[SAMPLE DAY]]|wod:2027-01-01\n\n${closers[i]}`;
+      // Round 74: "HERE", not "LIVE" -- this fixture represents the
+      // current post shape too (see the matching comment above).
+      const body = `THE NEW WEEK IS HERE\n\nYOUR WORKOUTS\n\nMONDAY 1/1/27: [[SAMPLE DAY]]|wod:2027-01-01\n\n${closers[i]}`;
       await page.route('**/rest/v1/community_posts*', (route) =>
         route.fulfill({
           status: 200,
@@ -12369,15 +12438,18 @@ async function run() {
       // counts as the 5th weekly workout, not an extra on top of 4. exact:
       // true, not a substring match -- confirmed directly that the
       // substring also collides with the FAQ's own "WHAT'S INSIDE" answer
-      // ("...your weekly workouts, the Challenge of the Week with a live
+      // ("...your weekly workouts, the Challenge of the Week with a
       // leaderboard, the community board...", lowercase "the," but
       // Playwright's own plain-string getByText is case-insensitive by
       // default), which resolves to 2 elements and throws a strict-mode
       // violation that the .catch(() => false) below was silently
       // swallowing into a false negative. The bullet's own full text is
       // exactly this phrase and nothing else, so exact:true is both
-      // correct and collision-free.
-      const door1Bullet2NoPlus = await page.getByText('The Challenge of the Week with a live leaderboard', { exact: true }).isVisible().catch(() => false);
+      // correct and collision-free. Round 74: "live" is retired from both
+      // this bullet and the FAQ answer it collides with, so the one string
+      // below covers both -- see [copy/no-live-*] below for the standalone
+      // confirmation that the word itself is gone.
+      const door1Bullet2NoPlus = await page.getByText('The Challenge of the Week with a leaderboard', { exact: true }).isVisible().catch(() => false);
       const door1Bullet2OldPlusGone = !(await page.getByText('Plus The Challenge of the Week', { exact: false }).isVisible().catch(() => false));
       const door1Bullet3 = await page.getByText('Every movement opens a breakdown video from Doc', { exact: false }).isVisible().catch(() => false);
       const door1ButtonText = await page.getByTestId('about-start-free').innerText().catch(() => '');
@@ -12745,8 +12817,14 @@ async function run() {
       );
       record('[about-v2/faq-toggle] tapping the open question again closes it', cowClosedAgain, JSON.stringify({ cowClosedAgain }));
       record(
+        // Round 74: "the live leaderboard" -> "the leaderboard" -- "live"
+        // is retired from member-facing copy. The positive clause below
+        // confirms the new wording; the negative clause confirms the old
+        // word is genuinely gone, not just coincidentally unasserted.
         '[about-v2/faq-cow-copy] the COW answer\'s exact copy renders',
-        cowAnswerFullText.includes('train your VO2 max') && cowAnswerFullText.includes('live leaderboard'),
+        cowAnswerFullText.includes('train your VO2 max') &&
+          cowAnswerFullText.includes('Post your score to the leaderboard.') &&
+          !cowAnswerFullText.includes('live'),
         JSON.stringify({ cowAnswerFullText })
       );
 
@@ -17573,6 +17651,128 @@ async function run() {
     await context.close();
   }
 
+  // Round 74: the BOATHOUSE SCHEDULE grid's compact class chip used to
+  // truncate a long class name ("The Saturday Special") to "The
+  // Saturday..." (numberOfLines={1}). The fix removes numberOfLines
+  // entirely so the chip wraps to a second line instead -- cellBody is
+  // already flex/gap-stacked and `cell` has only a minHeight (not a fixed
+  // height), and `weekRow`'s own default cross-axis stretch already
+  // equalizes every cell in the same row to the tallest one's height, so a
+  // taller Saturday cell just makes that one week row taller without
+  // breaking the grid's own alignment, and a short class name (every other
+  // day) renders exactly as before since its own layout never changed.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-schedule').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(800);
+
+    // DEFAULT_WEEKLY_TEMPLATE's own sat-815a row carries this exact class
+    // name (Round 72's own rename) on a real 21-day rolling fixture, so at
+    // least one Saturday cell in this 14-day calendar always has it.
+    //
+    // Scoped to a real calendar-cell (a testID DayCell's own <Pressable>
+    // always carries, regardless of tier) and found by its own text, not
+    // by a class-row testID -- that testID only exists on the
+    // isOnlineMember-and-not-past branch (DayCell books right from this
+    // grid for an online member); the generic signed-in fixture this check
+    // runs under is a non-online (`howTrain: 'boathouse'`) tier, which
+    // renders the plain-<Text>-with-no-testID branch instead. An unscoped
+    // page-wide getByText would also collide with Community's own
+    // still-mounted (non-fullBleed-overlay) class sign-up card, which
+    // renders the exact same "Dawn Patrol"/"The Saturday Special" strings
+    // in a different format underneath -- scoping to the calendar-cell
+    // keeps this check pointed at the real BOATHOUSE SCHEDULE grid chip.
+    const satCell = page.locator('[data-testid^="calendar-cell-"]').filter({ hasText: 'The Saturday Special' }).first();
+    const satChip = satCell.getByText('The Saturday Special', { exact: false }).first();
+    const satChipText = await satChip.innerText().catch(() => '');
+    const satChipWrapped = await satChip
+      .evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        // A wrapped, multi-line chip's own rendered box is measurably
+        // taller than a single text line at this chip's 7px font size
+        // (the chip's own `lineHeight` resolves to roughly 1.1-1.3x the
+        // font size with no explicit lineHeight set) -- never truncated
+        // to one line's worth of height while still containing the full,
+        // untruncated string (confirmed separately via innerText above).
+        return r.height > 10;
+      })
+      .catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'boathouse-schedule-grid.png') }).catch(() => {});
+    record(
+      '[schedule-chip/saturday-wraps-not-truncated] the Saturday class chip shows the full "The Saturday Special" name (with its time), never truncated with an ellipsis, by wrapping to a second line',
+      satChipText.includes('The Saturday Special') &&
+        satChipText.includes('8:15 AM') &&
+        !satChipText.includes('…') &&
+        !satChipText.includes('...') &&
+        satChipWrapped,
+      JSON.stringify({ satChipText, satChipWrapped })
+    );
+
+    // Alignment: every day cell in the same calendar row stretches to the
+    // SAME height (the house's own cross-axis-stretch guarantee) -- a
+    // taller Saturday cell can make the whole week row taller, but it can
+    // never leave that one day looking misaligned against its own
+    // row-mates.
+    const cellsInFirstRow = page.locator('[data-testid^="calendar-cell-"]');
+    const rowBoxes = [];
+    const cellCount = await cellsInFirstRow.count();
+    for (let i = 0; i < Math.min(cellCount, 7); i++) {
+      const box = await cellsInFirstRow.nth(i).boundingBox().catch(() => null);
+      if (box) rowBoxes.push(Math.round(box.height));
+    }
+    const allSameHeight = rowBoxes.length === 7 && rowBoxes.every((h) => h === rowBoxes[0]);
+    record(
+      '[schedule-chip/grid-still-aligned] every cell in the same calendar week row stretches to the same height -- the wrap never leaves the grid visually misaligned',
+      allSameHeight,
+      JSON.stringify({ rowBoxes })
+    );
+
+    // A short class name chip (e.g. Dawn Patrol, every Mon/Wed/Fri) at this
+    // cell width (~41px available) does NOT in fact stay on one line
+    // either -- confirmed directly, not assumed: "Dawn Patrol 5:30 AM" (19
+    // characters) doesn't fit on one line at this chip's 7px font any more
+    // than the Saturday chip's longer name does, so it wraps to 2 lines
+    // too ("Dawn Patrol" / "5:30 AM"), same as every chip now does. This
+    // is a genuine side-effect finding, not assumed going in: simulating
+    // the OLD numberOfLines={1} behavior directly on this exact, live
+    // element (the real react-native-web mechanism -- overflow:hidden,
+    // display:-webkit-box, WebkitLineClamp:1, WebkitBoxOrient:vertical --
+    // confirmed by reading react-native-web's own numberOfLines
+    // implementation before relying on it) showed only "Dawn Patrol" with
+    // its own "5:30 AM" entirely clipped away and invisible, for EVERY
+    // short-named chip, not just Saturday's -- the bug report only named
+    // Saturday because its own clipping was the most visually jarring (a
+    // literal mid-word "…" cut), but every other chip was silently losing
+    // its own time the same way. Removing numberOfLines therefore restores
+    // the time to every chip, not just Saturday's name -- this check
+    // confirms that restoration (both halves of the string now visible,
+    // never truncated), not a false "nothing else changed" claim.
+    const shortCell = page.locator('[data-testid^="calendar-cell-"]').filter({ hasText: 'Dawn Patrol' }).first();
+    const shortChip = shortCell.getByText('Dawn Patrol', { exact: false }).first();
+    const shortChipText = await shortChip.innerText().catch(() => '');
+    record(
+      "[schedule-chip/other-chips-full-text] a short class name chip (Dawn Patrol) now shows its own full text -- name AND time, never truncated -- the same fix that unwraps Saturday's name also restores every other chip's own previously-silently-clipped time",
+      shortChipText.includes('Dawn Patrol') &&
+        shortChipText.includes('5:30 AM') &&
+        !shortChipText.includes('…') &&
+        !shortChipText.includes('...'),
+      JSON.stringify({ shortChipText })
+    );
+
+    await context.close();
+  }
+
   await browser.close();
   console.log('\n=== SUMMARY ===');
   const failed = results.filter((r) => !r.pass);
@@ -17583,7 +17783,10 @@ async function run() {
   }
 }
 
-run().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (require.main === module) {
+  run().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
+module.exports = { chromium, BASE, USER_ID, setupMocks, seedSignedInSession };

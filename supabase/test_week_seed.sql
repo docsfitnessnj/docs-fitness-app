@@ -104,7 +104,7 @@ on conflict (week_id) do nothing;
 -- Deleting the scheduled week cascades (on delete cascade) to its own
 -- scheduled_wods and scheduled_cows rows automatically — no separate
 -- delete needed for those. The second statement removes the automatic
--- pinned "THE NEW WEEK IS LIVE" post(s) the trial's own release created.
+-- pinned "THE NEW WEEK IS HERE" post(s) the trial's own release created.
 -- ============================================================================
 
 -- delete from public.scheduled_weeks where id = 'a0000000-0000-4000-8000-000000000001';
