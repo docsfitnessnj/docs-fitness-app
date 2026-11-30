@@ -70,12 +70,29 @@ function DayCell({ day, onOpenDay, isOnlineMember, onBookClass }: DayCellProps) 
               hitSlop={3}
               testID={`calendar-class-${row.id}-${day.date.toISOString().slice(0, 10)}`}
             >
-              <Text style={styles.classChip} numberOfLines={1}>
+              {/* Round 74: no numberOfLines here -- a long class name
+                  (e.g. "The Saturday Special") wraps to a second line
+                  instead of being truncated with "...". cellBody is
+                  already flex/gap-stacked and cell has only a minHeight
+                  (not a fixed height), and weekRow's own default
+                  cross-axis stretch already equalizes every cell in the
+                  same row to the tallest one's height -- so a taller
+                  Saturday cell just makes that one week row taller, with
+                  every day in it still visually aligned. Every other
+                  chip's own name+time string (e.g. "Dawn Patrol 5:30 AM")
+                  doesn't fit on one line at this width either -- it was
+                  SILENTLY losing its own time to numberOfLines={1}'s
+                  own line-clamp before this fix (only Saturday's clip was
+                  visibly jarring, since it cut mid-name with a literal
+                  "…"), so every chip now also wraps to 2 lines and shows
+                  its real, full text -- a genuine restoration, not just a
+                  Saturday-only change. */}
+              <Text style={styles.classChip}>
                 {row.className} {row.time}
               </Text>
             </Pressable>
           ) : (
-            <Text key={row.id} style={[styles.classChip, past && styles.pastText]} numberOfLines={1}>
+            <Text key={row.id} style={[styles.classChip, past && styles.pastText]}>
               {row.className} {row.time}
             </Text>
           )

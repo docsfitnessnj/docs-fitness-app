@@ -259,9 +259,10 @@ create table if not exists public.community_posts (
   -- another member's feed).
   is_pb boolean not null default false,
   -- Round 46 / migration_030 — true only for the one auto-generated "THE
-  -- NEW WEEK IS LIVE" post release_scheduled_weeks_if_due() creates each
-  -- Sunday 6pm ET, so that job can reliably find and unpin its own
-  -- previous post without guessing from author/pinned alone. A plain
+  -- NEW WEEK IS HERE" post (Round 74 retired "live" from this copy)
+  -- release_scheduled_weeks_if_due() creates each Sunday 6pm ET, so that
+  -- job can reliably find and unpin its own previous post without
+  -- guessing from author/pinned alone. A plain
   -- boolean rather than a new `kind` value, since CommunityContext.tsx's
   -- own Post.kind is a narrow 'text'|'wod' union a third value would
   -- collide with for no real benefit — this post renders exactly like any
@@ -1238,7 +1239,7 @@ begin
       wod_lines := wod_lines || 'FRIDAY ' || public.scheduled_week_date_label(w.week_start_date + 4) || ': [[' || fri_wod.name || ']]|wod:' || to_char(w.week_start_date + 4, 'YYYY-MM-DD') || E'\n';
     end if;
 
-    post_body := 'THE NEW WEEK IS LIVE' || E'\n\n' || 'YOUR WORKOUTS' || E'\n\n' || rtrim(wod_lines, E'\n') || E'\n\n' || closer;
+    post_body := 'THE NEW WEEK IS HERE' || E'\n\n' || 'YOUR WORKOUTS' || E'\n\n' || rtrim(wod_lines, E'\n') || E'\n\n' || closer;
 
     insert into public.community_posts (author_id, title, body, kind, pinned, is_weekly_release)
     values (admin_id, '', post_body, 'text', true, true);
