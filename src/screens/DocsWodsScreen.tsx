@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { ScreenContainer } from '../components/ScreenContainer';
 import { DateStrip } from '../components/DateStrip';
+import { LockedDayCard } from '../components/LockedDayCard';
 import { ScheduledReleaseCountdown } from '../components/ScheduledReleaseCountdown';
 import { LogResultsModal } from '../components/LogResultsModal';
 import { UpgradeBanner } from '../components/UpgradeBanner';
@@ -14,7 +15,7 @@ import { useScheduledContent } from '../context/ScheduledContentContext';
 import { useWorkoutLog } from '../context/WorkoutLogContext';
 import {
   formatFullDate,
-  getCurrentWeek,
+  getWeekFromMonday,
   isDayWodUnlocked,
   isSameDay,
   parseMoveRow,
@@ -24,10 +25,10 @@ import {
 } from '../data/content';
 import { openCompletionShareCard } from '../lib/completionShareCard';
 import { navigateToTab } from '../lib/navigationRef';
-import { openMemberships } from '../lib/membershipsModal';
 import { openMovementVault } from '../lib/movementVaultModal';
 import {
   isCowDayFor,
+  releasedWeekMonday,
   useIsCowDay,
   useSteadyStateSaturday,
   useSundaySetup,
@@ -54,18 +55,6 @@ function CowDayCard() {
   );
 }
 
-function LockedDay() {
-  return (
-    <Pressable style={styles.lockedCard} onPress={() => openMemberships('unlock')} testID="wods-locked-day-unlock">
-      <Ionicons name="lock-closed" size={26} color={colors.textMuted} />
-      <View style={styles.lockedLinkRow}>
-        <Text style={styles.lockedLinkText}>Join to unlock this workout</Text>
-        <Ionicons name="chevron-forward" size={14} color={colors.green} />
-      </View>
-    </Pressable>
-  );
-}
-
 function RestDay() {
   return (
     <View style={styles.lockedCard}>
@@ -76,39 +65,76 @@ function RestDay() {
 }
 
 export default function DocsWodsScreen() {
-  const { wodAccessLevel } = useMembership();
+  const { wodAccessLevel, cowsAccess } = useMembership();
   const { isCompleted, toggleCompleted, writeError, clearWriteError } = useWorkoutLog();
   const [logOpen, setLogOpen] = useState(false);
 
-  const week = useMemo(() => getCurrentWeek(), []);
+  // FIX ROUND: follow the released scheduled week's own Monday, not the
+  // literal calendar week -- see weekendContent.ts's own releasedWeekMonday
+  // for the full reasoning. `scheduledLoading` is this context's own
+  // first-load-only flag (never true again after its first resolve, see
+  // ScheduledContentContext's own hasLoadedOnceRef) -- used below to hold
+  // off consuming a jumpToDate param until the real released week (not
+  // whatever fallback Monday rendered before it loaded) is actually known.
+  const { currentWeek: scheduledCurrentWeek, loading: scheduledLoading } = useScheduledContent();
+  const monday = releasedWeekMonday(scheduledCurrentWeek);
+  const mondayTime = monday.getTime();
+  const week = useMemo(() => getWeekFromMonday(monday), [mondayTime]);
   const todayIndex = week.findIndex((d) => d.isToday);
   const defaultIndex = todayIndex >= 0 && isDayWodUnlocked(week[todayIndex], wodAccessLevel) ? todayIndex : 0;
 
   const [selectedIndex, setSelectedIndex] = useState(defaultIndex);
 
-  // Mirrors CommunityScreen's own `jumpToDate` param -- a search WOD result
-  // resolves the tapped weekday key to this week's real date and navigates
-  // here with it (see navigateToTab('DocsWods', { jumpToDate }) in
-  // SearchModal.tsx) so the result lands on that exact workout, not just
-  // whichever day this screen would otherwise default to.
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const jumpToDate: number | undefined = route.params?.jumpToDate;
+
+  // The released week's own Monday can change identity AFTER this screen
+  // has already mounted -- not just from a real Sunday 6pm ET release
+  // firing mid-session (nothing refetches scheduled_weeks spontaneously for
+  // that), but every ordinary cold load too: App.tsx's own loading gate
+  // does NOT wait on ScheduledContentContext (see ResponsiveShell), so this
+  // screen's very first render can compute `monday` from the safe fallback
+  // (today's literal calendar Monday) before the real released week has
+  // resolved. Re-sync the selected day to the new week's own "today" the
+  // moment that identity genuinely changes -- but only when there's no
+  // jumpToDate pending, since the effect below owns re-targeting a pending
+  // deep link once `week` is correct, and must not be raced against.
+  const mondayRef = useRef(mondayTime);
+  useEffect(() => {
+    if (mondayRef.current === mondayTime) return;
+    mondayRef.current = mondayTime;
+    if (jumpToDate != null) return;
+    const idx = week.findIndex((d) => d.isToday);
+    setSelectedIndex(idx >= 0 && isDayWodUnlocked(week[idx], wodAccessLevel) ? idx : 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mondayTime]);
+
+  // Mirrors CommunityScreen's own `jumpToDate` param -- a search WOD
+  // result, the pinned Sunday Drop release post, or a THIS WEEK card row
+  // all resolve the target day to an absolute date and navigate here with
+  // it (see navigateToTab('DocsWods', { jumpToDate })) so the result lands
+  // on that exact workout, not just whichever day this screen would
+  // otherwise default to. Gated on `scheduledLoading` -- consuming a
+  // jumpToDate against `week` before the real released week has resolved
+  // would search the wrong (fallback) week and silently fail to find a day
+  // that's genuinely in the new one, which is exactly the Sunday-evening
+  // mismatch this round exists to fix.
   useEffect(() => {
     if (jumpToDate == null) return;
+    if (scheduledLoading) return;
     const target = new Date(jumpToDate);
     const index = week.findIndex((d) => isSameDay(d.date, target));
     if (index >= 0) setSelectedIndex(index);
     navigation.setParams({ jumpToDate: undefined });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jumpToDate]);
+  }, [jumpToDate, week, scheduledLoading]);
 
   const isUnlocked = (index: number) => isDayWodUnlocked(week[index], wodAccessLevel);
 
   const selectedDay = week[selectedIndex];
   const wod = useWeekdayWod(selectedDay);
   const isCowDay = useIsCowDay(selectedDay);
-  const { currentWeek: scheduledCurrentWeek } = useScheduledContent();
   const revealedTomorrow = useTomorrowsWorkoutHidden(selectedDay);
   const isSaturday = selectedDay.weekendKind === 'saturday';
   const isSunday = selectedDay.weekendKind === 'sunday';
@@ -116,6 +142,14 @@ export default function DocsWodsScreen() {
   const sundaySetup = useSundaySetup(selectedDay.date);
   const dayKey = wod?.key ?? (isSaturday ? STEADY_STATE_SATURDAY_KEY : `rest-${selectedIndex}`);
   const isComplete = wod ? isCompleted(dayKey) : isSaturday ? isCompleted(STEADY_STATE_SATURDAY_KEY) : false;
+
+  // FIX ROUND item 3: the exact copy for a locked WOD day's own "[DAY] ·
+  // [WORKOUT NAME]" line, real regardless of lock state (useWeekdayWod
+  // never itself gates on access -- locking is a UI-only concern) and
+  // real regardless of which real content type the day holds (a weekday
+  // WOD, Steady State Saturday, or Sunday Setup).
+  const lockedDayLabelFull = selectedDay.date.toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase();
+  const lockedDayName = wod?.title ?? (isSaturday ? STEADY_STATE_SATURDAY_NAME : isSunday ? SUNDAY_SETUP_NAME : '');
 
   const toggleComplete = () => {
     // Round 33: THE COMPLETION SHARE CARD opens only on the incomplete ->
@@ -155,13 +189,25 @@ export default function DocsWodsScreen() {
       <ScheduledReleaseCountdown />
 
       {isCowDay ? (
-        <CowDayCard />
+        cowsAccess ? (
+          <CowDayCard />
+        ) : (
+          <LockedDayCard
+            line="WEDNESDAY · DOC'S COW"
+            body="One challenge. One leaderboard. Every week."
+            testIDPrefix="wods-locked-wed"
+          />
+        )
       ) : !wod && !isSaturday && !isSunday ? (
         <RestDay />
       ) : !isUnlocked(selectedIndex) ? (
         <>
           {wodAccessLevel === 'partial' && <UpgradeBanner message="Unlock all 4 kettlebell workouts a week" />}
-          <LockedDay />
+          <LockedDayCard
+            line={`${lockedDayLabelFull} · ${lockedDayName}`}
+            body="Every workout, every week, plus the COW, the Deck, and Doc's Stories."
+            testIDPrefix="wods-locked-day"
+          />
         </>
       ) : wod ? (
         <View style={styles.card}>
@@ -327,18 +373,6 @@ const styles = StyleSheet.create({
     marginTop: 10,
     textAlign: 'center',
     paddingHorizontal: 24,
-  },
-  lockedLinkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 10,
-  },
-  lockedLinkText: {
-    color: colors.green,
-    fontFamily: fonts.bodySemiBold,
-    fontSize: 15,
-    textDecorationLine: 'underline',
-    marginRight: 4,
   },
   card: {
     backgroundColor: colors.card,

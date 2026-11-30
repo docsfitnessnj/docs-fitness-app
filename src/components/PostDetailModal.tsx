@@ -239,7 +239,7 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
                 </View>
               );
             })}
-            {post.comments.length === 0 && <Text style={styles.noComments}>No comments yet — be the first.</Text>}
+            {post.comments.length === 0 && <Text style={styles.noComments}>No comments yet. Be the first.</Text>}
           </View>
         </ScrollView>
 

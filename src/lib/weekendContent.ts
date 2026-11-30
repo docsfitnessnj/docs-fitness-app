@@ -2,7 +2,7 @@ import { ContentWorkout, ContentWorkoutType, useContentLibrary } from '../contex
 import { useMembership } from '../context/MembershipContext';
 import { useProfile } from '../context/ProfileContext';
 import { ScheduledDayOfWeek, ScheduledWeek, useScheduledContent } from '../context/ScheduledContentContext';
-import { DayWod, getWeekStart, isFutureDay, WeekDay } from '../data/content';
+import { DayWod, getWeekFromMonday, getWeekStart, isFutureDay, WeekDay } from '../data/content';
 import { defaultQuoteIndexForSunday, SUNDAY_QUOTES, SundayQuote } from '../data/sundayQuotes';
 
 export type SteadyStateSaturdayContent = {
@@ -60,6 +60,33 @@ export function coveringScheduledWeek(day: WeekDay, currentWeek: ScheduledWeek |
 // hook per cell.
 export function isCowDayFor(day: WeekDay, currentWeek: ScheduledWeek | null): boolean {
   return !!day.wod && day.wod.key === 'wed' && !!coveringScheduledWeek(day, currentWeek);
+}
+
+// FIX ROUND: the real Monday "this week" should be built from -- the
+// latest RELEASED scheduled week's own Monday when one exists, else
+// today's literal calendar-week Monday. Every member-facing screen that
+// decides "which week's workouts/COW to show" (YOUR WORKOUTS, search's
+// WORKOUTS result, Movement Vault's APPEARS IN WOD reference) must read
+// this, not getWeekStart(today)/getCurrentWeek() directly -- otherwise, in
+// the window right after a real Sunday 6pm ET release but before local
+// midnight, it's stranded showing the week that just ended (getWeekStart's
+// own literal calendar week still includes today, Sunday) instead of
+// jumping to the new one the release just made current. Every ordinary
+// day, the two agree exactly, so this is never a second, competing
+// schedule. Plain, non-hook function -- usable both inside a hook
+// (useReleasedWeek below) and from a component that already has
+// `currentWeek` in hand (e.g. SearchModal, which also needs the raw
+// ScheduledWeek for isCowDayFor).
+export function releasedWeekMonday(currentWeek: ScheduledWeek | null, today: Date = new Date()): Date {
+  return currentWeek ? new Date(currentWeek.weekStartDate) : getWeekStart(today);
+}
+
+// The full Mon-Sun week (with weekday WODs + weekend flags, exactly like
+// getCurrentWeek()) anchored to the released week's own Monday instead of
+// today's literal calendar-week Monday -- see releasedWeekMonday above.
+export function useReleasedWeek(): WeekDay[] {
+  const { currentWeek } = useScheduledContent();
+  return getWeekFromMonday(releasedWeekMonday(currentWeek));
 }
 
 // A weekday's real WOD, as shown to members. Priority order: (1) a real,

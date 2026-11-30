@@ -1,10 +1,10 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
-import { AppPressable } from './AppPressable';
+import { JoinCrewCard } from './JoinCrewCard';
 import { openMemberships } from '../lib/membershipsModal';
-import { colors, fonts } from '../theme';
+import { colors } from '../theme';
 
 type Props = {
   visible: boolean;
@@ -24,7 +24,11 @@ type Props = {
 // Headline is fixed across both locked-Wednesday and locked-Thursday/Friday
 // variants; `line`/`body` are supplied by the caller (ThisWeekCard) so this
 // component carries no day-of-week logic of its own -- it only ever renders
-// exactly the copy it's given, word for word.
+// exactly the copy it's given, word for word. FIX ROUND: the headline/line/
+// body/button block itself is now JoinCrewCard, shared verbatim with
+// LockedDayCard (YOUR WORKOUTS' and the DOC'S WORKOUT OF THE DAY bar's own
+// in-place locked states) -- "the two feel like one system" because they
+// share one real component, not two separately-matched copies of it.
 export function ThisWeekLockedPopup({ visible, line, body, onClose }: Props) {
   if (!visible) return null;
   return (
@@ -34,21 +38,16 @@ export function ThisWeekLockedPopup({ visible, line, body, onClose }: Props) {
           <Pressable style={styles.closeButton} onPress={onClose} hitSlop={8} testID="this-week-locked-close">
             <Ionicons name="close" size={20} color={colors.textMuted} />
           </Pressable>
-          <Text style={styles.headline}>JOIN THE CREW</Text>
-          <Text style={styles.line} testID="this-week-locked-line">
-            {line}
-          </Text>
-          <Text style={styles.body}>{body}</Text>
-          <AppPressable
-            style={styles.button}
-            onPress={() => {
+          <JoinCrewCard
+            line={line}
+            body={body}
+            onPressButton={() => {
               onClose();
               openMemberships('unlock');
             }}
-            testID="this-week-locked-see-memberships"
-          >
-            <Text style={styles.buttonText}>SEE MEMBERSHIPS</Text>
-          </AppPressable>
+            lineTestID="this-week-locked-line"
+            buttonTestID="this-week-locked-see-memberships"
+          />
         </Pressable>
       </Pressable>
     </AppModal>
@@ -78,38 +77,5 @@ const styles = StyleSheet.create({
     top: 14,
     right: 14,
     zIndex: 1,
-  },
-  headline: {
-    color: colors.text,
-    fontFamily: fonts.headline,
-    fontSize: 24,
-    letterSpacing: 0.5,
-    marginBottom: 8,
-  },
-  line: {
-    color: colors.green,
-    fontFamily: fonts.labelBold,
-    fontSize: 13,
-    letterSpacing: 0.8,
-    marginBottom: 12,
-  },
-  body: {
-    color: colors.textMuted,
-    fontFamily: fonts.body,
-    fontSize: 15,
-    lineHeight: 21,
-    marginBottom: 20,
-  },
-  button: {
-    backgroundColor: colors.green,
-    borderRadius: 10,
-    paddingVertical: 13,
-    alignItems: 'center',
-  },
-  buttonText: {
-    color: colors.white,
-    fontFamily: fonts.labelBold,
-    fontSize: 13,
-    letterSpacing: 1,
   },
 });
