@@ -2850,6 +2850,84 @@ $$;
 grant execute on function public.cancel_class_booking(uuid) to authenticated;
 
 -- ----------------------------------------------------------------------------
+-- Round 76 (migration_040.sql): two purely additive row-level triggers,
+-- dispatching the real booking/cancellation emails over pg_net -- see
+-- migration_040.sql's own top comment for the full architecture (why a
+-- trigger rather than touching book_class()/cancel_class_booking()
+-- themselves, the idempotency guarantee, and the canceled_by derivation).
+-- ----------------------------------------------------------------------------
+create or replace function public.notify_booking_created()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_secret text;
+begin
+  begin
+    select decrypted_secret into v_secret from vault.decrypted_secrets where name = 'db_webhook_secret';
+    if v_secret is not null then
+      perform net.http_post(
+        url := 'https://qooezwnskaqvmquydijg.supabase.co/functions/v1/send-booking-email',
+        body := jsonb_build_object('booking_id', new.id),
+        headers := jsonb_build_object('Content-Type', 'application/json', 'x-webhook-secret', v_secret)
+      );
+    end if;
+  exception when others then
+    raise warning 'notify_booking_created: could not dispatch send-booking-email for booking % (%)', new.id, sqlerrm;
+  end;
+  return new;
+end;
+$$;
+
+drop trigger if exists class_bookings_notify_created on public.class_bookings;
+create trigger class_bookings_notify_created
+  after insert on public.class_bookings
+  for each row
+  when (new.status = 'booked')
+  execute function public.notify_booking_created();
+
+create or replace function public.notify_booking_cancelled()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_secret text;
+  v_canceled_by text;
+begin
+  v_canceled_by := case
+    when auth.uid() is null then 'Doc'
+    when auth.uid() = new.user_id then 'Member'
+    else 'Doc'
+  end;
+
+  begin
+    select decrypted_secret into v_secret from vault.decrypted_secrets where name = 'db_webhook_secret';
+    if v_secret is not null then
+      perform net.http_post(
+        url := 'https://qooezwnskaqvmquydijg.supabase.co/functions/v1/send-cancellation-email',
+        body := jsonb_build_object('booking_id', new.id, 'canceled_by', v_canceled_by),
+        headers := jsonb_build_object('Content-Type', 'application/json', 'x-webhook-secret', v_secret)
+      );
+    end if;
+  exception when others then
+    raise warning 'notify_booking_cancelled: could not dispatch send-cancellation-email for booking % (%)', new.id, sqlerrm;
+  end;
+  return new;
+end;
+$$;
+
+drop trigger if exists class_bookings_notify_cancelled on public.class_bookings;
+create trigger class_bookings_notify_cancelled
+  after update on public.class_bookings
+  for each row
+  when (old.status = 'booked' and new.status = 'cancelled')
+  execute function public.notify_booking_cancelled();
+
+-- ----------------------------------------------------------------------------
 -- join_waitlist() / leave_waitlist() — Monthly Unlimited and active pack
 -- holders only, and only for a session that's genuinely full right now
 -- (otherwise the member should just book directly). A pack credit is

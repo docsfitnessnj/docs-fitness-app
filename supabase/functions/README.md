@@ -50,6 +50,36 @@ in the browser.
   server-side from the booking's own row, never trusted from the client,
   so this can only ever refund a booking that's genuinely the caller's
   own, genuinely cancelled, and genuinely paid.
+- `send-booking-email` (migration_040, Round 76) — called by
+  `class_bookings_notify_created`'s own Postgres trigger over `pg_net`,
+  once per real booking, covering every payment method through the one
+  real insert point (`book_class`) — a direct member booking and a
+  webhook-confirmed paid booking both just insert a row. Takes only a
+  `booking_id` and re-derives everything else live (class/session,
+  booked count, the member's own real plan via
+  `_shared/memberPlanLabel.ts`, the real pack-credit count or dollar
+  amount paid), then sends the member's own booking confirmation through
+  `dispatchToMembers()` (EMAIL TEST MODE applies) and Doc's own Owner
+  Booking Alert via a direct `sendEmail()` call (does not — same
+  exemption as the New Member Alert/Payment Alert). `verify_jwt` is
+  `false`; `DB_WEBHOOK_SECRET` is the real gate.
+- `send-cancellation-email` (migration_040, Round 76) — the same shape as
+  `send-booking-email`, called by `class_bookings_notify_cancelled`'s own
+  trigger whenever a booking's status flips from `booked` to `cancelled`
+  — bolted onto the table itself, not onto `cancel_class_booking()`
+  specifically, so it would also fire for any future admin-initiated
+  cancellation with zero further change. Sends the member's own
+  cancellation confirmation and Doc's own Owner Cancellation Alert, with
+  the same `DB_WEBHOOK_SECRET` gate.
+- `admin-send-test-booking-emails` (Round 76) — a **permanent** admin-only
+  feature (the EMAIL admin screen's SEND TEST BOOKING EMAILS button),
+  reachable any number of times. Sends all four booking/cancellation
+  emails with sample data straight to Doc's own inbox, through the exact
+  same `_shared/bookingEmails.ts` renderers the two functions above use,
+  each tagged in its subject so all four are easy to tell apart. Same
+  asymmetry as `admin-send-test-email`: deliberately never imports
+  `dispatchToMembers`, so it's unaffected by EMAIL TEST MODE. `verify_jwt`
+  is `true`, same admin check as every other admin-only function here.
 - `stripe-webhook` also sends Doc's own Payment Alert (Round 56) — a
   plain, scannable email to his own inbox the instant a real payment
   lands, from the same `checkout.session.completed` handler, after every
