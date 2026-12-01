@@ -193,9 +193,9 @@ export function EmailAdminScreen({ visible, onClose }: Props) {
 
         <Text style={[styles.sectionHeading, styles.sectionHeadingSpaced]}>SEND TEST WELCOME EMAILS</Text>
         <Text style={styles.sectionSubtext}>
-          Sends BOTH welcome-email versions — ONLINE and IN PERSON — straight to your own inbox through the same
-          shared renderer every new member's own welcome email uses, each one tagged in the subject so they're easy
-          to tell apart. Independent of EMAIL TEST MODE — this always reaches only your inbox, as many times as you
+          Sends all THREE welcome email versions (THE CREW, NEUTRAL, and IN PERSON) straight to your own inbox
+          through the same shared renderer every new member's own welcome email uses, each one tagged in the subject
+          so they're easy to tell apart. Independent of EMAIL TEST MODE: this always reaches only your inbox, as many times as you
           like.
         </Text>
 
@@ -210,7 +210,7 @@ export function EmailAdminScreen({ visible, onClose }: Props) {
 
         {welcomeSendState === 'sent' ? (
           <Text style={styles.sendResultSuccess} testID="send-test-welcome-emails-success">
-            Sent both versions. Check your inbox.
+            Sent all three versions. Check your inbox.
           </Text>
         ) : null}
         {welcomeSendState === 'error' ? (

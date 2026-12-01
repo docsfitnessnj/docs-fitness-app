@@ -28,16 +28,33 @@ export function escapeHtml(s: string): string {
 // import). No trailing slash, matching that constant exactly.
 export const APP_URL = 'https://docsfitnessnj.github.io/docs-fitness-app';
 
-// public/email-header.png (1200x440, a 600px email slot at 2x) — the
-// badge, the gold "DOC'S FITNESS" eyebrow, and the white headline baked
-// onto true deep-green, as one flat, Gmail-immune bitmap. Same stable-URL
-// convention as every other public/ asset: a plain file, copied
-// byte-for-byte to the GitHub Pages site root by `expo export -p web`
-// with its own filename intact (never the Metro-hashed require() bundle
-// path). Reused as-is for the welcome email too, per the brief — there is
-// no second header image, this round or any future one, unless a new
-// approved asset says otherwise.
-export const HEADER_IMAGE_URL = `${APP_URL}/email-header.png`;
+// EMAIL ROUND: every email used to share this ONE bitmap — logo, gold
+// "DOC'S FITNESS" eyebrow, and a white headline all baked together —
+// which meant every email's green header said "YOUR WORKOUTS ARE HERE,"
+// Sunday Drop copy, regardless of what the email actually was. The logo
+// and eyebrow genuinely never change (still exactly the pixels below,
+// untouched), but the white headline band now varies per email — and it
+// still has to ship as pixel content inside the image, not live HTML
+// color, for the exact Gmail dark-mode reason documented at length
+// further down this file (a live white-on-deep-green pairing is proven,
+// on a real device, to get independently repainted into washed-out ghost
+// text). Four flat bitmaps, one per real distinct headline this app
+// currently sends, each built the same way: the original header's own
+// logo+eyebrow region copied pixel-for-pixel, with ONLY the old headline
+// band erased and repainted in the exact same font (Bebas Neue, the real
+// @expo-google-fonts/bebas-neue TTF this app itself bundles — never a
+// system-font approximation), size (calibrated by rendering the original
+// "YOUR WORKOUTS ARE HERE" string and matching its own real ink height
+// exactly, the same measure-don't-guess technique this app's own
+// completion-share-card renderer established), color, and left-aligned
+// position the original headline band already used. No new approved
+// asset was needed from Doc for this — only the ORIGINAL headline's own
+// position/size/color is being reproduced with different words, never a
+// redesign.
+export const HEADER_IMAGE_URL = `${APP_URL}/email-header.png`; // Sunday Drop — "YOUR WORKOUTS ARE HERE" (unchanged, same file, same pixels)
+export const HEADER_IMAGE_URL_BOOKED = `${APP_URL}/email-header-booked.png`; // Member booking confirmation — "YOU'RE BOOKED"
+export const HEADER_IMAGE_URL_SPOT_CANCELED = `${APP_URL}/email-header-spot-canceled.png`; // Member cancellation confirmation — "YOUR SPOT IS CANCELED"
+export const HEADER_IMAGE_URL_IN = `${APP_URL}/email-header-in.png`; // Welcome emails, all three versions — "YOU'RE IN."
 
 // public/email-cta-open-the-app.png (480x104, a 2x render for the real
 // 240x52 display slot) — the owner's own approved gold-rounded-rect/
@@ -160,15 +177,17 @@ export function renderFooterHtml(opts: { includeOptOut: boolean }): string {
 // card, the header image row, a caller-supplied body row, and a
 // caller-supplied footer row (built via renderFooterHtml above). Every
 // email this app sends shares this one function — the only thing that
-// ever differs between emails is bodyHtml and footerHtml. The header
-// image's own alt text is a hardcoded literal, not a caller parameter,
-// because every email this app sends (the Sunday Drop, the welcome email)
-// reuses the exact same approved header image with the exact same
-// baked-in headline per the brief's own instruction ("reusing the already
-// proven building blocks: the existing hosted header image") — there has
-// never been a reason for this to vary per template, the same way the
-// OPEN THE APP button's own alt text below never varies either.
-export function renderEmailDocument(opts: { bodyHtml: string; footerHtml: string }): string {
+// ever differs between emails is bodyHtml, footerHtml, and (EMAIL ROUND)
+// which header image/alt text this specific email uses. headerImageUrl
+// and headerAlt are now REQUIRED, not defaulted, so a future new email
+// builder can't forget to pick one and silently inherit the Sunday Drop's
+// own "YOUR WORKOUTS ARE HERE" bitmap by accident — exactly the bug this
+// round fixes. The alt text must always describe the REAL headline baked
+// into that specific image (never the old universal literal), for the
+// same reason the image itself must: an image-blocked client, or a
+// screen reader, should read this email's own real headline, not
+// whichever one happened to ship first.
+export function renderEmailDocument(opts: { bodyHtml: string; footerHtml: string; headerImageUrl: string; headerAlt: string }): string {
   return `<!doctype html>
 <html>
 <head>
@@ -183,7 +202,7 @@ export function renderEmailDocument(opts: { bodyHtml: string; footerHtml: string
 <tr><td align="center">
 <table role="presentation" width="100%" class="card-bg" style="max-width:600px;background-color:${LIGHT.cardBg};border-radius:12px;overflow:hidden;font-family:${BODY_FONT_STACK};" cellpadding="0" cellspacing="0">
 <tr><td class="card-bg" style="background-color:${LIGHT.cardBg};padding:0;line-height:0;font-size:0;">
-<img src="${HEADER_IMAGE_URL}" width="600" height="220" alt="DOC'S FITNESS. YOUR WORKOUTS ARE HERE." style="display:block;width:100%;max-width:600px;height:auto;border:0;outline:none;color:${LIGHT.text};font-size:18px;font-weight:700;font-family:${LABEL_FONT_STACK};" />
+<img src="${opts.headerImageUrl}" width="600" height="220" alt="${escapeHtml(opts.headerAlt)}" style="display:block;width:100%;max-width:600px;height:auto;border:0;outline:none;color:${LIGHT.text};font-size:18px;font-weight:700;font-family:${LABEL_FONT_STACK};" />
 </td></tr>
 <tr><td style="padding:24px 24px 8px 24px;">
 ${opts.bodyHtml}

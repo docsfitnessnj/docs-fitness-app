@@ -15241,35 +15241,43 @@ async function run() {
       JSON.stringify({ signupAlertChecksWebhookSecret, ownerAlertIsDirectSendEmail })
     );
 
-    // Round 64: the new member's own welcome email -- the real
-    // member-facing send this round adds -- IS routed through
-    // dispatchToMembers, the one real enforcement point for EMAIL TEST
-    // MODE, with exactly the one new member as the recipient list. Also
-    // confirms it's wired to fire AFTER the owner alert and the newsletter
-    // audience add (per the brief's own "after the existing owner alert
-    // and newsletter audience add" instruction), and wrapped in its own
-    // try/catch so a failure here can never fail the signup.
+    // EMAIL ROUND: the new member's own welcome email no longer sends
+    // unconditionally for every door -- only the IN PERSON door
+    // (book_class) still gets an immediate send here, and only because
+    // handle_new_user() already atomically claimed welcome_sent_at as part
+    // of the SAME insert that created the row (welcome_claimed, passed
+    // straight through from the trigger's own payload). pickWelcomeVersion
+    // returns null for every other door, so `version && welcomeClaimed` is
+    // a complete no-op for online_trial/undecided/no-signup-path -- their
+    // welcome comes later, from stripe-webhook's own CREW send or the
+    // 30-minute NEUTRAL sweep. Still fires AFTER the owner alert and the
+    // newsletter audience add, and wrapped in its own try/catch so a
+    // failure here can never fail the signup.
     const welcomeImportsDispatch = /import\s*\{\s*dispatchToMembers\s*\}\s*from\s*['"]\.\.\/_shared\/memberEmailDispatch\.ts['"]/.test(
       signupAlertSrc
     );
     const welcomeImportsBuilder = /import\s*\{\s*buildWelcomeEmail,\s*pickWelcomeVersion\s*\}\s*from\s*['"]\.\.\/_shared\/welcomeEmail\.ts['"]/.test(
       signupAlertSrc
     );
-    const welcomePicksVersionFromSignupPath = /pickWelcomeVersion\(signupPath\)/.test(signupAlertSrc);
+    const welcomePicksVersionFromSignupPath = /const version = pickWelcomeVersion\(signupPath\);/.test(signupAlertSrc);
+    const welcomeReadsClaimedFlagFromBody = /const welcomeClaimed: boolean = !!body\.welcome_claimed;/.test(signupAlertSrc);
+    const welcomeGatedOnVersionAndClaimed = /if \(version && welcomeClaimed\) \{/.test(signupAlertSrc);
     const welcomeCallsDispatchWithOneMember = /dispatchToMembers\(welcome\.subject, welcome\.html, \[\{ email, display_name: displayName \}\]\)/.test(
       signupAlertSrc
     );
-    const welcomeIsWrappedInTryCatch = /try\s*\{\s*const version = pickWelcomeVersion\(signupPath\);[\s\S]{0,400}\}\s*catch \(err\) \{\s*console\.error\('notify-new-signup: welcome email send failed', err\);\s*\}/.test(
+    const welcomeIsWrappedInTryCatch = /if \(version && welcomeClaimed\) \{\s*try \{[\s\S]{0,400}\}\s*catch \(err\) \{\s*console\.error\('notify-new-signup: welcome email send failed for', userId, err\);\s*\}\s*\}/.test(
       signupAlertSrc
     );
     const welcomeFiresAfterNewsletterBlock =
-      signupAlertSrc.indexOf('await addContactToAudience(') < signupAlertSrc.indexOf('pickWelcomeVersion(signupPath)') &&
-      signupAlertSrc.indexOf('pickWelcomeVersion(signupPath)') < signupAlertSrc.indexOf('return json({ received: true });');
+      signupAlertSrc.indexOf('await addContactToAudience(') < signupAlertSrc.indexOf('const version = pickWelcomeVersion(signupPath);') &&
+      signupAlertSrc.indexOf('const version = pickWelcomeVersion(signupPath);') < signupAlertSrc.indexOf('return json({ received: true });');
     record(
-      "[email/edge-fn/welcome-email-dispatches-to-members] notify-new-signup sends the new member's own welcome email through dispatchToMembers (picked by signup_path), after the owner alert and newsletter add, wrapped in its own try/catch",
+      "[email/edge-fn/welcome-email-dispatches-to-members] notify-new-signup only sends the new member's own welcome when book_class's own atomic claim already happened (version && welcomeClaimed) -- every other door is a no-op here -- through dispatchToMembers, after the owner alert and newsletter add, wrapped in its own try/catch",
       welcomeImportsDispatch &&
         welcomeImportsBuilder &&
         welcomePicksVersionFromSignupPath &&
+        welcomeReadsClaimedFlagFromBody &&
+        welcomeGatedOnVersionAndClaimed &&
         welcomeCallsDispatchWithOneMember &&
         welcomeIsWrappedInTryCatch &&
         welcomeFiresAfterNewsletterBlock,
@@ -15277,6 +15285,8 @@ async function run() {
         welcomeImportsDispatch,
         welcomeImportsBuilder,
         welcomePicksVersionFromSignupPath,
+        welcomeReadsClaimedFlagFromBody,
+        welcomeGatedOnVersionAndClaimed,
         welcomeCallsDispatchWithOneMember,
         welcomeIsWrappedInTryCatch,
         welcomeFiresAfterNewsletterBlock,
@@ -15286,12 +15296,25 @@ async function run() {
     const paymentAlertCallSiteWrapped = /try\s*\{\s*await sendPaymentAlert\(admin, userId, plan, session\.amount_total\);\s*\}\s*catch/.test(
       stripeWebhookSrc
     );
-    const paymentAlertNeverImportsDispatch = !/^import\s.*from\s*['"]\.\.\/_shared\/memberEmailDispatch\.ts['"]/m.test(stripeWebhookSrc);
+    // EMAIL ROUND: stripe-webhook/index.ts now legitimately imports
+    // dispatchToMembers too -- for the CREW welcome send, a real
+    // member-facing send this round adds inside upsertSubscription(),
+    // governed by EMAIL TEST MODE exactly like the Sunday Drop. What
+    // actually matters (and is still true) is that sendPaymentAlert's OWN
+    // function body -- the owner's own alert -- never calls
+    // dispatchToMembers itself, scoped strictly to that one function
+    // rather than the whole file, the same fix this file's own
+    // [email/edge-fn/signup-alert-wiring] check already needed for the
+    // identical reason.
+    const sendPaymentAlertStart = stripeWebhookSrc.indexOf('async function sendPaymentAlert(');
+    const sendPaymentAlertEnd = stripeWebhookSrc.indexOf('\n}', sendPaymentAlertStart) + 2;
+    const sendPaymentAlertBody = stripeWebhookSrc.slice(sendPaymentAlertStart, sendPaymentAlertEnd);
+    const paymentAlertNeverCallsDispatch = sendPaymentAlertStart !== -1 && !/dispatchToMembers/.test(sendPaymentAlertBody);
     const paymentAlertSubjectHasEmoji = /subject:\s*`\\u\{1F4B0\}/.test(stripeWebhookSrc);
     record(
-      '[email/edge-fn/payment-alert-wiring] the owner Payment Alert is wrapped in its own try/catch at the real call site (a Resend failure can never surface as a failed webhook) and never touches EMAIL TEST MODE',
-      paymentAlertCallSiteWrapped && paymentAlertNeverImportsDispatch && paymentAlertSubjectHasEmoji,
-      JSON.stringify({ paymentAlertCallSiteWrapped, paymentAlertNeverImportsDispatch, paymentAlertSubjectHasEmoji })
+      "[email/edge-fn/payment-alert-wiring] the owner Payment Alert is wrapped in its own try/catch at the real call site (a Resend failure can never surface as a failed webhook) and sendPaymentAlert's own function body never calls dispatchToMembers -- it only ever reaches the owner, regardless of what else this file now legitimately imports for the CREW welcome send",
+      paymentAlertCallSiteWrapped && paymentAlertNeverCallsDispatch && paymentAlertSubjectHasEmoji,
+      JSON.stringify({ paymentAlertCallSiteWrapped, paymentAlertNeverCallsDispatch, paymentAlertSubjectHasEmoji })
     );
 
     const resendKeyFromEnv = /Deno\.env\.get\(['"]RESEND_API_KEY['"]\)/.test(resendSrc);
@@ -15339,86 +15362,150 @@ async function run() {
       JSON.stringify({ signupAlertNeverSetsReplyTo, paymentAlertNeverSetsReplyTo })
     );
 
-    // --- Round 64: THE TWO WELCOME EMAILS -- static source checks.
-
-    // pickWelcomeVersion is the ONE place that decides which version a new
-    // member gets: book_class routes to in_person, every other value
-    // (including online_trial and undecided) routes to online.
-    const pickVersionLogicExact = /return signupPath === 'book_class' \? 'in_person' : 'online';/.test(welcomeEmailSrc);
+    // EMAIL ROUND, section 2's own audit finding: all FOUR owner-facing
+    // alerts (New Member Alert, Payment Alert, the booking-email round's
+    // own Owner Booking Alert and Owner Cancellation Alert) are plain
+    // sendEmail({ subject, text }) calls with no HTML, no header image, and
+    // no call to renderEmailDocument()/emailLayout.ts anywhere -- there is
+    // no green header band on any of them for a headline to move INTO.
+    // "Use the headline each one already shows in its body, moved into the
+    // header the same way" is a no-op for all four, confirmed directly
+    // here rather than silently assumed: the owner booking/cancellation
+    // alerts' own SUBJECT lines already lead with NEW BOOKING/CANCELED
+    // (built in Round 76, unrelated to this round), and the payment/
+    // signup alerts' own subjects already lead with the amount/emoji and
+    // "New Signup:" respectively -- a plain-text email's subject line
+    // already serves the same "what is this at a glance" job a header
+    // headline serves for an HTML one, so nothing here needed to change.
+    const bookingAlertsSrcForOwnerAudit = fs.readFileSync(path.join(srcDir, '_shared', 'bookingEmails.ts'), 'utf8');
+    const ownerBookingAlertIsPlainText =
+      /export function buildOwnerBookingAlert\(facts: BookingFacts\): RenderedAlert \{/.test(bookingAlertsSrcForOwnerAudit) &&
+      /subject = `NEW BOOKING · \$\{facts\.memberName\}/.test(bookingAlertsSrcForOwnerAudit) &&
+      !/renderEmailDocument|HEADER_IMAGE_URL/.test(
+        bookingAlertsSrcForOwnerAudit.slice(
+          bookingAlertsSrcForOwnerAudit.indexOf('export function buildOwnerBookingAlert'),
+          bookingAlertsSrcForOwnerAudit.indexOf('export function buildOwnerCancellationAlert')
+        )
+      );
+    const ownerCancellationAlertIsPlainText =
+      /export function buildOwnerCancellationAlert\(facts: CancellationFacts\): RenderedAlert \{/.test(bookingAlertsSrcForOwnerAudit) &&
+      /subject = `CANCELED · \$\{facts\.memberName\}/.test(bookingAlertsSrcForOwnerAudit) &&
+      !/renderEmailDocument|HEADER_IMAGE_URL/.test(
+        bookingAlertsSrcForOwnerAudit.slice(bookingAlertsSrcForOwnerAudit.indexOf('export function buildOwnerCancellationAlert'))
+      );
+    const paymentAlertIsPlainTextNoHeader =
+      /subject: `\\u\{1F4B0\}/.test(stripeWebhookSrc) && !/renderEmailDocument|HEADER_IMAGE_URL/.test(stripeWebhookSrc);
+    const signupAlertIsPlainTextNoHeader =
+      /subject: `New Signup: \$\{displayName\}`/.test(signupAlertSrc) &&
+      !/renderEmailDocument|HEADER_IMAGE_URL/.test(signupAlertSrc);
     record(
-      "[email/welcome/version-picked-from-signup-path] pickWelcomeVersion routes book_class to in_person and every other signup_path (online_trial, undecided, null) to online",
-      pickVersionLogicExact,
-      JSON.stringify({ pickVersionLogicExact })
+      '[email/edge-fn/owner-alerts-remain-plain-text] all four owner-facing alerts (New Member Alert, Payment Alert, Owner Booking Alert, Owner Cancellation Alert) are still plain sendEmail({subject, text}) calls with no header image/renderEmailDocument call of any kind -- there is no HTML header band on any of them for a headline to move into, confirmed directly rather than guessed',
+      ownerBookingAlertIsPlainText &&
+        ownerCancellationAlertIsPlainText &&
+        paymentAlertIsPlainTextNoHeader &&
+        signupAlertIsPlainTextNoHeader,
+      JSON.stringify({
+        ownerBookingAlertIsPlainText,
+        ownerCancellationAlertIsPlainText,
+        paymentAlertIsPlainTextNoHeader,
+        signupAlertIsPlainTextNoHeader,
+      })
     );
 
-    // The exact subject and both bodies' copy strings, verbatim, word for
-    // word, per the brief -- not a close paraphrase.
+    // --- Round 64 / EMAIL ROUND: THE THREE WELCOME EMAILS -- static
+    // source checks.
+
+    // EMAIL ROUND: pickWelcomeVersion's own job shrank to exactly one
+    // decision -- does THIS signup get an IMMEDIATE welcome at account
+    // creation, and if so, which. book_class is the one and only door that
+    // still does (in_person); every other door (online_trial, undecided,
+    // null) returns null here deliberately -- "nothing at account
+    // creation" -- and gets 'crew' or 'neutral' later, from stripe-webhook
+    // or the 30-minute sweep, neither of which calls this function at all
+    // (both call buildWelcomeEmail directly with a hardcoded version).
+    const pickVersionLogicExact = /return signupPath === 'book_class' \? 'in_person' : null;/.test(welcomeEmailSrc);
+    const welcomeVersionTypeHasThreeVariants = /export type WelcomeEmailVersion = 'crew' \| 'neutral' \| 'in_person';/.test(
+      welcomeEmailSrc
+    );
+    record(
+      "[email/welcome/version-picked-from-signup-path] pickWelcomeVersion only ever decides the IN PERSON door's own immediate send (book_class -> 'in_person'); every other signup_path returns null, since 'crew'/'neutral' are decided elsewhere (stripe-webhook / the 30-minute sweep), never by this function",
+      pickVersionLogicExact && welcomeVersionTypeHasThreeVariants,
+      JSON.stringify({ pickVersionLogicExact, welcomeVersionTypeHasThreeVariants })
+    );
+
+    // The exact subject and all three bodies' copy strings, verbatim, word
+    // for word, per the brief -- not a close paraphrase.
     //
-    // FIX ROUND: the ONLINE intro's own "cheering it all on" -> "cheering
-    // you on" swap is final, word for word. Separately, a real finding --
-    // the OLD step2 ("CHECK TODAY'S WORKOUT")/step3 ("Your first logged
-    // workout earns your first badge") promised full workout access this
-    // email's own real recipients can't all be guaranteed to have (it
-    // fires before any checkout resolves, see welcomeEmail.ts's own
-    // comment) -- replaced with tier-neutral copy true for every
-    // recipient regardless of which door they end up behind.
+    // EMAIL ROUND: CREW is the real, final, "sell the workouts" copy --
+    // this version now only ever sends once this account genuinely has
+    // full access (the real timing fix, see this file's own top comment),
+    // so there's nothing false left to protect against, and it's free to
+    // say "the workouts" again and point straight at today's one. NEUTRAL
+    // is byte-identical to the FIX ROUND's own tier-neutral copy (renamed
+    // from 'online', content unchanged) -- what a member gets if access
+    // never comes within 30 minutes. IN_PERSON is completely untouched
+    // from Round 64/79.
     const subjectExact = welcomeEmailSrc.includes(`const SUBJECT = "WELCOME TO DOC'S FITNESS";`);
-    const onlineIntroExact = welcomeEmailSrc.includes(
+    const crewIntroExact = welcomeEmailSrc.includes(
+      "Welcome to the crew. Your training lives in the app now: the workouts, the Challenge of the Week, the leaderboard, and the community board cheering you on."
+    );
+    const crewStep2And3Exact =
+      welcomeEmailSrc.includes("2. CHECK TODAY'S WORKOUT.") &&
+      welcomeEmailSrc.includes("It's waiting on the Community screen.") &&
+      welcomeEmailSrc.includes('3. DO IT, THEN POST IT.') &&
+      welcomeEmailSrc.includes('Your first logged workout earns your first badge. Everybody has a Day One.');
+    const neutralIntroExact = welcomeEmailSrc.includes(
       "Welcome to the crew. Your training lives in the app now: the Challenge of the Week, the leaderboard, and the community board cheering you on."
     );
-    const inPersonIntroExact = welcomeEmailSrc.includes(
-      "Welcome to Doc's Fitness. The app is your front door to the gym now: book your classes, see the schedule, and hang with the crew on the community board."
-    );
-    const sharedStep1Exact =
-      welcomeEmailSrc.includes("1. PUT THE APP ON YOUR HOME SCREEN.") &&
-      welcomeEmailSrc.includes(
-        "Open the app in Safari, tap the Share button, then Add to Home Screen. (On Android: Chrome menu, then Add to Home screen.) Now it's one tap away, every day."
-      );
-    const onlineStep2And3Exact =
+    const neutralStep2And3Exact =
       welcomeEmailSrc.includes('2. OPEN THE COMMUNITY TAB.') &&
       welcomeEmailSrc.includes('Everything that comes with your plan is waiting there.') &&
       welcomeEmailSrc.includes('3. JUMP IN.') &&
       welcomeEmailSrc.includes('Say hey in the group chat, or post something on the board. Everybody has a Day One.');
-    // Stripped of `//` line comments before checking -- this file's own
-    // explanatory comment (directly above, in the real source) quotes the
-    // OLD strings verbatim on purpose, to document what changed and why;
-    // checking the raw text including comments would make that same
-    // comment look like the stale copy it's actually describing.
-    const welcomeEmailSrcNoComments = welcomeEmailSrc
-      .split('\n')
-      .map((line) => line.replace(/\/\/.*$/, ''))
-      .join('\n');
-    const oldTierSpecificCopyGone =
-      !welcomeEmailSrcNoComments.includes("CHECK TODAY'S WORKOUT") &&
-      !welcomeEmailSrcNoComments.includes('Your first logged workout earns your first badge');
+    const inPersonIntroExact = welcomeEmailSrc.includes(
+      "Welcome to Doc's Fitness. The app is your front door to the gym now: book your classes, see the schedule, and hang with the crew on the community board."
+    );
     const inPersonStep2And3Exact =
       welcomeEmailSrc.includes('2. BOOK YOUR CLASS.') &&
       welcomeEmailSrc.includes('The schedule is right on the Community screen. Tap a day, tap SIGN UP.') &&
       welcomeEmailSrc.includes('3. SHOW UP.') &&
       welcomeEmailSrc.includes("The crew is upstairs at the boathouse. We'll see you there.");
+    const sharedStep1Exact =
+      welcomeEmailSrc.includes("1. PUT THE APP ON YOUR HOME SCREEN.") &&
+      welcomeEmailSrc.includes(
+        "Open the app in Safari, tap the Share button, then Add to Home Screen. (On Android: Chrome menu, then Add to Home screen.) Now it's one tap away, every day."
+      );
     const sharedClosingExact = welcomeEmailSrc.includes('Questions? Just reply to this email. A real person reads it.');
     const sharedHeadingExact = welcomeEmailSrc.includes("YOU'RE IN.");
     const sharedHowToStartExact = welcomeEmailSrc.includes("Here's how to start:");
+    // crewIntroExact and neutralIntroExact are each real substring
+    // presence checks against genuinely different text (CREW's intro
+    // includes "the workouts," immediately before "the Challenge of the
+    // Week"; NEUTRAL's doesn't) -- both passing is only possible when the
+    // two copy objects are actually distinct, not a coincidence worth a
+    // separate assertion.
     record(
-      '[email/welcome/copy-verbatim] the exact subject and both bodies\' copy strings are present verbatim in welcomeEmail.ts, word for word, not rewritten, and the old tier-specific workout promises are gone',
+      "[email/welcome/copy-verbatim] the exact subject and all three bodies' copy strings (CREW, NEUTRAL, IN PERSON) are present verbatim in welcomeEmail.ts, word for word, not rewritten",
       subjectExact &&
-        onlineIntroExact &&
+        crewIntroExact &&
+        crewStep2And3Exact &&
+        neutralIntroExact &&
+        neutralStep2And3Exact &&
         inPersonIntroExact &&
-        sharedStep1Exact &&
-        onlineStep2And3Exact &&
-        oldTierSpecificCopyGone &&
         inPersonStep2And3Exact &&
+        sharedStep1Exact &&
         sharedClosingExact &&
         sharedHeadingExact &&
         sharedHowToStartExact,
       JSON.stringify({
         subjectExact,
-        onlineIntroExact,
+        crewIntroExact,
+        crewStep2And3Exact,
+        neutralIntroExact,
+        neutralStep2And3Exact,
         inPersonIntroExact,
-        sharedStep1Exact,
-        onlineStep2And3Exact,
-        oldTierSpecificCopyGone,
         inPersonStep2And3Exact,
+        sharedStep1Exact,
         sharedClosingExact,
         sharedHeadingExact,
         sharedHowToStartExact,
@@ -15435,7 +15522,7 @@ async function run() {
     // admin-send-test-welcome-emails: same asymmetry as admin-send-test-
     // email -- never imports the dispatch wrapper (so EMAIL TEST MODE can
     // never affect it), always targets the owner, uses the exact same
-    // shared renderer the real send uses, checks admin, sends BOTH
+    // shared renderer the real send uses, checks admin, sends ALL THREE
     // versions with distinguishing subject prefixes, and sets reply_to on
     // each.
     const testWelcomeNeverImportsDispatch = !/^import\s.*from\s*['"]\.\.\/_shared\/memberEmailDispatch\.ts['"]/m.test(
@@ -15443,19 +15530,25 @@ async function run() {
     );
     const testWelcomeAlwaysTargetsOwner = /to: OWNER_EMAIL/.test(testWelcomeEmailsSrc) && /sendEmail\(/.test(testWelcomeEmailsSrc);
     const testWelcomeUsesSharedRenderer =
-      /buildWelcomeEmail\('online'\)/.test(testWelcomeEmailsSrc) && /buildWelcomeEmail\('in_person'\)/.test(testWelcomeEmailsSrc);
+      /buildWelcomeEmail\('crew'\)/.test(testWelcomeEmailsSrc) &&
+      /buildWelcomeEmail\('neutral'\)/.test(testWelcomeEmailsSrc) &&
+      /buildWelcomeEmail\('in_person'\)/.test(testWelcomeEmailsSrc);
     const testWelcomeChecksAdmin = /profile\?\.is_admin/.test(testWelcomeEmailsSrc);
     const testWelcomeHasDistinguishingSubjects =
-      /\[WELCOME TEST: ONLINE\]/.test(testWelcomeEmailsSrc) && /\[WELCOME TEST: IN PERSON\]/.test(testWelcomeEmailsSrc);
-    const testWelcomeSetsReplyTo = (testWelcomeEmailsSrc.match(/reply_to: MEMBER_REPLY_TO/g) ?? []).length === 2;
+      /\[WELCOME TEST: CREW\]/.test(testWelcomeEmailsSrc) &&
+      /\[WELCOME TEST: NEUTRAL\]/.test(testWelcomeEmailsSrc) &&
+      /\[WELCOME TEST: IN PERSON\]/.test(testWelcomeEmailsSrc);
+    const testWelcomeSetsReplyTo = (testWelcomeEmailsSrc.match(/reply_to: MEMBER_REPLY_TO/g) ?? []).length === 3;
+    const testWelcomeSendsAllThreeInParallel = /Promise\.all\(\[/.test(testWelcomeEmailsSrc);
     record(
-      '[email/welcome/admin-test-bypasses-dispatch] admin-send-test-welcome-emails never imports memberEmailDispatch, always targets the owner, uses the same shared renderer, checks admin, sends both versions with distinguishing subjects, and sets reply_to on each',
+      '[email/welcome/admin-test-bypasses-dispatch] admin-send-test-welcome-emails never imports memberEmailDispatch, always targets the owner, uses the same shared renderer, checks admin, sends all three versions (crew/neutral/in_person) with distinguishing subjects, and sets reply_to on each',
       testWelcomeNeverImportsDispatch &&
         testWelcomeAlwaysTargetsOwner &&
         testWelcomeUsesSharedRenderer &&
         testWelcomeChecksAdmin &&
         testWelcomeHasDistinguishingSubjects &&
-        testWelcomeSetsReplyTo,
+        testWelcomeSetsReplyTo &&
+        testWelcomeSendsAllThreeInParallel,
       JSON.stringify({
         testWelcomeNeverImportsDispatch,
         testWelcomeAlwaysTargetsOwner,
@@ -15463,6 +15556,143 @@ async function run() {
         testWelcomeChecksAdmin,
         testWelcomeHasDistinguishingSubjects,
         testWelcomeSetsReplyTo,
+        testWelcomeSendsAllThreeInParallel,
+      })
+    );
+
+    // EMAIL ROUND, item 1's own "exactly one welcome email per account,
+    // ever" -- the permanent, append-only flag and its three guarded
+    // claim sites. migration_044.sql and setup.sql are both checked, since
+    // the fresh-install consolidation in setup.sql has to carry the exact
+    // same handle_new_user()/send_neutral_welcome_emails_if_due() shape
+    // the standalone migration defines (minus the one-time backfill,
+    // which setup.sql deliberately omits -- a fresh install has no
+    // pre-existing rows to protect).
+    const migration044Src = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_044.sql'), 'utf8');
+    const setupSqlSrcForWelcome = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    const migration044HasColumn = /alter table public\.profiles\s*\n\s*add column if not exists welcome_sent_at timestamptz;/.test(
+      migration044Src
+    );
+    const migration044HasBackfill = /update public\.profiles\s*\nset welcome_sent_at = coalesce\(created_at, now\(\)\)\s*\nwhere welcome_sent_at is null;/.test(
+      migration044Src
+    );
+    const setupSqlHasNoBackfill = !/update public\.profiles\s*\nset welcome_sent_at = coalesce\(created_at, now\(\)\)/.test(
+      setupSqlSrcForWelcome
+    );
+    const bothFilesHaveColumn =
+      /welcome_sent_at timestamptz,/.test(setupSqlSrcForWelcome) && migration044HasColumn;
+    // The in-person door's own atomic claim, inside the SAME insert that
+    // creates the row -- present in both files, identically.
+    const handleNewUserClaimsAtomically = (src) =>
+      /v_welcome_claimed_at := case when v_signup_path = 'book_class' then now\(\) else null end;/.test(src) &&
+      /insert into public\.profiles \(id, display_name, created_at, signup_path, newsletter_opt_in, welcome_sent_at\)/.test(src) &&
+      /values \(new\.id, v_display_name, now\(\), v_signup_path, v_newsletter, v_welcome_claimed_at\)/.test(src) &&
+      /'welcome_claimed', v_welcome_claimed_at is not null/.test(src);
+    const migration044ClaimsAtomically = handleNewUserClaimsAtomically(migration044Src);
+    const setupSqlClaimsAtomically = handleNewUserClaimsAtomically(setupSqlSrcForWelcome);
+    // The 30-minute sweep function's own real WHERE clause -- null flag,
+    // 30+ minutes old, not the book_class door, and no full access yet --
+    // plus the guarded atomic claim inside the loop (update ... where id =
+    // r.id and welcome_sent_at is null; if found then dispatch).
+    const sweepFunctionShape = (src) =>
+      /where p\.welcome_sent_at is null\s*\n\s*and p\.created_at <= now\(\) - interval '30 minutes'/.test(src) &&
+      /and \(p\.signup_path is distinct from 'book_class'\)/.test(src) &&
+      /and not public\.has_full_content_access\(p\.id\)/.test(src) &&
+      /update public\.profiles set welcome_sent_at = now\(\)\s*\n\s*where id = r\.id and welcome_sent_at is null;/.test(src) &&
+      /if found then/.test(src);
+    const migration044SweepShape = sweepFunctionShape(migration044Src);
+    const setupSqlSweepShape = sweepFunctionShape(setupSqlSrcForWelcome);
+    const sweepScheduledEveryTenMinutes =
+      /perform cron\.schedule\(\s*\n\s*'send-neutral-welcome-emails',\s*\n\s*'\*\/10 \* \* \* \*',/.test(migration044Src) &&
+      /perform cron\.schedule\(\s*\n\s*'send-neutral-welcome-emails',\s*\n\s*'\*\/10 \* \* \* \*',/.test(setupSqlSrcForWelcome);
+    // stripe-webhook's own CREW claim -- an UPDATE guarded on
+    // is('welcome_sent_at', null), gated on status trialing/active, only
+    // dispatching when the claim's own .select() actually returned rows.
+    const webhookClaimGuarded =
+      /if \(subscription\.status === 'trialing' \|\| subscription\.status === 'active'\) \{/.test(stripeWebhookSrc) &&
+      /\.update\(\{ welcome_sent_at: new Date\(\)\.toISOString\(\) \}\)/.test(stripeWebhookSrc) &&
+      /\.is\('welcome_sent_at', null\)/.test(stripeWebhookSrc) &&
+      /if \(claimed && claimed\.length > 0\) \{/.test(stripeWebhookSrc) &&
+      /buildWelcomeEmail\('crew'\)/.test(stripeWebhookSrc);
+    record(
+      "[email/welcome/exactly-once-plumbing] welcome_sent_at is a permanent append-only flag with THREE guarded claim sites -- handle_new_user()'s own atomic in-person claim (both migration_044.sql and setup.sql), send_neutral_welcome_emails_if_due()'s 30-minute/not-book_class/no-full-access sweep scheduled every 10 minutes (both files), and stripe-webhook's own trialing/active CREW claim guarded on is('welcome_sent_at', null)",
+      bothFilesHaveColumn &&
+        migration044HasBackfill &&
+        setupSqlHasNoBackfill &&
+        migration044ClaimsAtomically &&
+        setupSqlClaimsAtomically &&
+        migration044SweepShape &&
+        setupSqlSweepShape &&
+        sweepScheduledEveryTenMinutes &&
+        webhookClaimGuarded,
+      JSON.stringify({
+        bothFilesHaveColumn,
+        migration044HasBackfill,
+        setupSqlHasNoBackfill,
+        migration044ClaimsAtomically,
+        setupSqlClaimsAtomically,
+        migration044SweepShape,
+        setupSqlSweepShape,
+        sweepScheduledEveryTenMinutes,
+        webhookClaimGuarded,
+      })
+    );
+
+    // A failure anywhere in any of the three send paths must never block
+    // signup, checkout, or access -- every HTTP dispatch on the SQL side
+    // is wrapped in its own exception handler, and every welcome-send
+    // attempt on the TypeScript side is wrapped in its own try/catch that
+    // only ever logs.
+    const handleNewUserExceptionWrapped = /exception when others then[\s\S]{0,400}could not dispatch notify-new-signup/.test(
+      migration044Src
+    );
+    const sweepExceptionWrapped = /exception when others then\s*\n\s*raise warning 'send_neutral_welcome_emails_if_due/.test(
+      migration044Src
+    );
+    const webhookCrewSendTryCatchWrapped =
+      /if \(claimed && claimed\.length > 0\) \{[\s\S]{0,900}catch \(err\) \{\s*console\.error\('stripe-webhook: crew welcome send failed for', userId, err\);/.test(
+        stripeWebhookSrc
+      );
+    record(
+      '[email/welcome/send-failure-never-blocks] every one of the three welcome-send paths is isolated from the real work it sits on top of -- a Resend/pg_net failure only ever logs, it can never fail a signup, a webhook, or the sweep itself',
+      handleNewUserExceptionWrapped && sweepExceptionWrapped && webhookCrewSendTryCatchWrapped,
+      JSON.stringify({ handleNewUserExceptionWrapped, sweepExceptionWrapped, webhookCrewSendTryCatchWrapped })
+    );
+
+    // "Accounts created before this round ships get nothing new" -- the
+    // one-time backfill sets welcome_sent_at on every existing row the
+    // instant the migration runs, so none of the three send paths' own
+    // `welcome_sent_at is null` guard can ever match a pre-existing
+    // account.
+    record(
+      '[email/welcome/preexisting-accounts-backfilled] migration_044.sql backfills welcome_sent_at on every existing profiles row (coalesce(created_at, now())) so no account created before this round can ever match any send path\'s own null guard',
+      migration044HasBackfill,
+      JSON.stringify({ migration044HasBackfill })
+    );
+
+    // send-neutral-welcome-email: the Edge Function the sweep calls over
+    // pg_net -- checks the shared webhook secret (no Supabase JWT exists
+    // inside a pg_cron-invoked SQL function), builds the neutral version
+    // through the one shared renderer, and dispatches through
+    // dispatchToMembers so EMAIL TEST MODE governs it the same way as
+    // every other real member-facing send.
+    const sendNeutralSrc = fs.readFileSync(path.join(srcDir, 'send-neutral-welcome-email', 'index.ts'), 'utf8');
+    const sendNeutralChecksWebhookSecret = /verifyWebhookSecret\(req\)/.test(sendNeutralSrc);
+    const sendNeutralUsesSharedRenderer = /buildWelcomeEmail\('neutral'\)/.test(sendNeutralSrc);
+    const sendNeutralDispatches = /dispatchToMembers\(welcome\.subject, welcome\.html, \[\{ email, display_name: displayName \}\]\)/.test(
+      sendNeutralSrc
+    );
+    const sendNeutralConfigVerifyJwtFalse = /\[functions\.send-neutral-welcome-email\]\s*\nverify_jwt = false/.test(
+      fs.readFileSync(path.join(__dirname, '..', 'supabase', 'config.toml'), 'utf8')
+    );
+    record(
+      '[email/welcome/send-neutral-function] send-neutral-welcome-email checks the shared webhook secret, builds the neutral version through the one shared renderer, dispatches through dispatchToMembers (governed by EMAIL TEST MODE), and is registered with verify_jwt = false',
+      sendNeutralChecksWebhookSecret && sendNeutralUsesSharedRenderer && sendNeutralDispatches && sendNeutralConfigVerifyJwtFalse,
+      JSON.stringify({
+        sendNeutralChecksWebhookSecret,
+        sendNeutralUsesSharedRenderer,
+        sendNeutralDispatches,
+        sendNeutralConfigVerifyJwtFalse,
       })
     );
   }
@@ -15508,7 +15738,11 @@ async function run() {
     // way badge-black.png already was -- never a data URI, never the
     // fragile Metro-hashed bundle path -- displayed at the real 600px slot
     // width, with alt text carrying the exact same message for an
-    // image-blocked client.
+    // image-blocked client. EMAIL ROUND: the <img> itself now reads its
+    // src/alt from renderEmailDocument's own two REQUIRED parameters
+    // (headerImageUrl/headerAlt) rather than one hardcoded constant --
+    // every email builder now picks its own header, checked separately by
+    // [email/brand/per-email-headers] below.
     const headerImageUrlConst = /const HEADER_IMAGE_URL = `\$\{APP_URL\}\/email-header\.png`/.test(emailTemplateSrc);
     const appUrlIsGithubPages = /const APP_URL = 'https:\/\/docsfitnessnj\.github\.io\/docs-fitness-app'/.test(emailTemplateSrc);
     // width AND height are both declared attributes (not just the CSS
@@ -15518,18 +15752,131 @@ async function run() {
     // height, a broken/blocked <img> with no intrinsic size collapses to a
     // tiny default box too small to show its own alt text legibly, which
     // is exactly the failure this check guards against.
-    const headerImgTagPresent = /<img src="\$\{HEADER_IMAGE_URL\}" width="600" height="220" alt="DOC'S FITNESS\. YOUR WORKOUTS ARE HERE\."/.test(
+    const headerImgTagPresent = /<img src="\$\{opts\.headerImageUrl\}" width="600" height="220" alt="\$\{escapeHtml\(opts\.headerAlt\)\}"/.test(
       emailTemplateSrc
     );
-    const headerImgResponsiveWidth = /<img src="\$\{HEADER_IMAGE_URL\}"[\s\S]{0,200}style="display:block;width:100%;max-width:600px;/.test(
+    const headerImgResponsiveWidth = /<img src="\$\{opts\.headerImageUrl\}"[\s\S]{0,200}style="display:block;width:100%;max-width:600px;/.test(
+      emailTemplateSrc
+    );
+    const headerParamsAreRequired = /renderEmailDocument\(opts: \{ bodyHtml: string; footerHtml: string; headerImageUrl: string; headerAlt: string \}\)/.test(
       emailTemplateSrc
     );
     const noDataUriAnywhere = !/data:image/.test(emailTemplateSrc);
     const oldBadgeLogoUrlGone = !/BADGE_LOGO_URL/.test(emailTemplateSrc);
     record(
-      '[email/brand/header-image] the header is one real, stable, hosted https image (never a data URI, never the fragile Metro-hashed bundle path, never the old separate badge-img+eyebrow+headline HTML), displayed at the real 600px slot width, with alt text carrying the same message',
-      headerImageUrlConst && appUrlIsGithubPages && headerImgTagPresent && headerImgResponsiveWidth && noDataUriAnywhere && oldBadgeLogoUrlGone,
-      JSON.stringify({ headerImageUrlConst, appUrlIsGithubPages, headerImgTagPresent, headerImgResponsiveWidth, noDataUriAnywhere, oldBadgeLogoUrlGone })
+      '[email/brand/header-image] the header is one real, stable, hosted https image (never a data URI, never the fragile Metro-hashed bundle path, never the old separate badge-img+eyebrow+headline HTML), displayed at the real 600px slot width, with its src/alt driven by renderEmailDocument\'s own two required parameters rather than one hardcoded constant',
+      headerImageUrlConst &&
+        appUrlIsGithubPages &&
+        headerImgTagPresent &&
+        headerImgResponsiveWidth &&
+        headerParamsAreRequired &&
+        noDataUriAnywhere &&
+        oldBadgeLogoUrlGone,
+      JSON.stringify({
+        headerImageUrlConst,
+        appUrlIsGithubPages,
+        headerImgTagPresent,
+        headerImgResponsiveWidth,
+        headerParamsAreRequired,
+        noDataUriAnywhere,
+        oldBadgeLogoUrlGone,
+      })
+    );
+
+    // [email/brand/per-email-headers] EMAIL ROUND: four distinct header
+    // bitmaps, one per real distinct headline this app sends -- the logo
+    // and gold eyebrow are pixel-identical across all four (only the white
+    // headline band differs, built by erasing and repainting the ORIGINAL
+    // headline's own exact position/size/font/color with different words,
+    // see public/email-header*.png and the generation technique in this
+    // round's own PR description) -- and each real email builder passes
+    // the one that matches its own headline exactly, with a matching alt
+    // text for an image-blocked client.
+    const fourHeaderUrlConstants =
+      /export const HEADER_IMAGE_URL = `\$\{APP_URL\}\/email-header\.png`/.test(emailTemplateSrc) &&
+      /export const HEADER_IMAGE_URL_BOOKED = `\$\{APP_URL\}\/email-header-booked\.png`/.test(emailTemplateSrc) &&
+      /export const HEADER_IMAGE_URL_SPOT_CANCELED = `\$\{APP_URL\}\/email-header-spot-canceled\.png`/.test(emailTemplateSrc) &&
+      /export const HEADER_IMAGE_URL_IN = `\$\{APP_URL\}\/email-header-in\.png`/.test(emailTemplateSrc);
+    // Fresh, local reads -- welcomeEmailSrc/bookingEmailsSrc are declared
+    // inside OTHER, already-closed `{ }` blocks elsewhere in this file, out
+    // of scope here.
+    const perEmailHeaderBookingEmailsSrc = fs.readFileSync(
+      path.join(__dirname, '..', 'supabase', 'functions', '_shared', 'bookingEmails.ts'),
+      'utf8'
+    );
+    const perEmailHeaderWelcomeEmailSrc = fs.readFileSync(
+      path.join(__dirname, '..', 'supabase', 'functions', '_shared', 'welcomeEmail.ts'),
+      'utf8'
+    );
+    const sundayDropUsesWorkoutsHeader =
+      /headerImageUrl: HEADER_IMAGE_URL,\s*headerAlt: "DOC'S FITNESS\. YOUR WORKOUTS ARE HERE\."/.test(emailTemplateSrc);
+    const bookingConfirmationUsesBookedHeader =
+      /headerImageUrl: HEADER_IMAGE_URL_BOOKED,\s*headerAlt: "DOC'S FITNESS\. YOU'RE BOOKED\."/.test(perEmailHeaderBookingEmailsSrc);
+    const cancellationConfirmationUsesCanceledHeader =
+      /headerImageUrl: HEADER_IMAGE_URL_SPOT_CANCELED,\s*headerAlt: "DOC'S FITNESS\. YOUR SPOT IS CANCELED\."/.test(
+        perEmailHeaderBookingEmailsSrc
+      );
+    const welcomeUsesInHeader =
+      /headerImageUrl: HEADER_IMAGE_URL_IN,\s*headerAlt: "DOC'S FITNESS\. YOU'RE IN\."/.test(perEmailHeaderWelcomeEmailSrc);
+    record(
+      '[email/brand/per-email-headers] four distinct header images exist (logo/eyebrow pixel-identical, only the white headline band differs), and each real email builder passes the exact one matching its own headline: Sunday Drop keeps YOUR WORKOUTS ARE HERE, booking confirmation gets YOU\'RE BOOKED, cancellation confirmation gets YOUR SPOT IS CANCELED, and all three welcome versions share YOU\'RE IN',
+      fourHeaderUrlConstants &&
+        sundayDropUsesWorkoutsHeader &&
+        bookingConfirmationUsesBookedHeader &&
+        cancellationConfirmationUsesCanceledHeader &&
+        welcomeUsesInHeader,
+      JSON.stringify({
+        fourHeaderUrlConstants,
+        sundayDropUsesWorkoutsHeader,
+        bookingConfirmationUsesBookedHeader,
+        cancellationConfirmationUsesCanceledHeader,
+        welcomeUsesInHeader,
+      })
+    );
+
+    // [email/brand/body-no-longer-repeats-headline] EMAIL ROUND: "the body
+    // no longer repeats that headline" -- the old 30px live HTML headline
+    // div (YOU'RE BOOKED / YOUR SPOT IS CANCELED / YOU'RE IN.) must be
+    // genuinely gone from each body, not just moved somewhere else in the
+    // same file; each body's own FIRST rendered line is now the next piece
+    // of real content (the class name for a booking, the intro paragraph
+    // for a welcome email). A plain substring search for "YOU'RE IN."
+    // alone would falsely pass even on broken code, since that exact text
+    // still legitimately appears as the header's own alt-text argument
+    // now -- this checks the OLD BODY DIV SHAPE specifically is gone.
+    const bookedHeadlineDivGone = !/font-size:30px;letter-spacing:0\.5px;margin-bottom:14px;font-family:\$\{HEADLINE_FONT_STACK\};">YOU'RE BOOKED<\/div>/.test(
+      perEmailHeaderBookingEmailsSrc
+    );
+    const canceledHeadlineDivGone = !/font-size:30px;letter-spacing:0\.5px;margin-bottom:14px;font-family:\$\{HEADLINE_FONT_STACK\};">YOUR SPOT IS CANCELED<\/div>/.test(
+      perEmailHeaderBookingEmailsSrc
+    );
+    const welcomeHeadlineDivGone = !/font-size:30px;letter-spacing:0\.5px;margin-bottom:12px;font-family:\$\{HEADLINE_FONT_STACK\};">YOU'RE IN\.<\/div>/.test(
+      perEmailHeaderWelcomeEmailSrc
+    );
+    // The booking confirmation body's own first rendered element is now
+    // the class name (21px headline font), directly after the opening
+    // backtick -- confirming content genuinely moved up to fill the space
+    // rather than just deleting a line and leaving a gap.
+    const bookingBodyStartsWithClassName = /bodyHtml = `<div class="text-strong" style="color:\$\{LIGHT\.text\};font-size:21px;letter-spacing:0\.3px;font-family:\$\{HEADLINE_FONT_STACK\};margin-top:4px;margin-bottom:4px;">\$\{escapeHtml\(facts\.className\)\}<\/div>/.test(
+      perEmailHeaderBookingEmailsSrc
+    );
+    const welcomeBodyStartsWithIntro = /return `<div class="text-strong" style="color:\$\{LIGHT\.text\};font-size:15px;line-height:22px;margin-top:4px;margin-bottom:18px;font-family:\$\{BODY_FONT_STACK\};">\$\{copy\.intro\}<\/div>/.test(
+      perEmailHeaderWelcomeEmailSrc
+    );
+    record(
+      "[email/brand/body-no-longer-repeats-headline] the old 30px live headline div is gone from each body (booking confirmation, cancellation confirmation, welcome) -- each body's own first rendered line is now the next real piece of content, filling the space the headline used to take",
+      bookedHeadlineDivGone &&
+        canceledHeadlineDivGone &&
+        welcomeHeadlineDivGone &&
+        bookingBodyStartsWithClassName &&
+        welcomeBodyStartsWithIntro,
+      JSON.stringify({
+        bookedHeadlineDivGone,
+        canceledHeadlineDivGone,
+        welcomeHeadlineDivGone,
+        bookingBodyStartsWithClassName,
+        welcomeBodyStartsWithIntro,
+      })
     );
 
     // [email/brand/header-image-alt-fallback] Round 61 Part 3: a real
@@ -15548,7 +15895,7 @@ async function run() {
     // broken-image fallback) show only the card's own background, the
     // identical inversion-safe pairing the body's day/date labels and
     // workout names already use, never a second brand color of their own.
-    const altFallbackHasDeclaredSize = /<img src="\$\{HEADER_IMAGE_URL\}" width="600" height="220"/.test(emailTemplateSrc);
+    const altFallbackHasDeclaredSize = /<img src="\$\{opts\.headerImageUrl\}" width="600" height="220"/.test(emailTemplateSrc);
     const altFallbackStyledForLegibility =
       /color:\$\{LIGHT\.text\};font-size:18px;font-weight:700;font-family:\$\{LABEL_FONT_STACK\};" \/>/.test(
         emailTemplateSrc
@@ -15560,10 +15907,10 @@ async function run() {
     // `background-color:${LIGHT.cardBg}` a few lines further down the
     // markup, producing a false failure on correct code (caught directly
     // by a real suite run before trusting this check).
-    const headerImgTagMatch = emailTemplateSrc.match(/<img src="\$\{HEADER_IMAGE_URL\}"[^>]*\/>/);
+    const headerImgTagMatch = emailTemplateSrc.match(/<img src="\$\{opts\.headerImageUrl\}"[^>]*\/>/);
     const altFallbackHasNoLiveBackgroundColor = !!headerImgTagMatch && !/background-color:/.test(headerImgTagMatch[0]);
     const headerSlotTdUsesCardBgNotGreenDeep =
-      /<tr><td class="card-bg" style="background-color:\$\{LIGHT\.cardBg\};padding:0;line-height:0;font-size:0;">\s*<img src="\$\{HEADER_IMAGE_URL\}"/.test(
+      /<tr><td class="card-bg" style="background-color:\$\{LIGHT\.cardBg\};padding:0;line-height:0;font-size:0;">\s*<img src="\$\{opts\.headerImageUrl\}"/.test(
         emailTemplateSrc
       ) && !/background-color:\$\{LIGHT\.greenDeep\}/.test(emailTemplateSrc);
     record(
@@ -15579,9 +15926,17 @@ async function run() {
     // a stale comment pretending to be current), and the new one must be
     // the literal, real string the header image also carries, not a
     // close-but-different rewording of it.
+    //
+    // EMAIL ROUND: the header's alt text is no longer a hardcoded literal
+    // inside emailLayout.ts's own renderEmailDocument() -- it's a REQUIRED
+    // parameter (opts.headerAlt) every builder supplies its own value for.
+    // "matches the header image's own baked-in headline" is now checked
+    // the same way [email/brand/per-email-headers] already checks it
+    // elsewhere in this file: weeklyReleaseEmail.ts's own real call site
+    // must pass the exact headerAlt string that matches its own subject.
     const subjectIsNewPhrase = /return \{ subject: 'YOUR WORKOUTS ARE HERE', html, weekLabel/.test(emailTemplateSrc);
     const oldSubjectPhraseGone = !/THE NEW WEEK IS LIVE/.test(emailTemplateSrc);
-    const subjectMatchesHeaderAltText = /alt="DOC'S FITNESS\. YOUR WORKOUTS ARE HERE\."/.test(emailTemplateSrc);
+    const subjectMatchesHeaderAltText = /headerAlt: "DOC'S FITNESS\. YOUR WORKOUTS ARE HERE\."/.test(emailTemplateSrc);
     record(
       '[email/brand/subject-line] the subject is exactly "YOUR WORKOUTS ARE HERE", matching the header image\'s own baked-in headline -- the old "THE NEW WEEK IS LIVE" subject is fully retired, not just superseded',
       subjectIsNewPhrase && oldSubjectPhraseGone && subjectMatchesHeaderAltText,

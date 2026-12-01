@@ -12,6 +12,7 @@ import type { getSupabaseAdmin } from './supabaseAdmin.ts';
 import {
   APP_URL,
   CTA_IMAGE_URL,
+  HEADER_IMAGE_URL,
   LABEL_FONT_STACK,
   HEADLINE_FONT_STACK,
   LIGHT,
@@ -216,9 +217,15 @@ export async function buildWeeklyReleaseEmail(admin: SupabaseAdmin, weekId: stri
 -->
 ${renderOpenAppButtonHtml()}`;
 
+  // EMAIL ROUND: no change for this email at all -- same header image,
+  // same alt text, same subject, same body. Every OTHER email now gets
+  // its own header headline (see emailLayout.ts's own top comment); this
+  // one keeps exactly what it always had.
   const html = renderEmailDocument({
     bodyHtml,
     footerHtml: renderFooterHtml({ includeOptOut: true }),
+    headerImageUrl: HEADER_IMAGE_URL,
+    headerAlt: "DOC'S FITNESS. YOUR WORKOUTS ARE HERE.",
   });
 
   return { subject: 'YOUR WORKOUTS ARE HERE', html, weekLabel: `Week of ${formatMD(week.week_start_date)}` };

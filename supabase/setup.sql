@@ -89,6 +89,14 @@ create table if not exists public.profiles (
   -- cycle earn a second real trial. This is the real gate create-checkout
   -- and MembershipsScreen both read now.
   has_used_trial boolean not null default false,
+  -- EMAIL ROUND (migration_044): the one permanent flag every welcome-email
+  -- send path claims atomically (an UPDATE guarded on "where ... and
+  -- welcome_sent_at is null") before dispatching anything -- the in-person
+  -- door's own immediate send (handle_new_user below), stripe-webhook's
+  -- own CREW send the instant real online access is granted, and
+  -- send_neutral_welcome_emails_if_due()'s 30-minute sweep. Null means
+  -- "nothing sent yet."
+  welcome_sent_at timestamptz,
   created_at timestamptz not null default now()
 );
 
@@ -229,6 +237,15 @@ create trigger profiles_has_used_trial_permanent
 -- own exception handler: a missing pg_net/Vault setup (a fresh local test
 -- database, or before the owner's own one-time Vault step) can only ever
 -- skip the email side effect, never block real account creation above it.
+-- EMAIL ROUND (migration_044): also claims welcome_sent_at atomically, as
+-- part of this same insert, for a book_class (IN PERSON door) signup
+-- only -- the one door whose own welcome email still sends immediately.
+-- Every other door is deliberately left unclaimed (null), waiting on
+-- stripe-webhook's own CREW send or send_neutral_welcome_emails_if_due()'s
+-- 30-minute sweep -- see migration_044.sql's own top comment for the full
+-- design. notify-new-signup is now also told the real user id (never
+-- passed before) and whether this trigger claimed the send, so it knows
+-- whether to dispatch anything at all.
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
@@ -240,13 +257,15 @@ declare
   v_signup_path text;
   v_newsletter boolean;
   v_secret text;
+  v_welcome_claimed_at timestamptz;
 begin
   v_display_name := coalesce(nullif(split_part(new.email, '@', 1), ''), 'Member');
   v_signup_path := new.raw_user_meta_data->>'signup_path';
   v_newsletter := coalesce((new.raw_user_meta_data->>'newsletter_opt_in')::boolean, false);
+  v_welcome_claimed_at := case when v_signup_path = 'book_class' then now() else null end;
 
-  insert into public.profiles (id, display_name, created_at, signup_path, newsletter_opt_in)
-  values (new.id, v_display_name, now(), v_signup_path, v_newsletter)
+  insert into public.profiles (id, display_name, created_at, signup_path, newsletter_opt_in, welcome_sent_at)
+  values (new.id, v_display_name, now(), v_signup_path, v_newsletter, v_welcome_claimed_at)
   on conflict (id) do nothing;
 
   begin
@@ -255,10 +274,12 @@ begin
       perform net.http_post(
         url := 'https://qooezwnskaqvmquydijg.supabase.co/functions/v1/notify-new-signup',
         body := jsonb_build_object(
+          'user_id', new.id,
           'email', new.email,
           'display_name', v_display_name,
           'signup_path', v_signup_path,
-          'newsletter_opt_in', v_newsletter
+          'newsletter_opt_in', v_newsletter,
+          'welcome_claimed', v_welcome_claimed_at is not null
         ),
         headers := jsonb_build_object('Content-Type', 'application/json', 'x-webhook-secret', v_secret)
       );
@@ -1437,6 +1458,75 @@ begin
         'post-last-call-check',
         '*/15 * * * *',
         $cron$select public.post_last_call_if_due();$cron$
+      );
+    end if;
+  end if;
+end;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- EMAIL ROUND (migration_044) -- the welcome email's own 30-minute
+-- NEUTRAL fallback. See that migration's own top comment for the full
+-- three-path design (the in-person door's own immediate send, stripe-
+-- webhook's own CREW send, and this sweep). The vault-secret read happens
+-- once, before the loop -- if it's missing, this returns immediately,
+-- claiming nothing, so the next tick gets a genuine, unclaimed retry.
+-- ----------------------------------------------------------------------------
+create or replace function public.send_neutral_welcome_emails_if_due()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  r record;
+  v_secret text;
+begin
+  begin
+    select decrypted_secret into v_secret from vault.decrypted_secrets where name = 'db_webhook_secret';
+  exception when others then
+    v_secret := null;
+  end;
+
+  if v_secret is null then
+    return;
+  end if;
+
+  for r in
+    select p.id, u.email, p.display_name
+    from public.profiles p
+    join auth.users u on u.id = p.id
+    where p.welcome_sent_at is null
+      and p.created_at <= now() - interval '30 minutes'
+      and (p.signup_path is distinct from 'book_class')
+      and not public.has_full_content_access(p.id)
+  loop
+    update public.profiles set welcome_sent_at = now()
+    where id = r.id and welcome_sent_at is null;
+
+    if found then
+      begin
+        perform net.http_post(
+          url := 'https://qooezwnskaqvmquydijg.supabase.co/functions/v1/send-neutral-welcome-email',
+          body := jsonb_build_object('email', r.email, 'display_name', r.display_name),
+          headers := jsonb_build_object('Content-Type', 'application/json', 'x-webhook-secret', v_secret)
+        );
+      exception when others then
+        raise warning 'send_neutral_welcome_emails_if_due: could not dispatch for % (%)', r.id, sqlerrm;
+      end;
+    end if;
+  end loop;
+end;
+$$;
+
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    if not exists (select 1 from cron.job where jobname = 'send-neutral-welcome-emails') then
+      perform cron.schedule(
+        'send-neutral-welcome-emails',
+        '*/10 * * * *',
+        $cron$select public.send_neutral_welcome_emails_if_due();$cron$
       );
     end if;
   end if;
