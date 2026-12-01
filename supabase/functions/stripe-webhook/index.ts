@@ -2,6 +2,8 @@ import { getStripe } from '../_shared/stripe.ts';
 import { getSupabaseAdmin } from '../_shared/supabaseAdmin.ts';
 import { planForPriceId } from '../_shared/prices.ts';
 import { sendEmail } from '../_shared/resend.ts';
+import { dispatchToMembers } from '../_shared/memberEmailDispatch.ts';
+import { buildWelcomeEmail } from '../_shared/welcomeEmail.ts';
 
 type SupabaseAdmin = ReturnType<typeof getSupabaseAdmin>;
 
@@ -125,6 +127,62 @@ async function upsertSubscription(
   // false would be silently reverted by the database.
   if (subscription.trial_end) {
     await admin.from('profiles').update({ has_used_trial: true }).eq('id', userId);
+  }
+
+  // EMAIL ROUND: the ONLINE door's own welcome email never sends at
+  // account creation (see notify-new-signup/index.ts) -- it waits here,
+  // for the exact instant a trial or paid plan is actually granted, which
+  // is always and only this function (every real subscription write in
+  // this whole app flows through upsertSubscription) -- never the
+  // browser's own checkout return, which this app has never trusted for
+  // anything access-related (see this file's own top comment). "Granted"
+  // is the identical condition has_full_content_access() checks for a
+  // subscription row: status 'trialing' or 'active'.
+  //
+  // The claim below -- an UPDATE guarded on `is('welcome_sent_at', null)`
+  // -- is what makes "retries and duplicate webhooks never send twice"
+  // airtight rather than merely likely: only the ONE invocation whose own
+  // UPDATE genuinely affects a row goes on to build and dispatch anything.
+  // A redelivered event, or two real Stripe events landing for the same
+  // account moments apart (checkout.session.completed and
+  // customer.subscription.created commonly both fire for one brand-new
+  // subscription), both attempt this same claim, and only the first one
+  // wins. An account that already has a welcome -- the in-person door's
+  // own immediate send, or an earlier successful CREW send -- is already
+  // excluded by the exact same guard; there is nothing further to check.
+  // A failure anywhere in this block only ever logs, same isolation
+  // convention as sendPaymentAlert below -- it can never surface as a
+  // failed webhook, and it can never undo or retry the claim itself (an
+  // email failure after a successful claim means this account simply
+  // doesn't get a welcome, the same accepted trade-off this app's other
+  // claim-then-best-effort-send flows already make, e.g. migration_040's
+  // booking/cancellation email triggers).
+  if (subscription.status === 'trialing' || subscription.status === 'active') {
+    try {
+      const { data: claimed } = await admin
+        .from('profiles')
+        .update({ welcome_sent_at: new Date().toISOString() })
+        .eq('id', userId)
+        .is('welcome_sent_at', null)
+        .select('id, display_name');
+      if (claimed && claimed.length > 0) {
+        const { data: authUser } = await admin.auth.admin.getUserById(userId);
+        const email = authUser?.user?.email;
+        if (email) {
+          const welcome = buildWelcomeEmail('crew');
+          const dispatchResult = await dispatchToMembers(welcome.subject, welcome.html, [
+            { email, display_name: claimed[0].display_name ?? 'Member' },
+          ]);
+          if (!dispatchResult.ok) {
+            console.error('stripe-webhook: crew welcome dispatch failed for', userId, dispatchResult.errors);
+          }
+        } else {
+          console.error('stripe-webhook: crew welcome claimed but no email found for', userId);
+        }
+      }
+    } catch (err) {
+      console.error('stripe-webhook: crew welcome send failed for', userId, err);
+    }
   }
 
   // Monthly Unlimited (IN PERSON) also mirrors onto profiles.in_person_plan

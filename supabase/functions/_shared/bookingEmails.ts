@@ -7,7 +7,18 @@
 // send-cancellation-email from a live, server-side re-query of the real
 // booking/session/profile/plan rows -- this file only ever renders what
 // it's handed, it never queries anything itself.
-import { BODY_FONT_STACK, HEADLINE_FONT_STACK, LABEL_FONT_STACK, LIGHT, escapeHtml, renderEmailDocument, renderFooterHtml, renderOpenAppButtonHtml } from './emailLayout.ts';
+import {
+  BODY_FONT_STACK,
+  HEADER_IMAGE_URL_BOOKED,
+  HEADER_IMAGE_URL_SPOT_CANCELED,
+  HEADLINE_FONT_STACK,
+  LABEL_FONT_STACK,
+  LIGHT,
+  escapeHtml,
+  renderEmailDocument,
+  renderFooterHtml,
+  renderOpenAppButtonHtml,
+} from './emailLayout.ts';
 
 export type BookingPaymentMethod = 'unlimited' | 'pack_credit' | 'drop_in_paid' | 'first_class_free' | 'pilates_paid';
 
@@ -172,13 +183,15 @@ const ADDRESS_LINK_HTML = `<a href="${GYM_MAPS_URL}" style="display:block;text-d
 // 1. MEMBER BOOKING CONFIRMATION. No personalization by name, matching
 // the welcome email's own established convention (Round 64) -- the
 // brief's own copy block for this email never addresses the member
-// directly either.
+// directly either. EMAIL ROUND: the "YOU'RE BOOKED" headline no longer
+// repeats here as a live body div -- it lives in the green header image
+// alone (HEADER_IMAGE_URL_BOOKED) -- so the body starts with the next
+// line, the class name, moved up to fill the space.
 export function buildBookingConfirmationEmail(facts: BookingFacts): RenderedEmail {
   const { day, month, date, time } = formatClassDateParts(facts.startAtIso);
   const subject = `YOU'RE BOOKED · ${facts.className} · ${day} ${month} ${date}`;
 
-  const bodyHtml = `<div class="text-strong" style="color:${LIGHT.text};font-size:30px;letter-spacing:0.5px;margin-bottom:14px;font-family:${HEADLINE_FONT_STACK};">YOU'RE BOOKED</div>
-<div class="text-strong" style="color:${LIGHT.text};font-size:21px;letter-spacing:0.3px;font-family:${HEADLINE_FONT_STACK};margin-bottom:4px;">${escapeHtml(facts.className)}</div>
+  const bodyHtml = `<div class="text-strong" style="color:${LIGHT.text};font-size:21px;letter-spacing:0.3px;font-family:${HEADLINE_FONT_STACK};margin-top:4px;margin-bottom:4px;">${escapeHtml(facts.className)}</div>
 <div class="text-muted" style="color:${LIGHT.textMuted};font-size:13px;letter-spacing:0.5px;font-weight:700;font-family:${LABEL_FONT_STACK};margin-bottom:10px;">${escapeHtml(day)}, ${escapeHtml(month)} ${escapeHtml(date)} · ${escapeHtml(time)}</div>
 ${ADDRESS_LINK_HTML}
 <div class="text-strong" style="color:${LIGHT.text};font-size:15px;line-height:22px;margin-top:16px;font-family:${BODY_FONT_STACK};">Paid with: ${escapeHtml(paymentLineFor(facts))}</div>
@@ -186,7 +199,12 @@ ${ADDRESS_LINK_HTML}
 <div class="text-strong" style="color:${LIGHT.text};font-size:15px;line-height:22px;margin-top:10px;font-family:${BODY_FONT_STACK};">See you at the Boathouse.</div>
 ${renderOpenAppButtonHtml()}`;
 
-  const html = renderEmailDocument({ bodyHtml, footerHtml: renderFooterHtml({ includeOptOut: false }) });
+  const html = renderEmailDocument({
+    bodyHtml,
+    footerHtml: renderFooterHtml({ includeOptOut: false }),
+    headerImageUrl: HEADER_IMAGE_URL_BOOKED,
+    headerAlt: "DOC'S FITNESS. YOU'RE BOOKED.",
+  });
   return { subject, html };
 }
 
@@ -210,7 +228,10 @@ function renderBookAnotherClassButtonHtml(): string {
 </table>`;
 }
 
-// 2. MEMBER CANCELLATION CONFIRMATION.
+// 2. MEMBER CANCELLATION CONFIRMATION. EMAIL ROUND: the "YOUR SPOT IS
+// CANCELED" headline no longer repeats here either -- it lives in the
+// green header image alone (HEADER_IMAGE_URL_SPOT_CANCELED) -- body
+// starts with the class name.
 export function buildCancellationConfirmationEmail(facts: CancellationFacts): RenderedEmail {
   const { day, month, date, time } = formatClassDateParts(facts.startAtIso);
   const subject = `CANCELED · ${facts.className} · ${day} ${month} ${date}`;
@@ -220,13 +241,17 @@ export function buildCancellationConfirmationEmail(facts: CancellationFacts): Re
     ? `<div class="text-strong" style="color:${LIGHT.text};font-size:15px;line-height:22px;margin-top:16px;font-family:${BODY_FONT_STACK};">${escapeHtml(refundLine)}</div>`
     : '';
 
-  const bodyHtml = `<div class="text-strong" style="color:${LIGHT.text};font-size:30px;letter-spacing:0.5px;margin-bottom:14px;font-family:${HEADLINE_FONT_STACK};">YOUR SPOT IS CANCELED</div>
-<div class="text-strong" style="color:${LIGHT.text};font-size:21px;letter-spacing:0.3px;font-family:${HEADLINE_FONT_STACK};margin-bottom:4px;">${escapeHtml(facts.className)}</div>
+  const bodyHtml = `<div class="text-strong" style="color:${LIGHT.text};font-size:21px;letter-spacing:0.3px;font-family:${HEADLINE_FONT_STACK};margin-top:4px;margin-bottom:4px;">${escapeHtml(facts.className)}</div>
 <div class="text-muted" style="color:${LIGHT.textMuted};font-size:13px;letter-spacing:0.5px;font-weight:700;font-family:${LABEL_FONT_STACK};">${escapeHtml(day)}, ${escapeHtml(month)} ${escapeHtml(date)} · ${escapeHtml(time)}</div>
 ${refundHtml}
 ${renderBookAnotherClassButtonHtml()}`;
 
-  const html = renderEmailDocument({ bodyHtml, footerHtml: renderFooterHtml({ includeOptOut: false }) });
+  const html = renderEmailDocument({
+    bodyHtml,
+    footerHtml: renderFooterHtml({ includeOptOut: false }),
+    headerImageUrl: HEADER_IMAGE_URL_SPOT_CANCELED,
+    headerAlt: "DOC'S FITNESS. YOUR SPOT IS CANCELED.",
+  });
   return { subject, html };
 }
 

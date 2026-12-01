@@ -56,3 +56,9 @@ verify_jwt = false
 # same admin-only gate as admin-send-test-email above.
 [functions.admin-send-test-booking-emails]
 verify_jwt = true
+
+# EMAIL ROUND: migration_044.sql's own send_neutral_welcome_emails_if_due()
+# pg_cron sweep calls this over pg_net, never a signed-in member — same
+# shared-secret shape as notify-new-signup/send-weekly-release-email above.
+[functions.send-neutral-welcome-email]
+verify_jwt = false

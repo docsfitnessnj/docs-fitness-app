@@ -87,24 +87,48 @@ in the browser.
   in its own try/catch at the call site so a Resend failure can never
   surface as a failed webhook. This is an owner-only alert — it never
   touches `email_settings`/EMAIL TEST MODE, since it only ever reaches
-  Doc's own inbox regardless.
-- `notify-new-signup` (migration_033, Round 56; widened Round 64) — called
-  by `handle_new_user()`'s own Postgres trigger over `pg_net`, once per new
-  account, with the signup's email/display name/`signup_path` (which of
-  the About page's two fast-path doors, if any, was tapped) and whether
-  the newsletter checkbox was checked. Sends Doc's New Member Alert (a
-  direct `sendEmail()` call, untouched by EMAIL TEST MODE — it only ever
-  reaches Doc's own inbox), adds the new member to the Resend Audience "The
-  Weekly Kettlebell" if the checkbox was checked, and — Round 64 — sends
-  the new member their own WELCOME TO DOC'S FITNESS email (online or
-  in-person, picked by `signup_path` via `_shared/welcomeEmail.ts`'s
-  `pickWelcomeVersion()`), routed through `_shared/memberEmailDispatch.ts`'s
-  `dispatchToMembers()` with that one member as the recipient — the same
-  EMAIL TEST MODE enforcement point the Sunday Drop uses. All three jobs
-  are independent and best-effort; a failure in any one (including the new
-  welcome-email send) is logged, never thrown back at the trigger. No
-  Supabase JWT exists inside a Postgres trigger, so `verify_jwt` is `false`
-  here; `DB_WEBHOOK_SECRET` (below) is the real gate instead.
+  Doc's own inbox regardless. EMAIL ROUND: `upsertSubscription()` (the one
+  function every real subscription write in this app flows through) also
+  sends the new member's own THE CREW welcome email, the instant a trial
+  or paid online plan is actually granted (`subscription.status` is
+  `trialing`/`active`) — an UPDATE guarded on
+  `profiles.welcome_sent_at is null` is the atomic claim that makes this
+  exactly-once even across two Stripe events landing moments apart or a
+  redelivered webhook; only the invocation whose own UPDATE genuinely
+  affects a row goes on to send anything, through
+  `_shared/memberEmailDispatch.ts`'s `dispatchToMembers()` like every other
+  member-facing send.
+- `notify-new-signup` (migration_033, Round 56; widened Round 64; EMAIL
+  ROUND) — called by `handle_new_user()`'s own Postgres trigger over
+  `pg_net`, once per new account, with the signup's user id/email/display
+  name/`signup_path` (which of the About page's two fast-path doors, if
+  any, was tapped), whether the newsletter checkbox was checked, and
+  (EMAIL ROUND) `welcome_claimed` — whether the trigger itself already
+  atomically claimed `profiles.welcome_sent_at` for this exact signup.
+  Sends Doc's New Member Alert (a direct `sendEmail()` call, untouched by
+  EMAIL TEST MODE — it only ever reaches Doc's own inbox) and adds the new
+  member to the Resend Audience "The Weekly Kettlebell" if the checkbox
+  was checked, unconditionally. The new member's own welcome email,
+  though, now sends ONLY when `welcome_claimed` is true — which only ever
+  happens for the `book_class` (IN PERSON) door, the one door that still
+  gets an immediate welcome at account creation. Every other door
+  (`online_trial`/`undecided`/no `signup_path`) gets nothing here at all —
+  see `_shared/welcomeEmail.ts`'s own top comment and `stripe-webhook`'s
+  entry above for where its welcome actually comes from. All jobs are
+  independent and best-effort; a failure in any one is logged, never
+  thrown back at the trigger. No Supabase JWT exists inside a Postgres
+  trigger, so `verify_jwt` is `false` here; `DB_WEBHOOK_SECRET` (below) is
+  the real gate instead.
+- `send-neutral-welcome-email` (migration_044, EMAIL ROUND) — called by
+  `send_neutral_welcome_emails_if_due()`'s own `pg_net` call, every 10
+  minutes, for any account that still has no welcome 30+ minutes after
+  creation and still has no full access — the real atomic claim (the same
+  `welcome_sent_at is null`-guarded UPDATE shape) already happened inside
+  that SQL function, per candidate, before this call was ever made, so
+  this function has no idempotency logic of its own: it just renders the
+  NEUTRAL welcome copy (`_shared/welcomeEmail.ts`) and sends it through
+  `dispatchToMembers()`. Same `DB_WEBHOOK_SECRET` gate as every other
+  trigger-fired function here.
 - `send-weekly-release-email` (migration_033, Round 56) — called by
   `release_scheduled_weeks_if_due()`'s own `pg_net` call, exactly once per
   released week (the same `released_at is null` guard that already makes
@@ -124,13 +148,14 @@ in the browser.
   direction. `verify_jwt` is `true`; a real signed-in admin session is
   required, checked the same way every other admin-only Edge Function in
   this app does.
-- `admin-send-test-welcome-emails` (Round 64) — a **permanent** admin-only
-  feature (the EMAIL admin screen's SEND TEST WELCOME EMAILS button,
-  beside SEND TEST EMAIL), reachable any number of times. Sends BOTH
-  welcome-email versions — ONLINE and IN PERSON — straight to Doc's own
-  inbox through the exact same `_shared/welcomeEmail.ts` renderer
-  `notify-new-signup` uses, each tagged in its subject (`[WELCOME TEST:
-  ONLINE]`/`[WELCOME TEST: IN PERSON]`) so they're easy to tell apart.
+- `admin-send-test-welcome-emails` (Round 64; EMAIL ROUND) — a
+  **permanent** admin-only feature (the EMAIL admin screen's SEND TEST
+  WELCOME EMAILS button, beside SEND TEST EMAIL), reachable any number of
+  times. Sends all THREE welcome-email versions — THE CREW, NEUTRAL, and
+  IN PERSON — straight to Doc's own inbox through the exact same
+  `_shared/welcomeEmail.ts` renderer every real send path above uses, each
+  tagged in its subject (`[WELCOME TEST: CREW]`/`[WELCOME TEST:
+  NEUTRAL]`/`[WELCOME TEST: IN PERSON]`) so they're easy to tell apart.
   Same asymmetry as `admin-send-test-email`: deliberately never imports
   `dispatchToMembers`, so it's unaffected by EMAIL TEST MODE. `verify_jwt`
   is `true`, same admin check as every other admin-only function here.
@@ -168,12 +193,13 @@ Functions -> Secrets), never in this repo:
   while importing the existing subscriber list via CSV). If unset,
   `notify-new-signup` looks it up by name on first use and creates it if
   it doesn't exist yet — setting this just skips that lookup.
-- `DB_WEBHOOK_SECRET` (Round 56) — a shared secret ONLY you generate, used
-  so `migration_033.sql`'s own Postgres triggers (`handle_new_user()`,
-  `release_scheduled_weeks_if_due()`) can call `notify-new-signup` and
-  `send-weekly-release-email` over `pg_net` and prove it's really them —
-  neither function has a Supabase JWT to check instead, since a Postgres
-  trigger has no session of its own. **Two places, the same value:**
+- `DB_WEBHOOK_SECRET` (Round 56; also read by every later trigger-fired
+  function added since, including migration_044's own
+  `send-neutral-welcome-email`) — a shared secret ONLY you generate, used
+  so a Postgres trigger/cron function can call one of these Edge Functions
+  over `pg_net` and prove it's really them — none of them has a Supabase
+  JWT to check instead, since a Postgres trigger has no session of its
+  own. **Two places, the same value:**
   1. In the Supabase SQL editor, run:
      `select vault.create_secret('<a long random string you generate>', 'db_webhook_secret');`
   2. Set `DB_WEBHOOK_SECRET` to that exact same string as an Edge Function
