@@ -32,7 +32,24 @@ export type AdminMember = {
   // admin-granted class pack row (migration_035), for migrating existing
   // Somble members. 0 if one was never granted.
   packCreditsRemaining: number;
+  // SMALL ROUND (migration_042) — the real has_full_content_access()
+  // result for this member, read straight off admin_list_members() rather
+  // than re-derived here from sub_status/is_admin a second time. Drives
+  // the THE CREW / DOCKSIDE split at the top of the screen.
+  hasFullAccess: boolean;
 };
+
+// SMALL ROUND — the roster's own real total/crew/dockside counts, with
+// Doc's own admin row excluded (she's the one looking at this screen, not
+// a member of either group). Exported so the screen's own derivation
+// stays this one function, not a second, possibly-drifted reimplementation.
+export type MemberCounts = { total: number; crew: number; dockside: number };
+
+export function countMembers(members: AdminMember[]): MemberCounts {
+  const real = members.filter((m) => !m.isAdmin);
+  const crew = real.filter((m) => m.hasFullAccess).length;
+  return { total: real.length, crew, dockside: real.length - crew };
+}
 
 // The 7 sections Member Manager groups the roster into, in the exact order
 // Doc wants them shown, each carrying its own header copy. Monthly
@@ -69,6 +86,7 @@ type Row = {
   group_chat_muted: boolean | null;
   legacy_starting_count: number | null;
   pack_credits_remaining: number | null;
+  has_full_access: boolean | null;
 };
 
 function formatDate(iso: string | null): string {
@@ -140,6 +158,7 @@ function mapRow(row: Row): AdminMember {
     groupChatMuted: row.group_chat_muted ?? false,
     legacyStartingCount: row.legacy_starting_count ?? 0,
     packCreditsRemaining: row.pack_credits_remaining ?? 0,
+    hasFullAccess: row.has_full_access ?? false,
   };
 }
 
@@ -183,6 +202,8 @@ export function useAdminMembers(active: boolean) {
     [members]
   );
 
+  const counts = useMemo(() => countMembers(members), [members]);
+
   // Doc's Group Chat mute toggle — same admin-writes-another-profile path as
   // badge grants, allowed by migration_012.sql's "admin can update any
   // profile" policy. Live for the muted member within seconds regardless
@@ -224,5 +245,5 @@ export function useAdminMembers(active: boolean) {
     return { error: null };
   };
 
-  return { members, grouped, loading, error, refetch, setMemberMuted, setLegacyStartingCount, setPackCredits };
+  return { members, grouped, counts, loading, error, refetch, setMemberMuted, setLegacyStartingCount, setPackCredits };
 }
