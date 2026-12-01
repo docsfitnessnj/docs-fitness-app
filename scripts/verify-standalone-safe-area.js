@@ -11197,6 +11197,201 @@ async function run() {
     await context.close();
   }
 
+  // ===========================================================================
+  // SMALL ROUND: TOTAL MEMBERS / THE CREW / DOCKSIDE at the top of Member
+  // Manager (migration_042's own admin_list_members() has_full_access
+  // column), plus the LEGACY badge finally getting a real icon face on
+  // this screen's own badge grid -- the exact same BadgeIcon component
+  // every other render site (Trophy Case, Profile, post markers) already
+  // shares, verified here in its own real context rather than assumed.
+  //
+  // Roster: the signed-in admin's own row (always excluded from the
+  // count), plus three real members -- two with has_full_access true
+  // (crew), one false (dockside) -- so TOTAL=3, CREW=2, DOCKSIDE=1 is a
+  // real, non-trivial split, not a degenerate 0/0/0 or 1/1/0 case that
+  // could pass by accident.
+  // ---------------------------------------------------------------------------
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            display_name: 'Test Admin',
+            instagram_handle: '',
+            favorite_quote: '',
+            avatar_url: null,
+            how_train: 'boathouse',
+            is_admin: true,
+            show_tomorrows_workout: true,
+            tour_completed_at: new Date(Date.now() - 30 * 86400000).toISOString(),
+            group_chat_muted: false,
+          },
+        ]),
+      })
+    );
+    await page.route('**/rest/v1/rpc/admin_list_members*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            id: 'r76-admin-self',
+            display_name: 'Test Admin',
+            email: 'admin@example.com',
+            how_train: 'boathouse',
+            in_person_plan: null,
+            is_admin: true,
+            created_at: new Date(Date.now() - 400 * 86400000).toISOString(),
+            founding_member: false,
+            sub_status: null,
+            sub_plan: null,
+            sub_current_period_end: null,
+            sub_trial_end: null,
+            sub_cancel_at_period_end: null,
+            group_chat_muted: false,
+            legacy_starting_count: 0,
+            pack_credits_remaining: 0,
+            has_full_access: true,
+          },
+          {
+            id: 'r76-crew-1',
+            display_name: 'Crew Member One',
+            email: 'crew1@example.com',
+            how_train: 'online',
+            in_person_plan: null,
+            is_admin: false,
+            created_at: new Date(Date.now() - 200 * 86400000).toISOString(),
+            founding_member: false,
+            sub_status: 'active',
+            sub_plan: 'monthly',
+            sub_current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(),
+            sub_trial_end: null,
+            sub_cancel_at_period_end: false,
+            group_chat_muted: false,
+            legacy_starting_count: 170,
+            pack_credits_remaining: 0,
+            has_full_access: true,
+          },
+          {
+            id: 'r76-legacy-member',
+            display_name: 'Legacy Member',
+            email: 'legacy-member@example.com',
+            how_train: 'online',
+            in_person_plan: null,
+            is_admin: false,
+            created_at: new Date(Date.now() - 300 * 86400000).toISOString(),
+            founding_member: false,
+            sub_status: 'active',
+            sub_plan: 'annual',
+            sub_current_period_end: new Date(Date.now() + 100 * 86400000).toISOString(),
+            sub_trial_end: null,
+            sub_cancel_at_period_end: false,
+            group_chat_muted: false,
+            legacy_starting_count: 170,
+            pack_credits_remaining: 0,
+            has_full_access: true,
+          },
+          {
+            id: 'r76-dockside-1',
+            display_name: 'Dockside Member',
+            email: 'dockside1@example.com',
+            how_train: 'boathouse',
+            in_person_plan: 'ten_pack',
+            is_admin: false,
+            created_at: new Date(Date.now() - 100 * 86400000).toISOString(),
+            founding_member: false,
+            sub_status: null,
+            sub_plan: null,
+            sub_current_period_end: null,
+            sub_trial_end: null,
+            sub_cancel_at_period_end: null,
+            group_chat_muted: false,
+            legacy_starting_count: 0,
+            pack_credits_remaining: 7,
+            has_full_access: false,
+          },
+        ]),
+      })
+    );
+    // Legacy Member's own LEGACY 100 is a STACKED grant (they're not the
+    // signed-in account, so getLegacyMilestone reads this instead of a
+    // live computation) -- the same shape the pre-existing [legacy/earned]
+    // check already established for the signed-in user's own grant.
+    await page.route('**/rest/v1/badge_grants*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            user_id: 'r76-legacy-member',
+            badge_id: 'legacy',
+            period_key: '100',
+            granted_at: new Date().toISOString(),
+            profiles: { display_name: 'Legacy Member' },
+          },
+        ]),
+      })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleR76 = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleR76) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('sidebar-member-manager').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    const totalText = await page.getByTestId('member-manager-total-count').innerText().catch(() => '');
+    const crewText = await page.getByTestId('member-manager-crew-count').innerText().catch(() => '');
+    const docksideText = await page.getByTestId('member-manager-dockside-count').innerText().catch(() => '');
+    record(
+      "[member-manager/counts] TOTAL MEMBERS/THE CREW/DOCKSIDE read 3/2/1, the admin's own row excluded from all three",
+      totalText === 'TOTAL MEMBERS: 3' && crewText === 'THE CREW: 2' && docksideText === 'DOCKSIDE: 1',
+      JSON.stringify({ totalText, crewText, docksideText })
+    );
+    if (SCREENSHOT_DIR) {
+      await page.getByTestId('member-manager-counts').scrollIntoViewIfNeeded().catch(() => {});
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'member-manager-counts.png') }).catch(() => {});
+    }
+
+    // Now open Legacy Member's own detail view and confirm the badge grid
+    // shows the real icon face (not a bare number), size 44 -- the fourth
+    // distinct render site this round's own kettlewave-icon fix covers,
+    // through the exact same shared BadgeIcon component Trophy Case/post
+    // markers already proved earlier in this file.
+    await page.getByTestId('member-row-Legacy Member').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const detailGlyphText = await page.getByTestId('badge-legacy-glyph').innerText().catch(() => '');
+    const detailIconVisible = await page.getByTestId('badge-legacy-icon').isVisible().catch(() => false);
+    record(
+      '[legacy/icon-member-manager-detail] the member detail badge grid (size 44) shows the real kettlewave icon face plus LEGACY 100, not a bare number',
+      detailGlyphText === '100' && detailIconVisible,
+      JSON.stringify({ detailGlyphText, detailIconVisible })
+    );
+    if (SCREENSHOT_DIR) {
+      const box = await page.getByTestId('badge-legacy-glyph').boundingBox().catch(() => null);
+      if (box) {
+        await page
+          .screenshot({
+            path: path.join(SCREENSHOT_DIR, 'member-manager-legacy-icon-detail.png'),
+            clip: { x: Math.max(0, box.x - 30), y: Math.max(0, box.y - 40), width: box.width + 60, height: box.height + 80 },
+          })
+          .catch(() => {});
+      }
+    }
+    await context.close();
+  }
+
   // [booking/admin-granted-pack-member-view]: the member's own view of an
   // admin-granted balance -- a plain class_packs row (no
   // stripe_checkout_session_id field even reaches the client; ClassPackContext

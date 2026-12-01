@@ -3280,6 +3280,76 @@ $$;
 
 grant execute on function public.has_full_content_access(uuid) to authenticated;
 
+-- SMALL ROUND (migration_042) -- admin_list_members() widens by one column,
+-- has_full_access, computed by calling the real has_full_content_access()
+-- directly rather than re-deriving the same boolean a second time from
+-- sub_status/is_admin here. This has to live down here, after
+-- has_full_content_access() itself is defined -- the original, narrower
+-- definition of this function stays exactly where it was created earlier
+-- in this file (a completely harmless, unused intermediate definition,
+-- nothing between the two ever calls it); this drop+create is what wins
+-- for real, the same two-step shape migration_042.sql uses against an
+-- already-installed database.
+drop function if exists public.admin_list_members();
+
+create function public.admin_list_members()
+returns table (
+  id uuid,
+  display_name text,
+  email text,
+  how_train text,
+  in_person_plan text,
+  is_admin boolean,
+  created_at timestamptz,
+  founding_member boolean,
+  sub_status text,
+  sub_plan text,
+  sub_current_period_end timestamptz,
+  sub_trial_end timestamptz,
+  sub_cancel_at_period_end boolean,
+  group_chat_muted boolean,
+  legacy_starting_count integer,
+  pack_credits_remaining integer,
+  has_full_access boolean
+)
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select
+    p.id,
+    p.display_name,
+    u.email,
+    p.how_train,
+    p.in_person_plan,
+    p.is_admin,
+    p.created_at,
+    (f.id is not null) as founding_member,
+    s.status,
+    s.plan,
+    s.current_period_end,
+    s.trial_end,
+    s.cancel_at_period_end,
+    p.group_chat_muted,
+    p.legacy_starting_count,
+    coalesce(gp.credits_remaining, 0) as pack_credits_remaining,
+    public.has_full_content_access(p.id) as has_full_access
+  from public.profiles p
+  join auth.users u on u.id = p.id
+  left join public.founding_fifty_members f on f.id = p.id
+  left join public.subscriptions s on s.user_id = p.id
+  left join (
+    select cp.user_id, cp.credits_remaining
+    from public.class_packs cp
+    where cp.stripe_checkout_session_id is null
+  ) gp on gp.user_id = p.id
+  where public.is_admin(auth.uid())
+  order by p.created_at asc;
+$$;
+
+grant execute on function public.admin_list_members() to authenticated;
+
 drop policy if exists "scheduled wods readable once their week is released" on public.scheduled_wods;
 drop policy if exists "scheduled wods readable once released, full access only" on public.scheduled_wods;
 create policy "scheduled wods readable once released, full access only"

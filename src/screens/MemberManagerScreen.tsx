@@ -48,7 +48,8 @@ function statusColor(kind: AdminMemberStatusKind): string {
 export function MemberManagerScreen({ visible, onClose }: Props) {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<AdminMember | null>(null);
-  const { grouped, loading, error, setMemberMuted, setLegacyStartingCount, setPackCredits } = useAdminMembers(visible);
+  const { grouped, counts, loading, error, setMemberMuted, setLegacyStartingCount, setPackCredits } =
+    useAdminMembers(visible);
   const badges = useBadges();
   const founding50 = useFoundingFifty();
   const jokerSaveConfirm = useSaveConfirmation();
@@ -302,6 +303,19 @@ export function MemberManagerScreen({ visible, onClose }: Props) {
   return (
     <View style={styles.container}>
       <ModalHeader title="MEMBER MANAGER" onBack={onClose} backTestID="close-member-manager" />
+      <View style={styles.countsCard} testID="member-manager-counts">
+        <Text style={styles.countsTotal} testID="member-manager-total-count">
+          TOTAL MEMBERS: {counts.total}
+        </Text>
+        <View style={styles.countsSplitRow}>
+          <Text style={styles.countsSplitItem} testID="member-manager-crew-count">
+            THE CREW: {counts.crew}
+          </Text>
+          <Text style={styles.countsSplitItem} testID="member-manager-dockside-count">
+            DOCKSIDE: {counts.dockside}
+          </Text>
+        </View>
+      </View>
       <View style={styles.searchWrap}>
         <TextInput
           style={styles.searchInput}
@@ -392,6 +406,32 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background,
+  },
+  // SMALL ROUND -- TOTAL MEMBERS / THE CREW / DOCKSIDE, read straight off
+  // admin_list_members()'s own has_full_access column (migration_042,
+  // itself calling the real has_full_content_access() rather than a
+  // second, possibly-drifted re-derivation). Admin's own row is already
+  // excluded by countMembers() before this ever renders.
+  countsCard: {
+    paddingHorizontal: 20,
+    marginBottom: 14,
+  },
+  countsTotal: {
+    color: colors.text,
+    fontFamily: fonts.headline,
+    fontSize: 20,
+    letterSpacing: 0.5,
+  },
+  countsSplitRow: {
+    flexDirection: 'row',
+    gap: 18,
+    marginTop: 4,
+  },
+  countsSplitItem: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 13,
+    letterSpacing: 0.5,
   },
   searchWrap: {
     paddingHorizontal: 20,
