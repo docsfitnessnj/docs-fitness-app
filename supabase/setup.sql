@@ -646,6 +646,13 @@ create policy "challenge entries are readable by any signed-in member"
   to authenticated
   using (true);
 
+-- Base ownership-only policies here -- the ACCESS ROUND follow-up's own
+-- has_full_content_access(auth.uid()) gate is layered on top of these
+-- same two policies further down this file (see "6. Lock Dockside out of
+-- posting a COW score, server-side", right after has_full_content_access
+-- itself is defined), since that function doesn't exist yet at this point
+-- in the script -- CREATE POLICY resolves every function it references at
+-- creation time, not lazily, so the gate can't be added here directly.
 drop policy if exists "members can post their own challenge entry" on public.challenge_entries;
 create policy "members can post their own challenge entry"
   on public.challenge_entries for insert
@@ -3354,6 +3361,28 @@ end;
 $$;
 
 grant execute on function public.weekly_release_email_recipients() to service_role;
+
+-- Lock Dockside out of posting a COW score, server-side (ACCESS ROUND
+-- follow-up). Layers has_full_content_access(auth.uid()) on top of the
+-- same two ownership-only policies created earlier in this file (the
+-- plain "members can post/manage only their own challenge entry" block,
+-- near the challenge_entries table itself), now that the function exists.
+-- Same policy names both times -- a plain drop-then-create on the
+-- identical name, run twice in the same install, is already idempotent.
+-- Reading the leaderboard (the SELECT policy) and deleting one's own
+-- entry are both untouched -- neither was part of this lock.
+drop policy if exists "members can post their own challenge entry" on public.challenge_entries;
+create policy "members can post their own challenge entry"
+  on public.challenge_entries for insert
+  to authenticated
+  with check (user_id = auth.uid() and public.has_full_content_access(auth.uid()));
+
+drop policy if exists "members manage only their own challenge entries" on public.challenge_entries;
+create policy "members manage only their own challenge entries"
+  on public.challenge_entries for update
+  to authenticated
+  using (user_id = auth.uid() and public.has_full_content_access(auth.uid()))
+  with check (user_id = auth.uid() and public.has_full_content_access(auth.uid()));
 
 -- ============================================================================
 -- Everything above this line is the full backend. Run it once, in full.

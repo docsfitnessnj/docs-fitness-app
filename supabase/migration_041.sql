@@ -68,10 +68,21 @@
 --    change 4. weekly_email_opt_in itself is untouched; opting out still
 --    works exactly as before.
 --
+-- 6. challenge_entries' own INSERT/UPDATE policies (a real gap the UI-only
+--    lock left open -- the POST YOUR SCORE button was hidden for Dockside,
+--    but the database still accepted a direct insert/update from one, with
+--    nothing server-side ever checking tier at all) now additionally
+--    require has_full_content_access(auth.uid()), layered on top of the
+--    existing "own row only" ownership check, never replacing it -- a real
+--    admin keeps full access by construction (has_full_content_access's
+--    own first OR arm). The SELECT policy ("challenge entries are readable
+--    by any signed-in member") and the DELETE policy are both left exactly
+--    as they were -- reading the leaderboard stays open to everyone, and
+--    nothing here was asked to touch delete.
+--
 -- Does NOT touch book_class()/cancel_class_booking(), challenge_entries'
--- own RLS (already "readable by any signed-in member" -- the COW
--- leaderboard was never gated and needed no change), release times,
--- unlock flags, or any pg_cron schedule.
+-- own SELECT/DELETE policies, release times, unlock flags, or any pg_cron
+-- schedule.
 --
 -- Safe to run once, and safe to re-run.
 -- ============================================================================
@@ -191,3 +202,23 @@ end;
 $$;
 
 grant execute on function public.weekly_release_email_recipients() to service_role;
+
+-- ----------------------------------------------------------------------------
+-- 6. Lock Dockside out of posting a COW score, server-side
+-- ----------------------------------------------------------------------------
+-- Same policy names as setup.sql/migration_021.sql -- the body changes, the
+-- name doesn't, so a plain drop-then-create on the identical name is
+-- already idempotent on repeat runs with no old-name/new-name handling
+-- needed (unlike piece 2 above, where the policy's own NAME changed).
+drop policy if exists "members can post their own challenge entry" on public.challenge_entries;
+create policy "members can post their own challenge entry"
+  on public.challenge_entries for insert
+  to authenticated
+  with check (user_id = auth.uid() and public.has_full_content_access(auth.uid()));
+
+drop policy if exists "members manage only their own challenge entries" on public.challenge_entries;
+create policy "members manage only their own challenge entries"
+  on public.challenge_entries for update
+  to authenticated
+  using (user_id = auth.uid() and public.has_full_content_access(auth.uid()))
+  with check (user_id = auth.uid() and public.has_full_content_access(auth.uid()));

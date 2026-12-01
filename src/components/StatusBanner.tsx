@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { PostAuthorBadges } from './PostAuthorBadges';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { useMembership } from '../context/MembershipContext';
-import { useDisplayName } from '../context/ProfileContext';
+import { useDisplayName, useProfile } from '../context/ProfileContext';
 import { openFullSchedule } from '../lib/scheduleModal';
 import { openMemberships } from '../lib/membershipsModal';
 import { colors, fonts } from '../theme';
@@ -16,15 +16,24 @@ import { colors, fonts } from '../theme';
 // so this just reads that existing flag and gives it a name. There's no
 // anonymous/guest state — everyone Dockside got there with an email.
 //
-// ACCESS ROUND, owner's own copy instruction, final: online_free now uses
-// the existing booking-only subtitle ("NO DOC'S WODS") too — every
-// Dockside plan (free tier, 10 Class Pack, Drop In) shows the exact same
-// "CLASS BOOKING ONLY · NO DOC'S WODS" subtitle, since there's no middle
-// ground left to distinguish them by (Dockside gets zero workouts, full
-// stop, regardless of which Dockside plan it is). "First time visitor"
-// is the one variant kept separate — it's not a workout promise at all,
-// just the real, unrelated "your first class is free" in-person offer.
-type DocksideVariant = 'first_time' | 'booking_only';
+// ACCESS ROUND follow-up, owner's own correction, final: the unified
+// "CLASS BOOKING ONLY · NO DOC'S WODS" subtitle was wrong for a genuine
+// online free member, who trains online and may never book a class at
+// all — "class booking only" describes a Boathouse-door account, not
+// someone training through the app. Split back into two real variants:
+// 'online_free' (trained online, no active plan — "NO DOC'S WODS" alone)
+// and 'booking_only' (a 10 Class Pack, a Drop In, or a guest who came in
+// through BOOK YOUR CLASS — "CLASS BOOKING ONLY · NO DOC'S WODS"). A real
+// Drop In purchase and a plain Boathouse guest both leave no persistent
+// flag of their own (see MembershipContext's own tier-derivation comment)
+// — both collapse to tier === 'online_free' exactly like a lapsed online
+// member would, so `tier` alone can never tell them apart. `howTrain` is
+// the one signal that still can — the identical disambiguator
+// CommunityScreen's own isOnlineTier already established for this exact
+// tier/howTrain ambiguity. "First time visitor" is the one variant kept
+// separate from both — it's not a workout promise at all, just the real,
+// unrelated "your first class is free" in-person offer.
+type DocksideVariant = 'first_time' | 'online_free' | 'booking_only';
 
 // "First time visitor" isn't its own tier — it's the same online_free tier
 // as every other Dockside plan, told apart only by whether this account
@@ -35,10 +44,12 @@ type DocksideVariant = 'first_time' | 'booking_only';
 // ClassBookingContext.hasEverBooked, which (unlike the live sessions
 // map) keeps every booking ever made even after it's later cancelled.
 function useDocksideVariant(): DocksideVariant {
-  const { hasEverTrialed } = useMembership();
+  const { hasEverTrialed, tier } = useMembership();
   const { hasEverBooked } = useClassBookingData();
+  const { howTrain } = useProfile();
 
   if (!hasEverTrialed && !hasEverBooked) return 'first_time';
+  if (tier === 'online_free' && howTrain === 'online') return 'online_free';
   return 'booking_only';
 }
 
@@ -67,7 +78,11 @@ export function StatusBanner() {
   }
 
   const isFirstTime = docksideVariant === 'first_time';
-  const subtitle = isFirstTime ? "YOUR FIRST CLASS AT DOC'S FITNESS IS FREE" : "CLASS BOOKING ONLY · NO DOC'S WODS";
+  const subtitle = isFirstTime
+    ? "YOUR FIRST CLASS AT DOC'S FITNESS IS FREE"
+    : docksideVariant === 'online_free'
+      ? "NO DOC'S WODS"
+      : "CLASS BOOKING ONLY · NO DOC'S WODS";
 
   return (
     <View style={styles.docksideWrap}>

@@ -18920,6 +18920,127 @@ async function run() {
     await context.close();
   }
 
+  // [access/dockside-subtitle-by-plan] -- ACCESS ROUND follow-up, owner's
+  // own correction: the unified "CLASS BOOKING ONLY · NO DOC'S WODS" line
+  // was wrong for a genuine online free member (trains online, may never
+  // book a class at all). StatusBanner.tsx's own DocksideVariant now reads
+  // the real howTrain signal (the same disambiguator CommunityScreen's own
+  // isOnlineTier already established, since a real Drop In purchase and a
+  // plain Boathouse guest both leave no persistent flag and collapse to
+  // tier === 'online_free' exactly like a lapsed online member would).
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    // online_free + howTrain: 'online', with real booking/trial history so
+    // this lands on the booking_only/online_free split, never 'first_time'.
+    await registerThisWeekCardTier(page, {
+      howTrain: 'online',
+      subscription: {
+        user_id: USER_ID,
+        plan: 'monthly',
+        status: 'canceled',
+        current_period_end: new Date(Date.now() - 30 * 86400000).toISOString(),
+        trial_end: null,
+        cancel_at_period_end: false,
+        stripe_customer_id: 'cus_test',
+      },
+      classPacks: [],
+    });
+    await registerScheduledWeeksMock(page, []);
+    await registerNextReleaseMock(page, null);
+    await gotoThisWeekCard(page);
+
+    const onlineFreeSubtitle = await page.getByText("NO DOC'S WODS", { exact: false }).first().innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'access-dockside-subtitle-online-free.png') }).catch(() => {});
+    record(
+      "[access/dockside-subtitle-by-plan] a genuine online free member (howTrain: 'online', no active plan) reads the plain \"NO DOC'S WODS\" subtitle -- never \"CLASS BOOKING ONLY\"",
+      onlineFreeSubtitle.trim() === "NO DOC'S WODS",
+      JSON.stringify({ onlineFreeSubtitle })
+    );
+    await context.close();
+  }
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    // A real 10 Class Pack with NO ACTIVE subscription -- tier resolves to
+    // 'ten_pack', which must always read the booking-only subtitle
+    // regardless of howTrain (a real credit balance means real booking
+    // activity, full stop). A lapsed/canceled row, never null -- null
+    // would make hasEverTrialed resolve false (subscription.status !==
+    // null), flipping useDocksideVariant() to 'first_time' ("YOUR FIRST
+    // CLASS...") instead of the real booking_only subtitle this check
+    // needs to read -- the exact trap [fix-round/pack-only-dockside]'s
+    // own comment already documents, caught here the same way.
+    await registerThisWeekCardTier(page, {
+      howTrain: 'boathouse',
+      subscription: {
+        user_id: USER_ID,
+        plan: 'monthly',
+        status: 'canceled',
+        current_period_end: new Date(Date.now() - 30 * 86400000).toISOString(),
+        trial_end: null,
+        cancel_at_period_end: false,
+        stripe_customer_id: 'cus_test',
+      },
+      classPacks: [{ credits_remaining: 4, expires_at: new Date(Date.now() + 10 * 86400000).toISOString() }],
+    });
+    await registerScheduledWeeksMock(page, []);
+    await registerNextReleaseMock(page, null);
+    await gotoThisWeekCard(page);
+
+    const tenPackSubtitle = await page.getByText("NO DOC'S WODS", { exact: false }).first().innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'access-dockside-subtitle-booking-only.png') }).catch(() => {});
+    record(
+      '[access/dockside-subtitle-by-plan] a 10 Class Pack account reads the full "CLASS BOOKING ONLY · NO DOC\'S WODS" subtitle',
+      tenPackSubtitle.trim() === "CLASS BOOKING ONLY · NO DOC'S WODS",
+      JSON.stringify({ tenPackSubtitle })
+    );
+    await context.close();
+  }
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    // A real Boathouse-door guest/Drop In account: no persistent flag of
+    // its own (confirmed in MembershipContext.tsx's own tier-derivation
+    // comment) -- it reduces to tier === 'online_free' with
+    // howTrain === 'boathouse', the one real-world shape "Drop In" and
+    // "guest" can ever actually take, and must still read the
+    // booking-only subtitle, never the plain online-free one. A real
+    // lapsed/canceled subscription row, never null, for the identical
+    // reason the ten_pack fixture above needs one -- null would flip
+    // hasEverTrialed false and land on 'first_time' instead.
+    await registerThisWeekCardTier(page, {
+      howTrain: 'boathouse',
+      subscription: {
+        user_id: USER_ID,
+        plan: 'monthly',
+        status: 'canceled',
+        current_period_end: new Date(Date.now() - 30 * 86400000).toISOString(),
+        trial_end: null,
+        cancel_at_period_end: false,
+        stripe_customer_id: 'cus_test',
+      },
+      classPacks: [],
+    });
+    await registerScheduledWeeksMock(page, []);
+    await registerNextReleaseMock(page, null);
+    await gotoThisWeekCard(page);
+
+    const guestSubtitle = await page.getByText("NO DOC'S WODS", { exact: false }).first().innerText().catch(() => '');
+    record(
+      '[access/dockside-subtitle-by-plan] a Boathouse-door guest/Drop In account (online_free + howTrain: boathouse) still reads "CLASS BOOKING ONLY · NO DOC\'S WODS", never the plain online-free line',
+      guestSubtitle.trim() === "CLASS BOOKING ONLY · NO DOC'S WODS",
+      JSON.stringify({ guestSubtitle })
+    );
+    await context.close();
+  }
+
   // [email/booking/*] -- Round 76's four new booking/cancellation emails.
   // Every check here is a static source-text read, the exact same
   // technique every other [email/brand/*]/[email/edge-fn/*] check in this
@@ -19152,6 +19273,68 @@ async function run() {
       '[access/sunday-drop-reaches-dockside] weekly_email_opt_in is still the one real opt-out -- completely untouched by this round, still the only condition gating the function',
       m041Body.includes('p.weekly_email_opt_in = true'),
       JSON.stringify({ m041Body })
+    );
+  }
+
+  // [access/cow-score-insert-locked] -- ACCESS ROUND follow-up, owner's
+  // own correction: the POST YOUR SCORE button was only ever hidden
+  // client-side for Dockside -- the database still accepted a direct
+  // insert/update of a COW score from one. A static source check, the
+  // same "real mechanism has no browser-reachable entry point" category
+  // as [access/sunday-drop-reaches-dockside]/[email/booking/*] above --
+  // the real functional proof (a genuine session-scoped RLS test against
+  // a local Postgres instance: Dockside's own INSERT refused, Crew's own
+  // INSERT succeeds, Dockside's UPDATE of their own pre-existing row
+  // silently affects 0 rows, SELECT/DELETE both completely untouched)
+  // lives in this round's own PR description, not in this suite.
+  {
+    const migration041Src = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_041.sql'), 'utf8');
+    const setupSqlSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+
+    const extractPolicyBody = (src, policyName) => {
+      const re = new RegExp(`create policy "${policyName}"[\\s\\S]*?;`, 'g');
+      const match = src.match(re);
+      return match ? match[match.length - 1] : '';
+    };
+
+    const m041Insert = extractPolicyBody(migration041Src, 'members can post their own challenge entry');
+    const m041Update = extractPolicyBody(migration041Src, 'members manage only their own challenge entries');
+    const setupInsert = extractPolicyBody(setupSqlSrc, 'members can post their own challenge entry');
+    const setupUpdate = extractPolicyBody(setupSqlSrc, 'members manage only their own challenge entries');
+    const m041Select = extractPolicyBody(migration041Src, 'challenge entries are readable by any signed-in member');
+    const setupSelect = extractPolicyBody(setupSqlSrc, 'challenge entries are readable by any signed-in member');
+    const m041Delete = extractPolicyBody(migration041Src, 'members can delete their own challenge entry');
+    const setupDelete = extractPolicyBody(setupSqlSrc, 'members can delete their own challenge entry');
+
+    record(
+      '[access/cow-score-insert-locked] migration_041.sql\'s own INSERT policy on challenge_entries requires both ownership (user_id = auth.uid()) AND has_full_content_access(auth.uid()) -- a Dockside account can no longer insert a COW score, even by calling the real database directly',
+      m041Insert.includes('user_id = auth.uid()') && m041Insert.includes('has_full_content_access(auth.uid())') && m041Insert.includes('for insert'),
+      JSON.stringify({ m041Insert })
+    );
+    record(
+      '[access/cow-score-insert-locked] migration_041.sql\'s own UPDATE policy on challenge_entries carries the identical gate on BOTH using and with check -- a Dockside account can no longer edit an existing COW score either, not just insert a new one',
+      m041Update.includes('for update') &&
+        (m041Update.match(/has_full_content_access\(auth\.uid\(\)\)/g) || []).length >= 2 &&
+        (m041Update.match(/user_id = auth\.uid\(\)/g) || []).length >= 2,
+      JSON.stringify({ m041Update })
+    );
+    record(
+      '[access/cow-score-insert-locked] setup.sql\'s own fresh-install INSERT/UPDATE policies match migration_041.sql\'s corrected versions exactly, byte for byte (ignoring only whitespace), so a brand-new install is never missing the gate',
+      setupInsert.replace(/\s+/g, ' ').trim() === m041Insert.replace(/\s+/g, ' ').trim() &&
+        setupUpdate.replace(/\s+/g, ' ').trim() === m041Update.replace(/\s+/g, ' ').trim() &&
+        setupInsert.length > 0 &&
+        setupUpdate.length > 0,
+      JSON.stringify({ setupInsert, setupUpdate })
+    );
+    record(
+      "[access/cow-score-insert-locked] the leaderboard's own SELECT policy (readable by any signed-in member) and the DELETE policy (ownership only) are both completely untouched by this lock -- migration_041.sql defines no such block for either at all (confirmed empty here), and setup.sql's own real policies read exactly `using (true)` / `user_id = auth.uid()`, with has_full_content_access nowhere near either -- reading the leaderboard, and deleting one's own entry, both stay exactly as they were",
+      m041Select === '' && // migration_041.sql never touches SELECT -- no such block exists in this file
+        m041Delete === '' && // migration_041.sql never touches DELETE either
+        setupSelect.includes('using (true)') &&
+        !setupSelect.includes('has_full_content_access') &&
+        setupDelete.includes('user_id = auth.uid()') &&
+        !setupDelete.includes('has_full_content_access'),
+      JSON.stringify({ m041Select, setupSelect, m041Delete, setupDelete })
     );
   }
 
