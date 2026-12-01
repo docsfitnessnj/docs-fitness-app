@@ -5414,13 +5414,63 @@ async function run() {
   {
     const checkoutSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'create-checkout', 'index.ts'), 'utf8');
     const readsExistingTrialEnd = /select\('stripe_customer_id,\s*trial_end'\)/.test(checkoutSrc);
-    const hasEverTrialedExact = /const hasEverTrialed = existingSub\?\.trial_end != null;/.test(checkoutSrc);
-    const noTrialIncludesAnnual = /const noTrial =[\s\S]{0,200}planLabel === 'annual'/.test(checkoutSrc);
-    const noTrialIncludesHasEverTrialed = /const noTrial =[\s\S]{0,260}hasEverTrialed/.test(checkoutSrc);
+    const noTrialIncludesAnnual = /const noTrial =[\s\S]{0,260}planLabel === 'annual'/.test(checkoutSrc);
+    const noTrialIncludesHasEverTrialed = /const noTrial =[\s\S]{0,320}hasEverTrialed/.test(checkoutSrc);
     record(
       '[trial-eligibility/create-checkout-static] create-checkout reads the real stored trial_end before this call, and gates on it plus a hardcoded annual-never-trials rule',
-      readsExistingTrialEnd && hasEverTrialedExact && noTrialIncludesAnnual && noTrialIncludesHasEverTrialed,
-      JSON.stringify({ readsExistingTrialEnd, hasEverTrialedExact, noTrialIncludesAnnual, noTrialIncludesHasEverTrialed })
+      readsExistingTrialEnd && noTrialIncludesAnnual && noTrialIncludesHasEverTrialed,
+      JSON.stringify({ readsExistingTrialEnd, noTrialIncludesAnnual, noTrialIncludesHasEverTrialed })
+    );
+    // PR #221 follow-up, item 2: the real gate is profiles.has_used_trial
+    // now, not subscriptions.trial_end alone -- the old check above would
+    // have passed on the EXACT exploit this round closes, since it only
+    // ever confirmed trial_end was read, never that it was durable. This
+    // confirms create-checkout reads has_used_trial, in the same
+    // Promise.all as the existing trial_end read (so neither can race the
+    // other), and ORs it into hasEverTrialed.
+    const readsHasUsedTrial = /select\('has_used_trial'\)/.test(checkoutSrc);
+    const promiseAllBothReads = /Promise\.all\(\[[\s\S]{0,400}trial_end[\s\S]{0,400}has_used_trial[\s\S]{0,200}\]\)/.test(checkoutSrc);
+    const hasEverTrialedReadsFlag = /const hasEverTrialed = !!profileRow\?\.has_used_trial \|\| existingSub\?\.trial_end != null;/.test(
+      checkoutSrc
+    );
+    record(
+      '[trial-eligibility/create-checkout-static] create-checkout reads profiles.has_used_trial (alongside trial_end, in the same Promise.all) and ORs it into hasEverTrialed -- the exploit fix',
+      readsHasUsedTrial && promiseAllBothReads && hasEverTrialedReadsFlag,
+      JSON.stringify({ readsHasUsedTrial, promiseAllBothReads, hasEverTrialedReadsFlag })
+    );
+  }
+
+  // [trial-eligibility/webhook-sets-permanent-flag-static]: the Deno
+  // runtime can't be driven from this harness -- a static source check
+  // confirming stripe-webhook's upsertSubscription() sets
+  // profiles.has_used_trial = true, with the service-role admin client,
+  // the moment a real trial is granted (subscription.trial_end truthy) --
+  // the one place this flag is ever set to true for real.
+  {
+    const webhookSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'stripe-webhook', 'index.ts'), 'utf8');
+    const setsFlagOnRealTrial = /if \(subscription\.trial_end\) \{[\s\S]{0,200}has_used_trial: true[\s\S]{0,100}\}/.test(webhookSrc);
+    record(
+      '[trial-eligibility/webhook-sets-permanent-flag-static] stripe-webhook sets profiles.has_used_trial = true, via the service-role admin client, the moment a real trial starts',
+      setsFlagOnRealTrial,
+      JSON.stringify({ setsFlagOnRealTrial })
+    );
+  }
+
+  // [trial-eligibility/migration-043-static]: migration_043.sql and its
+  // mirror in setup.sql both exist, add the column idempotently, and
+  // define the permanent, monotonic, service-role-only guard trigger.
+  {
+    const migrationSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_043.sql'), 'utf8');
+    const setupSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    const migrationAddsColumn = /add column if not exists has_used_trial boolean not null default false/.test(migrationSrc);
+    const migrationHasBackfill = /update public\.profiles p[\s\S]{0,100}set has_used_trial = true/.test(migrationSrc);
+    const migrationHasTrigger = /enforce_has_used_trial_permanent/.test(migrationSrc);
+    const setupHasColumn = /has_used_trial boolean not null default false/.test(setupSrc);
+    const setupHasTrigger = /enforce_has_used_trial_permanent/.test(setupSrc);
+    record(
+      '[trial-eligibility/migration-043-static] migration_043.sql (idempotent, with backfill) and setup.sql both define has_used_trial and its permanent guard trigger',
+      migrationAddsColumn && migrationHasBackfill && migrationHasTrigger && setupHasColumn && setupHasTrigger,
+      JSON.stringify({ migrationAddsColumn, migrationHasBackfill, migrationHasTrigger, setupHasColumn, setupHasTrigger })
     );
   }
 
@@ -5516,6 +5566,82 @@ async function run() {
       JSON.stringify({ bannerGone, lineGone, noTrialTextAnywhere })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'memberships-already-trialed.png') }).catch(() => {});
+    await context.close();
+  }
+
+  // [trial-eligibility/memberships-exploit-closed]: PR #221 follow-up, item
+  // 2 -- the EXACT scenario the real exploit relied on. subscriptions.
+  // trial_end reads null (as the webhook's own onConflict: 'user_id' upsert
+  // would genuinely leave it after a later, trial-less resubscribe -- see
+  // the migration_043 comment for the full mechanism), but
+  // profiles.has_used_trial is still true (the permanent record this
+  // round's fix adds, which the overwrite can never touch). The Monthly
+  // card must still show NO trial mention at all -- if this fails, the old
+  // trial_end-alone check is still the real gate and the exploit is open.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            status: 'active',
+            plan: 'monthly',
+            current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(),
+            trial_end: null,
+            cancel_at_period_end: false,
+            stripe_customer_id: 'cus_test_exploit_closed',
+          },
+        ]),
+      })
+    );
+    await page.route('**/rest/v1/class_packs*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            display_name: 'Resubscribed Member',
+            instagram_handle: '',
+            favorite_quote: '',
+            avatar_url: null,
+            how_train: 'online',
+            is_admin: false,
+            show_tomorrows_workout: true,
+            tour_completed_at: new Date(Date.now() - 30 * 86400000).toISOString(),
+            newsletter_opt_in: false,
+            weekly_email_opt_in: true,
+            has_used_trial: true,
+          },
+        ]),
+      })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleExploit = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleExploit) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('MEMBERSHIPS', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+
+    const bannerGoneExploit = (await page.getByTestId('monthly-trial-banner').count().catch(() => -1)) === 0;
+    const lineGoneExploit = (await page.getByTestId('monthly-trial-line').count().catch(() => -1)) === 0;
+    const noTrialTextExploit = (await page.getByText('2 WEEKS FREE', { exact: true }).count().catch(() => -1)) === 0;
+    record(
+      '[trial-eligibility/memberships-exploit-closed] trial_end cleared to null (as a resubscribe genuinely would) but has_used_trial still true -- still no trial banner at all, closing the real exploit',
+      bannerGoneExploit && lineGoneExploit && noTrialTextExploit,
+      JSON.stringify({ bannerGoneExploit, lineGoneExploit, noTrialTextExploit })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'memberships-exploit-closed.png') }).catch(() => {});
     await context.close();
   }
 
@@ -10865,6 +10991,16 @@ async function run() {
         legacyIconColor100 === 'rgb(5, 76, 61)' &&
         legacyGlyphCount100 === 0,
       JSON.stringify({ legacyStatus, legacyIconVisible100, legacyIconColor100, legacyGlyphCount100 })
+    );
+    // PR #221 follow-up, item 3: the LEGACY subtitle's own separator moved
+    // from an em dash to a middle dot ("LEGACY 100 · 100 lifetime classes",
+    // not "LEGACY 100 — 100 lifetime classes") -- checked directly, not
+    // just inferred from the two substring checks above (which never
+    // embedded the separator character either way).
+    record(
+      '[legacy/earned-middle-dot] the earned subtitle uses a middle dot separator, never an em dash',
+      legacyStatus.includes('LEGACY 100 · 100 lifetime classes') && !legacyStatus.includes('—'),
+      JSON.stringify({ legacyStatus })
     );
     if (SCREENSHOT_DIR) {
       await page.getByTestId('trophy-case-badge-legacy').scrollIntoViewIfNeeded().catch(() => {});

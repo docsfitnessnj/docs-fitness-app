@@ -53,11 +53,14 @@ Deno.serve(async (req) => {
     // next checkout (or the billing portal) doesn't create a duplicate.
     // `trial_end` is read here too — see `hasEverTrialed` below, which
     // needs this row exactly as it stood BEFORE this checkout started.
-    const { data: existingSub } = await admin
-      .from('subscriptions')
-      .select('stripe_customer_id, trial_end')
-      .eq('user_id', user.id)
-      .maybeSingle();
+    // profiles.has_used_trial (migration_043) is read in the same
+    // Promise.all, for the same reason — it's the permanent record of
+    // this account ever having trialed, immune to the upsert below
+    // overwriting trial_end to null on a later, trial-less resubscribe.
+    const [{ data: existingSub }, { data: profileRow }] = await Promise.all([
+      admin.from('subscriptions').select('stripe_customer_id, trial_end').eq('user_id', user.id).maybeSingle(),
+      admin.from('profiles').select('has_used_trial').eq('id', user.id).maybeSingle(),
+    ]);
 
     let customerId = existingSub?.stripe_customer_id ?? null;
     if (!customerId) {
@@ -215,7 +218,26 @@ Deno.serve(async (req) => {
     // plan it was on. A brand-new account with no row at all, or one whose
     // only history is an in-person-only plan (never trialed), both read
     // null and stay eligible.
-    const hasEverTrialed = existingSub?.trial_end != null;
+    //
+    // PR #221 follow-up: that `trial_end` read alone is NOT actually
+    // closing the loop it was built for. upsertSubscription's own upsert
+    // (same onConflict: 'user_id' row) writes a fresh `trial_end` on EVERY
+    // checkout.session.completed/customer.subscription.created/updated
+    // event for this user -- including the resubscribe-without-trial
+    // event this very check correctly refused a trial to, whose own
+    // subscription object has trial_end: null. That event's own webhook
+    // handling genuinely clears the historical trial_end back to null on
+    // this row. A member who trials, cancels, resubscribes paid (correctly
+    // refused a second trial here), then cancels again, would read
+    // trial_end as null on their THIRD checkout attempt and be granted a
+    // second real trial -- exactly the exploit this comment used to miss.
+    // profiles.has_used_trial (migration_043) is the fix: set once, the
+    // first time any real trial starts (see upsertSubscription in
+    // stripe-webhook), and never cleared again by a monotonic,
+    // service-role-only database trigger -- immune to this exact overwrite.
+    // `existingSub?.trial_end` stays in the OR as pure extra margin; it can
+    // only make this check MORE restrictive, never less.
+    const hasEverTrialed = !!profileRow?.has_used_trial || existingSub?.trial_end != null;
 
     // No trial on the Founding 50 rate ($17 charges immediately), on
     // in-person Monthly Unlimited (the first-class-free hook replaces a

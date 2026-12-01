@@ -5,6 +5,7 @@ import { ModalHeader } from '../components/ModalHeader';
 import { PlanSectionHeader } from '../components/PlanSectionHeader';
 import { FOUNDING_FIFTY_PRICE, useFoundingFifty } from '../context/FoundingFiftyContext';
 import { MembershipTier, useMembership } from '../context/MembershipContext';
+import { useProfile } from '../context/ProfileContext';
 import { useSubscription } from '../context/SubscriptionContext';
 import {
   FOUNDING_FIFTY_BANNER,
@@ -74,18 +75,24 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
   const { tier, daysLeftInTrial, hasActivePack, tenPackClassesRemaining } = useMembership();
   const founding50 = useFoundingFifty();
   const subscription = useSubscription();
+  const profile = useProfile();
   const [checkoutPendingKey, setCheckoutPendingKey] = useState<string | null>(null);
 
   if (!visible) return null;
 
-  // FIX ROUND: one trial per account, ever -- the exact same signal
-  // create-checkout itself reads server side (subscriptions.trial_end) to
-  // decide whether to grant one. Non-null means this account has already
-  // had a Stripe trial at some point (active, canceled, expired, or
-  // converted), on any plan -- a brand-new account with no row at all
-  // reads null here and is eligible. This is what decides whether the
-  // Monthly card shows its own "2 WEEKS FREE" banner at all.
-  const hasEverTrialed = subscription.trialEnd !== null;
+  // PR #221 follow-up: one trial per account, ever. subscriptions.trial_end
+  // alone is NOT reliable for this -- the Stripe webhook's own upsert
+  // (onConflict: 'user_id') genuinely overwrites it to null the moment a
+  // later, trial-less resubscribe lands on the same row, which would
+  // silently re-show this banner and let create-checkout grant a second
+  // trial after a trial -> cancel -> resubscribe paid -> cancel cycle.
+  // profiles.has_used_trial (migration_043) is the real, permanent record
+  // -- set once, the first time any trial ever starts, and never cleared
+  // by anything after that, by a database trigger. subscription.trialEnd
+  // is kept in the OR purely as extra margin (it can only make this MORE
+  // restrictive, never less, since both reads before this checkout could
+  // overwrite anything), exactly mirroring create-checkout's own gate.
+  const hasEverTrialed = profile.hasUsedTrial || subscription.trialEnd !== null;
 
   // Real Supabase subscription state only — not the admin dev-preview
   // simulated tier — so this tag can never show something that isn't

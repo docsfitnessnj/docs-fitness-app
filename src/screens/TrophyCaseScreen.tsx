@@ -71,7 +71,7 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
       }
       case 'legacy':
         return badges.legacyEarned
-          ? `LEGACY ${badges.legacyMilestone} — ${badges.legacyLifetimeCount} lifetime classes`
+          ? `LEGACY ${badges.legacyMilestone} · ${badges.legacyLifetimeCount} lifetime classes`
           : `${badges.legacyLifetimeCount} of 50 lifetime classes`;
       default:
         return '';

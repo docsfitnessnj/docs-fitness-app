@@ -112,6 +112,21 @@ async function upsertSubscription(
     { onConflict: 'user_id' }
   );
 
+  // PR #221 follow-up: the upsert above genuinely overwrites trial_end to
+  // null the moment a LATER, trial-less subscription event lands on this
+  // same row (onConflict: 'user_id') -- it was never a permanent record of
+  // "has this account ever trialed," only "what does the CURRENT
+  // subscription's own trial_end say right now." has_used_trial
+  // (migration_043) is the permanent one: set here, with the service-role
+  // admin client, the moment a real trial is actually granted
+  // (subscription.trial_end truthy) -- never cleared again by anything
+  // after that, enforced by a monotonic, service-role-only trigger on
+  // profiles itself, so even a bug here that tried to flip it back to
+  // false would be silently reverted by the database.
+  if (subscription.trial_end) {
+    await admin.from('profiles').update({ has_used_trial: true }).eq('id', userId);
+  }
+
   // Monthly Unlimited (IN PERSON) also mirrors onto profiles.in_person_plan
   // — the column has_group_chat_access() and Member Manager's roster key
   // off directly — kept in sync here so EVERY path that touches an
