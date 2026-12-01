@@ -166,6 +166,72 @@ const SELECT =
   'scheduled_wods(id, day_of_week, name, format, format_description, movements, video_url, notes), ' +
   'scheduled_cows(id, name, video_url, scoring_type, kettlebells, the_work, the_catch, finish_note)';
 
+// ACCESS ROUND: an account without full content access now gets back an
+// EMPTY scheduled_wods/scheduled_cows embed for every week, released or
+// not (migration_041.sql widens those two tables' own SELECT policy to
+// require has_full_content_access -- the real server-side lock) -- so the
+// day/name-only safe RPCs below are what still lets a Dockside account's
+// own locked-day card show the real workout NAME, exactly per the brief's
+// "Dockside reads day and name only." A full-access account's embed is
+// already complete, so the overlay below is a genuine no-op for them.
+type SafeWodName = { week_id: string; day_of_week: ScheduledDayOfWeek; name: string };
+type SafeCowName = { week_id: string; name: string };
+
+// Fills in ONLY the entries the main embedded query came back missing --
+// never overwrites a real, full row with a name-only stand-in. Every
+// other field on a name-only entry is genuinely blank (never rendered,
+// since the client's own lock gate (isDayWodUnlocked/cowsAccess) never
+// shows movements/video/notes for a day it also shows as locked).
+function overlaySafeNames(weeks: ScheduledWeek[], safeWods: SafeWodName[], safeCows: SafeCowName[]): ScheduledWeek[] {
+  if (safeWods.length === 0 && safeCows.length === 0) return weeks;
+
+  const wodsByWeek = new Map<string, SafeWodName[]>();
+  for (const w of safeWods) {
+    const list = wodsByWeek.get(w.week_id) ?? [];
+    list.push(w);
+    wodsByWeek.set(w.week_id, list);
+  }
+  const cowByWeek = new Map<string, SafeCowName>();
+  for (const c of safeCows) cowByWeek.set(c.week_id, c);
+
+  return weeks.map((week) => {
+    const safeForWeek = wodsByWeek.get(week.id) ?? [];
+    const existingDays = new Set(week.wods.map((w) => w.dayOfWeek));
+    const extraWods: ScheduledWod[] = safeForWeek
+      .filter((s) => !existingDays.has(s.day_of_week))
+      .map((s) => ({
+        id: `${week.id}-${s.day_of_week}-nameonly`,
+        dayOfWeek: s.day_of_week,
+        name: s.name,
+        format: '',
+        formatDescription: '',
+        movements: [],
+        videoUrl: '',
+        notes: '',
+      }));
+
+    let cow = week.cow;
+    if (!cow) {
+      const safeCow = cowByWeek.get(week.id);
+      if (safeCow) {
+        cow = {
+          id: `${week.id}-cow-nameonly`,
+          name: safeCow.name,
+          videoUrl: '',
+          scoringType: 'time',
+          kettlebells: undefined,
+          theWork: undefined,
+          theCatch: undefined,
+          finishNote: undefined,
+        };
+      }
+    }
+
+    if (extraWods.length === 0 && cow === week.cow) return week;
+    return { ...week, wods: [...week.wods, ...extraWods], cow };
+  });
+}
+
 type ScheduledContentContextValue = {
   loading: boolean;
   error: string | null;
@@ -247,7 +313,12 @@ export function ScheduledContentProvider({ children }: { children: React.ReactNo
     Promise.all([
       supabase.from('scheduled_weeks').select(SELECT).order('week_start_date', { ascending: true }),
       supabase.rpc('next_scheduled_release_at'),
-    ]).then(([weeksRes, nextRes]) => {
+      // ACCESS ROUND: always fetched alongside the main query -- cheap,
+      // and correctness doesn't depend on knowing this account's own tier
+      // ahead of time. See overlaySafeNames above.
+      supabase.rpc('scheduled_wod_names'),
+      supabase.rpc('scheduled_cow_names'),
+    ]).then(([weeksRes, nextRes, safeWodsRes, safeCowsRes]) => {
       if (cancelled) return;
       if (weeksRes.error) {
         setError(isBackendUnavailableError(weeksRes.error) ? "Can't load the schedule right now." : weeksRes.error.message);
@@ -255,7 +326,10 @@ export function ScheduledContentProvider({ children }: { children: React.ReactNo
         return;
       }
       hasLoadedOnceRef.current = true;
-      setWeeks(((weeksRes.data as unknown as ScheduledWeekRow[]) ?? []).map(rowToWeek));
+      const mapped = ((weeksRes.data as unknown as ScheduledWeekRow[]) ?? []).map(rowToWeek);
+      const safeWods = (safeWodsRes.data as unknown as SafeWodName[]) ?? [];
+      const safeCows = (safeCowsRes.data as unknown as SafeCowName[]) ?? [];
+      setWeeks(overlaySafeNames(mapped, safeWods, safeCows));
       setNextReleaseAt(nextRes.data ? new Date(nextRes.data as string).getTime() : null);
       setLoading(false);
     });

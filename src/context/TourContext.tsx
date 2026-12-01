@@ -21,10 +21,11 @@ export type TourTargetKey = (typeof TOUR_TARGET_KEYS)[number];
 // story ring, date strip, composer, the whole tab bar). Booking tier and
 // online free members -- anyone without fullContentAccess -- get a
 // different variant pointed at what's actually theirs to use: the date
-// strip (booking), the YOUR WORKOUTS tab (their 2 free weekly workouts), and
-// the composer (open to every tier as of Round 27). TourOverlay owns the
-// per-stop title/body copy for each variant; this file only owns which
-// ANCHORS each variant walks, in order.
+// strip (booking), the YOUR WORKOUTS tab (ACCESS ROUND: locked for every
+// Dockside plan now, not just partly), and the composer (open to every
+// tier as of Round 27). TourOverlay owns the per-stop title/body copy for
+// each variant; this file only owns which ANCHORS each variant walks, in
+// order.
 //
 // Round 28: dropped the limited variant's own 4th stop (the posts feed,
 // "THE COMMUNITY") by owner decision -- its spirit folded into the

@@ -54,9 +54,10 @@ const FULL_STOPS: Stop[] = [
 
 // Round 27: booking tier and online free members (anyone without
 // fullContentAccess) get this variant instead -- pointed at what's
-// actually theirs (booking, their 2 free weekly WODs, posting), never at
-// COWs/Deck/stories/the full WOD week, which stay locked exactly as
-// before.
+// actually theirs (booking, posting), never at COWs/Deck/stories/the full
+// WOD week, which stay locked exactly as before. ACCESS ROUND: Dockside no
+// longer has any free weekly WOD at all, so the wods-tab stop's own copy
+// now points at the real, locked reality rather than a taste of it.
 //
 // Round 28: dropped the 4th stop ("THE COMMUNITY", the posts feed) by
 // owner decision -- its spirit folded into this composer stop's own
@@ -70,8 +71,8 @@ const LIMITED_STOPS: Stop[] = [
   },
   {
     key: 'wods-tab',
-    title: "A TASTE OF DOC'S WODS",
-    body: "Two of Doc's four weekly workouts are open to you, free. Go try one.",
+    title: "DOC'S WODS",
+    body: 'Every workout lives here, locked until you join the crew.',
     radius: 16,
   },
   {

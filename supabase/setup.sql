@@ -646,6 +646,13 @@ create policy "challenge entries are readable by any signed-in member"
   to authenticated
   using (true);
 
+-- Base ownership-only policies here -- the ACCESS ROUND follow-up's own
+-- has_full_content_access(auth.uid()) gate is layered on top of these
+-- same two policies further down this file (see "6. Lock Dockside out of
+-- posting a COW score, server-side", right after has_full_content_access
+-- itself is defined), since that function doesn't exist yet at this point
+-- in the script -- CREATE POLICY resolves every function it references at
+-- creation time, not lazily, so the gate can't be added here directly.
 drop policy if exists "members can post their own challenge entry" on public.challenge_entries;
 create policy "members can post their own challenge entry"
   on public.challenge_entries for insert
@@ -3245,6 +3252,137 @@ create policy "only admin deletes story media"
   on storage.objects for delete
   to authenticated
   using (bucket_id = 'story-media' and public.is_admin(auth.uid()));
+
+-- ============================================================================
+-- ACCESS ROUND: OPTION C (DOCKSIDE GETS NO WORKOUTS), SERVER SIDE LOCK
+-- (migration_041.sql). Placed here, after subscriptions/scheduled_wods/
+-- scheduled_cows/stories all already exist earlier in this file --
+-- has_full_content_access() is a plain `language sql` function, which
+-- Postgres validates against the schema at CREATE time, so every table it
+-- (or anything that calls it) reads must already exist by this point. See
+-- migration_041.sql's own header comment for the full reasoning behind
+-- each piece.
+-- ============================================================================
+create or replace function public.has_full_content_access(p_user_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    public.is_admin(p_user_id)
+    or exists (
+      select 1 from public.subscriptions s
+      where s.user_id = p_user_id and s.status in ('trialing', 'active')
+    );
+$$;
+
+grant execute on function public.has_full_content_access(uuid) to authenticated;
+
+drop policy if exists "scheduled wods readable once their week is released" on public.scheduled_wods;
+drop policy if exists "scheduled wods readable once released, full access only" on public.scheduled_wods;
+create policy "scheduled wods readable once released, full access only"
+  on public.scheduled_wods for select
+  to authenticated
+  using (public.scheduled_week_is_released(week_id) and public.has_full_content_access(auth.uid()));
+
+drop policy if exists "scheduled cows readable once their week is released" on public.scheduled_cows;
+drop policy if exists "scheduled cows readable once released, full access only" on public.scheduled_cows;
+create policy "scheduled cows readable once released, full access only"
+  on public.scheduled_cows for select
+  to authenticated
+  using (public.scheduled_week_is_released(week_id) and public.has_full_content_access(auth.uid()));
+
+create or replace function public.scheduled_wod_names()
+returns table(week_id uuid, day_of_week text, name text)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select w.week_id, w.day_of_week, w.name
+  from public.scheduled_wods w
+  where public.scheduled_week_is_released(w.week_id);
+$$;
+
+grant execute on function public.scheduled_wod_names() to authenticated;
+
+create or replace function public.scheduled_cow_names()
+returns table(week_id uuid, name text)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select c.week_id, c.name
+  from public.scheduled_cows c
+  where public.scheduled_week_is_released(c.week_id);
+$$;
+
+grant execute on function public.scheduled_cow_names() to authenticated;
+
+create or replace function public.stories_feed()
+returns table(id uuid, media_url text, media_type text, created_by uuid, created_at timestamptz)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    s.id,
+    case when public.has_full_content_access(auth.uid()) then s.media_url else null end as media_url,
+    s.media_type,
+    s.created_by,
+    s.created_at
+  from public.stories s
+  where s.created_at > now() - interval '24 hours' or public.is_admin(auth.uid())
+  order by s.created_at asc;
+$$;
+
+grant execute on function public.stories_feed() to authenticated;
+
+-- The Sunday Drop now reaches every opted-in member, Dockside included --
+-- this `create or replace` simply overwrites the earlier, exclusion-
+-- bearing definition further up this file.
+create or replace function public.weekly_release_email_recipients()
+returns table(user_id uuid, email text, display_name text)
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  return query
+  select p.id, u.email, p.display_name
+  from public.profiles p
+  join auth.users u on u.id = p.id
+  where p.weekly_email_opt_in = true;
+end;
+$$;
+
+grant execute on function public.weekly_release_email_recipients() to service_role;
+
+-- Lock Dockside out of posting a COW score, server-side (ACCESS ROUND
+-- follow-up). Layers has_full_content_access(auth.uid()) on top of the
+-- same two ownership-only policies created earlier in this file (the
+-- plain "members can post/manage only their own challenge entry" block,
+-- near the challenge_entries table itself), now that the function exists.
+-- Same policy names both times -- a plain drop-then-create on the
+-- identical name, run twice in the same install, is already idempotent.
+-- Reading the leaderboard (the SELECT policy) and deleting one's own
+-- entry are both untouched -- neither was part of this lock.
+drop policy if exists "members can post their own challenge entry" on public.challenge_entries;
+create policy "members can post their own challenge entry"
+  on public.challenge_entries for insert
+  to authenticated
+  with check (user_id = auth.uid() and public.has_full_content_access(auth.uid()));
+
+drop policy if exists "members manage only their own challenge entries" on public.challenge_entries;
+create policy "members manage only their own challenge entries"
+  on public.challenge_entries for update
+  to authenticated
+  using (user_id = auth.uid() and public.has_full_content_access(auth.uid()))
+  with check (user_id = auth.uid() and public.has_full_content_access(auth.uid()));
 
 -- ============================================================================
 -- Everything above this line is the full backend. Run it once, in full.

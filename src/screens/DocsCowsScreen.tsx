@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenContainer } from '../components/ScreenContainer';
 import { BackendErrorNotice } from '../components/BackendErrorNotice';
-import { MembershipGate } from '../components/MembershipGate';
+import { LockedDayCard } from '../components/LockedDayCard';
 import { ChallengeVideoCover } from '../components/cows/ChallengeVideoCover';
 import { TappableMovementText } from '../components/movement/TappableMovementText';
 import { ScheduledReleaseCountdown } from '../components/ScheduledReleaseCountdown';
@@ -20,6 +20,7 @@ import {
   useCurrentChallenge,
   useMostRecentTeamPick,
 } from '../context/ChallengeContext';
+import { useMembership } from '../context/MembershipContext';
 import { useDisplayName } from '../context/ProfileContext';
 import { formatEtTime, isChristmasClassicLive } from '../lib/challengeSchedule';
 import { openMovementVault } from '../lib/movementVaultModal';
@@ -629,6 +630,7 @@ function DocsCowsContent() {
   const current = useCurrentChallenge();
   const entries = useChallengeLeaderboard();
   const { user } = useAuth();
+  const { cowsAccess } = useMembership();
 
   // Round 36: the completion share card no longer opens from a COW entry
   // at all, by owner decision -- the card is reserved exclusively for a
@@ -645,6 +647,37 @@ function DocsCowsContent() {
       team: entry.team,
     });
   };
+
+  // ACCESS ROUND, change 3: Dockside can now OPEN the COW room at all
+  // (MembershipGate, which used to replace the whole tab with the generic
+  // JOIN THE BOATHOUSE lock, is gone) -- but everywhere the real hero/
+  // workout/score form would render, it instead sees the exact same
+  // JOIN THE CREW locked card every other locked day already uses, with
+  // the Wednesday copy (final and authoritative, word for word) -- never
+  // the real Challenge's own name or content, regardless of whether a real
+  // Challenge is published, closed, or missing entirely. The leaderboard
+  // underneath is untouched: every signed-in member, Dockside included,
+  // sees the exact same full leaderboard THE CREW sees (challenge_entries'
+  // own RLS already allows this -- see this round's own access audit).
+  if (!cowsAccess) {
+    return (
+      <View>
+        <ScheduledReleaseCountdown />
+        <LockedDayCard
+          line="WEDNESDAY · DOC'S COW"
+          body="One challenge. One leaderboard. Every week."
+          testIDPrefix="cow-room-locked"
+        />
+        <View style={styles.lockedCardSpacer} />
+        <Leaderboard
+          entries={entries}
+          isTimeScoring={current.scoringType === 'time' || current.scoringType === null}
+          closed={current.isClosed}
+          myUserId={user?.id}
+        />
+      </View>
+    );
+  }
 
   // "Coming this week" only ever describes an OPEN cycle with nothing
   // published yet — once the cycle is closed (the Saturday-noon-to-Sunday-
@@ -684,9 +717,7 @@ function DocsCowsContent() {
 export default function DocsCowsScreen() {
   return (
     <ScreenContainer>
-      <MembershipGate>
-        <DocsCowsContent />
-      </MembershipGate>
+      <DocsCowsContent />
     </ScreenContainer>
   );
 }
@@ -922,6 +953,13 @@ const styles = StyleSheet.create({
     fontSize: 22,
     letterSpacing: 0.5,
     marginTop: 2,
+  },
+  // ACCESS ROUND: breathing room between the locked card and the full
+  // leaderboard it sits above for Dockside -- LockedDayCard itself carries
+  // no bottom margin of its own (every other caller sits directly above
+  // the next day's own content, not a second card needing a visible gap).
+  lockedCardSpacer: {
+    height: 16,
   },
   // Part 5: the score card gets a 1.5px gold border (replacing the
   // hairline border every other card in this app uses).

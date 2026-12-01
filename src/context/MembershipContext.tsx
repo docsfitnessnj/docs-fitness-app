@@ -12,7 +12,9 @@ import { supabase } from '../lib/supabaseClient';
 // - online_paid: paying online member, full access
 // - in_person_unlimited: Boathouse Monthly Unlimited — full app included
 // - online_free: no active plan (trial lapsed, or came in through BOOK YOUR
-//   CLASS and hasn't chosen one yet) — 2 of 4 kettlebell workouts a week, no COWS, no Deck
+//   CLASS and hasn't chosen one yet) — Dockside: zero workouts, no COWS
+//   content, no Deck (ACCESS ROUND, owner decision, final: there is no
+//   middle ground anymore)
 // - ten_pack: Boathouse 10 Class Pack — community + booking, workouts locked
 // - drop_in: Boathouse Drop In — booking only, no community, workouts locked
 // - admin: Doc's own account — full access + community moderation
@@ -80,7 +82,13 @@ function deriveDisplayName(email: string | null): string {
     .join(' ');
 }
 
-type WodAccessLevel = 'full' | 'partial' | 'none';
+// ACCESS ROUND, owner decision, final: there are only two states, THE CREW
+// (fullContentAccess) or DOCKSIDE. 'partial' (the old "Monday/Tuesday free,
+// the rest locked" middle ground) is gone — wodAccessLevel now only ever
+// reports 'full' or 'none'. The type itself is kept (rather than collapsed
+// to a plain boolean) so isDayWodUnlocked's own existing call sites across
+// the app don't all need a second, parallel signature.
+type WodAccessLevel = 'full' | 'none';
 
 type MembershipContextValue = {
   tier: MembershipTier;
@@ -446,7 +454,9 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
       tier === 'online_paid' ||
       tier === 'founding_50' ||
       tier === 'in_person_unlimited';
-    const wodAccessLevel: WodAccessLevel = fullContentAccess ? 'full' : tier === 'online_free' ? 'partial' : 'none';
+    // ACCESS ROUND: no middle ground -- every Dockside tier (online_free,
+    // ten_pack, drop_in), not just online_free, reports 'none' here.
+    const wodAccessLevel: WodAccessLevel = fullContentAccess ? 'full' : 'none';
     // Every tier gets full community access now — including Drop In, which
     // used to read 'none' back when it was a persistent simulated tier. A
     // real Drop In purchase gets the exact same access as a 10 Class Pack

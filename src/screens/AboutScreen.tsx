@@ -127,11 +127,16 @@ const FAQS: FaqItem[] = [
 // Round 57: 5, not 4 -- the COW now counts as the 5th weekly workout,
 // which is also why "Plus" comes out of the second bullet (it's no longer
 // an extra on top of the 4 WODs, it's one of the 5). Scoped to these two
-// bullets only -- every other "4 WODs"/"2 of 4" copy elsewhere in the app
-// (tiers, badges, the tour, upgrade nudges) correctly counts WODs alone
-// and stays exactly as Round 46 left it; this FAQ's own "4 workouts a week
+// bullets only -- every other "4 WODs" copy elsewhere in the app correctly
+// counts WODs alone and is untouched; this FAQ's own "4 workouts a week
 // plus an optional weekly challenge" line above is deliberately untouched
-// for the same reason.
+// for the same reason. ACCESS ROUND, owner decision, final: the separate
+// "2 of 4" free-weekly-workout promise (upgradeNudge.ts, StatusBanner.tsx,
+// the limited tour's own wods-tab stop) is GONE, not merely untouched --
+// there is no middle ground left for it to describe at all, since
+// Dockside now gets zero workouts, full stop. This page's own bullets
+// never made that promise in the first place, so neither of them needed
+// to change for that reason.
 const DOOR1_BULLETS = [
   '5 workouts a week, 30 minutes or less, one kettlebell',
   'The Challenge of the Week with a leaderboard',

@@ -360,8 +360,17 @@ async function setupMocks(page, userId = USER_ID) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
     }
     // Round 66: see defaultStoriesFixture()'s own comment above -- the
-    // real baseline every pre-existing check already assumes.
-    if (table === 'stories') {
+    // real baseline every pre-existing check already assumes. ACCESS ROUND:
+    // StoriesContext.tsx's own read path moved from a bare
+    // `.from('stories').select(...)` to `.rpc('stories_feed')`
+    // (migration_041.sql's own security definer function) -- an RPC call
+    // resolves `table` to the function's own name, 'stories_feed', not
+    // 'stories', so both names have to serve the identical baseline or
+    // every check that never explicitly overrides the stories mock would
+    // silently see zero stories (the real `stories` table path is still
+    // reachable too, for the handful of checks that insert/delete against
+    // it directly).
+    if (table === 'stories' || table === 'stories_feed') {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(defaultStoriesFixture()) });
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
@@ -636,6 +645,28 @@ function registerNextReleaseMock(page, ms) {
   return page.route('**/rest/v1/rpc/next_scheduled_release_at*', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: ms ? JSON.stringify(new Date(ms).toISOString()) : 'null' })
   );
+}
+
+// ACCESS ROUND: migration_041.sql's own safe, name-only channel
+// (scheduled_wod_names()/scheduled_cow_names()) -- the real narrow RPCs a
+// Dockside account's client reads to fill in a workout/COW NAME on an
+// otherwise-empty locked day, via ScheduledContentContext.tsx's own
+// overlaySafeNames(). Every pre-existing check using registerScheduledWeeksMock
+// never calls this and gets the generic '[]' fallback from setupMocks(),
+// which is a correct, safe no-op there (the mocked embed in THIS suite is
+// always fully populated regardless of tier, since it has no real RLS to
+// enforce) -- this helper exists only for the one dedicated check below
+// that deliberately mocks a genuinely EMPTY embed (what the real server
+// sends a Dockside account) to prove the overlay mechanism itself works.
+function registerSafeNamesMock(page, { wods = [], cows = [] }) {
+  return Promise.all([
+    page.route('**/rest/v1/rpc/scheduled_wod_names*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(wods) })
+    ),
+    page.route('**/rest/v1/rpc/scheduled_cow_names*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(cows) })
+    ),
+  ]);
 }
 
 function adminProfileFixture(overrides = {}) {
@@ -6663,8 +6694,19 @@ async function run() {
     const stop2 = await readStop();
     const wodsTabRect = await readRect('#wods-tab-tour-marker');
     record(
-      "[tour/limited-variant] stop 2 (2 OF 3) shows A TASTE OF DOC'S WODS and rings the DOC'S WODS tab specifically, not the whole bar",
-      stop2.cardText.includes('2 OF 3') && stop2.cardText.includes("A TASTE OF DOC'S WODS") && rectsClose(stop2.spotlightRect, wodsTabRect),
+      // ACCESS ROUND: the limited tour's own wods-tab stop no longer
+      // promises a free taste -- there is no middle ground left to offer
+      // one. TourOverlay.tsx's own copy changed from "A TASTE OF DOC'S
+      // WODS" / "Two of Doc's four weekly workouts are open to you, free.
+      // Go try one." to a plain "DOC'S WODS" / "Every workout lives here,
+      // locked until you join the crew."
+      "[tour/limited-variant] stop 2 (2 OF 3) shows the new DOC'S WODS copy (no free-workout promise) and rings the DOC'S WODS tab specifically, not the whole bar",
+      stop2.cardText.includes('2 OF 3') &&
+        stop2.cardText.includes("DOC'S WODS") &&
+        stop2.cardText.includes('Every workout lives here, locked until you join the crew.') &&
+        !stop2.cardText.includes('A TASTE OF') &&
+        !stop2.cardText.includes('free') &&
+        rectsClose(stop2.spotlightRect, wodsTabRect),
       JSON.stringify({ stop2, wodsTabRect })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tour-limited-stop-2.png') }).catch(() => {});
@@ -6693,41 +6735,40 @@ async function run() {
     const tourCardGone = !(await page.getByTestId('tour-card').isVisible().catch(() => true));
     record('[tour/limited-variant] tapping DONE on the final stop finishes the tour', tourCardGone, JSON.stringify({ tourCardGone }));
 
-    // [post/every-tier], end to end: Monday is one of online_free's own 2
-    // free weekly WODs (FREE_UNLOCKED_WOD_KEYS, content.ts) -- log it and
-    // post it, and confirm it's a genuine round trip into the real feed,
-    // not just an assumption that the write happened.
+    // ACCESS ROUND, owner decision, final: there is no middle ground left --
+    // Monday was online_free's own last remaining free weekly WOD
+    // (FREE_UNLOCKED_WOD_KEYS, since deleted); it now shows the exact same
+    // JOIN THE CREW locked card every other weekday already did, with no
+    // LOG RESULTS button reachable at all for a Dockside account.
     await page.getByTestId(`date-strip-cell-${offsetToWeekday(1)}`).click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
     await page.getByTestId('wod-bar-toggle').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
-    const logButtonVisible = await page.getByTestId('day-panel-log').isVisible().catch(() => false);
+    const lockedCardVisible = await page.getByTestId('day-panel-locked-card').isVisible().catch(() => false);
+    const logButtonGone = !(await page.getByTestId('day-panel-log').isVisible().catch(() => true));
+    const lockedLine = await page.getByTestId('day-panel-locked-line').innerText().catch(() => '');
     record(
-      "[post/every-tier] a booking-tier / online-free account can open LOG RESULTS for one of its 2 free weekly WODs (not locked, unlike COWs/Deck)",
-      logButtonVisible,
-      JSON.stringify({ logButtonVisible })
+      '[post/every-tier] Monday, once online_free\'s own last free weekday, now shows the real JOIN THE CREW locked card with no LOG RESULTS button reachable at all',
+      lockedCardVisible && logButtonGone && lockedLine.includes('MONDAY'),
+      JSON.stringify({ lockedCardVisible, logButtonGone, lockedLine })
     );
-    await page.getByTestId('day-panel-log').click({ timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(400);
-    await page.locator('#log-results-rounds-input').fill('5');
-    await page.locator('#log-results-kettlebell-input').fill('16');
-    // Round 36: the pre-post confirmation is back -- tap POST TO COMMUNITY,
-    // then POST IT on the real popup, matching the owner's own exact copy.
-    await page.getByTestId('post-to-community').click({ timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(300);
-    await page.getByText('POST IT', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
-    // useActionCompletion()'s own "POSTED" acknowledgment holds for 900ms
-    // before setPosted(true) runs -- wait past that, not up to it, same
-    // convention as every other check in this file against the identical
-    // pattern. The screen itself never closes any more (Round 35).
-    await page.waitForTimeout(1300);
 
-    const logModalStillOpen = await page.getByTestId('close-log-results').isVisible().catch(() => false);
-    const feedHasWodPost = await page.getByText('RESULTS: 16 · 5 ROUNDS', { exact: false }).first().isVisible().catch(() => false);
+    // Dockside still keeps community read and post, per the brief's own
+    // item -- proven here with a plain TEXT post (never tied to any
+    // workout's own now-locked content), a genuine round trip into the
+    // real feed, not just an assumption the write happened.
+    await page.getByTestId('composer-bar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.locator('#compose-post-title-input').fill('A real Dockside post');
+    await page.locator('#compose-post-body-input').fill('Dockside can still read and post to the community board.');
+    await page.getByTestId('compose-submit').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(900);
+
+    const feedHasTextPost = await page.getByText('A real Dockside post', { exact: false }).first().isVisible().catch(() => false);
     record(
-      '[post/every-tier] the logged result actually posts, stays on the Log Results screen with its own in-place POSTED confirmation, and lands in the real feed',
-      logModalStillOpen && feedHasWodPost && insertedPosts.some((p) => p.kind === 'wod' && p.author_id === USER_ID),
-      JSON.stringify({ logModalStillOpen, feedHasWodPost, insertedPosts })
+      '[post/every-tier] a Dockside account (online_free) can still post a plain text post, which genuinely lands in the real feed',
+      feedHasTextPost && insertedPosts.some((p) => p.kind === 'text' && p.author_id === USER_ID && p.title === 'A real Dockside post'),
+      JSON.stringify({ feedHasTextPost, insertedPosts })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'post-every-tier-feed.png') }).catch(() => {});
 
@@ -6984,10 +7025,24 @@ async function run() {
   // Round 30, check (a): a limited-access account (online free, ten pack,
   // drop in, guest, booking only) gets NO APPEARS IN section at all on
   // movement detail -- no locked rows, no teaser list, the section simply
-  // isn't there, regardless of reference type. Reproduced the same real
-  // path as the full-access block above (Monday's GAUNTLET -> Kettlebell
-  // Swings, a movement whose APPEARS IN list genuinely carries both deck
-  // and WOD references), just as online_free instead.
+  // isn't there, regardless of reference type.
+  //
+  // ACCESS ROUND: this check's own original navigation path (select
+  // Monday, tap the real "Kettlebell Swings" line inside THE GAUNTLET's
+  // own rendered WOD content) no longer exists for a Dockside account at
+  // all -- every weekday now shows the locked JOIN THE CREW card instead
+  // of real workout content, and "LOOK UP A MOVEMENT" (the button this
+  // check used to tap a movement line to reach) lives ENTIRELY inside
+  // that now-gone unlocked branch. The APPEARS IN gate itself
+  // (MovementVaultScreen.tsx's own `fullContentAccess && references.length
+  // > 0`) was never touched this round -- only this check's own route to
+  // movement detail needed to change, to one that's genuinely still
+  // reachable for Dockside: the hamburger drawer's "THE MOVEMENT VAULT"
+  // row (confirmed reachable regardless of workout-content lock state,
+  // since it opens the vault's own real search/browse list directly, via
+  // the exact same no-argument openMovementVault() call the now-gone
+  // LOOK UP A MOVEMENT button used), then searching for the real
+  // "Swings" movement and opening its own detail directly.
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
@@ -6998,16 +7053,13 @@ async function run() {
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(900);
 
-    await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(400);
-    await page.evaluate((idx) => {
-      const nodes = Array.from(document.querySelectorAll(`[data-testid="date-strip-cell-${idx}"]`));
-      const target = nodes.find((el) => !el.closest('[aria-hidden="true"]'));
-      if (target) target.setAttribute('data-r30-active-cell', 'true');
-    }, 0);
-    await page.locator('[data-r30-active-cell="true"]').click({ timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(400);
-    await page.getByText('Kettlebell Swings', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByTestId('sidebar-movement-vault').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('vault-search-input').fill('Swings');
+    await page.waitForTimeout(300);
+    await page.getByText('Swings', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'deck-gate-limited-no-appears-in.png') }).catch(() => {});
 
@@ -7239,17 +7291,34 @@ async function run() {
       await page.waitForTimeout(400);
     }
 
-    await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(400);
-    await page.evaluate((idx) => {
-      const nodes = Array.from(document.querySelectorAll(`[data-testid="date-strip-cell-${idx}"]`));
-      const target = nodes.find((el) => !el.closest('[aria-hidden="true"]'));
-      if (target) target.setAttribute('data-r31-video-cell', 'true');
-    }, 0);
-    await page.locator('[data-r31-video-cell="true"]').click({ timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(400);
-    await page.getByText('Kettlebell Swings', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(800);
+    if (tierLabel === 'limited') {
+      // ACCESS ROUND: every weekday is now locked for a Dockside account,
+      // so the real WOD content (and "Kettlebell Swings" line inside it)
+      // this check used to tap no longer exists for this tier at all --
+      // the hamburger drawer's own "THE MOVEMENT VAULT" row is the
+      // genuinely still-reachable path, same fix as [deck-gate/
+      // limited-no-appears-in] above.
+      await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      await page.getByTestId('sidebar-movement-vault').click({ timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.getByTestId('vault-search-input').fill('Swings');
+      await page.waitForTimeout(300);
+      await page.getByText('Swings', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(800);
+    } else {
+      await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      await page.evaluate((idx) => {
+        const nodes = Array.from(document.querySelectorAll(`[data-testid="date-strip-cell-${idx}"]`));
+        const target = nodes.find((el) => !el.closest('[aria-hidden="true"]'));
+        if (target) target.setAttribute('data-r31-video-cell', 'true');
+      }, 0);
+      await page.locator('[data-r31-video-cell="true"]').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      await page.getByText('Kettlebell Swings', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(800);
+    }
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `movement-video-${tierLabel}.png`) }).catch(() => {});
 
     const playerVisible = await page.getByTestId('movement-video-player').isVisible().catch(() => false);
@@ -8821,6 +8890,111 @@ async function run() {
       openCycleHeaderVisible && oldLiveHeaderGone,
       JSON.stringify({ openCycleHeaderVisible, oldLiveHeaderGone })
     );
+    await context.close();
+  }
+
+  // ============================================================================
+  // ACCESS ROUND, item 3: every Dockside plan can now OPEN the COW room at
+  // all (MembershipGate, which used to replace the whole tab with the
+  // generic JOIN THE BOATHOUSE lock, is gone) -- but the real hero/
+  // workout/score form is replaced in place by the exact JOIN THE CREW
+  // locked card every other locked day already uses (Wednesday copy,
+  // word for word), POST YOUR SCORE and the team picker never render at
+  // all, and the real full leaderboard still shows underneath, exactly as
+  // THE CREW sees it -- challenge_entries' own RLS was never tier-gated
+  // (confirmed directly against a real local Postgres instance, see this
+  // round's own PR description). Deliberately NOT clock-pinned: the
+  // locked branch returns before any cycle-open/closed check runs at all,
+  // so unlike every other COW-room check in this file it can never join
+  // the documented real-wall-clock weekend-branch flake class.
+  // ============================================================================
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    // Dockside (online_free): no active subscription, no active class
+    // pack (setupMocks' own generic fallback already serves [] for
+    // class_packs, so this one override is the whole thing).
+    await page.route('**/rest/v1/subscriptions*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    // Seeded with the REAL default local-Content-Library challenge's own
+    // exact title ("PULL YOURSELF TOGETHER", contentLibrarySeed.ts) -- this
+    // round's own !cowsAccess branch never touches useCurrentChallenge()'s
+    // own computation (only what gets RENDERED), so current.title is still
+    // the real default for a Dockside account too, and
+    // useChallengeLeaderboard() filters entries by an exact title match.
+    await page.route('**/rest/v1/challenge_entries*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          { id: 'r-access-cow-1', user_id: 'other-member', challenge_title: 'PULL YOURSELF TOGETHER', kettlebell_kg: '24', rounds: '', reps: null, time_taken: '9:42', level: 'Rx', team: null, created_at: new Date().toISOString(), profiles: { display_name: 'Crew Member', how_train: 'online' } },
+        ]),
+      })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisible = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisible) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+
+    // The small lock badge on the DOC'S COWS tab icon itself, before even
+    // opening the tab -- untouched mechanism (isLocked: m => !m.cowsAccess),
+    // confirmed directly per-tab via the new testID.
+    // react-navigation's bottom-tabs renders each tab's own icon TWICE
+    // (confirmed directly) -- the exact unscoped-locator-collision shape
+    // this file has hit many times before (Round 18, 37, 45, 57, 71), so
+    // this is scoped to .first() rather than left to throw a Playwright
+    // strict-mode violation that the surrounding .catch(() => false)
+    // would otherwise silently swallow into a false negative.
+    const cowTabLockBadgeVisible = await page.getByTestId('tab-lock-badge-DocsCows').first().isVisible().catch(() => false);
+    record(
+      "[access/cow-tab-lock-badge] the small lock badge still shows on the DOC'S COWS tab icon for a Dockside account",
+      cowTabLockBadgeVisible,
+      JSON.stringify({ cowTabLockBadgeVisible })
+    );
+
+    await page.getByRole('tab', { name: /DOC'?S COWS/i }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByTestId('cow-room-locked-card').waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'access-cow-room-dockside.png') }).catch(() => {});
+
+    const lockedLine = await page.getByTestId('cow-room-locked-line').innerText().catch(() => '');
+    const lockedBody = await page.getByText('One challenge. One leaderboard. Every week.', { exact: false }).first().innerText().catch(() => '');
+    const heroAbsent = !(await page.getByTestId('cow-hero').isVisible().catch(() => true));
+    record(
+      '[access/cow-room-locked-card] Dockside sees the real JOIN THE CREW / WEDNESDAY · DOC\'S COW / "One challenge. One leaderboard. Every week." card -- never the real hero',
+      lockedLine === "WEDNESDAY · DOC'S COW" && lockedBody === 'One challenge. One leaderboard. Every week.' && heroAbsent,
+      JSON.stringify({ lockedLine, lockedBody, heroAbsent })
+    );
+
+    const postScoreButtonAbsent = !(await page.getByTestId('cow-post-score-button').isVisible().catch(() => true));
+    const teamPickerAbsent = !(await page.getByTestId('cowkiller-team-dawn').isVisible().catch(() => true));
+    record(
+      '[access/cow-room-no-post-score-or-team-picker] POST YOUR SCORE and the team picker never render for Dockside',
+      postScoreButtonAbsent && teamPickerAbsent,
+      JSON.stringify({ postScoreButtonAbsent, teamPickerAbsent })
+    );
+
+    const leaderboardHeaderVisible = await page.getByText("THIS WEEK'S LEADERBOARD", { exact: false }).first().isVisible().catch(() => false);
+    const realEntryVisible = await page.getByText('9:42', { exact: false }).first().isVisible().catch(() => false);
+    record(
+      '[access/cow-room-leaderboard-intact] the real full leaderboard still shows underneath the locked card, exactly as THE CREW sees it',
+      leaderboardHeaderVisible && realEntryVisible,
+      JSON.stringify({ leaderboardHeaderVisible, realEntryVisible })
+    );
+
+    const seeMembershipsClicked = await page.getByTestId('cow-room-locked-see-memberships').click({ timeout: 5000 }).then(() => true).catch(() => false);
+    await page.waitForTimeout(600);
+    const unlockEverythingFromCowRoom = await page.getByText('UNLOCK EVERYTHING').first().isVisible().catch(() => false);
+    record(
+      '[access/cow-room-see-memberships] SEE MEMBERSHIPS from the COW room\'s own locked card opens the real Memberships screen',
+      seeMembershipsClicked && unlockEverythingFromCowRoom,
+      JSON.stringify({ seeMembershipsClicked, unlockEverythingFromCowRoom })
+    );
+
     await context.close();
   }
 
@@ -11350,42 +11524,80 @@ async function run() {
     await context.close();
   }
 
-  // [scheduled/copy-sweep]: the various "5 WODs"/"2 of 5" strings this
-  // round rewrote to "4"/"2 of 4" -- the free (online_free) tier's own
-  // upgrade nudge and the WODs tab's own UpgradeBanner are the two
-  // reachable from a signed-in Playwright session; AboutScreen/plans.ts's
-  // copy (pre-signup, not reachable from a signed-in session at all) was
-  // confirmed correct by direct source inspection when it was edited --
-  // see this round's own AGENTS.md writeup.
+  // [scheduled/copy-sweep]: REWRITTEN for ACCESS ROUND -- the old "5
+  // WODs"/"2 of 5"/"2 of 4" copy this check used to assert on is gone
+  // entirely, by owner decision: there is no middle ground left for a
+  // partial count to describe. The free (online_free) tier's own upgrade
+  // nudge now reads the new, count-free copy, and the old UpgradeBanner
+  // (which used to render on a locked WODs-tab day) is deleted outright --
+  // every weekday, Wednesday included, now shows the real LockedDayCard
+  // instead, confirmed directly rather than assumed gone.
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     await setupMocks(page, USER_ID);
     await page.route('**/rest/v1/subscriptions*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    // upgradeNudge.ts's own rule 3 blocks the nudge entirely for
+    // how_train: 'boathouse' with no real booking history (setupMocks'
+    // own default) -- this check needs the online_free account that
+    // actually gets nudged, so how_train is overridden to 'online' too,
+    // the identical registerThisWeekCardTier({ howTrain: 'online' })
+    // shape this file's own [this-week-card/*] block already establishes.
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            display_name: 'Test Member',
+            instagram_handle: '',
+            favorite_quote: '',
+            avatar_url: null,
+            how_train: 'online',
+            is_admin: false,
+            show_tomorrows_workout: true,
+            tour_completed_at: new Date(Date.now() - 30 * 86400000).toISOString(),
+            group_chat_muted: false,
+          },
+        ]),
+      })
+    );
     await seedSignedInSession(page, USER_ID);
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(900);
     const nudgeText = await page.getByTestId('alert-backdrop').isVisible().catch(() => false)
       ? await page.locator('body').innerText().catch(() => '')
       : '';
+    const nudgeSaysNewCopy = nudgeText.includes("No Doc's WODs, no COW, no Deck.");
     const nudgeSaysOldFive = nudgeText.includes('2 of 5');
-    const nudgeSaysNewFour = nudgeText.includes('2 of 4');
+    const nudgeSaysOldFour = nudgeText.includes('2 of 4');
     if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
       await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(400);
     }
+    record(
+      '[scheduled/copy-sweep] the free tier\'s own upgrade nudge reads the new, count-free copy -- never the old "2 of 5"/"2 of 4" wording',
+      nudgeSaysNewCopy && !nudgeSaysOldFive && !nudgeSaysOldFour,
+      JSON.stringify({ nudgeSaysNewCopy, nudgeSaysOldFive, nudgeSaysOldFour, nudgeText })
+    );
     await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(600);
-    // Wednesday (index 2) is never one of FREE_UNLOCKED_WOD_KEYS -- select
-    // it explicitly so the UpgradeBanner is deterministically on screen
-    // regardless of which real weekday the suite happens to run on.
+    // Wednesday (index 2) -- no longer special-cased at all, since every
+    // weekday now shows the identical locked card regardless of which one
+    // the suite happens to run on.
     await page.getByTestId('date-strip-cell-2').last().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
-    const bannerText = await page.getByText(/kettlebell workouts a week/i).first().innerText().catch(() => '');
+    // Wednesday here is a plain locked weekday (THE GRINDER, the legacy
+    // fallback WOD, since this block mocks no scheduled COW content at
+    // all) -- it renders through the generic 'wods-locked-day' branch,
+    // never the COW-specific 'wods-locked-wed' one DocsWodsScreen.tsx only
+    // uses when useIsCowDay() is actually true for this day.
+    const lockedCardVisible = await page.getByTestId('wods-locked-day-line').isVisible().catch(() => false);
+    const oldUpgradeBannerGone = !(await page.getByText(/kettlebell workouts a week/i).first().isVisible().catch(() => false));
     record(
-      '[scheduled/copy-sweep] the free tier\'s own upgrade copy (nudge and/or WODs tab banner) says "4", never the old "5"',
-      (nudgeSaysNewFour || bannerText.includes('4')) && !nudgeSaysOldFive && !bannerText.includes('all 5'),
-      JSON.stringify({ nudgeSaysOldFive, nudgeSaysNewFour, bannerText })
+      '[scheduled/copy-sweep] a locked weekday on YOUR WORKOUTS shows the real LockedDayCard, never the old (now-deleted) UpgradeBanner',
+      lockedCardVisible && oldUpgradeBannerGone,
+      JSON.stringify({ lockedCardVisible, oldUpgradeBannerGone })
     );
     await context.close();
   }
@@ -11701,6 +11913,183 @@ async function run() {
       JSON.stringify({ landedOnCowRoom })
     );
 
+    await context.close();
+  }
+
+  // ACCESS ROUND, item 4's own last sentence: "for Dockside members,
+  // tapping a workout row in the email lands on that day's locked card in
+  // the app" -- the real community release post is the EXACT same link a
+  // real Sunday Drop email row points at (both go through the bare
+  // APP_URL, per Round 48's own design -- there is no per-day deep link
+  // in the email itself), so driving this through the real, unmodified
+  // community release post proves the one real client-side consequence of
+  // now-including Dockside in the recipient list: whatever day the member
+  // lands on, DocsWodsScreen's own real lock state decides what they see,
+  // exactly as it already does for every other navigation path into this
+  // screen -- no new code, confirmed here rather than assumed.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    const monday = thisWeekMonday().getTime();
+    const thu = monday + 3 * 86400000;
+    const wed = monday + 2 * 86400000;
+    const dateLabel = (ms) => {
+      const d = new Date(ms);
+      return `${d.getMonth() + 1}/${d.getDate()}/${String(d.getFullYear()).slice(-2)}`;
+    };
+    const weekRow = makeScheduledWeekRow({
+      id: 'r-access-release-dockside',
+      weekStartDateMs: monday,
+      releaseAtMs: monday - 2 * 86400000,
+      releasedAtMs: monday - 2 * 86400000,
+      wods: [{ dayOfWeek: 'thu', name: 'ACCESS LOCKED THURSDAY', format: '30min AMCAP', movements: ['Swings'] }],
+      cow: { name: 'ACCESS LOCKED COW', scoringType: 'time' },
+    });
+    await registerScheduledWeeksMock(page, [weekRow]);
+    const releasePostBody =
+      'THE NEW WEEK IS HERE\n\n' +
+      'YOUR WORKOUTS\n\n' +
+      `THURSDAY ${dateLabel(thu)}: [[ACCESS LOCKED THURSDAY]]|wod:${pgDateOnly(thu)}\n` +
+      `WEDNESDAY ${dateLabel(wed)}: DOC'S COW · [[ACCESS LOCKED COW]] (THE CHALLENGE OF THE WEEK)|cow\n\n` +
+      'Start your week off strong.';
+    await page.route('**/rest/v1/community_posts*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            id: 'r-access-release-post',
+            title: '',
+            body: releasePostBody,
+            category: 'General',
+            kind: 'text',
+            media_url: null,
+            media_type: null,
+            workout_title: null,
+            workout_notes: null,
+            workout_results_line: null,
+            is_pb: false,
+            pinned: true,
+            is_weekly_release: true,
+            created_at: new Date().toISOString(),
+            author_id: USER_ID,
+            profiles: { display_name: 'Doc', how_train: 'boathouse' },
+            community_comments: [],
+            community_reactions: [],
+          },
+        ]),
+      })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('post-card-r-access-release-post').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByText('ACCESS LOCKED THURSDAY', { exact: true }).last().click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(700);
+    const lockedCardOnThursday = await page.getByTestId('wods-locked-day-line').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'access-release-link-dockside-locked.png') }).catch(() => {});
+    record(
+      "[access/release-link-lands-on-locked-card] a Dockside account tapping a release post's own workout link lands on that exact day, showing the real locked card (name visible, content gone) -- no new code, the same lock state DocsWodsScreen already shows on every other navigation path",
+      lockedCardOnThursday === 'THURSDAY · ACCESS LOCKED THURSDAY',
+      JSON.stringify({ lockedCardOnThursday })
+    );
+
+    await page.getByRole('tab', { name: /COMMUNITY/i }).first().click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('post-card-r-access-release-post').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByText('ACCESS LOCKED COW', { exact: true }).last().click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(700);
+    const cowRoomLockedLine = await page.getByTestId('cow-room-locked-line').innerText().catch(() => '');
+    record(
+      "[access/release-link-lands-on-locked-card] the Wednesday COW link lands in the COW room showing the real locked card, never the real Challenge's own content",
+      cowRoomLockedLine === "WEDNESDAY · DOC'S COW",
+      JSON.stringify({ cowRoomLockedLine })
+    );
+
+    await context.close();
+  }
+
+  // ============================================================================
+  // ACCESS ROUND: search's own WORKOUTS result subtitle (the first
+  // movement line, e.g. "5 Rounds") is real workout content, not just a
+  // name -- and it rendered unconditionally before this round, the one
+  // place a Dockside account could still read a real movement through the
+  // search box even with every other workout surface locked. Fixed in
+  // SearchModal.tsx: `subtitle: fullContentAccess ? w.moves[0] : undefined`.
+  // The result's own TITLE (the workout name) is untouched either way --
+  // "workout names stay visible, content never shows" is the same rule
+  // every other surface this round locks already follows.
+  // ============================================================================
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-search').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.locator('#app-search-input').fill('gauntlet');
+    await page.waitForTimeout(400);
+    const titleVisibleDockside = await page
+      .locator('#search-screen-container')
+      .getByText('THE GAUNTLET', { exact: false })
+      .first()
+      .isVisible()
+      .catch(() => false);
+    const subtitleVisibleDockside = await page
+      .locator('#search-screen-container')
+      .getByText('5 Rounds', { exact: false })
+      .first()
+      .isVisible()
+      .catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'access-search-subtitle-dockside.png') }).catch(() => {});
+    record(
+      '[access/search-subtitle-locked] a Dockside account searching a workout sees the real name (THE GAUNTLET) but never its content (the "5 Rounds" subtitle)',
+      titleVisibleDockside && !subtitleVisibleDockside,
+      JSON.stringify({ titleVisibleDockside, subtitleVisibleDockside })
+    );
+    await context.close();
+  }
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID); // setupMocks' own default subscription is a fullContentAccess tier (Round 75)
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-search').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.locator('#app-search-input').fill('gauntlet');
+    await page.waitForTimeout(400);
+    const subtitleVisibleFullAccess = await page
+      .locator('#search-screen-container')
+      .getByText('5 Rounds', { exact: false })
+      .first()
+      .isVisible()
+      .catch(() => false);
+    record(
+      '[access/search-subtitle-locked] THE CREW searching the same workout still sees the real subtitle -- the lock is Dockside-only, nothing lost for a real member',
+      subtitleVisibleFullAccess,
+      JSON.stringify({ subtitleVisibleFullAccess })
+    );
     await context.close();
   }
 
@@ -15437,9 +15826,17 @@ async function run() {
   // StoriesContext.tsx ran on since it was first built. See AGENTS.md.
   // ---------------------------------------------------------------------
   {
+    // ACCESS ROUND: StoriesContext.tsx's own read path moved from a bare
+    // `.from('stories').select(...)` to `.rpc('stories_feed')`
+    // (migration_041.sql's own security definer function, which nulls
+    // media_url for a Dockside account while keeping the row -- and
+    // therefore the ring -- visible) -- the real client now hits
+    // `**/rest/v1/rpc/stories_feed`, never the bare table, for a read.
+    // Every one of this helper's own 17+ call sites mocks the read path
+    // only (never an insert), so the only change needed is which URL this
+    // one function intercepts.
     const registerStoryGetMock = (page, rows) =>
-      page.route('**/rest/v1/stories*', (route) => {
-        if (route.request().method() !== 'GET') return route.fallback();
+      page.route('**/rest/v1/rpc/stories_feed*', (route) => {
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
       });
     const dismissAlertIfAny = async (page) => {
@@ -15483,6 +15880,20 @@ async function run() {
           ),
         });
       });
+      // ACCESS ROUND: fetchStories() now reads via `.rpc('stories_feed')`, a
+      // separate URL path from the bare `stories` table this handler's own
+      // POST branch above still correctly intercepts for the real insert --
+      // this companion route serves that RPC's own read, mirroring the same
+      // computed rows the GET fallback above would have returned.
+      await page.route('**/rest/v1/rpc/stories_feed*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(
+            insertedStories.map((s, i) => ({ id: `r66-story-${i + 1}`, media_url: s.media_url, media_type: s.media_type, created_at: new Date().toISOString() }))
+          ),
+        })
+      );
       await seedSignedInSession(page, USER_ID);
       await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
       await page.waitForTimeout(900);
@@ -15550,6 +15961,18 @@ async function run() {
           insertedStories.push(payload);
           return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify([{ id: `r66-story-${insertedStories.length}`, ...payload }]) });
         }
+        const baseline = [{ id: 'r66-existing', media_url: 'https://example.test/existing.jpg', media_type: 'photo', created_at: new Date(Date.now() - 60 * 60 * 1000).toISOString() }];
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            ...baseline,
+            ...insertedStories.map((s, i) => ({ id: `r66-story-${i + 1}`, media_url: s.media_url, media_type: s.media_type, created_at: new Date().toISOString() })),
+          ]),
+        });
+      });
+      // ACCESS ROUND: see the companion-route comment above -- same reasoning.
+      await page.route('**/rest/v1/rpc/stories_feed*', (route) => {
         const baseline = [{ id: 'r66-existing', media_url: 'https://example.test/existing.jpg', media_type: 'photo', created_at: new Date(Date.now() - 60 * 60 * 1000).toISOString() }];
         return route.fulfill({
           status: 200,
@@ -16093,6 +16516,14 @@ async function run() {
           body: JSON.stringify(insertedStories.map((s, i) => ({ id: `r67-story-${i + 1}`, media_url: s.media_url, media_type: s.media_type, created_at: new Date().toISOString() }))),
         });
       });
+      // ACCESS ROUND: see the companion-route comment above -- same reasoning.
+      await page.route('**/rest/v1/rpc/stories_feed*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(insertedStories.map((s, i) => ({ id: `r67-story-${i + 1}`, media_url: s.media_url, media_type: s.media_type, created_at: new Date().toISOString() }))),
+        })
+      );
       await page.route('**/storage/v1/object/story-media/**', async (route) => {
         if (failNext) {
           failNext = false;
@@ -16272,6 +16703,17 @@ async function run() {
           body: JSON.stringify([{ id: 'r67-only-story', media_url: 'https://example.test/only-story.jpg', media_type: 'photo', created_at: new Date(Date.now() - 60 * 60 * 1000).toISOString() }]),
         });
       });
+      // ACCESS ROUND: see the companion-route comment above -- fetchStories()'s
+      // own refetch after a real delete now goes through this RPC path, so
+      // it has to see the same deleteCalled flag the real DELETE above sets.
+      await page.route('**/rest/v1/rpc/stories_feed*', (route) => {
+        if (deleteCalled) return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([{ id: 'r67-only-story', media_url: 'https://example.test/only-story.jpg', media_type: 'photo', created_at: new Date(Date.now() - 60 * 60 * 1000).toISOString() }]),
+        });
+      });
       await page.route('https://example.test/only-story.jpg', (route) => route.fulfill({ status: 200, contentType: 'image/png', body: ASPECT_RATIO_FIXTURE_PNG }));
       await page.route('**/storage/v1/object/story-media/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
       await seedSignedInSession(page, USER_ID);
@@ -16366,6 +16808,14 @@ async function run() {
           body: JSON.stringify(ringCheckInserted.map((s, i) => ({ id: `r67-ring-story-${i + 1}`, media_url: s.media_url, media_type: s.media_type, created_at: new Date().toISOString() }))),
         });
       });
+      // ACCESS ROUND: see the companion-route comment above -- same reasoning.
+      await page.route('**/rest/v1/rpc/stories_feed*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(ringCheckInserted.map((s, i) => ({ id: `r67-ring-story-${i + 1}`, media_url: s.media_url, media_type: s.media_type, created_at: new Date().toISOString() }))),
+        })
+      );
       await seedSignedInSession(page, USER_ID);
       await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
       await page.waitForTimeout(900);
@@ -16867,7 +17317,11 @@ async function run() {
       await new Promise((r) => setTimeout(r, 1200));
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
     });
-    await page.route('**/rest/v1/stories*', async (route) => {
+    // ACCESS ROUND: the real read path is `.rpc('stories_feed')` now, not a
+    // bare `.from('stories').select(...)` -- this block never exercises a
+    // story insert, so there's no POST branch to preserve, only the one
+    // route pattern needs to change.
+    await page.route('**/rest/v1/rpc/stories_feed*', async (route) => {
       storiesGetCount += 1;
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
     });
@@ -17544,25 +17998,43 @@ async function run() {
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'this-week-card-today-highlighted.png') }).catch(() => {});
 
-    // free-tier-locks: Monday/Tuesday open, Wednesday/Thursday/Friday
-    // locked -- the exact same isDayWodUnlocked()/cowsAccess the rest of
-    // the app already uses for free-tier gating, never a second rule.
+    // ACCESS ROUND, owner decision, final: there is no middle ground --
+    // EVERY weekday (Mon-Fri) shows a lock icon for Dockside now, the exact
+    // same isDayWodUnlocked()/cowsAccess the rest of the app already uses
+    // for this gating, never a second rule. The workout NAME still shows on
+    // every locked row regardless.
     const lockState = {};
     for (const key of ['mon', 'tue', 'wed', 'thu', 'fri']) {
       lockState[key] = await page.getByTestId(`this-week-row-${key}-lock`).isVisible().catch(() => false);
     }
     record(
-      '[this-week-card/free-tier-locks] Monday/Tuesday unlocked, Wednesday/Thursday/Friday show a lock icon, the workout NAME still visible on every locked row',
-      !lockState.mon &&
-        !lockState.tue &&
+      '[this-week-card/free-tier-locks] every weekday (Mon-Fri), not just Wed/Thu/Fri, shows a lock icon -- no middle ground -- the workout NAME still visible on every locked row',
+      lockState.mon &&
+        lockState.tue &&
         lockState.wed &&
         lockState.thu &&
         lockState.fri &&
+        rowTexts.mon.includes('OPEN MONDAY') &&
+        rowTexts.tue.includes('OPEN TUESDAY') &&
         rowTexts.wed.includes("DOC'S COW CHALLENGE") &&
         rowTexts.thu.includes('BLACK ICE') &&
         rowTexts.fri.includes('LOCKED FRIDAY'),
       JSON.stringify({ lockState, rowTexts })
     );
+
+    // Monday now uses the identical copy Thursday/Friday already did --
+    // per the brief's own explicit requirement.
+    await page.getByTestId('this-week-row-mon').click();
+    await page.waitForTimeout(400);
+    const monHeadline = await page.getByText('JOIN THE CREW').first().innerText().catch(() => '');
+    const monLine = await page.getByTestId('this-week-locked-line').innerText().catch(() => '');
+    record(
+      '[this-week-card/locked-monday-popup] Monday (the old free day) now shows the exact same JOIN THE CREW / MONDAY · OPEN MONDAY copy as any other locked weekday',
+      monHeadline === 'JOIN THE CREW' && monLine === 'MONDAY · OPEN MONDAY',
+      JSON.stringify({ monHeadline, monLine })
+    );
+    await page.getByTestId('this-week-locked-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
 
     // locked-thursday-popup: exact, word-for-word copy.
     await page.getByTestId('this-week-row-thu').click();
@@ -18178,6 +18650,24 @@ async function run() {
       JSON.stringify({ thuLockedLine, thuLockedBody })
     );
 
+    // ACCESS ROUND, owner decision, final: Monday and Tuesday -- the two
+    // weekdays online_free used to get for free -- now use the exact same
+    // locked day card, same copy, same testID shape, as any other locked
+    // weekday. Confirmed directly on this real screen, not just THIS WEEK
+    // card's own popup.
+    await page.getByTestId('date-strip-cell-0').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const monLockedLine = await page.getByTestId('wods-locked-day-line').innerText().catch(() => '');
+    await page.getByTestId('date-strip-cell-1').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const tueLockedLine = await page.getByTestId('wods-locked-day-line').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-locked-monday-card.png') }).catch(() => {});
+    record(
+      '[access/locked-monday-and-tuesday] Monday and Tuesday on YOUR WORKOUTS, online_free\'s own former free days, now show the identical locked day card: MONDAY · LOCKED MONDAY / TUESDAY · LOCKED TUESDAY',
+      monLockedLine === 'MONDAY · LOCKED MONDAY' && tueLockedLine === 'TUESDAY · LOCKED TUESDAY',
+      JSON.stringify({ monLockedLine, tueLockedLine })
+    );
+
     // Wednesday: the COW day card is ALSO gated now (it used to render the
     // real "IT'S COW DAY" card unconditionally, bypassing cowsAccess
     // entirely). Same .last() scoping as the Thursday click above.
@@ -18243,23 +18733,117 @@ async function run() {
     await registerNextReleaseMock(page, null);
     await gotoThisWeekCard(page);
 
-    // online_free unlocks Mon/Tue (FREE_UNLOCKED_WOD_KEYS) -- "today" in
-    // this fixed clock IS a Tuesday, so the rolling day strip's own
-    // default selection would show a genuinely unlocked day. Select
-    // Thursday (index 2 in Community's own rolling-from-today strip:
-    // Tue=0, Wed=1, Thu=2) first, which this fixture's scheduled week
-    // ties a real, locked WOD to.
-    await page.getByTestId('date-strip-cell-2').click({ timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(400);
-    const wodBarVisible = await page.getByTestId('wod-bar-toggle').isVisible().catch(() => false);
+    // ACCESS ROUND, owner decision, final: there is no middle ground --
+    // "today" in this fixed clock IS a Tuesday (Community's own
+    // rolling-from-today strip: Tue=0, Wed=1, Thu=2), once online_free's
+    // own last free day (FREE_UNLOCKED_WOD_KEYS, since deleted). Check the
+    // bar's own locked state on TODAY first -- the exact scenario the old
+    // rule carved an exception out for -- then on Thursday (index 2), for
+    // the same lock treatment on a day that was never free either way.
     await page.getByTestId('wod-bar-toggle').click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(500);
+    const todayLockedLine = await page.getByTestId('day-panel-locked-line').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-day-panel-locked-today.png') }).catch(() => {});
+    record(
+      "[access/day-panel-locked-bar-today] the DOC'S WORKOUT OF THE DAY bar locks TODAY itself (a Tuesday, the old free day) for a Dockside account -- no middle ground left",
+      todayLockedLine.startsWith('TUESDAY · DP LOCKED TUESDAY'),
+      JSON.stringify({ todayLockedLine })
+    );
+
+    // The bar's own expanded state is a persisting toggle, not a per-day
+    // flag (Round 44) -- it's already expanded from the TODAY check above,
+    // and switching the selected day re-renders its content in place, so
+    // this deliberately does NOT click wod-bar-toggle a second time (that
+    // would collapse it again).
+    await page.getByTestId('date-strip-cell-2').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const wodBarVisible = await page.getByTestId('day-panel-locked-card').isVisible().catch(() => false);
     const dayPanelLockedLine = await page.getByTestId('day-panel-locked-line').innerText().catch(() => '');
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-day-panel-locked-bar.png') }).catch(() => {});
     record(
       "[fix-round/day-panel-locked-bar] the DOC'S WORKOUT OF THE DAY bar's own locked state shows the new in-place locked day card too (same shared JoinCrewCard component as YOUR WORKOUTS)",
       wodBarVisible && dayPanelLockedLine.startsWith('THURSDAY · DP LOCKED THURSDAY'),
       JSON.stringify({ wodBarVisible, dayPanelLockedLine })
+    );
+
+    await context.close();
+  }
+
+  // [access/server-lock-safe-names-overlay]: migration_041.sql's own real
+  // server-side lock means a Dockside account's `scheduled_weeks` embed
+  // comes back with EMPTY scheduled_wods/scheduled_cows arrays, released
+  // or not -- confirmed directly against a real local Postgres instance
+  // (see this round's own PR description). This suite can't drive real
+  // RLS from a mocked REST response, so this check proves the one real
+  // piece of NEW CLIENT LOGIC this migration needed: with the embed
+  // mocked EMPTY (exactly what the real server now sends) and the two
+  // safe, name-only RPCs mocked POPULATED (exactly what the real server
+  // still allows), the locked day card on YOUR WORKOUTS still shows the
+  // real workout NAME -- via overlaySafeNames(), never the embed -- with
+  // its own content (movements/video/notes) genuinely blank, not just
+  // unrendered.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    const tuesday = new Date('2027-01-19T15:00:00.000Z');
+    await page.clock.setFixedTime(tuesday);
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    await registerThisWeekCardTier(page, { howTrain: 'online', subscription: null });
+    const monday = thisWeekCardMondayOf(tuesday);
+    const weekId = 'access-safe-names';
+    // The embed itself: EMPTY arrays, exactly what the real widened RLS
+    // policy now sends a Dockside account -- never the full content.
+    await registerScheduledWeeksMock(page, [
+      makeScheduledWeekRow({ id: weekId, weekStartDateMs: monday.getTime(), releaseAtMs: monday.getTime() - 86400000, releasedAtMs: monday.getTime() - 86400000, wods: [], cow: null }),
+    ]);
+    // The safe channel: real names, nothing else -- matching what
+    // scheduled_wod_names()/scheduled_cow_names() actually select.
+    await registerSafeNamesMock(page, {
+      wods: [
+        { week_id: weekId, day_of_week: 'mon', name: 'OVERLAY MONDAY' },
+        { week_id: weekId, day_of_week: 'tue', name: 'OVERLAY TUESDAY' },
+        { week_id: weekId, day_of_week: 'thu', name: 'OVERLAY THURSDAY' },
+        { week_id: weekId, day_of_week: 'fri', name: 'OVERLAY FRIDAY' },
+      ],
+      cows: [{ week_id: weekId, name: 'OVERLAY COW' }],
+    });
+    await registerNextReleaseMock(page, null);
+    await gotoThisWeekCard(page);
+    await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(700);
+
+    // DocsWodsScreen's own fixed Mon-Sun date strip: index 0=Mon, 1=Tue,
+    // 2=Wed, 3=Thu, 4=Fri (Round 29's own established convention) --
+    // deliberately NOT Community's different rolling-from-today indexing
+    // used elsewhere in this file.
+    await page.getByTestId('date-strip-cell-3').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const thuLine = await page.getByTestId('wods-locked-day-line').innerText().catch(() => '');
+    const thuMovementsAbsent = !(await page.getByText('Swings', { exact: false }).first().isVisible().catch(() => false));
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'access-server-lock-overlay.png') }).catch(() => {});
+    record(
+      '[access/server-lock-safe-names-overlay] with the real embed mocked empty (what the server actually sends Dockside) and only the safe name RPCs populated, the locked day card still shows the real name via the overlay, nothing more',
+      thuLine === 'THURSDAY · OVERLAY THURSDAY' && thuMovementsAbsent,
+      JSON.stringify({ thuLine, thuMovementsAbsent })
+    );
+
+    // Wednesday's own locked card always shows the ONE fixed, authoritative
+    // copy (never the real Challenge title, by owner decision) -- so the
+    // overlay's own real COW name is never directly visible here. What IS
+    // directly provable: isCowDayFor() only recognizes Wednesday as a COW
+    // day at all when `week.cow` is genuinely populated -- with the embed
+    // mocked empty, the ONLY way that's true is via scheduled_cow_names()'s
+    // own overlay. Without it, Wednesday would fall through to the plain
+    // Rest Day branch instead (it has no separate WOD entry of its own).
+    await page.getByTestId('date-strip-cell-2').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const wedLine = await page.getByTestId('wods-locked-wed-line').innerText().catch(() => '');
+    const restDayAbsent = !(await page.getByText('Rest day', { exact: false }).first().isVisible().catch(() => false));
+    record(
+      '[access/server-lock-safe-names-overlay] the COW overlay firing is what makes Wednesday recognized as a COW day at all (locked card, not Rest Day) with the embed mocked empty',
+      wedLine === "WEDNESDAY · DOC'S COW" && restDayAbsent,
+      JSON.stringify({ wedLine, restDayAbsent })
     );
 
     await context.close();
@@ -18312,9 +18896,19 @@ async function run() {
     const dashJoinCrewCopy = await page.getByText('JOIN THE CREW · GET FULL ACCESS TO THE APP', { exact: false }).first().isVisible().catch(() => false);
     const oldDashJoinCrewGone = !(await page.getByText('JOIN THE CREW — GET FULL ACCESS TO THE APP', { exact: false }).first().isVisible().catch(() => false));
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-pack-only-dockside.png') }).catch(() => {});
+    // ACCESS ROUND, item 5: StatusBanner.tsx's own DocksideVariant collapsed
+    // from 4 strings (one of which, ten_pack, used to show the real
+    // "N OF 10 CLASSES LEFT" count) to 2 -- every Dockside plan now reads
+    // the identical "CLASS BOOKING ONLY · NO DOC'S WODS" subtitle, with the
+    // per-tier count no longer shown HERE at all (it's still on the
+    // Memberships screen, confirmed directly, per the brief's own explicit
+    // instruction). This check's own assertion was still asking for the
+    // retired per-tier count string -- fixed to match the real, current,
+    // unified copy instead of re-deriving a count this banner no longer
+    // shows.
     record(
       "[fix-round/pack-only-dockside] a 10 Class Pack alone (no active subscription) resolves to YOU'RE DOCKSIDE, never FULL ACCESS -- the real tier-resolution code is correct for this state",
-      docksideVisible && fullAccessAbsent && docksideSubtitleText.includes('3') && docksideSubtitleText.includes('CLASSES LEFT'),
+      docksideVisible && fullAccessAbsent && docksideSubtitleText.includes('CLASS BOOKING ONLY') && docksideSubtitleText.includes("NO DOC'S WODS"),
       JSON.stringify({ docksideVisible, fullAccessAbsent, docksideSubtitleText })
     );
     record(
@@ -18323,6 +18917,127 @@ async function run() {
       JSON.stringify({ dashJoinCrewCopy, oldDashJoinCrewGone })
     );
 
+    await context.close();
+  }
+
+  // [access/dockside-subtitle-by-plan] -- ACCESS ROUND follow-up, owner's
+  // own correction: the unified "CLASS BOOKING ONLY · NO DOC'S WODS" line
+  // was wrong for a genuine online free member (trains online, may never
+  // book a class at all). StatusBanner.tsx's own DocksideVariant now reads
+  // the real howTrain signal (the same disambiguator CommunityScreen's own
+  // isOnlineTier already established, since a real Drop In purchase and a
+  // plain Boathouse guest both leave no persistent flag and collapse to
+  // tier === 'online_free' exactly like a lapsed online member would).
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    // online_free + howTrain: 'online', with real booking/trial history so
+    // this lands on the booking_only/online_free split, never 'first_time'.
+    await registerThisWeekCardTier(page, {
+      howTrain: 'online',
+      subscription: {
+        user_id: USER_ID,
+        plan: 'monthly',
+        status: 'canceled',
+        current_period_end: new Date(Date.now() - 30 * 86400000).toISOString(),
+        trial_end: null,
+        cancel_at_period_end: false,
+        stripe_customer_id: 'cus_test',
+      },
+      classPacks: [],
+    });
+    await registerScheduledWeeksMock(page, []);
+    await registerNextReleaseMock(page, null);
+    await gotoThisWeekCard(page);
+
+    const onlineFreeSubtitle = await page.getByText("NO DOC'S WODS", { exact: false }).first().innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'access-dockside-subtitle-online-free.png') }).catch(() => {});
+    record(
+      "[access/dockside-subtitle-by-plan] a genuine online free member (howTrain: 'online', no active plan) reads the plain \"NO DOC'S WODS\" subtitle -- never \"CLASS BOOKING ONLY\"",
+      onlineFreeSubtitle.trim() === "NO DOC'S WODS",
+      JSON.stringify({ onlineFreeSubtitle })
+    );
+    await context.close();
+  }
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    // A real 10 Class Pack with NO ACTIVE subscription -- tier resolves to
+    // 'ten_pack', which must always read the booking-only subtitle
+    // regardless of howTrain (a real credit balance means real booking
+    // activity, full stop). A lapsed/canceled row, never null -- null
+    // would make hasEverTrialed resolve false (subscription.status !==
+    // null), flipping useDocksideVariant() to 'first_time' ("YOUR FIRST
+    // CLASS...") instead of the real booking_only subtitle this check
+    // needs to read -- the exact trap [fix-round/pack-only-dockside]'s
+    // own comment already documents, caught here the same way.
+    await registerThisWeekCardTier(page, {
+      howTrain: 'boathouse',
+      subscription: {
+        user_id: USER_ID,
+        plan: 'monthly',
+        status: 'canceled',
+        current_period_end: new Date(Date.now() - 30 * 86400000).toISOString(),
+        trial_end: null,
+        cancel_at_period_end: false,
+        stripe_customer_id: 'cus_test',
+      },
+      classPacks: [{ credits_remaining: 4, expires_at: new Date(Date.now() + 10 * 86400000).toISOString() }],
+    });
+    await registerScheduledWeeksMock(page, []);
+    await registerNextReleaseMock(page, null);
+    await gotoThisWeekCard(page);
+
+    const tenPackSubtitle = await page.getByText("NO DOC'S WODS", { exact: false }).first().innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'access-dockside-subtitle-booking-only.png') }).catch(() => {});
+    record(
+      '[access/dockside-subtitle-by-plan] a 10 Class Pack account reads the full "CLASS BOOKING ONLY · NO DOC\'S WODS" subtitle',
+      tenPackSubtitle.trim() === "CLASS BOOKING ONLY · NO DOC'S WODS",
+      JSON.stringify({ tenPackSubtitle })
+    );
+    await context.close();
+  }
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    // A real Boathouse-door guest/Drop In account: no persistent flag of
+    // its own (confirmed in MembershipContext.tsx's own tier-derivation
+    // comment) -- it reduces to tier === 'online_free' with
+    // howTrain === 'boathouse', the one real-world shape "Drop In" and
+    // "guest" can ever actually take, and must still read the
+    // booking-only subtitle, never the plain online-free one. A real
+    // lapsed/canceled subscription row, never null, for the identical
+    // reason the ten_pack fixture above needs one -- null would flip
+    // hasEverTrialed false and land on 'first_time' instead.
+    await registerThisWeekCardTier(page, {
+      howTrain: 'boathouse',
+      subscription: {
+        user_id: USER_ID,
+        plan: 'monthly',
+        status: 'canceled',
+        current_period_end: new Date(Date.now() - 30 * 86400000).toISOString(),
+        trial_end: null,
+        cancel_at_period_end: false,
+        stripe_customer_id: 'cus_test',
+      },
+      classPacks: [],
+    });
+    await registerScheduledWeeksMock(page, []);
+    await registerNextReleaseMock(page, null);
+    await gotoThisWeekCard(page);
+
+    const guestSubtitle = await page.getByText("NO DOC'S WODS", { exact: false }).first().innerText().catch(() => '');
+    record(
+      '[access/dockside-subtitle-by-plan] a Boathouse-door guest/Drop In account (online_free + howTrain: boathouse) still reads "CLASS BOOKING ONLY · NO DOC\'S WODS", never the plain online-free line',
+      guestSubtitle.trim() === "CLASS BOOKING ONLY · NO DOC'S WODS",
+      JSON.stringify({ guestSubtitle })
+    );
     await context.close();
   }
 
@@ -18517,6 +19232,109 @@ async function run() {
           /\[functions\.send-cancellation-email\]\s*\nverify_jwt = false/.test(configSrc) &&
           /\[functions\.admin-send-test-booking-emails\]\s*\nverify_jwt = true/.test(configSrc);
       })()
+    );
+  }
+
+  // [access/sunday-drop-reaches-dockside] -- ACCESS ROUND item 4: a static
+  // source check, the same "real mechanism has no browser-reachable entry
+  // point" category as [email/booking/*] above -- migration_033.sql's own
+  // weekly_release_email_recipients() excluded a real, persistent
+  // "booking-only" state (an active class pack with no active/trialing
+  // subscription -- MembershipContext.tsx's own `tier === 'ten_pack'`)
+  // from the Sunday Drop entirely. migration_041.sql's own
+  // `create or replace function` drops that exclusion outright -- every
+  // opted-in, signed-in member now gets it, Dockside included -- while
+  // weekly_email_opt_in itself (opting out) is completely untouched.
+  {
+    const migration041Src = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_041.sql'), 'utf8');
+    const setupSqlSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+
+    const extractRecipientsBody = (src) => {
+      const match = src.match(/create or replace function public\.weekly_release_email_recipients\(\)[\s\S]*?\$\$;/g);
+      return match ? match[match.length - 1] : '';
+    };
+    const m041Body = extractRecipientsBody(migration041Src);
+    const setupBody = extractRecipientsBody(setupSqlSrc);
+
+    record(
+      '[access/sunday-drop-reaches-dockside] migration_041.sql\'s own weekly_release_email_recipients() drops the old "booking-only tiers excluded" clause entirely -- no class_packs exclusion, no "and not exists" gate, just weekly_email_opt_in = true',
+      m041Body.includes('where p.weekly_email_opt_in = true;') &&
+        !m041Body.includes('class_packs') &&
+        !m041Body.includes('and not exists') &&
+        !m041Body.includes('and not ('),
+      JSON.stringify({ m041Body })
+    );
+    record(
+      '[access/sunday-drop-reaches-dockside] setup.sql\'s own fresh-install copy of weekly_release_email_recipients() matches migration_041.sql\'s corrected version exactly, byte for byte (ignoring only whitespace), so a brand-new install never regresses to the old exclusion',
+      setupBody.replace(/\s+/g, ' ').trim() === m041Body.replace(/\s+/g, ' ').trim() && setupBody.length > 0,
+      JSON.stringify({ setupBody })
+    );
+    record(
+      '[access/sunday-drop-reaches-dockside] weekly_email_opt_in is still the one real opt-out -- completely untouched by this round, still the only condition gating the function',
+      m041Body.includes('p.weekly_email_opt_in = true'),
+      JSON.stringify({ m041Body })
+    );
+  }
+
+  // [access/cow-score-insert-locked] -- ACCESS ROUND follow-up, owner's
+  // own correction: the POST YOUR SCORE button was only ever hidden
+  // client-side for Dockside -- the database still accepted a direct
+  // insert/update of a COW score from one. A static source check, the
+  // same "real mechanism has no browser-reachable entry point" category
+  // as [access/sunday-drop-reaches-dockside]/[email/booking/*] above --
+  // the real functional proof (a genuine session-scoped RLS test against
+  // a local Postgres instance: Dockside's own INSERT refused, Crew's own
+  // INSERT succeeds, Dockside's UPDATE of their own pre-existing row
+  // silently affects 0 rows, SELECT/DELETE both completely untouched)
+  // lives in this round's own PR description, not in this suite.
+  {
+    const migration041Src = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_041.sql'), 'utf8');
+    const setupSqlSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+
+    const extractPolicyBody = (src, policyName) => {
+      const re = new RegExp(`create policy "${policyName}"[\\s\\S]*?;`, 'g');
+      const match = src.match(re);
+      return match ? match[match.length - 1] : '';
+    };
+
+    const m041Insert = extractPolicyBody(migration041Src, 'members can post their own challenge entry');
+    const m041Update = extractPolicyBody(migration041Src, 'members manage only their own challenge entries');
+    const setupInsert = extractPolicyBody(setupSqlSrc, 'members can post their own challenge entry');
+    const setupUpdate = extractPolicyBody(setupSqlSrc, 'members manage only their own challenge entries');
+    const m041Select = extractPolicyBody(migration041Src, 'challenge entries are readable by any signed-in member');
+    const setupSelect = extractPolicyBody(setupSqlSrc, 'challenge entries are readable by any signed-in member');
+    const m041Delete = extractPolicyBody(migration041Src, 'members can delete their own challenge entry');
+    const setupDelete = extractPolicyBody(setupSqlSrc, 'members can delete their own challenge entry');
+
+    record(
+      '[access/cow-score-insert-locked] migration_041.sql\'s own INSERT policy on challenge_entries requires both ownership (user_id = auth.uid()) AND has_full_content_access(auth.uid()) -- a Dockside account can no longer insert a COW score, even by calling the real database directly',
+      m041Insert.includes('user_id = auth.uid()') && m041Insert.includes('has_full_content_access(auth.uid())') && m041Insert.includes('for insert'),
+      JSON.stringify({ m041Insert })
+    );
+    record(
+      '[access/cow-score-insert-locked] migration_041.sql\'s own UPDATE policy on challenge_entries carries the identical gate on BOTH using and with check -- a Dockside account can no longer edit an existing COW score either, not just insert a new one',
+      m041Update.includes('for update') &&
+        (m041Update.match(/has_full_content_access\(auth\.uid\(\)\)/g) || []).length >= 2 &&
+        (m041Update.match(/user_id = auth\.uid\(\)/g) || []).length >= 2,
+      JSON.stringify({ m041Update })
+    );
+    record(
+      '[access/cow-score-insert-locked] setup.sql\'s own fresh-install INSERT/UPDATE policies match migration_041.sql\'s corrected versions exactly, byte for byte (ignoring only whitespace), so a brand-new install is never missing the gate',
+      setupInsert.replace(/\s+/g, ' ').trim() === m041Insert.replace(/\s+/g, ' ').trim() &&
+        setupUpdate.replace(/\s+/g, ' ').trim() === m041Update.replace(/\s+/g, ' ').trim() &&
+        setupInsert.length > 0 &&
+        setupUpdate.length > 0,
+      JSON.stringify({ setupInsert, setupUpdate })
+    );
+    record(
+      "[access/cow-score-insert-locked] the leaderboard's own SELECT policy (readable by any signed-in member) and the DELETE policy (ownership only) are both completely untouched by this lock -- migration_041.sql defines no such block for either at all (confirmed empty here), and setup.sql's own real policies read exactly `using (true)` / `user_id = auth.uid()`, with has_full_content_access nowhere near either -- reading the leaderboard, and deleting one's own entry, both stay exactly as they were",
+      m041Select === '' && // migration_041.sql never touches SELECT -- no such block exists in this file
+        m041Delete === '' && // migration_041.sql never touches DELETE either
+        setupSelect.includes('using (true)') &&
+        !setupSelect.includes('has_full_content_access') &&
+        setupDelete.includes('user_id = auth.uid()') &&
+        !setupDelete.includes('has_full_content_access'),
+      JSON.stringify({ m041Select, setupSelect, m041Delete, setupDelete })
     );
   }
 
