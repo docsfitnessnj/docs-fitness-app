@@ -9,10 +9,12 @@ import {
   NativeScrollEvent,
   NativeSyntheticEvent,
   Platform,
+  StyleProp,
   StyleSheet,
   Text,
   TextInput,
   View,
+  ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -53,13 +55,40 @@ type Props = {
 // device — phone or desktop alike, since insets.top is 0 on desktop and
 // this still applies on top of that.
 const HEADER_TOP_BREATHING_ROOM = 14;
-// FIX ROUND: how many real animation frames the message list gets to
-// settle (lay out + scrollToEnd) while still hidden, before it's revealed
-// already positioned at the bottom — see the `positioned` effect below.
-// A few frames (well under 100ms at 60fps) is plenty for a realistic
-// ~50-message window; it's invisible to begin with, so erring generous
-// costs nothing the member can perceive.
-const GROUP_CHAT_SETTLE_TICKS = 6;
+
+// PERFORMANCE ROUND, requirement 5 — a photo/video bubble's own real
+// aspect ratio (message.mediaWidth/mediaHeight, migration_045.sql),
+// clamped between a sensible min/max height so a pathologically wide or
+// tall photo still reads as a chat bubble rather than taking over the
+// screen (the same category of cap MediaAttachmentPicker.tsx already
+// applies to the composer's own photo preview, via its own
+// MAX_PREVIEW_HEIGHT_FRACTION — same idea, this file's own constants).
+// Falls back to the app's original flat 180x180 square for a GIF (never
+// measured — see useGroupChat.ts) or any message sent before these
+// columns existed — zero shift either way, since neither case ever
+// depended on the real image's own size to begin with.
+const MEDIA_BOX_WIDTH = 180;
+const MEDIA_BOX_MIN_HEIGHT = 120;
+const MEDIA_BOX_MAX_HEIGHT = 260;
+
+function mediaBoxSize(message: GroupChatMessage): { width: number; height: number } {
+  if (message.mediaWidth && message.mediaHeight && message.mediaWidth > 0 && message.mediaHeight > 0) {
+    const ratio = message.mediaWidth / message.mediaHeight;
+    const rawHeight = MEDIA_BOX_WIDTH / ratio;
+    const height = Math.min(MEDIA_BOX_MAX_HEIGHT, Math.max(MEDIA_BOX_MIN_HEIGHT, Math.round(rawHeight)));
+    return { width: MEDIA_BOX_WIDTH, height };
+  }
+  return { width: MEDIA_BOX_WIDTH, height: MEDIA_BOX_WIDTH };
+}
+
+// Requirement 7 — "near the bottom" (in an inverted list's own scroll
+// coordinates, contentOffset.y === 0 IS the true newest message) is a
+// small tolerance, not a literal zero, since an ordinary scroll bounce or
+// a sub-pixel rounding shouldn't flip this. Anything scrolled further than
+// this is "reading history" — a new live message arriving there shows the
+// NEW MESSAGES pill (below) instead of silently appearing where the
+// member can't see it, and never auto-scrolls them down to it.
+const NEAR_BOTTOM_THRESHOLD = 80;
 
 function LockedView({ onClose }: { onClose: () => void }) {
   const insets = useSafeAreaInsets();
@@ -259,6 +288,12 @@ const MessageRow = React.memo(function MessageRow({
   const isMine = message.senderName === myName;
   const canShowMenu = isMine || canModerate;
   const hasMedia = !!message.mediaUrl;
+  // PERFORMANCE ROUND, requirement 5 — computed once per message, from
+  // data already on the message object (never from the image itself), so
+  // the box is exactly the right size on the very first render, before
+  // anything has loaded. See mediaBoxSize's own comment above.
+  const mediaBox = mediaBoxSize(message);
+  const mediaBoxDims: StyleProp<ViewStyle> = { width: mediaBox.width, height: mediaBox.height };
 
   // FIX ROUND: the real cause of "a photo renders as a blank white box"
   // -- confirmed by reading sendMessage directly, not guessed at. Today's
@@ -334,7 +369,7 @@ const MessageRow = React.memo(function MessageRow({
                 // before this fix) falls back to the plain placeholder --
                 // same treatment now for a thumbnail that EXISTS but fails
                 // to actually load.
-                <View style={styles.messageVideo}>
+                <View style={[styles.messageVideo, mediaBoxDims]} testID={`group-chat-message-media-box-${message.id}`}>
                   {message.thumbnailUrl && !thumbFailed && (
                     <Image
                       source={{ uri: message.thumbnailUrl }}
@@ -346,12 +381,15 @@ const MessageRow = React.memo(function MessageRow({
                   {message.pending && <UploadProgressOverlay progress={message.uploadProgress} />}
                 </View>
               ) : photoFailed ? (
-                <View style={[styles.messagePhotoWrap, styles.messagePhotoFailed]} testID={`group-chat-message-media-failed-${message.id}`}>
+                <View
+                  style={[styles.messagePhotoWrap, mediaBoxDims, styles.messagePhotoFailed]}
+                  testID={`group-chat-message-media-failed-${message.id}`}
+                >
                   <Ionicons name="image-outline" size={28} color={colors.textMuted} />
                   <Text style={styles.messagePhotoFailedText}>Photo unavailable</Text>
                 </View>
               ) : (
-                <View style={styles.messagePhotoWrap}>
+                <View style={[styles.messagePhotoWrap, mediaBoxDims]} testID={`group-chat-message-media-box-${message.id}`}>
                   <Image
                     source={{ uri: message.mediaUrl! }}
                     style={styles.messagePhoto}
@@ -707,85 +745,93 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
   const [viewerMedia, setViewerMedia] = useState<ViewableMedia | null>(null);
 
   const listRef = useRef<FlatList<ListItem>>(null);
-  const isLoadingOlderRef = useRef(false);
   const insets = useSafeAreaInsets();
   const keyboardVisible = useKeyboardVisible();
 
-  // Stable across renders where the underlying data hasn't changed, so
-  // FlatList/React.memo'd rows don't all re-render just because the
-  // SCREEN re-rendered for an unrelated reason (e.g. the keyboard
-  // toggling) — part of the general perf pass: before this, the message
-  // list was a plain ScrollView + .map(), which both re-created every
-  // row's element on every render AND mounted every message (including
-  // every photo/video) at once, for the life of the screen. FlatList only
-  // renders what's near the viewport, which is also what makes "stop
-  // loading full video files in the list" and "photos load lazily as
-  // they scroll into view" (FIX 3) fall out for free rather than needing
-  // a separate IntersectionObserver-style mechanism.
-  const items = useMemo(() => buildListItems(chat.messages), [chat.messages]);
-
-  // FIX ROUND: the real root cause of the "opens mid-conversation, freezes
-  // a few seconds, then jumps to the bottom" bug. The list's only
-  // scroll-to-bottom mechanism was `onContentSizeChange` -> `scrollToEnd`
-  // (still below, unchanged, still what keeps a live new message or a
-  // closing "load older" pinned correctly) -- which can only ever CORRECT
-  // the scroll position AFTER a frame has already painted at the wrong
-  // spot, never prevent that frame from painting in the first place. Two
-  // real paths hit this: a first-ever open (no cache) paints zero items
-  // while the real fetch is in flight, then all ~50 arrive at once and the
-  // FlatList's own windowed virtualization phases them in over several
-  // renders, each nudging `scrollToEnd` a little further down -- visually,
-  // a few ticks of "somewhere in the middle" before the final jump. A
-  // cached reopen (useGroupChat's own module-level `cache`) paints
-  // instantly, but at whatever scroll position the browser defaults a
-  // freshly laid-out list to (the top of the cached batch), not the
-  // bottom, until that same reactive `onContentSizeChange` finally fires.
+  // PERFORMANCE ROUND, requirement 2 — rendered as a bottom-anchored
+  // (inverted) list: FlatList's own `inverted` prop draws index 0 at the
+  // visual bottom and walks UP the screen with increasing index, so the
+  // newest message needs zero scrolling to reach. buildListItems itself
+  // is completely unchanged (still builds oldest-first, with each day's
+  // divider placed right before that day's own first message) —
+  // reversing its own output is the entire adaptation: for messages
+  // [Mon: m1, m2; Tue: m3, m4, m5], buildListItems gives
+  // [DayMon, m1, m2, DayTue, m3, m4, m5]; reversed, that's
+  // [m5, m4, m3, DayTue, m2, m1, DayMon] — index 0 (m5, the newest) at the
+  // bottom, climbing to DayMon at the top, exactly reproducing the
+  // original top-to-bottom order a non-inverted list would show.
   //
-  // The fix: never let any of that be visible at all. The list stays
-  // `opacity: 0` (still mounted, still laying out and firing its own
-  // `onContentSizeChange`/`scrollToEnd` calls underneath) until this
-  // effect has let it settle for a few real animation frames after
-  // loading resolves -- immediately for a cached reopen (chat.loading is
-  // already false), after the real fetch for a first-ever open -- then
-  // reveals it already sitting at the true bottom. `chat.loading` only
-  // reads the message-fetch's own loading flag (not loadingOlder's
-  // "scrolled up" pagination), so paginating further up a chat the member
-  // already has open can never re-trigger this.
-  const [positioned, setPositioned] = useState(false);
+  // This is also what makes "load older messages without the view
+  // jumping" (requirement 3) hold with no special scroll-position
+  // mechanism at all: loadOlder (useGroupChat.ts) APPENDS older messages
+  // to the END of this same newest-first array — far from wherever the
+  // member is currently scrolled, which never moves anything already
+  // rendered. react-native-web's own VirtualizedList doesn't implement
+  // maintainVisibleContentPosition at all (confirmed directly against its
+  // source before relying on anything), so a design that structurally
+  // never needs it — rather than one that silently depends on an
+  // unimplemented prop — is the only one that actually works here.
+  const items = useMemo(() => [...buildListItems(chat.messages)].reverse(), [chat.messages]);
+
+  // Requirement 7 — "near the bottom" is tracked in a plain ref, updated
+  // on scroll (handleScroll below), never causing its own re-render on
+  // every tick. In an inverted list, `contentOffset.y` near 0 IS "looking
+  // at the newest message" (see NEAR_BOTTOM_THRESHOLD's own comment
+  // above) — a live message prepended to index 0 while already there
+  // simply appears, with no scroll call of any kind; this effect's own
+  // job is only to flag the OTHER case, where the member has scrolled away
+  // to read history and a new message shouldn't silently vanish off
+  // their screen or yank them back down to it.
+  const isNearBottomRef = useRef(true);
+  const [showNewMessagesPill, setShowNewMessagesPill] = useState(false);
+  const lastNewestIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (visible) setPositioned(false);
-  }, [visible]);
-  useEffect(() => {
-    if (!visible || chat.loading) return;
-    let cancelled = false;
-    let raf = 0;
-    let ticks = 0;
-    const settle = () => {
-      if (cancelled) return;
-      listRef.current?.scrollToEnd({ animated: false });
-      ticks += 1;
-      if (ticks < GROUP_CHAT_SETTLE_TICKS) {
-        raf = requestAnimationFrame(settle);
-      } else {
-        setPositioned(true);
-      }
-    };
-    raf = requestAnimationFrame(settle);
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(raf);
-    };
-  }, [visible, chat.loading]);
+    const newest = chat.messages[chat.messages.length - 1];
+    if (!newest) return;
+    const previousId = lastNewestIdRef.current;
+    lastNewestIdRef.current = newest.id;
+    // Either the very first population of this chat (nothing to compare
+    // against) or no real change (a reaction/edit touching an existing
+    // message re-renders `messages` without a new newest id) — neither is
+    // "a new message arrived."
+    if (previousId === null || previousId === newest.id) return;
+    // My own send: the composer already keeps the member at the bottom
+    // regardless (sending has nothing to do with being scrolled up), so
+    // this never needs the pill.
+    if (newest.senderName === myName) return;
+    if (!isNearBottomRef.current) setShowNewMessagesPill(true);
+  }, [chat.messages, myName]);
+
+  const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const nowNearBottom = e.nativeEvent.contentOffset.y < NEAR_BOTTOM_THRESHOLD;
+    isNearBottomRef.current = nowNearBottom;
+    if (nowNearBottom && showNewMessagesPill) setShowNewMessagesPill(false);
+  };
+
+  // Requirement 3's own pagination trigger — FlatList's idiomatic signal
+  // for "the member is nearing the far end of the data," which for this
+  // newest-first array IS the oldest end, exactly where more history
+  // needs to come from. loadOlder (useGroupChat.ts) already guards
+  // against a duplicate/overlapping call on its own (`loadingOlder`),
+  // and VirtualizedList's own onEndReached only fires once per content
+  // length regardless (confirmed directly in its source).
+  const handleEndReached = () => {
+    if (chat.hasMoreOlder && !chat.loadingOlder) chat.loadOlder();
+  };
+
+  // The ONE deliberate, member-requested scroll in this whole screen — a
+  // tap on the NEW MESSAGES pill below. Never fired automatically by
+  // anything arriving on its own; see requirement 2's own "no
+  // scrollToEnd, no jump, ever" and the pill's own comment further down
+  // for why this is the one exception that was always meant to exist.
+  const jumpToNewest = () => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    isNearBottomRef.current = true;
+    setShowNewMessagesPill(false);
+  };
 
   if (!visible) return null;
   if (!fullContentAccess) return <LockedView onClose={onClose} />;
-
-  const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (e.nativeEvent.contentOffset.y < 60 && chat.hasMoreOlder && !chat.loadingOlder) {
-      isLoadingOlderRef.current = true;
-      chat.loadOlder();
-    }
-  };
 
   const renderItem = ({ item }: { item: ListItem }) =>
     item.kind === 'divider' ? (
@@ -880,25 +926,37 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
           <View style={styles.listWrap}>
             <FlatList
               ref={listRef}
+              testID="group-chat-list"
               data={items}
               renderItem={renderItem}
               keyExtractor={(item) => item.key}
-              style={[styles.list, { opacity: positioned ? 1 : 0 }]}
-              pointerEvents={positioned ? 'auto' : 'none'}
+              // PERFORMANCE ROUND, requirement 2 — bottom-anchored by
+              // construction: `inverted` draws item 0 (the newest, since
+              // `items` is now built newest-first above) at the visual
+              // bottom with zero scrolling, on react-native-web exactly as
+              // on native (it's a faithful vendored port of RN's own
+              // VirtualizedList, confirmed directly against its source,
+              // not assumed from the prop merely being accepted) and the
+              // same on iPhone Safari standalone, since nothing about it
+              // depends on any native bridge. No opacity/pointerEvents
+              // gating of any kind — there is no wrong position to hide
+              // this time, so nothing needs hiding while it resolves.
+              inverted
+              style={styles.list}
               contentContainerStyle={styles.listContent}
               onScroll={handleScroll}
               scrollEventThrottle={32}
-              // The idiomatic FlatList way to handle "prepend older items at
-              // the top without the visible content jumping" — replaces the
-              // old ScrollView version's manual height-diff-and-scrollTo
-              // dance (measure the delta, scrollTo by that delta) with
-              // something the list itself guarantees.
-              maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-              onContentSizeChange={() => {
-                if (!isLoadingOlderRef.current) listRef.current?.scrollToEnd({ animated: false });
-                isLoadingOlderRef.current = false;
-              }}
-              ListHeaderComponent={chat.loadingOlder ? <Text style={styles.loadingOlderText}>Loading earlier messages…</Text> : null}
+              // Requirement 3's pagination trigger — see handleEndReached's
+              // own comment above for why appending at this end never
+              // needs any scroll-position correction.
+              onEndReached={handleEndReached}
+              onEndReachedThreshold={2}
+              // In inverted mode, a ListFooterComponent renders AFTER the
+              // last data item — which, with a newest-first array, is the
+              // OLDEST end, visually the TOP of the screen: exactly where
+              // "loading earlier messages" belongs, right above whatever
+              // history is about to grow in underneath it.
+              ListFooterComponent={chat.loadingOlder ? <Text style={styles.loadingOlderText}>Loading earlier messages…</Text> : null}
               // FIX 4: the welcome card only ever shows up in the one gap a
               // pinned prompt doesn't already fill — empty thread, nothing
               // pinned. A pinned prompt set (chat.pinnedPrompt, rendered
@@ -906,16 +964,31 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
               // precedence and this renders nothing extra underneath it.
               ListEmptyComponent={!chat.loading ? (chat.pinnedPrompt ? null : <WelcomeCard />) : null}
             />
-            {/* Covers the exact "shows the middle, freezes, jumps" window —
-                see the `positioned` effect above. Never visible for more
-                than a handful of frames on a cached reopen; a first-ever
-                open (real network fetch) can sit here for however long
-                that takes, same honest loading state every other screen in
-                this app already shows instead of a blank list. */}
-            {!positioned && (
+            {/* Requirement 1 — the Round 79 settle loop is gone outright,
+                not just hidden: this is the plain, honest loading state
+                that already existed before that round, shown ONLY while
+                chat.loading is genuinely true (a first-ever open with
+                nothing cached at all yet). A cached reopen never sees
+                this at all — chat.loading starts false, and the inverted
+                list is already correctly positioned the instant it has
+                any data, by construction, with no settling step of any
+                kind needed. */}
+            {chat.loading && (
               <View style={styles.listLoadingOverlay} pointerEvents="none" testID="group-chat-initial-loading">
                 <ActivityIndicator color={colors.green} />
               </View>
+            )}
+            {/* Requirement 7 — the one tappable escape hatch for "a live
+                message arrived while scrolled up." Never shown for the
+                member's own send (see the effect above), and the ONLY
+                scroll call anywhere in this screen is the one it triggers
+                on tap (jumpToNewest) -- a deliberate response to a real
+                tap, not an automatic jump. */}
+            {showNewMessagesPill && (
+              <AppPressable style={styles.newMessagesPill} onPress={jumpToNewest} testID="group-chat-new-messages-pill">
+                <Ionicons name="arrow-down" size={14} color={colors.white} />
+                <Text style={styles.newMessagesPillText}>New messages</Text>
+              </AppPressable>
             )}
           </View>
         )}
@@ -1020,11 +1093,42 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.background,
   },
+  // PERFORMANCE ROUND, requirement 7 — floats just above the composer,
+  // centered, over the bottom edge of the list (listWrap is the
+  // positioning parent for this absolute pill, same as listLoadingOverlay
+  // above it).
+  newMessagesPill: {
+    position: 'absolute',
+    bottom: 14,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.greenDeep,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    shadowColor: '#000',
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
+  },
+  newMessagesPillText: {
+    color: colors.white,
+    fontFamily: fonts.labelBold,
+    fontSize: 12,
+    letterSpacing: 0.4,
+  },
   listContent: {
-    // A bit more than the old 12 — clean separation between the last
-    // message and the composer, so the composer reads as its own distinct
-    // area (the iMessage reference) instead of crowding the conversation.
-    paddingBottom: 20,
+    // PERFORMANCE ROUND: `inverted` applies a scaleY(-1) flip to this
+    // whole content container (confirmed directly in VirtualizedList's
+    // own source, not assumed) — a plain paddingBottom here would now
+    // land at the VISUAL top instead. paddingTop is what actually reaches
+    // the real bottom edge after the flip, reproducing the exact same
+    // "clean separation between the last message and the composer"
+    // breathing room (the iMessage reference) this always had.
+    paddingTop: 20,
   },
   loadingOlderText: {
     color: colors.textMuted,
@@ -1102,9 +1206,12 @@ const styles = StyleSheet.create({
   // inside the Image) has a positioned, correctly-rounded box to anchor
   // and clip against — the video bubble already gets this for free from
   // its own overflow:hidden container below.
+  // PERFORMANCE ROUND: width/height are no longer fixed here at all --
+  // mediaBoxDims (computed per message by mediaBoxSize, see above) is
+  // merged on top of this base style, reserving the real aspect ratio (or
+  // the original flat 180x180 square when none is known) before anything
+  // loads.
   messagePhotoWrap: {
-    width: 180,
-    aspectRatio: 1,
     borderRadius: 10,
     marginTop: 6,
     overflow: 'hidden',
@@ -1128,9 +1235,9 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodyMedium,
     fontSize: 12,
   },
+  // PERFORMANCE ROUND: see messagePhotoWrap's own comment above -- the
+  // real box size is merged in per-message via mediaBoxDims.
   messageVideo: {
-    width: 180,
-    aspectRatio: 1,
     borderRadius: 10,
     marginTop: 6,
     backgroundColor: colors.greenDeep,

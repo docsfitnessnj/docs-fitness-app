@@ -9,7 +9,7 @@ import { CardBack } from '../components/CardBack';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { DECK_CARDS, DeckCardData, deckCardLabel, isRedSuit } from '../data/deckCards';
-import { DECK_REGULAR_PRICE, DECK_STORE_URL } from '../data/deckPricing';
+import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_REGULAR_PRICE, DECK_STORE_URL } from '../data/deckPricing';
 import { openCompletionShareCard } from '../lib/completionShareCard';
 import { colors, fonts } from '../theme';
 
@@ -104,7 +104,12 @@ function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
       </Pressable>
 
       {/* FIX ROUND, owner decision: no standing member discount anymore --
-          one flat price, no note, for every tier. */}
+          one flat price, no note, for every tier. PERFORMANCE ROUND: a
+          short supporting line now sits directly above the price, and the
+          button's own label changed -- see deckPricing.ts. */}
+      <Text style={styles.deckPhoneBreakLine} testID="deck-phone-break-line">
+        {DECK_PHONE_BREAK_LINE}
+      </Text>
       <View style={styles.deckPriceRow} testID="deck-price-row">
         <Text style={styles.deckPrice} testID="deck-price-value">
           {DECK_REGULAR_PRICE}
@@ -115,7 +120,7 @@ function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
         style={styles.physicalDeckButton}
         testID="get-physical-deck-button"
       >
-        <Text style={styles.physicalDeckButtonText}>GET THE PHYSICAL DECK</Text>
+        <Text style={styles.physicalDeckButtonText}>{DECK_BUTTON_LABEL}</Text>
       </ExternalLinkPressable>
     </View>
   );
@@ -319,11 +324,18 @@ const styles = StyleSheet.create({
     fontSize: 16,
     letterSpacing: 1,
   },
+  deckPhoneBreakLine: {
+    color: colors.textMuted,
+    fontFamily: fonts.body,
+    fontSize: 13,
+    textAlign: 'center',
+    marginTop: 14,
+  },
   deckPriceRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
     gap: 8,
-    marginTop: 14,
+    marginTop: 4,
   },
   deckPrice: {
     color: colors.text,

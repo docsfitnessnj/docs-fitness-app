@@ -5,7 +5,7 @@ import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { BadgeIcon } from '../components/icons/BadgeIcon';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { BADGE_MAP, BadgeId, MEMBERSHIP_DISPLAY_ORDER, permanentDisplayOrder, WEEKLY_DISPLAY_ORDER } from '../data/badges';
-import { DECK_REGULAR_PRICE, DECK_STORE_URL } from '../data/deckPricing';
+import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_REGULAR_PRICE, DECK_STORE_URL } from '../data/deckPricing';
 import { HUNDRED_DOWN_TARGET, useBadges } from '../context/BadgeContext';
 import { useFoundingFifty } from '../context/FoundingFiftyContext';
 import { useMembership } from '../context/MembershipContext';
@@ -119,8 +119,13 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
         {id === 'joker' && (
           <>
             {/* FIX ROUND, owner decision: no standing member discount
-                anymore -- one flat price, no note. */}
+                anymore -- one flat price, no note. PERFORMANCE ROUND: a
+                short supporting line above the price, and a new button
+                label -- see deckPricing.ts. */}
             <View style={styles.jokerDeckPriceBlock}>
+              <Text style={styles.jokerPhoneBreakLine} testID="deck-phone-break-line">
+                {DECK_PHONE_BREAK_LINE}
+              </Text>
               <View style={styles.jokerDeckPriceRow} testID="deck-price-row">
                 <Text style={styles.jokerDeckPrice} testID="deck-price-value">
                   {DECK_REGULAR_PRICE}
@@ -136,7 +141,7 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
                 style={styles.getDeckButton}
                 testID="get-the-deck-button"
               >
-                <Text style={styles.getDeckButtonText}>GET THE DECK</Text>
+                <Text style={styles.getDeckButtonText}>{DECK_BUTTON_LABEL}</Text>
               </ExternalLinkPressable>
             </View>
           </>
@@ -267,6 +272,13 @@ const styles = StyleSheet.create({
     paddingTop: 14,
     borderTopWidth: 1,
     borderTopColor: colors.hairline,
+  },
+  jokerPhoneBreakLine: {
+    color: colors.textMuted,
+    fontFamily: fonts.body,
+    fontSize: 13,
+    textAlign: 'center',
+    marginBottom: 6,
   },
   jokerDeckPriceRow: {
     flexDirection: 'row',

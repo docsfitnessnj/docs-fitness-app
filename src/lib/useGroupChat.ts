@@ -5,11 +5,21 @@ import { useGroupChatUnread } from '../context/GroupChatUnreadContext';
 import { useDisplayName, useProfile } from '../context/ProfileContext';
 import { deferRemoveChannel, fastRemoveChannel, getOrCreateChannel } from './deferredRealtimeChannel';
 import { downscaleImageForUpload } from './downscaleImage';
+import {
+  GROUP_CHAT_PAGE_SIZE,
+  GroupChatMessage,
+  MessageRow,
+  MESSAGE_SELECT,
+  clearGroupChatCache as clearPersistedGroupChatCache,
+  getGroupChatMemoryCache,
+  persistGroupChatState,
+  rowToMessage,
+} from './groupChatCache';
 import { ViewableMedia } from './media';
 import { describeChatFailure, isBackendUnavailableError, supabase, uploadFileWithProgress } from './supabaseClient';
 import { captureVideoThumbnail } from './videoThumbnail';
 
-const PAGE_SIZE = 50;
+export type { GroupChatMessage } from './groupChatCache';
 
 // Supabase's current plan caps a single uploaded file at 50MB — this is the
 // ONE place that number lives app-wide. A real iPhone video around a minute
@@ -28,102 +38,12 @@ const MAX_GROUP_CHAT_UPLOAD_BYTES = 50 * 1024 * 1024; // 50MB
 const VIDEO_TOO_LARGE_MESSAGE = 'Video too big. Trim it to under 45 seconds and try again.';
 const PHOTO_TOO_LARGE_MESSAGE = "That photo is too big to send. Try a smaller one.";
 
-export type GroupChatMessage = {
-  id: string;
-  senderId: string;
-  senderName: string;
-  senderAvatarUrl: string | null;
-  text: string;
-  mediaUrl: string | null;
-  mediaType: 'image' | 'video' | 'gif' | null;
-  // A lightweight poster frame for a video message — the list renders
-  // ONLY this (or, for a photo, the photo itself) and never the video file
-  // until the viewer actually taps to play it. Null for a photo message
-  // (the photo IS its own thumbnail) or an older video sent before this
-  // column existed.
-  thumbnailUrl: string | null;
-  createdAt: number;
-  // Same 4-emoji set as the Community feed (shaka, fire, flex, heart) —
-  // see REACTION_EMOJIS in CommunityContext.tsx, the single source of
-  // truth both features read from. One count per emoji; `myReactions` is
-  // which of those this viewer has already placed on this message.
-  reactions: Record<string, number>;
-  myReactions: string[];
-  // Optimistic-send state (FIX 2) — never set by rowToMessage, only by
-  // sendMessage's own local echo before the real row comes back. Absent
-  // (undefined/false) once reconciled with the real row from the server;
-  // a message that fails to send is removed from the list entirely
-  // instead of lingering in a failed state (see sendMessage's catch
-  // block and `sendError` below for the quiet note shown instead).
-  pending?: boolean;
-  // PART 4 — set only while `pending` is true and media is attached: a
-  // 0-1 fraction once real upload progress is available, or the literal
-  // string 'indeterminate' while it isn't yet (or never was, this send).
-  // Undefined otherwise — a text-only pending message never sets this.
-  uploadProgress?: number | 'indeterminate';
-};
-
-// FIX 3 (round 115): keeps the chat's last-loaded state alive across
-// open/close WITHIN this browser tab's session — a plain module-level
-// variable, not persisted anywhere, so it naturally resets on a real page
-// reload but survives DocsGroupChatScreen fully unmounting every time the
-// member backs out (that full unmount is itself deliberate, for a clean
-// per-open ScreenErrorBoundary reset — see App.tsx). Without this, every
-// reopen started from `loading: true` and an empty list, so the whole
-// FlatList — every row, every photo/video thumbnail — remounted from
-// nothing each time, which is what actually read as "taking seconds to
-// reload" even when the underlying image bytes were already sitting in the
-// browser's own HTTP cache (see uploadGroupChatFile's cacheControl for the
-// other half of that fix). A reopen now paints this cached state on the
-// very first frame, then quietly fetches only what's new since the
-// newest cached message instead of redoing the full most-recent-50 fetch —
-// see the initial-load effect below. Known, accepted tradeoff: a reaction
-// added to (or a delete of) an already-cached message while the chat was
-// closed won't retroactively show up on reopen — only new messages are
-// fetched, not re-checked existing ones. Realtime already catches every
-// live edit the instant it happens while the screen IS open, which is the
-// common case by far; this just doesn't also replay what was missed while
-// it wasn't.
-let cache: {
-  messages: GroupChatMessage[];
-  pinnedPrompt: string | null;
-  muted: boolean;
-  hasMoreOlder: boolean;
-} | null = null;
-
-// Called alongside requestAppReset() on sign-out (see SettingsScreen.tsx) —
-// this cache lives at module scope, outside React entirely, so remounting
-// the provider tree alone (what requestAppReset does) can't clear it.
-// Without this, signing out and back in as a DIFFERENT member on the same
-// tab could briefly show the previous member's cached `myReactions`
-// highlighting on old messages until the next new message arrives.
-export function clearGroupChatCache() {
-  cache = null;
-}
-
-type ProfileRef = { display_name: string; avatar_url: string | null } | { display_name: string; avatar_url: string | null }[] | null;
-
-function profileOf(ref: ProfileRef) {
-  return Array.isArray(ref) ? ref[0] : ref;
-}
-
-type CheerRow = { member_id: string; emoji: string };
-
-type MessageRow = {
-  id: string;
-  sender_id: string;
-  body: string;
-  media_url: string | null;
-  media_type: 'image' | 'video' | 'gif' | null;
-  thumbnail_url: string | null;
-  created_at: string;
-  deleted: boolean;
-  profiles: ProfileRef;
-  group_chat_cheers: CheerRow[];
-};
-
-const MESSAGE_SELECT =
-  'id, sender_id, body, media_url, media_type, thumbnail_url, created_at, deleted, profiles(display_name, avatar_url), group_chat_cheers(member_id, emoji)';
+// Re-exported under its original name/location — SettingsScreen.tsx's own
+// sign-out flow already imports this from here, and this just forwards to
+// the real implementation (PERFORMANCE ROUND: now data-layer code in
+// groupChatCache.ts, not this file) rather than needing that call site
+// touched too.
+export const clearGroupChatCache = clearPersistedGroupChatCache;
 
 // FIX 3b (round 115): each path is unique (timestamp + random suffix) and
 // `upsert: false` means nothing ever overwrites it — once uploaded, the
@@ -133,11 +53,11 @@ const MESSAGE_SELECT =
 // difference between a photo/video thumbnail silently redownloading the
 // next time the chat happens to be reopened more than an hour later, vs.
 // never again for the life of the browser's cache. This is the other half
-// of "reopening shows what was already loaded instantly" — the in-memory
-// chat-state cache (see the `cache` module variable above) means the
-// <Image>/thumbnail elements remount with the same URL right away, and
-// this is what lets the browser serve them from its own cache instead of
-// hitting the network again at all.
+// of "reopening shows what was already loaded instantly" — the device
+// cache (see groupChatCache.ts) means the <Image>/thumbnail elements
+// remount with the same URL right away, and this is what lets the browser
+// serve them from its own cache instead of hitting the network again at
+// all.
 const FAR_FUTURE_CACHE_CONTROL = `${60 * 60 * 24 * 365}`; // seconds, ~1 year
 
 // PART 4 — `onProgress`, when given, is called with a 0-1 fraction as real
@@ -190,14 +110,20 @@ async function uploadGroupChatFile(
 // the real byte size against MAX_GROUP_CHAT_UPLOAD_BYTES BEFORE any upload
 // is attempted (and before the optimistic bubble even appears). `localUri`
 // is still needed separately for captureVideoThumbnail, which reads it via
-// an off-screen <video> element, not the blob.
+// an off-screen <video> element, not the blob. `width`/`height`
+// (PERFORMANCE ROUND, requirement 5) are the real dimensions of whichever
+// blob is actually being uploaded — a photo's own post-downscale size, or
+// a video's real decoded frame size via its poster thumbnail — so the
+// message list can reserve the bubble's exact box before anything loads.
 async function uploadGroupChatMedia(
   userId: string,
   blob: Blob,
   localUri: string,
   kind: 'image' | 'video',
+  width: number | null,
+  height: number | null,
   onProgress?: (progress: number | 'indeterminate') => void
-): Promise<{ mediaUrl: string; thumbnailUrl: string | null }> {
+): Promise<{ mediaUrl: string; thumbnailUrl: string | null; width: number | null; height: number | null }> {
   const extension = kind === 'video' ? 'mp4' : blob.type.includes('png') ? 'png' : 'jpg';
   // Progress is only tracked for the main file — the poster-frame thumbnail
   // (below) is a small JPEG that uploads near-instantly and was never part
@@ -205,28 +131,21 @@ async function uploadGroupChatMedia(
   const mediaUrl = await uploadGroupChatFile(userId, blob, extension, onProgress);
 
   let thumbnailUrl: string | null = null;
+  let resolvedWidth = width;
+  let resolvedHeight = height;
   if (kind === 'video') {
-    const thumbBlob = await captureVideoThumbnail(localUri);
-    if (thumbBlob) {
+    const thumb = await captureVideoThumbnail(localUri);
+    if (thumb) {
       try {
-        thumbnailUrl = await uploadGroupChatFile(userId, thumbBlob, 'jpg');
+        thumbnailUrl = await uploadGroupChatFile(userId, thumb.blob, 'jpg');
+        resolvedWidth = thumb.width;
+        resolvedHeight = thumb.height;
       } catch {
         thumbnailUrl = null;
       }
     }
   }
-  return { mediaUrl, thumbnailUrl };
-}
-
-function reactionsOf(rows: CheerRow[] | undefined, viewerId: string | undefined): { reactions: Record<string, number>; myReactions: string[] } {
-  const reactions: Record<string, number> = {};
-  for (const emoji of REACTION_EMOJIS) reactions[emoji] = 0;
-  const myReactions: string[] = [];
-  (rows ?? []).forEach((r) => {
-    reactions[r.emoji] = (reactions[r.emoji] ?? 0) + 1;
-    if (r.member_id === viewerId) myReactions.push(r.emoji);
-  });
-  return { reactions, myReactions };
+  return { mediaUrl, thumbnailUrl, width: resolvedWidth, height: resolvedHeight };
 }
 
 export function useGroupChat(active: boolean) {
@@ -234,21 +153,23 @@ export function useGroupChat(active: boolean) {
   const displayName = useDisplayName();
   const { photoUri } = useProfile();
   const { markRead } = useGroupChatUnread();
-  // Seeded from the module-level cache above when there is one — see its
-  // comment for why. `loading` starts false in that case too: there's
-  // already something real to show, so the familiar spinner/empty-state
-  // flash only happens on the very first open of the session.
-  const [messages, setMessages] = useState<GroupChatMessage[]>(() => cache?.messages ?? []); // ascending — oldest first, newest last
-  const [loading, setLoading] = useState(() => !cache);
+  // Seeded from the device/in-memory cache when there is one — see
+  // groupChatCache.ts's own file header for the full picture. `loading`
+  // starts false in that case too: there's already something real to
+  // show, so the familiar spinner/empty-state flash only happens on the
+  // very first open of a fresh browser session with nothing cached at all.
+  const initialCache = useMemo(() => getGroupChatMemoryCache(), []);
+  const [messages, setMessages] = useState<GroupChatMessage[]>(() => initialCache?.messages ?? []); // ascending — oldest first, newest last
+  const [loading, setLoading] = useState(() => !initialCache);
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [hasMoreOlder, setHasMoreOlder] = useState(() => cache?.hasMoreOlder ?? true);
+  const [hasMoreOlder, setHasMoreOlder] = useState(() => initialCache?.hasMoreOlder ?? true);
   const [error, setError] = useState<string | null>(null);
-  const [pinnedPrompt, setPinnedPromptState] = useState<string | null>(() => cache?.pinnedPrompt ?? null);
+  const [pinnedPrompt, setPinnedPromptState] = useState<string | null>(() => initialCache?.pinnedPrompt ?? null);
   // Starts at 1 (just this viewer) rather than 0 — presenceCount only ever
   // drives "X IN THE CHAT", shown starting at 2, so the exact value before
   // the presence channel's first sync doesn't matter.
   const [presenceCount, setPresenceCount] = useState(1);
-  const [muted, setMuted] = useState(() => cache?.muted ?? false);
+  const [muted, setMuted] = useState(() => initialCache?.muted ?? false);
   // A quiet note for a failed send/delete (FIX 2) — never a blocking
   // alert. Null means nothing to show. Round 118: this used to clear
   // itself after 4 seconds, which raced a member actually reading it
@@ -268,31 +189,12 @@ export function useGroupChat(active: boolean) {
   // Realtime INSERT payloads are the raw row only — no joined profile. Most
   // senders will already be in this cache from the initial page (everyone
   // active enough to be chatting has almost certainly already appeared in
-  // the last 50 messages); a cache miss falls back to one small profiles
+  // the last 30 messages); a cache miss falls back to one small profiles
   // fetch, resolved async so it never blocks the message from appearing.
   const profileCache = useRef<Map<string, { name: string; avatarUrl: string | null }>>(new Map());
 
-  const cacheProfile = (id: string, ref: ProfileRef) => {
-    const p = profileOf(ref);
+  const cacheProfile = (id: string, p: { display_name: string; avatar_url: string | null } | null | undefined) => {
     if (p) profileCache.current.set(id, { name: p.display_name?.trim() || 'Member', avatarUrl: p.avatar_url ?? null });
-  };
-
-  const rowToMessage = (row: MessageRow): GroupChatMessage => {
-    const cached = profileCache.current.get(row.sender_id);
-    const { reactions, myReactions } = reactionsOf(row.group_chat_cheers, user?.id);
-    return {
-      id: row.id,
-      senderId: row.sender_id,
-      senderName: cached?.name ?? 'Member',
-      senderAvatarUrl: cached?.avatarUrl ?? null,
-      text: row.body,
-      mediaUrl: row.media_url,
-      mediaType: row.media_type,
-      thumbnailUrl: row.thumbnail_url,
-      createdAt: new Date(row.created_at).getTime(),
-      reactions,
-      myReactions,
-    };
   };
 
   // Unread badge: opening the chat is "read everything up to now" —
@@ -304,19 +206,23 @@ export function useGroupChat(active: boolean) {
     if (active) markRead();
   }, [active, markRead]);
 
-  // Initial load. First-ever open this session (no cache yet): most recent
-  // 50 messages, the pinned prompt, and this account's own mute flag —
-  // mirrors a fresh page load. Every reopen after that already has the
-  // cache's content on screen from the very first frame (see the `cache`
-  // module variable's comment above), so this instead fetches only
+  // Initial load. First-ever open this session (no cache yet): the newest
+  // GROUP_CHAT_PAGE_SIZE messages (30, requirement 3), the pinned prompt,
+  // and this account's own mute flag — mirrors a fresh page load. Every
+  // reopen after that already has the cache's content on screen from the
+  // very first frame (see groupChatCache.ts), so this instead fetches only
   // messages newer than the newest one already showing — a much smaller
   // request — and appends them, while still refreshing the pinned prompt
   // and mute flag (both single cheap rows) so those stay correct even
-  // after being closed a while.
+  // after being closed a while. The SAME effect also runs as the
+  // background prefetch (prefetchGroupChat, groupChatCache.ts) whenever
+  // this hook ISN'T mounted at all — this is just the mounted-hook's own
+  // copy of that identical "what's new" fetch, so a chat opened right
+  // after a successful prefetch has almost nothing left to do here.
   useEffect(() => {
     if (!active || !authReady || !user) return;
     let cancelled = false;
-    const cachedAtOpen = cache;
+    const cachedAtOpen = getGroupChatMemoryCache();
     if (!cachedAtOpen) setLoading(true);
     setError(null);
 
@@ -335,7 +241,7 @@ export function useGroupChat(active: boolean) {
           .select(MESSAGE_SELECT)
           .eq('deleted', false)
           .order('created_at', { ascending: false })
-          .limit(PAGE_SIZE);
+          .limit(GROUP_CHAT_PAGE_SIZE);
 
     Promise.all([
       messagesQuery,
@@ -354,21 +260,26 @@ export function useGroupChat(active: boolean) {
         return;
       }
       const rows = (msgsRes.data as unknown as MessageRow[]) ?? [];
-      rows.forEach((r) => cacheProfile(r.sender_id, r.profiles));
+      rows.forEach((r) => {
+        const p = Array.isArray(r.profiles) ? r.profiles[0] : r.profiles;
+        cacheProfile(r.sender_id, p);
+      });
+      const nextMuted = !!(profileRes.data as { group_chat_muted: boolean } | null)?.group_chat_muted;
+      const nextPinned = (settingsRes.data as { pinned_prompt: string | null } | null)?.pinned_prompt ?? null;
       if (cachedAtOpen) {
         if (rows.length > 0) {
           setMessages((prev) => {
             const existingIds = new Set(prev.map((m) => m.id));
-            const fresh = rows.filter((r) => !existingIds.has(r.id)).map(rowToMessage);
+            const fresh = rows.filter((r) => !existingIds.has(r.id)).map((r) => rowToMessage(r, user.id));
             return fresh.length > 0 ? [...prev, ...fresh] : prev;
           });
         }
       } else {
-        setMessages([...rows].reverse().map(rowToMessage));
-        setHasMoreOlder(rows.length === PAGE_SIZE);
+        setMessages([...rows].reverse().map((r) => rowToMessage(r, user.id)));
+        setHasMoreOlder(rows.length === GROUP_CHAT_PAGE_SIZE);
       }
-      setPinnedPromptState((settingsRes.data as { pinned_prompt: string | null } | null)?.pinned_prompt ?? null);
-      setMuted(!!(profileRes.data as { group_chat_muted: boolean } | null)?.group_chat_muted);
+      setPinnedPromptState(nextPinned);
+      setMuted(nextMuted);
       setError(null);
       setLoading(false);
     });
@@ -378,23 +289,15 @@ export function useGroupChat(active: boolean) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, authReady, user]);
 
-  // Keeps the module-level cache current with the latest state, so the
-  // NEXT open (of this tab's session) can seed from it — see `cache`'s own
-  // comment above for why this lives outside React state entirely. Strips
-  // out any still-`pending` optimistic bubble first: closing the chat
-  // between sendMessage's optimistic insert and the real row coming back
-  // is the one window where that could happen, and caching it would
-  // resurrect a "sending…" ghost on the next open that nothing will ever
-  // resolve (sendMessage's own reconciliation is tied to THIS unmounting
-  // hook instance) — worse, likely alongside a genuine duplicate once the
-  // real row shows up through the normal "what's new" fetch below. Simply
-  // not caching it means the real message just shows up the normal way
-  // next time, exactly as if the screen had been closed before sending at
-  // all.
+  // Keeps the device cache current with the latest state, so the NEXT
+  // open (of this tab's session, or a real cold start on this device) can
+  // seed from it — see groupChatCache.ts's own comment for why this lives
+  // outside React state entirely. Strips out any still-`pending`
+  // optimistic bubble first — see persistGroupChatState's own comment for
+  // why.
   useEffect(() => {
     if (!active) return;
-    const cacheable = messages.some((m) => m.pending) ? messages.filter((m) => !m.pending) : messages;
-    cache = { messages: cacheable, pinnedPrompt, muted, hasMoreOlder };
+    persistGroupChatState({ messages, pinnedPrompt, muted, hasMoreOlder });
   }, [active, messages, pinnedPrompt, muted, hasMoreOlder]);
 
   // Live messages + reactions. Every write (send, soft delete, react,
@@ -432,7 +335,7 @@ export function useGroupChat(active: boolean) {
         if (row.sender_id !== user.id) markRead();
         setMessages((prev) => {
           if (prev.some((m) => m.id === row.id)) return prev;
-          return [...prev, rowToMessage({ ...row, group_chat_cheers: [] })];
+          return [...prev, rowToMessage({ ...row, group_chat_cheers: [] }, user.id)];
         });
         if (!profileCache.current.has(row.sender_id)) {
           supabase
@@ -503,6 +406,30 @@ export function useGroupChat(active: boolean) {
         );
       })
       .subscribe();
+    // PERFORMANCE ROUND, requirement 7, test-only hook: Supabase Realtime
+    // can't actually connect in this sandbox (no reachable backend), so
+    // there is no way to drive a genuine postgres_changes INSERT end to
+    // end through the real websocket wire protocol -- the same documented
+    // gap as every other Realtime-dependent feature this suite can't
+    // otherwise reach. This performs the EXACT SAME state transition the
+    // real INSERT handler above does (same markRead/dedupe/rowToMessage
+    // logic, copy-pasted intentionally rather than refactored into a
+    // shared function, so this can never silently drift into testing a
+    // DIFFERENT code path than the real one), so a check can exercise the
+    // new-messages-pill's own real logic without needing the websocket
+    // itself. Mirrors window.__tourTestForceMissing's own established
+    // convention (TourContext.tsx) -- real app code never reads or writes
+    // this; it exists purely for a test to call.
+    (window as unknown as { __groupChatTestInjectMessage?: (row: MessageRow) => void }).__groupChatTestInjectMessage = (
+      row: MessageRow
+    ) => {
+      if (row.deleted) return;
+      if (row.sender_id !== user.id) markRead();
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === row.id)) return prev;
+        return [...prev, rowToMessage({ ...row, group_chat_cheers: row.group_chat_cheers ?? [] }, user.id)];
+      });
+    };
     return () => {
       // Evicted immediately, not awaited — tearing down a Realtime channel
       // normally sends a "leave" over the websocket and waits on the
@@ -516,6 +443,7 @@ export function useGroupChat(active: boolean) {
       // one topic is unique-per-mount but still goes through the same fast
       // eviction as the shared presence channel.
       fastRemoveChannel(channel);
+      delete (window as unknown as { __groupChatTestInjectMessage?: unknown }).__groupChatTestInjectMessage;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, user]);
@@ -596,12 +524,15 @@ export function useGroupChat(active: boolean) {
       .eq('deleted', false)
       .lt('created_at', new Date(oldest.createdAt).toISOString())
       .order('created_at', { ascending: false })
-      .limit(PAGE_SIZE);
+      .limit(GROUP_CHAT_PAGE_SIZE);
     if (!fetchError && data) {
       const rows = data as unknown as MessageRow[];
-      rows.forEach((r) => cacheProfile(r.sender_id, r.profiles));
-      setMessages((prev) => [...[...rows].reverse().map(rowToMessage), ...prev]);
-      setHasMoreOlder(rows.length === PAGE_SIZE);
+      rows.forEach((r) => {
+        const p = Array.isArray(r.profiles) ? r.profiles[0] : r.profiles;
+        cacheProfile(r.sender_id, p);
+      });
+      setMessages((prev) => [...[...rows].reverse().map((r) => rowToMessage(r, user?.id)), ...prev]);
+      setHasMoreOlder(rows.length === GROUP_CHAT_PAGE_SIZE);
     }
     setLoadingOlder(false);
   };
@@ -642,11 +573,15 @@ export function useGroupChat(active: boolean) {
     // URI never touches the network — this is instant, not a real upload
     // attempt.
     let mediaBlob: Blob | null = null;
+    let mediaWidth: number | null = null;
+    let mediaHeight: number | null = null;
     // A GIF's "attachment" is already GIPHY's own CDN URL (see GifPicker /
     // giphy.ts) — nothing to fetch, downscale, size-check, or upload.
     // GIPHY's terms prohibit rehosting their media, so this is the one
     // media kind that skips the upload path entirely and sends straight
-    // through to the insert below with its remote URL as-is.
+    // through to the insert below with its remote URL as-is. (Its real
+    // dimensions are never known here either — see migration_045.sql's
+    // own comment on why this is an accepted, honest boundary.)
     const directMediaUrl = media?.type === 'gif' ? media.uri : null;
     if (media && media.type !== 'gif') {
       const fetchedBlob = await fetch(media.uri).then((r) => r.blob());
@@ -655,13 +590,22 @@ export function useGroupChat(active: boolean) {
       // — both the send and every other member's later load of it get
       // faster. A video is left exactly as uploaded; see
       // downscaleImage.ts for why re-encoding video client-side would
-      // make things worse, not better.
-      const uploadBlob = media.type === 'image' ? await downscaleImageForUpload(fetchedBlob) : fetchedBlob;
-      if (uploadBlob.size > MAX_GROUP_CHAT_UPLOAD_BYTES) {
+      // make things worse, not better. PERFORMANCE ROUND: a photo's real
+      // post-downscale dimensions come back from this same call — a
+      // video's own dimensions are resolved later, from its poster
+      // thumbnail (see uploadGroupChatMedia).
+      if (media.type === 'image') {
+        const downscaled = await downscaleImageForUpload(fetchedBlob);
+        mediaBlob = downscaled.blob;
+        mediaWidth = downscaled.width;
+        mediaHeight = downscaled.height;
+      } else {
+        mediaBlob = fetchedBlob;
+      }
+      if (mediaBlob.size > MAX_GROUP_CHAT_UPLOAD_BYTES) {
         showSendError(media.type === 'video' ? VIDEO_TOO_LARGE_MESSAGE : PHOTO_TOO_LARGE_MESSAGE);
         return false;
       }
-      mediaBlob = uploadBlob;
     }
 
     const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -680,6 +624,8 @@ export function useGroupChat(active: boolean) {
         mediaUrl: media?.uri ?? null,
         mediaType: media?.type ?? null,
         thumbnailUrl: null,
+        mediaWidth,
+        mediaHeight,
         createdAt: Date.now(),
         reactions: optimisticReactions,
         myReactions: [],
@@ -691,24 +637,35 @@ export function useGroupChat(active: boolean) {
       let mediaUrl: string | null = directMediaUrl;
       let thumbnailUrl: string | null = null;
       if (media && mediaBlob && (media.type === 'image' || media.type === 'video')) {
-        const uploaded = await uploadGroupChatMedia(user.id, mediaBlob, media.uri, media.type, (progress) => {
+        const uploaded = await uploadGroupChatMedia(user.id, mediaBlob, media.uri, media.type, mediaWidth, mediaHeight, (progress) => {
           setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, uploadProgress: progress } : m)));
         });
         mediaUrl = uploaded.mediaUrl;
         thumbnailUrl = uploaded.thumbnailUrl;
+        mediaWidth = uploaded.width;
+        mediaHeight = uploaded.height;
       }
       const { data, error: insertError } = await supabase
         .from('group_chat_messages')
-        .insert({ sender_id: user.id, body: trimmed, media_url: mediaUrl, media_type: media?.type ?? null, thumbnail_url: thumbnailUrl })
+        .insert({
+          sender_id: user.id,
+          body: trimmed,
+          media_url: mediaUrl,
+          media_type: media?.type ?? null,
+          thumbnail_url: thumbnailUrl,
+          media_width: mediaWidth,
+          media_height: mediaHeight,
+        })
         .select(MESSAGE_SELECT)
         .single();
       if (insertError) throw insertError;
       const realRow = data as unknown as MessageRow;
-      cacheProfile(realRow.sender_id, realRow.profiles);
+      const realProfile = Array.isArray(realRow.profiles) ? realRow.profiles[0] : realRow.profiles;
+      cacheProfile(realRow.sender_id, realProfile);
       setMessages((prev) => {
         const withoutTemp = prev.filter((m) => m.id !== tempId);
         if (withoutTemp.some((m) => m.id === realRow.id)) return withoutTemp; // Realtime echo already added it
-        return [...withoutTemp, rowToMessage(realRow)];
+        return [...withoutTemp, rowToMessage(realRow, user.id)];
       });
       return true;
     } catch (err) {

@@ -44,6 +44,7 @@ import { ClassBookingProvider, useClassBookingData } from './src/context/ClassBo
 import { ContentLibraryProvider } from './src/context/ContentLibraryContext';
 import { ScheduledContentProvider } from './src/context/ScheduledContentContext';
 import { GroupChatUnreadProvider } from './src/context/GroupChatUnreadContext';
+import { prefetchGroupChat } from './src/lib/groupChatCache';
 import { TourProvider, useTour } from './src/context/TourContext';
 import { AppTopBar } from './src/components/AppTopBar';
 import { DebugOverlay } from './src/components/DebugOverlay';
@@ -590,6 +591,22 @@ function MainApp({
   const { posts } = useCommunity();
   const { isComplete: isDeckCardComplete, toggleComplete: toggleDeckCardComplete } = useDeckProgress();
   const { communityAccess, fullContentAccess } = useMembership();
+  // PERFORMANCE ROUND, requirement 6 — "start fetching the chat in the
+  // background when the app opens." MainApp is mounted exactly once per
+  // signed-in session (never remounted by tab switches, the hamburger
+  // drawer, or any of the overlays it renders), so this fires once, as
+  // early as the app genuinely knows the member has real chat access —
+  // never for a Dockside account, which can't open the chat at all (see
+  // DocsGroupChatScreen's own identical fullContentAccess gate).
+  // CommunityScreen.tsx's own focus effect is the second, belt-and-
+  // suspenders trigger named in the same requirement ("or the Community
+  // tab is shown") — prefetchGroupChat's own in-flight dedupe means
+  // calling it from both places is cheap, never two real network round
+  // trips racing each other.
+  const { user: groupChatPrefetchUser } = useAuth();
+  useEffect(() => {
+    if (fullContentAccess && groupChatPrefetchUser) prefetchGroupChat(groupChatPrefetchUser.id);
+  }, [fullContentAccess, groupChatPrefetchUser]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [membershipsOpen, setMembershipsOpen, membershipsMode] = useMembershipsModalState();

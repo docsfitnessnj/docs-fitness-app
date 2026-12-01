@@ -2183,7 +2183,15 @@ create table if not exists public.group_chat_messages (
   -- photo is its own thumbnail) or a video sent before this column existed.
   thumbnail_url text,
   deleted boolean not null default false,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  -- PERFORMANCE ROUND (migration_045.sql): the real dimensions of a
+  -- photo/video's uploaded media, captured client-side at send time, so
+  -- the message list can reserve its exact box before the image itself
+  -- loads. Null for a GIF (GIPHY's own CDN URL, never uploaded through
+  -- this app) and for any message sent before this column existed --
+  -- both fall back to the app's original fixed-square box.
+  media_width integer,
+  media_height integer
 );
 
 create index if not exists group_chat_messages_created_at_idx
