@@ -5,14 +5,7 @@ import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { BadgeIcon } from '../components/icons/BadgeIcon';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { BADGE_MAP, BadgeId, MEMBERSHIP_DISPLAY_ORDER, permanentDisplayOrder, WEEKLY_DISPLAY_ORDER } from '../data/badges';
-import {
-  DECK_FREE_TIER_NOTE,
-  DECK_MEMBER_CHECKOUT_NOTE,
-  DECK_MEMBER_NOTE,
-  DECK_MEMBER_PRICE,
-  DECK_REGULAR_PRICE,
-  deckStoreUrl,
-} from '../data/deckPricing';
+import { DECK_REGULAR_PRICE, DECK_STORE_URL } from '../data/deckPricing';
 import { HUNDRED_DOWN_TARGET, useBadges } from '../context/BadgeContext';
 import { useFoundingFifty } from '../context/FoundingFiftyContext';
 import { useMembership } from '../context/MembershipContext';
@@ -36,7 +29,7 @@ function formatEarnedDate(ts: number): string {
 export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
   const badges = useBadges();
   const founding50 = useFoundingFifty();
-  const { isAdmin, fullContentAccess } = useMembership();
+  const { isAdmin } = useMembership();
   const displayName = useDisplayName();
   const earnedSet = new Set(badges.myBadgeIds);
 
@@ -78,7 +71,7 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
       }
       case 'legacy':
         return badges.legacyEarned
-          ? `LEGACY ${badges.legacyMilestone} — ${badges.legacyLifetimeCount} lifetime classes`
+          ? `LEGACY ${badges.legacyMilestone} · ${badges.legacyLifetimeCount} lifetime classes`
           : `${badges.legacyLifetimeCount} of 50 lifetime classes`;
       default:
         return '';
@@ -125,33 +118,21 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
 
         {id === 'joker' && (
           <>
-            {/* Round 65 Part 4: a standing member price, not a sale. */}
+            {/* FIX ROUND, owner decision: no standing member discount
+                anymore -- one flat price, no note. */}
             <View style={styles.jokerDeckPriceBlock}>
               <View style={styles.jokerDeckPriceRow} testID="deck-price-row">
                 <Text style={styles.jokerDeckPrice} testID="deck-price-value">
-                  {fullContentAccess ? DECK_MEMBER_PRICE : DECK_REGULAR_PRICE}
+                  {DECK_REGULAR_PRICE}
                 </Text>
-                {fullContentAccess && (
-                  <Text style={styles.jokerDeckStruckPrice} testID="deck-struck-price">
-                    {DECK_REGULAR_PRICE}
-                  </Text>
-                )}
               </View>
-              <Text style={styles.jokerDeckPriceNote} testID="deck-price-note">
-                {fullContentAccess ? DECK_MEMBER_NOTE : DECK_FREE_TIER_NOTE}
-              </Text>
-              {fullContentAccess && (
-                <Text style={styles.jokerDeckPriceNote} testID="deck-price-checkout-note">
-                  {DECK_MEMBER_CHECKOUT_NOTE}
-                </Text>
-              )}
             </View>
             <View style={styles.jokerButtonRow}>
               <Pressable style={styles.verifyButton} onPress={onVerifyJoker} testID="verify-ownership-button">
                 <Text style={styles.verifyButtonText}>VERIFY OWNERSHIP</Text>
               </Pressable>
               <ExternalLinkPressable
-                href={deckStoreUrl(fullContentAccess)}
+                href={DECK_STORE_URL}
                 style={styles.getDeckButton}
                 testID="get-the-deck-button"
               >
@@ -297,18 +278,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts.headline,
     fontSize: 20,
     letterSpacing: 0.5,
-  },
-  jokerDeckStruckPrice: {
-    color: colors.textMuted,
-    fontFamily: fonts.bodyMedium,
-    fontSize: 14,
-    textDecorationLine: 'line-through',
-  },
-  jokerDeckPriceNote: {
-    color: colors.textMuted,
-    fontFamily: fonts.body,
-    fontSize: 11,
-    marginTop: 2,
   },
   jokerButtonRow: {
     flexDirection: 'row',

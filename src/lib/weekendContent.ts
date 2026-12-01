@@ -2,7 +2,7 @@ import { ContentWorkout, ContentWorkoutType, useContentLibrary } from '../contex
 import { useMembership } from '../context/MembershipContext';
 import { useProfile } from '../context/ProfileContext';
 import { ScheduledDayOfWeek, ScheduledWeek, useScheduledContent } from '../context/ScheduledContentContext';
-import { DayWod, getWeekFromMonday, getWeekStart, isFutureDay, WeekDay } from '../data/content';
+import { DayWod, getWeekFromMonday, getWeekStart, isFutureDay, isSameDay, WeekDay } from '../data/content';
 import { defaultQuoteIndexForSunday, SUNDAY_QUOTES, SundayQuote } from '../data/sundayQuotes';
 
 export type SteadyStateSaturdayContent = {
@@ -146,6 +146,28 @@ export function useTomorrowsWorkoutHidden(day: WeekDay): boolean {
   const { tier } = useMembership();
   const { showTomorrowsWorkout } = useProfile();
   return tier === 'in_person_unlimited' && !showTomorrowsWorkout && isFutureDay(day);
+}
+
+const WEEKDAY_FULL_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+// FIX ROUND: the hidden-day card always read "Revealed tomorrow." for
+// every future day the preference hides -- true for the very next day,
+// but a genuine mismatch for any day further out (this app's own date
+// strips reach several days ahead, not just one). Exactly one calendar
+// day out still reads "Revealed tomorrow."; any later day names the real
+// weekday instead ("Revealed Thursday."). Reveal timing itself: a hidden
+// day becomes visible the instant the member's own DEVICE clock crosses
+// local midnight into that calendar date -- isFutureDay/this function
+// both compare against `new Date()` at local-midnight granularity, same
+// as every other day-boundary check in data/content.ts. This has no
+// connection to Eastern time or the Sunday 6pm release mechanism
+// (Round 46/ScheduledContentContext) -- it's purely the viewer's own
+// device calendar rolling over.
+export function revealLabelFor(day: WeekDay, today: Date = new Date()): string {
+  const tomorrow = new Date(today);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  if (isSameDay(day.date, tomorrow)) return 'Revealed tomorrow.';
+  return `Revealed ${WEEKDAY_FULL_NAMES[day.date.getDay()]}.`;
 }
 
 export function useSundaySetup(date: Date): SundaySetupContent {

@@ -1,4 +1,4 @@
-export type ClassType = 'Kettlebell Strength' | 'Kettlebell Cardio' | 'Hybrid';
+export type ClassType = 'Kettlebell Strength' | 'Kettlebell Cardio' | 'Hybrid' | 'Group Mat Pilates';
 
 export type ClassRow = {
   id: string;
@@ -29,6 +29,25 @@ const SATURDAY_ROWS: ClassRow[] = [
   { id: 'sat-815a', time: '8:15 AM', className: 'The Saturday Special', classType: 'Hybrid' },
 ];
 
+// Downbeach Pilates with Marina -- real class_key 'pilates-wed-830a',
+// Wednesday only (migration_023.sql's own class_templates seed: weekdays
+// array[3], Monday=1). Kept as its own row, separate from MWF_ROWS, so
+// adding it never touches Monday/Friday.
+const PILATES_ROWS: ClassRow[] = [
+  { id: 'pilates-wed-830a', time: '8:30 AM', className: 'Downbeach Pilates with Marina', classType: 'Group Mat Pilates' },
+];
+
+// FIX ROUND: final, word for word -- the BOATHOUSE SCHEDULE day popup's
+// own description line, keyed by class NAME (Yawn Patrol's one entry
+// covers both its Mon/Wed/Fri strength rows and its Tue/Thu cardio row --
+// same name, same description, different days).
+export const CLASS_DESCRIPTIONS: Record<string, string> = {
+  'Dawn Patrol': 'Kettlebell strength at first light.',
+  'Yawn Patrol': 'Kettlebell strength on Monday, Wednesday, Friday. Kettlebell cardio on Tuesday and Thursday.',
+  'The Saturday Special': 'The wild card. Partners, chippers, and plenty of fun.',
+  'Downbeach Pilates with Marina': 'Group mat Pilates with Marina. $20 a class for everyone.',
+};
+
 export const SCHEDULE: ScheduleSection[] = [
   { key: 'mwf', heading: 'MONDAY, WEDNESDAY, FRIDAY', rows: MWF_ROWS },
   { key: 'tth', heading: 'TUESDAY, THURSDAY', rows: TTH_ROWS },
@@ -49,6 +68,27 @@ export function rowsForDate(date: Date): ClassRow[] {
   const jsDay = date.getDay(); // 0 = Sunday
   const mondayIndexed = jsDay === 0 ? 6 : jsDay - 1;
   return rowsForWeekdayIndex(mondayIndexed);
+}
+
+// FIX ROUND: the BOATHOUSE SCHEDULE grid's own view -- every real class on
+// a given day, Downbeach Pilates included. Deliberately a SEPARATE pair
+// of functions from rowsForWeekdayIndex/rowsForDate above, which
+// DayPanel.tsx's own class sign-up card also reads: that card already
+// renders Pilates through its own dedicated `pilatesSession` lookup,
+// straight off the real class_sessions table (Pilates was never in this
+// static schedule.ts template at all before this round) -- folding
+// Pilates into the shared function would show it TWICE there. These two
+// are read only by FullScheduleScreen's own grid, which has no separate
+// Pilates card of its own.
+export function rowsForWeekdayIndexWithPilates(index: number): ClassRow[] {
+  const base = rowsForWeekdayIndex(index);
+  return index === 2 ? [...base, ...PILATES_ROWS] : base;
+}
+
+export function rowsForDateWithPilates(date: Date): ClassRow[] {
+  const jsDay = date.getDay();
+  const mondayIndexed = jsDay === 0 ? 6 : jsDay - 1;
+  return rowsForWeekdayIndexWithPilates(mondayIndexed);
 }
 
 export const LOCATION_NAME = "Dr. John W. Holland Boathouse";

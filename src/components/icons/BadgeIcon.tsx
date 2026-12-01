@@ -1,30 +1,8 @@
 import React from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { BadgeId } from '../../data/badges';
 import { colors, fonts } from '../../theme';
-
-// SMALL ROUND -- the real Doc's Fitness kettlewave mark, never a generic
-// icon-font kettlebell, for LEGACY's own icon face. kettlewave-filled.png
-// (not kettlewave-green.png) by design: both are the identical 219x311
-// shape, but the FILLED silhouette reads clearly at every badge size this
-// app actually renders (44px profile/Trophy Case, 18px inline next to a
-// post author's name), confirmed directly by rendering both at real size
-// before picking -- the thin-stroke outline blurs into an illegible blob
-// at 18px, the solid silhouette doesn't. Its own real ink is pure white
-// (confirmed by direct pixel sample, the same "check the pixels, don't
-// assume from the filename" lesson this house already learned from
-// badge-black.png/badge-white.png) -- irrelevant here, since `tintColor`
-// floods every non-transparent pixel to the given color regardless of the
-// asset's own native ink, the exact same two-state (earned/unearned)
-// recolor every OTHER badge glyph already gets for free via an icon
-// font's own `color` prop.
-const LEGACY_MARK_SOURCE = require('../../../assets/brand/kettlewave-filled.png');
-// The real committed asset's own aspect ratio (cropped tight to its
-// bounding box, 219x311 -- the same ratio KettlewaveMark.tsx's own
-// ASPECT_RATIO constant already uses for the outline variant) -- used to
-// size the width from a given height without distorting the mark.
-const LEGACY_MARK_ASPECT_RATIO = 219 / 311;
 
 type Props = {
   id: BadgeId;
@@ -34,9 +12,9 @@ type Props = {
   // COW CHAMP only — total wins, for the "x2"/"x3" stack count. One win
   // shows no count at all, just the badge, same as every other permanent.
   count?: number;
-  // LEGACY only — the member's current milestone (50/100/250/500/750/1000).
-  // The number itself IS the glyph (Round 45), the same text-glyph pattern
-  // DAY ONE DOUG already uses, just dynamic instead of a fixed "D1D".
+  // LEGACY only — the member's current milestone (0/50/100/250/500/750/1000,
+  // 0 meaning not yet earned). See BadgeGlyph's own 'legacy' case for how
+  // this drives the anchor-vs-number split.
   legacyMilestone?: number;
 };
 
@@ -149,35 +127,33 @@ function BadgeGlyph({
     case 'upstairs':
       return <MaterialCommunityIcons name="stairs" size={size} color={color} />;
     case 'legacy': {
-      const markHeight = size * 0.38;
+      // FIX ROUND, owner decision, final -- replaces Round 78's kettlewave-
+      // plus-number treatment entirely. No kettlewave mark on LEGACY anymore.
+      // Under 50 lifetime classes (legacyMilestone 0, unearned) and from 50
+      // to 249 (legacyMilestone 50 or 100, earned) both show the same plain
+      // anchor glyph -- a clean, simple maritime anchor, the same full-size
+      // icon-font treatment every other solo-icon badge already gets
+      // (FOUNDING_50's crown, HUNDRED_DOWN's kettlebell, THE JOKER's cards),
+      // recolored by the shared earned/unearned `color` prop exactly like
+      // those. Only once a real milestone is actually reached -- 250 and up
+      // -- does the anchor get replaced by the milestone number alone,
+      // filling the badge (the same solo-text-glyph pattern DAY ONE DOUG's
+      // "D1D" already uses, just dynamic).
+      if (!legacyMilestone || legacyMilestone < 250) {
+        return <MaterialCommunityIcons testID="badge-legacy-icon" name="anchor" size={size} color={color} />;
+      }
       return (
-        <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-          <Image
-            testID="badge-legacy-icon"
-            source={LEGACY_MARK_SOURCE}
-            resizeMode="contain"
-            tintColor={color}
-            style={{
-              position: 'absolute',
-              top: -size * 0.06,
-              width: markHeight * LEGACY_MARK_ASPECT_RATIO,
-              height: markHeight,
-            }}
-          />
-          <Text
-            testID="badge-legacy-glyph"
-            style={{
-              position: 'absolute',
-              top: size * 0.4,
-              fontFamily: fonts.headline,
-              fontSize: size * (legacyMilestone && legacyMilestone >= 1000 ? 0.32 : 0.42),
-              color,
-              letterSpacing: 0.5,
-            }}
-          >
-            {legacyMilestone ? String(legacyMilestone) : ''}
-          </Text>
-        </View>
+        <Text
+          testID="badge-legacy-glyph"
+          style={{
+            fontFamily: fonts.headline,
+            fontSize: size * (legacyMilestone >= 1000 ? 0.46 : 0.58),
+            color,
+            letterSpacing: 0.5,
+          }}
+        >
+          {legacyMilestone}
+        </Text>
       );
     }
     case 'hundred_down':

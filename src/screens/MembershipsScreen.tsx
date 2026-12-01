@@ -5,6 +5,7 @@ import { ModalHeader } from '../components/ModalHeader';
 import { PlanSectionHeader } from '../components/PlanSectionHeader';
 import { FOUNDING_FIFTY_PRICE, useFoundingFifty } from '../context/FoundingFiftyContext';
 import { MembershipTier, useMembership } from '../context/MembershipContext';
+import { useProfile } from '../context/ProfileContext';
 import { useSubscription } from '../context/SubscriptionContext';
 import {
   FOUNDING_FIFTY_BANNER,
@@ -74,9 +75,24 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
   const { tier, daysLeftInTrial, hasActivePack, tenPackClassesRemaining } = useMembership();
   const founding50 = useFoundingFifty();
   const subscription = useSubscription();
+  const profile = useProfile();
   const [checkoutPendingKey, setCheckoutPendingKey] = useState<string | null>(null);
 
   if (!visible) return null;
+
+  // PR #221 follow-up: one trial per account, ever. subscriptions.trial_end
+  // alone is NOT reliable for this -- the Stripe webhook's own upsert
+  // (onConflict: 'user_id') genuinely overwrites it to null the moment a
+  // later, trial-less resubscribe lands on the same row, which would
+  // silently re-show this banner and let create-checkout grant a second
+  // trial after a trial -> cancel -> resubscribe paid -> cancel cycle.
+  // profiles.has_used_trial (migration_043) is the real, permanent record
+  // -- set once, the first time any trial ever starts, and never cleared
+  // by anything after that, by a database trigger. subscription.trialEnd
+  // is kept in the OR purely as extra margin (it can only make this MORE
+  // restrictive, never less, since both reads before this checkout could
+  // overwrite anything), exactly mirroring create-checkout's own gate.
+  const hasEverTrialed = profile.hasUsedTrial || subscription.trialEnd !== null;
 
   // Real Supabase subscription state only — not the admin dev-preview
   // simulated tier — so this tag can never show something that isn't
@@ -95,9 +111,20 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
   // matching whatever the card on screen already says.
   const chooseOnline = (plan: OnlinePlan, founding: boolean) => {
     const title = founding ? 'Start Your Founding 50 Checkout?' : `Start Checkout For ${plan.name}?`;
+    // FIX ROUND: this body text used to say "with a 14-day free trial"
+    // unconditionally for every non-founding plan, including Annual
+    // (which never trials, owner decision) and a Monthly pick from an
+    // account that's already had its one trial (which create-checkout now
+    // refuses to grant a second one for) -- both would have confirmed a
+    // trial the real checkout was never going to give. `eligibleForTrial`
+    // mirrors create-checkout's own `noTrial` logic exactly: only Monthly,
+    // never Annual, and only for an account that's never trialed before.
+    const eligibleForTrial = !founding && plan.key === 'monthly' && !hasEverTrialed;
     const body = founding
       ? `You'll go to Stripe to lock in the FOUNDING 50 RATE. ${FOUNDING_NO_TRIAL_SENTENCE} You can cancel anytime.`
-      : `You'll go to Stripe to start ${plan.name} with a 14-day free trial. Card required to start; you won't be charged until the trial ends, and you can cancel anytime.`;
+      : eligibleForTrial
+        ? `You'll go to Stripe to start ${plan.name} with a 14-day free trial. Card required to start; you won't be charged until the trial ends, and you can cancel anytime.`
+        : `You'll go to Stripe to start ${plan.name} today. You can cancel anytime.`;
     showAlert(title, body, [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -189,6 +216,12 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
             // instead of a separate card above it, exactly as the annual
             // plan already leads with its own "3 MONTHS FREE" banner.
             const founding = plan.key === 'monthly' && founding50.isLive;
+            // FIX ROUND: the Monthly card's own trial banner -- shown only
+            // for an account that's never had a trial before (and never
+            // while the founding rate, which has no trial of its own, is
+            // what this card is actually leading with). Annual never
+            // shows this -- owner decision, no trial on Annual, ever.
+            const showMonthlyTrialBanner = plan.key === 'monthly' && !founding && !hasEverTrialed;
             const isCurrent = isCurrentOnlinePlan(plan.key);
             return (
               <View key={plan.key} style={styles.planCard}>
@@ -211,6 +244,11 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
 
                   {plan.key === 'annual' && (
                     <Text style={styles.annualSavingsLine}>Save $81 a year vs monthly.</Text>
+                  )}
+                  {showMonthlyTrialBanner && (
+                    <Text style={styles.annualSavingsLine} testID="monthly-trial-line">
+                      Free for 2 weeks, then $27 a month. Cancel anytime.
+                    </Text>
                   )}
 
                   {founding && (
@@ -235,6 +273,14 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
                       <Text style={styles.foundingRateLabel}>{FOUNDING_FIFTY_BANNER.title}</Text>
                       <Text style={styles.foundingRateSentence}>{FOUNDING_FIFTY_BANNER.subtitle}</Text>
                     </>
+                  ) : showMonthlyTrialBanner ? (
+                    // Same gold-box style as Annual's own "3 MONTHS FREE"
+                    // banner -- title only, no subtitle, since the full
+                    // sentence already lives in the "under the price" line
+                    // above, not duplicated inside this box too.
+                    <View style={styles.banner} testID="monthly-trial-banner">
+                      <Text style={styles.bannerTitle}>2 WEEKS FREE</Text>
+                    </View>
                   ) : (
                     plan.banner && (
                       <View style={styles.banner}>

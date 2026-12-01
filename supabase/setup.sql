@@ -78,6 +78,17 @@ create table if not exists public.profiles (
   -- the newsletter above) -- defaults true, since every signed-in member
   -- gets this email unless they turn it off in Settings.
   weekly_email_opt_in boolean not null default true,
+  -- PR #221 follow-up: a permanent record that this account has had a
+  -- Stripe trial at least once, on any plan -- set once, the first time
+  -- any real trial actually starts (stripe-webhook's upsertSubscription),
+  -- and never cleared again (profiles_has_used_trial_permanent below).
+  -- subscriptions.trial_end alone is NOT permanent -- the webhook's own
+  -- upsert (onConflict: 'user_id') genuinely overwrites it to null the
+  -- moment a later, trial-less resubscribe lands on that same row, which
+  -- would otherwise let a trial -> cancel -> resubscribe paid -> cancel
+  -- cycle earn a second real trial. This is the real gate create-checkout
+  -- and MembershipsScreen both read now.
+  has_used_trial boolean not null default false,
   created_at timestamptz not null default now()
 );
 
@@ -172,6 +183,39 @@ drop trigger if exists profiles_legacy_starting_count_admin_only on public.profi
 create trigger profiles_legacy_starting_count_admin_only
   before update on public.profiles
   for each row execute function public.enforce_legacy_starting_count_admin_only();
+
+-- has_used_trial (PR #221 follow-up, migration_043) -- same shape as the
+-- service-role-only guard above, plus a second, unconditional rule: once
+-- true, this can never go back to false, for any reason, by anyone. An
+-- ordinary member's own session is blocked from writing it directly (no
+-- per-column carve-out on "members can update their own profile"); the
+-- Stripe webhook's service-role writes, and a raw migration-time backfill
+-- run with no JWT context at all (auth.role() reads null there, and
+-- null <> 'service_role' is null, which a plpgsql `if` treats as
+-- not-true -- the same NULL-propagation enforce_in_person_plan_service_
+-- role_only already relies on), both pass through untouched.
+create or replace function public.enforce_has_used_trial_permanent()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.has_used_trial is distinct from old.has_used_trial then
+    if old.has_used_trial then
+      new.has_used_trial := true;
+    elsif auth.role() <> 'service_role' then
+      new.has_used_trial := old.has_used_trial;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists profiles_has_used_trial_permanent on public.profiles;
+create trigger profiles_has_used_trial_permanent
+  before update on public.profiles
+  for each row execute function public.enforce_has_used_trial_permanent();
 
 -- A brand-new login (sign-up) automatically gets a blank profile row, so the
 -- rest of the app never has to special-case "no profile yet." Round 56

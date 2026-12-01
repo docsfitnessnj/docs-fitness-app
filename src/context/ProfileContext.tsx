@@ -31,6 +31,16 @@ type ProfileRow = {
   // the newsletter above. Defaults true: every signed-in member gets this
   // email unless they turn it off here.
   weeklyEmailOptIn: boolean;
+  // PR #221 follow-up: a permanent, server-only record that this account
+  // has had a Stripe trial at least once, on any plan — set the first
+  // time any real trial starts (stripe-webhook's upsertSubscription) and
+  // guarded by a monotonic, service-role-only trigger (migration_043) so
+  // it can never be cleared again, unlike subscriptions.trial_end (which
+  // the webhook's own onConflict: 'user_id' upsert genuinely does
+  // overwrite to null the moment a later, trial-less resubscribe lands on
+  // the same row). This is the authoritative signal for "has this account
+  // ever trialed," read-only from the client — there is no setter here.
+  hasUsedTrial: boolean;
 };
 
 const DEFAULT_PROFILE: ProfileRow = {
@@ -44,6 +54,7 @@ const DEFAULT_PROFILE: ProfileRow = {
   tourCompletedAt: null,
   newsletterOptIn: false,
   weeklyEmailOptIn: true,
+  hasUsedTrial: false,
 };
 
 export type UpdateProfileInput = {
@@ -92,6 +103,9 @@ type ProfileContextValue = {
   tourCompletedAt: Date | null;
   newsletterOptIn: boolean;
   weeklyEmailOptIn: boolean;
+  // See ProfileRow.hasUsedTrial — read-only, no setter; permanently true
+  // the moment a real trial has ever started on this account.
+  hasUsedTrial: boolean;
   updateProfile: (input: UpdateProfileInput) => Promise<{ error: string | null }>;
   setHowTrain: (value: HowTrain) => Promise<void>;
   setNewsletterOptIn: (value: boolean) => Promise<void>;
@@ -185,7 +199,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
     supabase
       .from('profiles')
       .select(
-        'display_name, instagram_handle, favorite_quote, avatar_url, how_train, is_admin, show_tomorrows_workout, tour_completed_at, newsletter_opt_in, weekly_email_opt_in'
+        'display_name, instagram_handle, favorite_quote, avatar_url, how_train, is_admin, show_tomorrows_workout, tour_completed_at, newsletter_opt_in, weekly_email_opt_in, has_used_trial'
       )
       .eq('id', user.id)
       .maybeSingle()
@@ -246,6 +260,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
           tourCompletedAt: data?.tour_completed_at ? new Date(data.tour_completed_at) : null,
           newsletterOptIn: data?.newsletter_opt_in ?? false,
           weeklyEmailOptIn: data?.weekly_email_opt_in ?? true,
+          hasUsedTrial: data?.has_used_trial ?? false,
         });
         hasLoadedOnce.current = true;
         if (isRefetch) {
@@ -276,6 +291,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
       tourCompletedAt: profile.tourCompletedAt,
       newsletterOptIn: profile.newsletterOptIn,
       weeklyEmailOptIn: profile.weeklyEmailOptIn,
+      hasUsedTrial: profile.hasUsedTrial,
       updateProfile: async (input) => {
         if (!user) return { error: 'Not signed in.' };
         try {

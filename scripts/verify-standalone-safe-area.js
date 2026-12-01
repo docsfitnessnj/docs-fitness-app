@@ -1343,12 +1343,23 @@ function auditStalePrices(record) {
     foundOldDropIn ? 'matched old $30-near-drop-in pattern' : 'not found'
   );
 
-  const REQUIRED_NEW_PRICE_STRINGS = ['$27', '$243', 'Save $81', '$120', '$200', '$25', '$37', '$52'];
+  // FIX ROUND, owner decision: the Deck's own $37 member price is gone
+  // entirely -- $37 is no longer a required price string (it never
+  // belonged to the online/in-person prices anyway, only the Deck's own
+  // now-removed member discount), and the flat $52 Deck price is the
+  // only Deck figure left anywhere in the app.
+  const REQUIRED_NEW_PRICE_STRINGS = ['$27', '$243', 'Save $81', '$120', '$200', '$25', '$52'];
   const missingNew = REQUIRED_NEW_PRICE_STRINGS.filter((s) => !bundleText.includes(s));
   record(
-    'built output: the new online/in-person/deck prices ($27/$243/$81 savings/$120/$200/$25/$37/$52) all actually shipped',
+    'built output: the new online/in-person/deck prices ($27/$243/$81 savings/$120/$200/$25/$52) all actually shipped',
     missingNew.length === 0,
     missingNew.length ? JSON.stringify(missingNew) : 'all present'
+  );
+  const foundOldDeckMemberPrice = bundleText.includes('$37');
+  record(
+    '[deck-pricing/no-member-price-anywhere] built output: $37 (the old Deck member price) does not appear anywhere in the bundle at all -- it was fully removed, not just hidden for one tier',
+    !foundOldDeckMemberPrice,
+    foundOldDeckMemberPrice ? 'found $37 still present somewhere in the bundle' : 'not found'
   );
 }
 
@@ -5395,17 +5406,255 @@ async function run() {
     await context.close();
   }
 
-  // [deck-pricing/*]: the four GET THE DECK / GET THE PHYSICAL DECK entry
-  // points (Deck screen, the deck upsell popup, and the two Joker-
-  // verification entry points found by this round's own sweep) all read
-  // the same shared src/data/deckPricing.ts constants, so one set of
-  // behavioral checks against the Deck screen and the upsell popup covers
-  // the mechanism, plus one direct check each on the other two entry
-  // points to confirm they were actually wired, not just the two the brief
-  // named explicitly.
+  // [trial-eligibility/create-checkout-static]: the Deno runtime can't be
+  // driven from this harness -- a static source check confirming the real
+  // one-trial-per-account-ever enforcement and the owner's own annual-
+  // never-trials rule, both read directly off subscriptions.trial_end
+  // BEFORE this checkout call can overwrite it.
   {
-    // Full-content-access tier: member price, struck regular, the quiet
-    // note, and the MEMBERPRICE discount link.
+    const checkoutSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'create-checkout', 'index.ts'), 'utf8');
+    const readsExistingTrialEnd = /select\('stripe_customer_id,\s*trial_end'\)/.test(checkoutSrc);
+    const noTrialIncludesAnnual = /const noTrial =[\s\S]{0,260}planLabel === 'annual'/.test(checkoutSrc);
+    const noTrialIncludesHasEverTrialed = /const noTrial =[\s\S]{0,320}hasEverTrialed/.test(checkoutSrc);
+    record(
+      '[trial-eligibility/create-checkout-static] create-checkout reads the real stored trial_end before this call, and gates on it plus a hardcoded annual-never-trials rule',
+      readsExistingTrialEnd && noTrialIncludesAnnual && noTrialIncludesHasEverTrialed,
+      JSON.stringify({ readsExistingTrialEnd, noTrialIncludesAnnual, noTrialIncludesHasEverTrialed })
+    );
+    // PR #221 follow-up, item 2: the real gate is profiles.has_used_trial
+    // now, not subscriptions.trial_end alone -- the old check above would
+    // have passed on the EXACT exploit this round closes, since it only
+    // ever confirmed trial_end was read, never that it was durable. This
+    // confirms create-checkout reads has_used_trial, in the same
+    // Promise.all as the existing trial_end read (so neither can race the
+    // other), and ORs it into hasEverTrialed.
+    const readsHasUsedTrial = /select\('has_used_trial'\)/.test(checkoutSrc);
+    const promiseAllBothReads = /Promise\.all\(\[[\s\S]{0,400}trial_end[\s\S]{0,400}has_used_trial[\s\S]{0,200}\]\)/.test(checkoutSrc);
+    const hasEverTrialedReadsFlag = /const hasEverTrialed = !!profileRow\?\.has_used_trial \|\| existingSub\?\.trial_end != null;/.test(
+      checkoutSrc
+    );
+    record(
+      '[trial-eligibility/create-checkout-static] create-checkout reads profiles.has_used_trial (alongside trial_end, in the same Promise.all) and ORs it into hasEverTrialed -- the exploit fix',
+      readsHasUsedTrial && promiseAllBothReads && hasEverTrialedReadsFlag,
+      JSON.stringify({ readsHasUsedTrial, promiseAllBothReads, hasEverTrialedReadsFlag })
+    );
+  }
+
+  // [trial-eligibility/webhook-sets-permanent-flag-static]: the Deno
+  // runtime can't be driven from this harness -- a static source check
+  // confirming stripe-webhook's upsertSubscription() sets
+  // profiles.has_used_trial = true, with the service-role admin client,
+  // the moment a real trial is granted (subscription.trial_end truthy) --
+  // the one place this flag is ever set to true for real.
+  {
+    const webhookSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'stripe-webhook', 'index.ts'), 'utf8');
+    const setsFlagOnRealTrial = /if \(subscription\.trial_end\) \{[\s\S]{0,200}has_used_trial: true[\s\S]{0,100}\}/.test(webhookSrc);
+    record(
+      '[trial-eligibility/webhook-sets-permanent-flag-static] stripe-webhook sets profiles.has_used_trial = true, via the service-role admin client, the moment a real trial starts',
+      setsFlagOnRealTrial,
+      JSON.stringify({ setsFlagOnRealTrial })
+    );
+  }
+
+  // [trial-eligibility/migration-043-static]: migration_043.sql and its
+  // mirror in setup.sql both exist, add the column idempotently, and
+  // define the permanent, monotonic, service-role-only guard trigger.
+  {
+    const migrationSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_043.sql'), 'utf8');
+    const setupSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    const migrationAddsColumn = /add column if not exists has_used_trial boolean not null default false/.test(migrationSrc);
+    const migrationHasBackfill = /update public\.profiles p[\s\S]{0,100}set has_used_trial = true/.test(migrationSrc);
+    const migrationHasTrigger = /enforce_has_used_trial_permanent/.test(migrationSrc);
+    const setupHasColumn = /has_used_trial boolean not null default false/.test(setupSrc);
+    const setupHasTrigger = /enforce_has_used_trial_permanent/.test(setupSrc);
+    record(
+      '[trial-eligibility/migration-043-static] migration_043.sql (idempotent, with backfill) and setup.sql both define has_used_trial and its permanent guard trigger',
+      migrationAddsColumn && migrationHasBackfill && migrationHasTrigger && setupHasColumn && setupHasTrigger,
+      JSON.stringify({ migrationAddsColumn, migrationHasBackfill, migrationHasTrigger, setupHasColumn, setupHasTrigger })
+    );
+  }
+
+  // [trial-eligibility/memberships-never-trialed]: FIX ROUND -- an account
+  // with no subscriptions row at all (never checked out before) sees the
+  // Monthly card's own "2 WEEKS FREE" banner plus the under-price line,
+  // same gold-box style as Annual's own "3 MONTHS FREE" banner, and the
+  // Annual card itself never shows a trial label at all.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await page.route('**/rest/v1/class_packs*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleTrial1 = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleTrial1) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('MEMBERSHIPS', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+
+    const bannerText = await page.getByTestId('monthly-trial-banner').innerText().catch(() => '');
+    const lineText = await page.getByTestId('monthly-trial-line').innerText().catch(() => '');
+    record(
+      '[trial-eligibility/memberships-never-trialed] a never-trialed account sees the Monthly card\'s gold "2 WEEKS FREE" banner and the exact under-price line',
+      bannerText === '2 WEEKS FREE' && lineText === 'Free for 2 weeks, then $27 a month. Cancel anytime.',
+      JSON.stringify({ bannerText, lineText })
+    );
+    // Annual never shows a trial label, regardless of trial history -- its
+    // own banner stays the unrelated "3 MONTHS FREE" it already had.
+    const annualStillShowsItsOwnBanner = await page.getByText('3 MONTHS FREE', { exact: true }).first().isVisible().catch(() => false);
+    const annualTrialLineAbsent = (await page.getByText('Free for 2 weeks', { exact: false }).count().catch(() => -1)) === 1; // exactly the Monthly card's own line, never a second copy on Annual
+    record(
+      '[trial-eligibility/memberships-never-trialed] the Annual card keeps its own "3 MONTHS FREE" banner and never shows a trial label',
+      annualStillShowsItsOwnBanner && annualTrialLineAbsent,
+      JSON.stringify({ annualStillShowsItsOwnBanner, annualTrialLineAbsent })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'memberships-never-trialed.png') }).catch(() => {});
+    await context.close();
+  }
+
+  // [trial-eligibility/memberships-already-trialed]: an account with a real,
+  // now-lapsed subscription that carries a non-null trial_end (it already
+  // had a Stripe trial at some point, on any plan) sees the Monthly card
+  // with NO trial mention at all -- exactly as it looks today, per the
+  // brief's own instruction.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            status: 'canceled',
+            plan: 'monthly',
+            current_period_end: new Date(Date.now() - 10 * 86400000).toISOString(),
+            trial_end: new Date(Date.now() - 40 * 86400000).toISOString(),
+            cancel_at_period_end: false,
+            stripe_customer_id: 'cus_test_already_trialed',
+          },
+        ]),
+      })
+    );
+    await page.route('**/rest/v1/class_packs*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleTrial2 = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleTrial2) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('MEMBERSHIPS', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+
+    const bannerGone = (await page.getByTestId('monthly-trial-banner').count().catch(() => -1)) === 0;
+    const lineGone = (await page.getByTestId('monthly-trial-line').count().catch(() => -1)) === 0;
+    const noTrialTextAnywhere = (await page.getByText('2 WEEKS FREE', { exact: true }).count().catch(() => -1)) === 0;
+    record(
+      '[trial-eligibility/memberships-already-trialed] an account with a non-null trial_end (any plan, any status) sees the Monthly card with no trial mention at all',
+      bannerGone && lineGone && noTrialTextAnywhere,
+      JSON.stringify({ bannerGone, lineGone, noTrialTextAnywhere })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'memberships-already-trialed.png') }).catch(() => {});
+    await context.close();
+  }
+
+  // [trial-eligibility/memberships-exploit-closed]: PR #221 follow-up, item
+  // 2 -- the EXACT scenario the real exploit relied on. subscriptions.
+  // trial_end reads null (as the webhook's own onConflict: 'user_id' upsert
+  // would genuinely leave it after a later, trial-less resubscribe -- see
+  // the migration_043 comment for the full mechanism), but
+  // profiles.has_used_trial is still true (the permanent record this
+  // round's fix adds, which the overwrite can never touch). The Monthly
+  // card must still show NO trial mention at all -- if this fails, the old
+  // trial_end-alone check is still the real gate and the exploit is open.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            status: 'active',
+            plan: 'monthly',
+            current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(),
+            trial_end: null,
+            cancel_at_period_end: false,
+            stripe_customer_id: 'cus_test_exploit_closed',
+          },
+        ]),
+      })
+    );
+    await page.route('**/rest/v1/class_packs*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            display_name: 'Resubscribed Member',
+            instagram_handle: '',
+            favorite_quote: '',
+            avatar_url: null,
+            how_train: 'online',
+            is_admin: false,
+            show_tomorrows_workout: true,
+            tour_completed_at: new Date(Date.now() - 30 * 86400000).toISOString(),
+            newsletter_opt_in: false,
+            weekly_email_opt_in: true,
+            has_used_trial: true,
+          },
+        ]),
+      })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleExploit = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleExploit) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('MEMBERSHIPS', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+
+    const bannerGoneExploit = (await page.getByTestId('monthly-trial-banner').count().catch(() => -1)) === 0;
+    const lineGoneExploit = (await page.getByTestId('monthly-trial-line').count().catch(() => -1)) === 0;
+    const noTrialTextExploit = (await page.getByText('2 WEEKS FREE', { exact: true }).count().catch(() => -1)) === 0;
+    record(
+      '[trial-eligibility/memberships-exploit-closed] trial_end cleared to null (as a resubscribe genuinely would) but has_used_trial still true -- still no trial banner at all, closing the real exploit',
+      bannerGoneExploit && lineGoneExploit && noTrialTextExploit,
+      JSON.stringify({ bannerGoneExploit, lineGoneExploit, noTrialTextExploit })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'memberships-exploit-closed.png') }).catch(() => {});
+    await context.close();
+  }
+
+  // [deck-pricing/*]: FIX ROUND, owner decision -- the $37 member discount
+  // is gone entirely. Every GET THE DECK / GET THE PHYSICAL DECK entry
+  // point (Deck screen, the deck upsell popup, and the two Joker-
+  // verification entry points found by Round 65's own sweep) now shows
+  // the same flat $52, no note, no struck price, for every tier, and
+  // every one of them opens the plain product URL -- no MEMBERPRICE
+  // discount link left anywhere.
+  {
+    // Full-content-access tier: flat $52, no note, no struck price, plain
+    // URL -- the same as every other tier now.
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     await setupMocks(page, USER_ID); // default subscription: active monthly -> fullContentAccess true
@@ -5421,27 +5670,18 @@ async function run() {
     await page.waitForTimeout(600);
 
     const deckPriceText = await page.getByTestId('deck-price-value').innerText().catch(() => '');
-    const deckStruckText = await page.getByTestId('deck-struck-price').innerText().catch(() => '');
-    const deckNoteText = await page.getByTestId('deck-price-note').innerText().catch(() => '');
-    const deckCheckoutNoteText = await page.getByTestId('deck-price-checkout-note').innerText().catch(() => '');
+    const noStruckPriceMember = (await page.getByTestId('deck-struck-price').count().catch(() => -1)) === 0;
+    const noNoteMember = (await page.getByTestId('deck-price-note').count().catch(() => -1)) === 0;
+    const noCheckoutNoteMember = (await page.getByTestId('deck-price-checkout-note').count().catch(() => -1)) === 0;
     const deckHref = await page.getByTestId('get-physical-deck-button').getAttribute('href').catch(() => null);
     record(
-      '[deck-pricing/deck-screen-member] full access shows $37 with $52 struck, the member note, and the MEMBERPRICE link',
-      deckPriceText === '$37' &&
-        deckStruckText === '$52' &&
-        deckNoteText === 'Members get the deck for $15 off.' &&
-        deckHref === 'https://docs-fitness-merch.myshopify.com/discount/MEMBERPRICE?redirect=/products/doc-s-deck-of-wods',
-      JSON.stringify({ deckPriceText, deckStruckText, deckNoteText, deckHref })
-    );
-    // Round 65 follow-up: real device testing showed Shopify's own product
-    // page still displays $52 (correct and unavoidable -- the discount
-    // applies at checkout, not on the page itself), which read like the
-    // discount was missing. This second quiet line, member tiers only,
-    // heads that off -- owner's own exact wording.
-    record(
-      '[deck-pricing/deck-screen-member] the checkout-applies-automatically line sits directly beneath the member note',
-      deckCheckoutNoteText === 'Your $15 member discount applies automatically at checkout.',
-      JSON.stringify({ deckCheckoutNoteText })
+      '[deck-pricing/deck-screen-member] full access shows the flat $52, no note, no struck price, and the plain product URL (no standing member discount)',
+      deckPriceText === '$52' &&
+        noStruckPriceMember &&
+        noNoteMember &&
+        noCheckoutNoteMember &&
+        deckHref === 'https://docs-fitness-merch.myshopify.com/products/doc-s-deck-of-wods',
+      JSON.stringify({ deckPriceText, noStruckPriceMember, noNoteMember, noCheckoutNoteMember, deckHref })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'deck-screen-member-price.png') }).catch(() => {});
 
@@ -5453,14 +5693,14 @@ async function run() {
     await context.close();
   }
   {
-    // Free/booking-only tier: regular price, the upsell note, plain URL.
+    // Free/booking-only tier: the identical flat $52, no note, plain URL.
     // Reached via Trophy Case's own Joker verification block, not the Deck
     // screen's own button -- DeckScreen.tsx wraps its content in
     // MembershipGate (confirmed directly by reading the code), so a free/
     // booking-only tier never mounts the Deck screen's own button at all;
     // Trophy Case carries no such gate and is reachable by every signed-in
     // tier, which is exactly why it's the one real entry point this tier
-    // can actually see the free-tier treatment on.
+    // can actually see.
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     await setupMocks(page, USER_ID);
@@ -5480,34 +5720,28 @@ async function run() {
     await page.waitForTimeout(600);
 
     const deckPriceTextFree = await page.getByTestId('deck-price-value').innerText().catch(() => '');
-    const noStruckPrice = !(await page.getByTestId('deck-struck-price').isVisible().catch(() => false));
-    const deckNoteTextFree = await page.getByTestId('deck-price-note').innerText().catch(() => '');
-    const noCheckoutNoteFree = !(await page.getByTestId('deck-price-checkout-note').isVisible().catch(() => false));
+    const noStruckPrice = (await page.getByTestId('deck-struck-price').count().catch(() => -1)) === 0;
+    const noNoteFree = (await page.getByTestId('deck-price-note').count().catch(() => -1)) === 0;
+    const noCheckoutNoteFree = (await page.getByTestId('deck-price-checkout-note').count().catch(() => -1)) === 0;
     const deckHrefFree = await page.getByTestId('get-the-deck-button').getAttribute('href').catch(() => null);
     record(
-      '[deck-pricing/trophy-case-free] a free/booking-only tier shows the regular $52, "Members pay $37.", and the plain product URL (no discount)',
+      '[deck-pricing/trophy-case-free] a free/booking-only tier shows the identical flat $52, no note, and the plain product URL',
       deckPriceTextFree === '$52' &&
         noStruckPrice &&
-        deckNoteTextFree === 'Members pay $37.' &&
+        noNoteFree &&
+        noCheckoutNoteFree &&
         deckHrefFree === 'https://docs-fitness-merch.myshopify.com/products/doc-s-deck-of-wods',
-      JSON.stringify({ deckPriceTextFree, noStruckPrice, deckNoteTextFree, deckHrefFree })
-    );
-    // Round 65 follow-up: the new checkout-note line is member-price only --
-    // free/booking tier copy is untouched, so it must never appear here.
-    record(
-      '[deck-pricing/trophy-case-free] the checkout-applies-automatically line never appears for a free/booking-only tier',
-      noCheckoutNoteFree,
-      JSON.stringify({ noCheckoutNoteFree })
+      JSON.stringify({ deckPriceTextFree, noStruckPrice, noNoteFree, noCheckoutNoteFree, deckHrefFree })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'trophy-case-joker-free-price.png') }).catch(() => {});
     await context.close();
   }
   {
     // The two Joker-verification entry points (Trophy Case and Badge
-    // Detail, reached from the Profile grid) -- found by this round's own
+    // Detail, reached from the Profile grid) -- found by Round 65's own
     // sweep, not named directly in the brief, so each gets its own direct
-    // proof that the tier-aware link/price treatment was actually wired in,
-    // not assumed from the Deck screen/upsell popup alone.
+    // proof that the single flat price was actually wired in, not assumed
+    // from the Deck screen/upsell popup alone.
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     await setupMocks(page, USER_ID); // default: fullContentAccess true
@@ -5526,16 +5760,15 @@ async function run() {
 
     const trophyDeckHref = await page.getByTestId('get-the-deck-button').getAttribute('href').catch(() => null);
     const trophyPriceText = await page.getByTestId('deck-price-value').innerText().catch(() => '');
-    const trophyCheckoutNoteText = await page.getByTestId('deck-price-checkout-note').innerText().catch(() => '');
+    const trophyNoNote = (await page.getByTestId('deck-price-note').count().catch(() => -1)) === 0;
+    const trophyNoCheckoutNote = (await page.getByTestId('deck-price-checkout-note').count().catch(() => -1)) === 0;
     record(
-      '[deck-pricing/trophy-case-joker] the Joker verification block (Trophy Case) shows the member price and the MEMBERPRICE link too',
-      trophyPriceText === '$37' && trophyDeckHref === 'https://docs-fitness-merch.myshopify.com/discount/MEMBERPRICE?redirect=/products/doc-s-deck-of-wods',
-      JSON.stringify({ trophyPriceText, trophyDeckHref })
-    );
-    record(
-      '[deck-pricing/trophy-case-joker] the checkout-applies-automatically line sits directly beneath the member note here too',
-      trophyCheckoutNoteText === 'Your $15 member discount applies automatically at checkout.',
-      JSON.stringify({ trophyCheckoutNoteText })
+      '[deck-pricing/trophy-case-joker] the Joker verification block (Trophy Case) shows the flat $52, no note, and the plain product URL -- even for full access',
+      trophyPriceText === '$52' &&
+        trophyNoNote &&
+        trophyNoCheckoutNote &&
+        trophyDeckHref === 'https://docs-fitness-merch.myshopify.com/products/doc-s-deck-of-wods',
+      JSON.stringify({ trophyPriceText, trophyNoNote, trophyNoCheckoutNote, trophyDeckHref })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'trophy-case-joker-price.png') }).catch(() => {});
     await context.close();
@@ -9562,22 +9795,18 @@ async function run() {
     const upsellVisibleForPricing = await page.getByTestId('deck-upsell-dismiss').isVisible().catch(() => false);
     if (upsellVisibleForPricing) {
       const upsellPrice = await page.getByTestId('deck-price-value').innerText().catch(() => '');
-      const upsellStruck = await page.getByTestId('deck-struck-price').innerText().catch(() => '');
-      const upsellNote = await page.getByTestId('deck-price-note').innerText().catch(() => '');
-      const upsellCheckoutNote = await page.getByTestId('deck-price-checkout-note').innerText().catch(() => '');
+      const upsellNoStruck = (await page.getByTestId('deck-struck-price').count().catch(() => -1)) === 0;
+      const upsellNoNote = (await page.getByTestId('deck-price-note').count().catch(() => -1)) === 0;
+      const upsellNoCheckoutNote = (await page.getByTestId('deck-price-checkout-note').count().catch(() => -1)) === 0;
       const upsellHref = await page.getByTestId('deck-upsell-get').getAttribute('href').catch(() => null);
       record(
-        '[deck-pricing/upsell-popup] the deck upsell popup shows $37 struck $52, the member note, and the MEMBERPRICE link for a full-access tier',
-        upsellPrice === '$37' &&
-          upsellStruck === '$52' &&
-          upsellNote === 'Members get the deck for $15 off.' &&
-          upsellHref === 'https://docs-fitness-merch.myshopify.com/discount/MEMBERPRICE?redirect=/products/doc-s-deck-of-wods',
-        JSON.stringify({ upsellPrice, upsellStruck, upsellNote, upsellHref })
-      );
-      record(
-        '[deck-pricing/upsell-popup] the checkout-applies-automatically line sits directly beneath the member note in the popup too',
-        upsellCheckoutNote === 'Your $15 member discount applies automatically at checkout.',
-        JSON.stringify({ upsellCheckoutNote })
+        '[deck-pricing/upsell-popup] the deck upsell popup shows the flat $52, no note, no struck price, and the plain product URL -- even for a full-access tier',
+        upsellPrice === '$52' &&
+          upsellNoStruck &&
+          upsellNoNote &&
+          upsellNoCheckoutNote &&
+          upsellHref === 'https://docs-fitness-merch.myshopify.com/products/doc-s-deck-of-wods',
+        JSON.stringify({ upsellPrice, upsellNoStruck, upsellNoNote, upsellNoCheckoutNote, upsellHref })
       );
       if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'deck-upsell-popup-member-price.png') }).catch(() => {});
       await page.getByTestId('deck-upsell-dismiss').click({ timeout: 5000 }).catch(() => {});
@@ -10590,15 +10819,29 @@ async function run() {
       legacyStatus.includes('0 of 50 lifetime classes') && !legacyStatus.includes('LEGACY 50'),
       JSON.stringify({ legacyStatus })
     );
-    const legacyGlyphText = await page
+    // FIX ROUND, owner decision, final -- under 50 lifetime classes shows a
+    // plain anchor icon, gray silhouette, never a number (no milestone has
+    // been reached at all yet, so there's nothing for a number glyph to
+    // show in the first place).
+    const legacyIconVisible0 = await page
+      .getByTestId('trophy-case-badge-legacy')
+      .getByTestId('badge-legacy-icon')
+      .isVisible()
+      .catch(() => false);
+    const legacyIconColor0 = await page
+      .getByTestId('trophy-case-badge-legacy')
+      .getByTestId('badge-legacy-icon')
+      .evaluate((el) => getComputedStyle(el).color)
+      .catch(() => '');
+    const legacyGlyphCount0 = await page
       .getByTestId('trophy-case-badge-legacy')
       .getByTestId('badge-legacy-glyph')
-      .innerText()
-      .catch(() => 'present');
+      .count()
+      .catch(() => -1);
     record(
-      '[legacy/unearned-glyph] the unearned glyph shows no number at all (gray silhouette, nothing to display yet)',
-      legacyGlyphText === '',
-      JSON.stringify({ legacyGlyphText })
+      '[legacy/unearned-glyph] the unearned glyph is the plain anchor icon, gray, with no number glyph present at all',
+      legacyIconVisible0 && legacyIconColor0 === 'rgb(95, 107, 102)' && legacyGlyphCount0 === 0,
+      JSON.stringify({ legacyIconVisible0, legacyIconColor0, legacyGlyphCount0 })
     );
 
     const upstairsStatus = await page.getByTestId('trophy-case-badge-upstairs').innerText().catch(() => '');
@@ -10619,12 +10862,16 @@ async function run() {
     await context.close();
   }
 
-  // [legacy/earned] + [legacy/post-marker]: the brief's own worked example
-  // -- a member with a legacy starting count of 170 plus 10 real in-app
-  // bookings (180 lifetime total) shows LEGACY 100 (the highest milestone
-  // at or below 180), both in the Trophy Case and next to their name on a
-  // real community post. One context, since both reads share the exact
-  // same account state.
+  // [legacy/earned] + [legacy/post-marker]: FIX ROUND, owner decision --
+  // a member with a legacy starting count of 90 plus 10 real in-app
+  // bookings (100 lifetime total) now shows the plain ANCHOR icon in
+  // earned colors, never a number (100 < 250, so no real milestone past
+  // the anchor has been reached yet), both in the Trophy Case and next to
+  // their name on a real community post. One context, since both reads
+  // share the exact same account state. Mixing an admin-granted starting
+  // count with real in-app bookings (rather than one flat number) keeps
+  // this block's own original coverage that the two sources sum correctly
+  // -- only the EXPECTED GLYPH changed with this round's own badge redesign.
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
@@ -10644,7 +10891,7 @@ async function run() {
             show_tomorrows_workout: true,
             tour_completed_at: new Date(Date.now() - 30 * 86400000).toISOString(),
             group_chat_muted: false,
-            legacy_starting_count: 170,
+            legacy_starting_count: 90,
           },
         ]),
       })
@@ -10665,7 +10912,7 @@ async function run() {
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(myRealBookings) });
     });
-    // 180 lifetime classes crosses the LEGACY 100 milestone for the first
+    // 100 lifetime classes crosses the LEGACY 100 milestone for the first
     // time -- BadgeContext's own self-grant effect will try to upsert it
     // every render until badge_grants reflects that it's already there
     // (the same infinite-retry shape Round 28 documented for day_one_doug
@@ -10721,15 +10968,39 @@ async function run() {
     await page.waitForTimeout(500);
 
     const legacyStatus = await page.getByTestId('trophy-case-badge-legacy').innerText().catch(() => '');
-    const legacyGlyphText = await page
+    const legacyIconVisible100 = await page
+      .getByTestId('trophy-case-badge-legacy')
+      .getByTestId('badge-legacy-icon')
+      .isVisible()
+      .catch(() => false);
+    const legacyIconColor100 = await page
+      .getByTestId('trophy-case-badge-legacy')
+      .getByTestId('badge-legacy-icon')
+      .evaluate((el) => getComputedStyle(el).color)
+      .catch(() => '');
+    const legacyGlyphCount100 = await page
       .getByTestId('trophy-case-badge-legacy')
       .getByTestId('badge-legacy-glyph')
-      .innerText()
-      .catch(() => '');
+      .count()
+      .catch(() => -1);
     record(
-      '[legacy/earned] 170 starting + 10 real bookings = 180 lifetime classes shows LEGACY 100, both in the status line and the glyph itself',
-      legacyStatus.includes('LEGACY 100') && legacyStatus.includes('180 lifetime classes') && legacyGlyphText === '100',
-      JSON.stringify({ legacyStatus, legacyGlyphText })
+      '[legacy/earned] 90 starting + 10 real bookings = 100 lifetime classes shows the anchor icon in earned colors, never a number (100 < 250)',
+      legacyStatus.includes('LEGACY 100') &&
+        legacyStatus.includes('100 lifetime classes') &&
+        legacyIconVisible100 &&
+        legacyIconColor100 === 'rgb(5, 76, 61)' &&
+        legacyGlyphCount100 === 0,
+      JSON.stringify({ legacyStatus, legacyIconVisible100, legacyIconColor100, legacyGlyphCount100 })
+    );
+    // PR #221 follow-up, item 3: the LEGACY subtitle's own separator moved
+    // from an em dash to a middle dot ("LEGACY 100 · 100 lifetime classes",
+    // not "LEGACY 100 — 100 lifetime classes") -- checked directly, not
+    // just inferred from the two substring checks above (which never
+    // embedded the separator character either way).
+    record(
+      '[legacy/earned-middle-dot] the earned subtitle uses a middle dot separator, never an em dash',
+      legacyStatus.includes('LEGACY 100 · 100 lifetime classes') && !legacyStatus.includes('—'),
+      JSON.stringify({ legacyStatus })
     );
     if (SCREENSHOT_DIR) {
       await page.getByTestId('trophy-case-badge-legacy').scrollIntoViewIfNeeded().catch(() => {});
@@ -10744,20 +11015,248 @@ async function run() {
     await page.getByRole('tab', { name: /COMMUNITY/i }).first().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(700);
 
-    const postGlyphText = await page
-      .getByTestId('badge-legacy-glyph')
-      .first()
-      .innerText()
-      .catch(() => '');
+    const postIconVisible100 = await page.getByTestId('badge-legacy-icon').first().isVisible().catch(() => false);
+    const postGlyphCount100 = await page.getByTestId('badge-legacy-glyph').count().catch(() => -1);
     record(
-      '[legacy/post-marker] the same account\'s real community post shows LEGACY 100 next to their name',
-      postGlyphText === '100',
-      JSON.stringify({ postGlyphText })
+      '[legacy/post-marker] the same account\'s real community post shows the anchor icon next to their name, not a number',
+      postIconVisible100 && postGlyphCount100 === 0,
+      JSON.stringify({ postIconVisible100, postGlyphCount100 })
     );
     if (SCREENSHOT_DIR) {
       await page.getByTestId('post-card-r45-post-1').scrollIntoViewIfNeeded().catch(() => {});
       await page.waitForTimeout(300);
       await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'community-legacy-badge.png') }).catch(() => {});
+    }
+    await context.close();
+  }
+
+  // [legacy/anchor-at-75]: FIX ROUND -- 75 lifetime classes crosses the 50
+  // milestone (50 <= 75 < 100) but stays well short of 250, so the Trophy
+  // Case still shows the plain anchor in earned colors, same as the 100
+  // case above -- confirming the anchor treatment holds across BOTH
+  // milestones below 250, not just the one closest to the 250 cutoff.
+  async function openLegacyTrophyCase(legacyStartingCount) {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            display_name: 'Test Member',
+            instagram_handle: '',
+            favorite_quote: '',
+            avatar_url: null,
+            how_train: 'boathouse',
+            is_admin: false,
+            show_tomorrows_workout: true,
+            tour_completed_at: new Date(Date.now() - 30 * 86400000).toISOString(),
+            group_chat_muted: false,
+            legacy_starting_count: legacyStartingCount,
+          },
+        ]),
+      })
+    );
+    await page.route('**/rest/v1/class_bookings*', (route) => {
+      if (route.request().method() === 'HEAD') {
+        return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'content-range': '*/0' }, body: '' });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    });
+    // This fixture's own lifetime count (0 real bookings, so it equals
+    // legacyStartingCount exactly) crosses a real milestone for the
+    // first time -- the exact Round 28 day_one_doug infinite-retry
+    // landmine (BadgeContext's own self-grant effect upserts, sees the
+    // mock still answer [], retries forever, and page.goto's own
+    // networkidle wait then never resolves at all) applies here too
+    // unless badge_grants already reflects it before the first load.
+    const legacyMilestones = [50, 100, 250, 500, 750, 1000];
+    const reachedMilestone = legacyMilestones.filter((m) => legacyStartingCount >= m).pop() || 0;
+    await page.route('**/rest/v1/badge_grants*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(
+          reachedMilestone
+            ? [{ user_id: USER_ID, badge_id: 'legacy', period_key: String(reachedMilestone), granted_at: new Date().toISOString(), profiles: { display_name: 'Test Member' } }]
+            : []
+        ),
+      })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleL = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleL) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('sidebar-trophy-case').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    return { context, page };
+  }
+
+  {
+    const { context, page } = await openLegacyTrophyCase(75);
+    const legacyIconVisible75 = await page
+      .getByTestId('trophy-case-badge-legacy')
+      .getByTestId('badge-legacy-icon')
+      .isVisible()
+      .catch(() => false);
+    const legacyIconColor75 = await page
+      .getByTestId('trophy-case-badge-legacy')
+      .getByTestId('badge-legacy-icon')
+      .evaluate((el) => getComputedStyle(el).color)
+      .catch(() => '');
+    const legacyGlyphCount75 = await page
+      .getByTestId('trophy-case-badge-legacy')
+      .getByTestId('badge-legacy-glyph')
+      .count()
+      .catch(() => -1);
+    const legacyStatus75 = await page.getByTestId('trophy-case-badge-legacy').innerText().catch(() => '');
+    record(
+      '[legacy/anchor-at-75] 75 lifetime classes (milestone 50) shows the anchor icon in earned colors, never a number',
+      legacyStatus75.includes('LEGACY 50') &&
+        legacyIconVisible75 &&
+        legacyIconColor75 === 'rgb(5, 76, 61)' &&
+        legacyGlyphCount75 === 0,
+      JSON.stringify({ legacyStatus75, legacyIconVisible75, legacyIconColor75, legacyGlyphCount75 })
+    );
+    if (SCREENSHOT_DIR) {
+      await page.getByTestId('trophy-case-badge-legacy').scrollIntoViewIfNeeded().catch(() => {});
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'trophy-case-legacy-75.png') }).catch(() => {});
+    }
+    await context.close();
+  }
+
+  // [legacy/number-at-312] + [legacy/post-marker-number-at-312]: the
+  // owner's own exact worked example, word for word -- "312 lifetime
+  // classes shows 250." 250 and up replaces the anchor with the milestone
+  // number alone, filling the badge -- checked here both in the Trophy
+  // Case and, since this is an EARNED state, inline next to a real post.
+  {
+    const { context, page } = await openLegacyTrophyCase(312);
+    const legacyIconCount312 = await page
+      .getByTestId('trophy-case-badge-legacy')
+      .getByTestId('badge-legacy-icon')
+      .count()
+      .catch(() => -1);
+    const legacyGlyphText312 = await page
+      .getByTestId('trophy-case-badge-legacy')
+      .getByTestId('badge-legacy-glyph')
+      .innerText()
+      .catch(() => '');
+    const legacyGlyphColor312 = await page
+      .getByTestId('trophy-case-badge-legacy')
+      .getByTestId('badge-legacy-glyph')
+      .evaluate((el) => getComputedStyle(el).color)
+      .catch(() => '');
+    const legacyStatus312 = await page.getByTestId('trophy-case-badge-legacy').innerText().catch(() => '');
+    record(
+      '[legacy/number-at-312] 312 lifetime classes shows the milestone number 250 alone, no anchor at all (the owner\'s own worked example)',
+      legacyStatus312.includes('LEGACY 250') &&
+        legacyIconCount312 === 0 &&
+        legacyGlyphText312 === '250' &&
+        legacyGlyphColor312 === 'rgb(5, 76, 61)',
+      JSON.stringify({ legacyStatus312, legacyIconCount312, legacyGlyphText312, legacyGlyphColor312 })
+    );
+    if (SCREENSHOT_DIR) {
+      await page.getByTestId('trophy-case-badge-legacy').scrollIntoViewIfNeeded().catch(() => {});
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'trophy-case-legacy-312.png') }).catch(() => {});
+    }
+
+    // The inline post marker reads the identical shared glyph logic --
+    // confirmed against a real posted community result, same as the
+    // [legacy/post-marker] block above.
+    await page.route('**/rest/v1/badge_grants*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          { user_id: USER_ID, badge_id: 'legacy', period_key: '250', granted_at: new Date().toISOString(), profiles: { display_name: 'Test Member' } },
+        ]),
+      })
+    );
+    await page.route('**/rest/v1/community_posts*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            id: 'r-legacy312-post-1',
+            title: 'THE GAUNTLET',
+            body: 'Crushed it this morning.',
+            category: 'Workout',
+            kind: 'wod',
+            media_url: null,
+            media_type: null,
+            workout_title: 'THE GAUNTLET',
+            workout_notes: null,
+            workout_results_line: '20:00',
+            is_pb: false,
+            pinned: false,
+            created_at: new Date().toISOString(),
+            author_id: USER_ID,
+            profiles: { display_name: 'Test Member' },
+            community_comments: [],
+            community_reactions: [],
+          },
+        ]),
+      })
+    );
+    await page.getByTestId('close-trophy-case').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('close-sidebar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByRole('tab', { name: /COMMUNITY/i }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(900);
+
+    const postGlyphText312 = await page.getByTestId('badge-legacy-glyph').first().innerText().catch(() => '');
+    record(
+      '[legacy/post-marker-number-at-312] the real posted result shows the number 250 next to their name, matching the Trophy Case exactly',
+      postGlyphText312 === '250',
+      JSON.stringify({ postGlyphText312 })
+    );
+    if (SCREENSHOT_DIR) {
+      await page.getByTestId('post-card-r-legacy312-post-1').scrollIntoViewIfNeeded().catch(() => {});
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'community-legacy-badge-312.png') }).catch(() => {});
+    }
+    await context.close();
+  }
+
+  // [legacy/number-at-1000]: the 4-digit case -- the font shrinks (0.46 vs
+  // 0.58) specifically so "1000" never crowds the circle, confirmed by
+  // reading the real rendered glyph text and taking a screenshot for
+  // direct visual review.
+  {
+    const { context, page } = await openLegacyTrophyCase(1000);
+    const legacyGlyphText1000 = await page
+      .getByTestId('trophy-case-badge-legacy')
+      .getByTestId('badge-legacy-glyph')
+      .innerText()
+      .catch(() => '');
+    const legacyIconCount1000 = await page
+      .getByTestId('trophy-case-badge-legacy')
+      .getByTestId('badge-legacy-icon')
+      .count()
+      .catch(() => -1);
+    const legacyStatus1000 = await page.getByTestId('trophy-case-badge-legacy').innerText().catch(() => '');
+    record(
+      '[legacy/number-at-1000] 1000 lifetime classes shows the milestone number 1000 alone, no anchor',
+      legacyStatus1000.includes('LEGACY 1000') && legacyIconCount1000 === 0 && legacyGlyphText1000 === '1000',
+      JSON.stringify({ legacyStatus1000, legacyIconCount1000, legacyGlyphText1000 })
+    );
+    if (SCREENSHOT_DIR) {
+      await page.getByTestId('trophy-case-badge-legacy').scrollIntoViewIfNeeded().catch(() => {});
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'trophy-case-legacy-1000.png') }).catch(() => {});
     }
     await context.close();
   }
@@ -11364,22 +11863,44 @@ async function run() {
       await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'member-manager-counts.png') }).catch(() => {});
     }
 
+    // FIX ROUND: the roster row (size 18) shows the SAME anchor-vs-number
+    // split, scoped to just Legacy Member's own row -- the roster list
+    // renders a LEGACY badge for every member at once (earned or not), so
+    // this has to be scoped by row, not a bare page-wide locator.
+    const rosterRowIconVisible = await page
+      .getByTestId('member-row-Legacy Member')
+      .getByTestId('badge-legacy-icon')
+      .isVisible()
+      .catch(() => false);
+    const rosterRowGlyphCount = await page
+      .getByTestId('member-row-Legacy Member')
+      .getByTestId('badge-legacy-glyph')
+      .count()
+      .catch(() => -1);
+    record(
+      '[legacy/icon-member-manager-roster-row] the roster row (size 18) shows the anchor icon for Legacy Member, never a number',
+      rosterRowIconVisible && rosterRowGlyphCount === 0,
+      JSON.stringify({ rosterRowIconVisible, rosterRowGlyphCount })
+    );
+
     // Now open Legacy Member's own detail view and confirm the badge grid
-    // shows the real icon face (not a bare number), size 44 -- the fourth
-    // distinct render site this round's own kettlewave-icon fix covers,
-    // through the exact same shared BadgeIcon component Trophy Case/post
-    // markers already proved earlier in this file.
+    // shows the real anchor icon (not a bare number) -- milestone 100 is
+    // still below 250, so this is the anchor-in-earned-colors state, same
+    // rule as everywhere else -- the fourth distinct render site this
+    // round's own badge fix covers, through the exact same shared
+    // BadgeIcon component Trophy Case/post markers already proved earlier
+    // in this file.
     await page.getByTestId('member-row-Legacy Member').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
-    const detailGlyphText = await page.getByTestId('badge-legacy-glyph').innerText().catch(() => '');
+    const detailGlyphCount = await page.getByTestId('badge-legacy-glyph').count().catch(() => -1);
     const detailIconVisible = await page.getByTestId('badge-legacy-icon').isVisible().catch(() => false);
     record(
-      '[legacy/icon-member-manager-detail] the member detail badge grid (size 44) shows the real kettlewave icon face plus LEGACY 100, not a bare number',
-      detailGlyphText === '100' && detailIconVisible,
-      JSON.stringify({ detailGlyphText, detailIconVisible })
+      '[legacy/icon-member-manager-detail] the member detail badge grid (size 44) shows the real anchor icon for LEGACY 100, not a bare number',
+      detailGlyphCount === 0 && detailIconVisible,
+      JSON.stringify({ detailGlyphCount, detailIconVisible })
     );
     if (SCREENSHOT_DIR) {
-      const box = await page.getByTestId('badge-legacy-glyph').boundingBox().catch(() => null);
+      const box = await page.getByTestId('badge-legacy-icon').boundingBox().catch(() => null);
       if (box) {
         await page
           .screenshot({
@@ -14832,9 +15353,18 @@ async function run() {
 
     // The exact subject and both bodies' copy strings, verbatim, word for
     // word, per the brief -- not a close paraphrase.
+    //
+    // FIX ROUND: the ONLINE intro's own "cheering it all on" -> "cheering
+    // you on" swap is final, word for word. Separately, a real finding --
+    // the OLD step2 ("CHECK TODAY'S WORKOUT")/step3 ("Your first logged
+    // workout earns your first badge") promised full workout access this
+    // email's own real recipients can't all be guaranteed to have (it
+    // fires before any checkout resolves, see welcomeEmail.ts's own
+    // comment) -- replaced with tier-neutral copy true for every
+    // recipient regardless of which door they end up behind.
     const subjectExact = welcomeEmailSrc.includes(`const SUBJECT = "WELCOME TO DOC'S FITNESS";`);
     const onlineIntroExact = welcomeEmailSrc.includes(
-      "Welcome to the crew. Your training lives in the app now: the workouts, the Challenge of the Week, the leaderboard, and the community board cheering it all on."
+      "Welcome to the crew. Your training lives in the app now: the Challenge of the Week, the leaderboard, and the community board cheering you on."
     );
     const inPersonIntroExact = welcomeEmailSrc.includes(
       "Welcome to Doc's Fitness. The app is your front door to the gym now: book your classes, see the schedule, and hang with the crew on the community board."
@@ -14845,10 +15375,22 @@ async function run() {
         "Open the app in Safari, tap the Share button, then Add to Home Screen. (On Android: Chrome menu, then Add to Home screen.) Now it's one tap away, every day."
       );
     const onlineStep2And3Exact =
-      welcomeEmailSrc.includes("2. CHECK TODAY'S WORKOUT.") &&
-      welcomeEmailSrc.includes("It's waiting on the Community screen.") &&
-      welcomeEmailSrc.includes('3. DO IT, THEN POST IT.') &&
-      welcomeEmailSrc.includes('Your first logged workout earns your first badge. Everybody has a Day One.');
+      welcomeEmailSrc.includes('2. OPEN THE COMMUNITY TAB.') &&
+      welcomeEmailSrc.includes('Everything that comes with your plan is waiting there.') &&
+      welcomeEmailSrc.includes('3. JUMP IN.') &&
+      welcomeEmailSrc.includes('Say hey in the group chat, or post something on the board. Everybody has a Day One.');
+    // Stripped of `//` line comments before checking -- this file's own
+    // explanatory comment (directly above, in the real source) quotes the
+    // OLD strings verbatim on purpose, to document what changed and why;
+    // checking the raw text including comments would make that same
+    // comment look like the stale copy it's actually describing.
+    const welcomeEmailSrcNoComments = welcomeEmailSrc
+      .split('\n')
+      .map((line) => line.replace(/\/\/.*$/, ''))
+      .join('\n');
+    const oldTierSpecificCopyGone =
+      !welcomeEmailSrcNoComments.includes("CHECK TODAY'S WORKOUT") &&
+      !welcomeEmailSrcNoComments.includes('Your first logged workout earns your first badge');
     const inPersonStep2And3Exact =
       welcomeEmailSrc.includes('2. BOOK YOUR CLASS.') &&
       welcomeEmailSrc.includes('The schedule is right on the Community screen. Tap a day, tap SIGN UP.') &&
@@ -14858,12 +15400,13 @@ async function run() {
     const sharedHeadingExact = welcomeEmailSrc.includes("YOU'RE IN.");
     const sharedHowToStartExact = welcomeEmailSrc.includes("Here's how to start:");
     record(
-      '[email/welcome/copy-verbatim] the exact subject and both bodies\' copy strings are present verbatim in welcomeEmail.ts, word for word, not rewritten',
+      '[email/welcome/copy-verbatim] the exact subject and both bodies\' copy strings are present verbatim in welcomeEmail.ts, word for word, not rewritten, and the old tier-specific workout promises are gone',
       subjectExact &&
         onlineIntroExact &&
         inPersonIntroExact &&
         sharedStep1Exact &&
         onlineStep2And3Exact &&
+        oldTierSpecificCopyGone &&
         inPersonStep2And3Exact &&
         sharedClosingExact &&
         sharedHeadingExact &&
@@ -14874,6 +15417,7 @@ async function run() {
         inPersonIntroExact,
         sharedStep1Exact,
         onlineStep2And3Exact,
+        oldTierSpecificCopyGone,
         inPersonStep2And3Exact,
         sharedClosingExact,
         sharedHeadingExact,
@@ -19531,6 +20075,507 @@ async function run() {
         !setupDelete.includes('has_full_content_access'),
       JSON.stringify({ m041Select, setupSelect, m041Delete, setupDelete })
     );
+  }
+
+  // ===========================================================================
+  // FIX ROUND: DOC'S DEVICE TEST FINDINGS (NOV 30) PLUS LEGACY ANCHOR.
+  // ===========================================================================
+
+  // [group-chat/opens-at-bottom-no-jump]: a realistic 25-message fixture,
+  // DESCENDING order exactly as the real cold-open query requests
+  // (order('created_at', {ascending:false}).limit(PAGE_SIZE)), delayed
+  // slightly to simulate a real network round trip. The chat must settle
+  // scrolled to the newest message (visible, near the bottom) with the
+  // oldest one requiring a scroll up to see -- never a visible jump, and
+  // the loading overlay (group-chat-initial-loading) must be gone by the
+  // time real content is shown.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    // A real device report described a whole conversation's worth of
+    // history -- 60 messages comfortably overflows a real phone viewport
+    // (confirmed directly: 25 did not, every message was short enough to
+    // all fit on screen at once, which made "the oldest one requires a
+    // scroll up" vacuously true-looking rather than a real proof).
+    const totalMessages = 60;
+    const fixtureRows = Array.from({ length: totalMessages }, (_, i) => {
+      const n = totalMessages - i; // row 0 = newest (Message 60), last row = oldest (Message 1)
+      return {
+        id: `fr-msg-${n}`,
+        sender_id: 'other-member',
+        body: `Message ${n}`,
+        media_url: null,
+        media_type: null,
+        thumbnail_url: null,
+        created_at: new Date(Date.now() - n * 60000).toISOString(),
+        deleted: false,
+        profiles: { display_name: 'Other Member', avatar_url: null },
+        group_chat_cheers: [],
+      };
+    });
+    await page.route('**/rest/v1/group_chat_messages*', async (route) => {
+      if (route.request().method() === 'POST') return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+      // A genuine, if small, network delay -- the real bug report's own
+      // "freezes about 4 seconds" symptom, scaled down so this check
+      // still runs fast, but still long enough that a positioning
+      // mechanism relying on a single render-frame race would show it.
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fixtureRows) });
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleGC = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleGC) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-group-chat').click({ timeout: 8000 }).catch(() => {});
+    // The loading overlay should be up right after opening, before the
+    // (deliberately delayed) real content has arrived and settled.
+    const loadingVisibleEarly = await page.getByTestId('group-chat-initial-loading').isVisible({ timeout: 2000 }).catch(() => false);
+    // Wait for it to disappear once the real content has settled -- a
+    // generous ceiling well past the fixture's own 400ms delay plus the
+    // settle-tick budget.
+    await page.getByTestId('group-chat-initial-loading').waitFor({ state: 'hidden', timeout: 6000 }).catch(() => {});
+    await page.waitForTimeout(200);
+
+    const loadingGoneAfterSettle = (await page.getByTestId('group-chat-initial-loading').count().catch(() => -1)) === 0;
+    const newestVisible = await page.getByText('Message 60', { exact: true }).first().isVisible().catch(() => false);
+    // Real root cause found via direct repro, not guessed at: Playwright's
+    // own isVisible() only checks CSS display/visibility/opacity and a
+    // non-empty bounding box -- it does NOT account for an element being
+    // scrolled outside its scrollable ancestor's own visible area, so a
+    // genuinely off-screen message (confirmed directly: boundingBox().y
+    // of -2278 against an 844px viewport) still reads isVisible()===true.
+    // The real, correct check is whether the element's own bounding box
+    // actually intersects the viewport -- which is also the real proof
+    // the fix set out to establish in the first place.
+    const oldestBox = await page.getByText('Message 1', { exact: true }).first().boundingBox().catch(() => null);
+    const oldestNotVisible = !oldestBox || oldestBox.y + oldestBox.height <= 0 || oldestBox.y >= VIEWPORT.height;
+    record(
+      '[group-chat/opens-at-bottom-no-jump] the chat shows a real loading overlay (never the stale mid-conversation frame) and settles already scrolled to the newest message, with the oldest one requiring a scroll up',
+      loadingVisibleEarly && loadingGoneAfterSettle && newestVisible && oldestNotVisible,
+      JSON.stringify({ loadingVisibleEarly, loadingGoneAfterSettle, newestVisible, oldestNotVisible })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'group-chat-opens-at-bottom.png') }).catch(() => {});
+    await context.close();
+  }
+
+  // [group-chat/photo-fallback]: a message whose media_url is a stale
+  // blob: URL (the real Oct 15 "Stripe Test 7" landmine -- a URL only
+  // ever valid inside the tab/session that created it, permanently
+  // unloadable afterward) must render a clear "Photo unavailable"
+  // fallback, never a blank white box -- and a message with a real,
+  // loadable URL must still render normally, confirming the fallback is
+  // keyed to a genuine image load failure, not applied unconditionally.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    const brokenRow = {
+      id: 'fr-photo-broken',
+      sender_id: 'other-member',
+      body: 'check out my kettlebell setup',
+      media_url: 'blob:http://localhost/stale-session-blob-url',
+      media_type: 'photo',
+      thumbnail_url: null,
+      created_at: new Date(Date.now() - 120000).toISOString(),
+      deleted: false,
+      profiles: { display_name: 'Other Member', avatar_url: null },
+      group_chat_cheers: [],
+    };
+    const goodRow = {
+      id: 'fr-photo-good',
+      sender_id: 'other-member',
+      body: 'and here is a real one',
+      media_url: 'https://example.test/group-chat-good-photo.jpg',
+      media_type: 'photo',
+      thumbnail_url: null,
+      created_at: new Date(Date.now() - 60000).toISOString(),
+      deleted: false,
+      profiles: { display_name: 'Other Member', avatar_url: null },
+      group_chat_cheers: [],
+    };
+    await page.route('https://example.test/group-chat-good-photo.jpg', (route) =>
+      route.fulfill({ status: 200, contentType: 'image/png', body: ASPECT_RATIO_FIXTURE_PNG })
+    );
+    await page.route('**/rest/v1/group_chat_messages*', async (route) => {
+      if (route.request().method() === 'POST') return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([goodRow, brokenRow]) });
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleGCPhoto = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleGCPhoto) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-group-chat').click({ timeout: 8000 }).catch(() => {});
+    await page.getByTestId('group-chat-initial-loading').waitFor({ state: 'hidden', timeout: 6000 }).catch(() => {});
+    await page.waitForTimeout(800); // real image decode/error time for the good photo
+
+    const fallbackVisible = await page.getByTestId('group-chat-message-media-failed-fr-photo-broken').isVisible().catch(() => false);
+    const fallbackText = await page.getByTestId('group-chat-message-media-failed-fr-photo-broken').innerText().catch(() => '');
+    // Real root cause found via direct repro, not guessed at: the fallback
+    // box correctly renders an Ionicons "image-outline" glyph NEXT TO the
+    // "Photo unavailable" text (the real, intended UI) -- but that icon's
+    // own glyph is a real text node too (a private-use-area Unicode
+    // character from the icon font), which innerText() picks up as a
+    // sibling line ahead of the real message -- confirmed directly via a
+    // codepoint dump (U+F38F, then a block-separator newline, then the
+    // literal "Photo unavailable" text). An exact match after trim() can
+    // never pass against a sibling icon's own invisible glyph character,
+    // which .trim() does not strip (it isn't whitespace) -- the real,
+    // correct check is simply that the real text is present somewhere in
+    // the box, not that it's the box's ONLY content.
+    record(
+      '[group-chat/photo-fallback] a stale blob: URL photo renders the "Photo unavailable" fallback, never a blank white box',
+      fallbackVisible && fallbackText.includes('Photo unavailable'),
+      JSON.stringify({ fallbackVisible, fallbackText })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'group-chat-photo-fallback.png') }).catch(() => {});
+    await context.close();
+  }
+
+  // [boathouse-schedule/*]: the BOATHOUSE SCHEDULE calendar grid's own day
+  // popup -- Wednesday (Yawn Patrol strength + the newly-added Downbeach
+  // Pilates), Saturday (The Saturday Special), SIGN UP landing in the
+  // real existing booking flow, the X/backdrop both closing it, and
+  // Sunday staying inert (no classes that day). One context, since every
+  // sub-check shares the same real booking state.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    // in_person_unlimited (Monthly Unlimited) -- an INSTANT_BOOK_TIER
+    // (useClassBooking.ts), so tapping SIGN UP books immediately with no
+    // intervening question/payment dialog, the simplest real path to
+    // prove SIGN UP reaches the real, unmodified booking mechanism.
+    await page.route('**/rest/v1/subscriptions*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ status: 'active', plan: 'in_person_monthly', current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_r_fix_boathouse' }]),
+      })
+    );
+    const wedOffset = offsetToWeekday(3);
+    const satOffset = offsetToWeekday(6);
+    const sunOffset = offsetToWeekday(0);
+    const wedDate = dateAtOffsetDays(wedOffset, 0, 0);
+    const satDate = dateAtOffsetDays(satOffset, 0, 0);
+    const sunDate = dateAtOffsetDays(sunOffset, 0, 0);
+    const yawnWedSession = makeSessionFixture({
+      id: 'fr-yawn-wed',
+      classKey: 'mwf-930a',
+      className: 'Yawn Patrol',
+      classType: 'Kettlebell Strength',
+      capacity: 50,
+      date: dateAtOffsetDays(wedOffset, 9, 30),
+    });
+    const pilatesWedSession = makeSessionFixture({
+      id: 'fr-pilates-wed',
+      classKey: 'pilates-wed-830a',
+      className: 'Downbeach Pilates with Marina',
+      classType: 'Group Mat Pilates',
+      capacity: null,
+      isGuestClass: true,
+      priceCents: 2000,
+      date: dateAtOffsetDays(wedOffset, 8, 30),
+    });
+    const satSession = makeSessionFixture({
+      id: 'fr-sat-special',
+      classKey: 'sat-815a',
+      className: 'The Saturday Special',
+      classType: 'Hybrid',
+      capacity: 50,
+      date: dateAtOffsetDays(satOffset, 8, 15),
+    });
+    const bookingState = createClassBookingState([yawnWedSession, pilatesWedSession, satSession]);
+    await registerClassBookingMocks(page, bookingState, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleBS = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleBS) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('BOATHOUSE SCHEDULE', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+
+    // --- Wednesday: both classes, with the exact final description copy. ---
+    await page.getByTestId(`calendar-cell-${pgDateString(wedDate)}`).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const popupVisibleWed = await page.getByTestId('day-classes-sheet').isVisible().catch(() => false);
+    const popupTextWed = await page.getByTestId('day-classes-sheet').innerText().catch(() => '');
+    record(
+      '[boathouse-schedule/wednesday-popup] the Wednesday popup lists Yawn Patrol and Downbeach Pilates with Marina, with the exact final description for each',
+      popupVisibleWed &&
+        popupTextWed.includes('Yawn Patrol') &&
+        popupTextWed.includes('9:30 AM') &&
+        popupTextWed.includes('Kettlebell strength on Monday, Wednesday, Friday. Kettlebell cardio on Tuesday and Thursday.') &&
+        popupTextWed.includes('Downbeach Pilates with Marina') &&
+        popupTextWed.includes('8:30 AM') &&
+        popupTextWed.includes('Group mat Pilates with Marina. $20 a class for everyone.'),
+      JSON.stringify({ popupVisibleWed, popupTextWed })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'boathouse-schedule-wednesday-popup.png') }).catch(() => {});
+
+    // --- X closes it, and we're still on the schedule screen, never navigated away. ---
+    await page.getByTestId('day-classes-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const popupGoneAfterX = (await page.getByTestId('day-classes-sheet').count().catch(() => -1)) === 0;
+    const stillOnScheduleAfterX = await page.getByTestId('close-full-schedule').isVisible().catch(() => false);
+    record(
+      '[boathouse-schedule/popup-close-x] the X closes the popup and the member is still on BOATHOUSE SCHEDULE, never navigated elsewhere',
+      popupGoneAfterX && stillOnScheduleAfterX,
+      JSON.stringify({ popupGoneAfterX, stillOnScheduleAfterX })
+    );
+
+    // --- Backdrop tap closes it too. ---
+    await page.getByTestId(`calendar-cell-${pgDateString(wedDate)}`).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('day-classes-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const popupGoneAfterBackdrop = (await page.getByTestId('day-classes-sheet').count().catch(() => -1)) === 0;
+    record(
+      '[boathouse-schedule/popup-close-backdrop] a tap on the backdrop closes the popup too',
+      popupGoneAfterBackdrop,
+      JSON.stringify({ popupGoneAfterBackdrop })
+    );
+
+    // --- SIGN UP reaches the real, unmodified booking flow. Yawn Patrol,
+    // not Pilates -- Downbeach Pilates always routes through its own
+    // universal paid Stripe gate regardless of tier (useClassBooking.ts's
+    // own `if (session.isGuestClass) { startPaidBooking(...); return; }`,
+    // checked before INSTANT_BOOK_TIERS is ever read), so it would never
+    // actually reach book_class in a mocked test at all. Yawn Patrol is a
+    // real, non-guest class, and in_person_unlimited is an
+    // INSTANT_BOOK_TIER -- tapping SIGN UP books immediately, with a real
+    // "YOU'RE IN" confirmation alert (dismissed the same way the app's
+    // other informational alerts already are, via the backdrop). ---
+    await page.getByTestId(`calendar-cell-${pgDateString(wedDate)}`).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('day-classes-signup-mwf-930a').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const bookingAlertVisible = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (bookingAlertVisible) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    const signedUpAfterTap = await page.getByTestId('day-classes-booked-mwf-930a').isVisible().catch(() => false);
+    const realBookingRecorded = bookingState.bookings.some((b) => b.session_id === 'fr-yawn-wed' && b.status === 'booked');
+    record(
+      '[boathouse-schedule/signup-reaches-booking] SIGN UP on the Yawn Patrol row calls the real book_class mechanism for that exact class and date, shows the real confirmation, and the popup updates to reflect it',
+      bookingAlertVisible && signedUpAfterTap && realBookingRecorded,
+      JSON.stringify({ bookingAlertVisible, signedUpAfterTap, realBookingRecorded })
+    );
+    await page.getByTestId('day-classes-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    // --- Saturday: The Saturday Special, with its own final description. ---
+    await page.getByTestId(`calendar-cell-${pgDateString(satDate)}`).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const popupTextSat = await page.getByTestId('day-classes-sheet').innerText().catch(() => '');
+    record(
+      '[boathouse-schedule/saturday-popup] the Saturday popup shows The Saturday Special with the exact final description',
+      popupTextSat.includes('The Saturday Special') &&
+        popupTextSat.includes('8:15 AM') &&
+        popupTextSat.includes('The wild card. Partners, chippers, and plenty of fun.'),
+      JSON.stringify({ popupTextSat })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'boathouse-schedule-saturday-popup.png') }).catch(() => {});
+    await page.getByTestId('day-classes-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    // --- Sunday: no classes that day -- the cell is inert, no popup opens. ---
+    await page.getByTestId(`calendar-cell-${pgDateString(sunDate)}`).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const noPopupOnSunday = (await page.getByTestId('day-classes-sheet').count().catch(() => -1)) === 0;
+    record(
+      '[boathouse-schedule/sunday-inert] a day with no classes opens no popup at all',
+      noPopupOnSunday,
+      JSON.stringify({ noPopupOnSunday })
+    );
+    await context.close();
+  }
+
+  // [reveal-wording/*]: FIX ROUND -- with SHOW TOMORROW'S WORKOUT off
+  // (the "Surprise Me" setting, in_person_unlimited tier only), a hidden
+  // future day exactly one calendar day out reads "Revealed tomorrow.";
+  // any later day names the real weekday instead ("Revealed Thursday.").
+  // Deliberately day-of-week-independent -- the expected name for the
+  // "further out" day is computed the same relative way the real app
+  // computes it, never hardcoded to a specific weekday, so this can never
+  // join the real-wall-clock flake class this file already documents.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ status: 'active', plan: 'in_person_monthly', current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_r_fix_reveal' }]),
+      })
+    );
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            display_name: 'Test Member',
+            instagram_handle: '',
+            favorite_quote: '',
+            avatar_url: null,
+            how_train: 'boathouse',
+            is_admin: false,
+            show_tomorrows_workout: false,
+            tour_completed_at: new Date(Date.now() - 30 * 86400000).toISOString(),
+            group_chat_muted: false,
+          },
+        ]),
+      })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleReveal = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleReveal) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+
+    // --- Exactly one day out: "Revealed tomorrow." ---
+    await page.getByTestId('date-strip-cell-1').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('wod-bar-toggle').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const tomorrowLabel = await page.getByText('Revealed tomorrow.', { exact: true }).first().innerText().catch(() => '');
+    record(
+      '[reveal-wording/one-day-out] a hidden day exactly one calendar day out reads "Revealed tomorrow."',
+      tomorrowLabel === 'Revealed tomorrow.',
+      JSON.stringify({ tomorrowLabel })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'reveal-wording-tomorrow.png') }).catch(() => {});
+    await page.getByTestId('wod-bar-toggle').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    // --- Further out: "Revealed <real weekday name>." ---
+    const furtherOutWeekday = new Date(Date.now() + 3 * 86400000).toLocaleDateString('en-US', { weekday: 'long' });
+    await page.getByTestId('date-strip-cell-3').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('wod-bar-toggle').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const furtherOutLabel = await page.getByText(`Revealed ${furtherOutWeekday}.`, { exact: true }).first().innerText().catch(() => '');
+    record(
+      `[reveal-wording/further-out] a hidden day further out names the real weekday ("Revealed ${furtherOutWeekday}.")`,
+      furtherOutLabel === `Revealed ${furtherOutWeekday}.`,
+      JSON.stringify({ furtherOutLabel })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'reveal-wording-further-out.png') }).catch(() => {});
+    await context.close();
+  }
+
+  // [about-v2/faq-pricing/*]: the three new FAQ pricing questions on the
+  // About page, including the Founding 50 question's own window-gated
+  // visibility -- shown while the launch window is ON, gone entirely
+  // (not a locked/teaser row) while it's OFF.
+  {
+    const liveDates = {
+      starts_at: new Date(Date.now() - 86400000).toISOString(),
+      ends_at: new Date(Date.now() + 30 * 86400000).toISOString(),
+    };
+    // --- Window ON: all three new questions present, exact copy. ---
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page);
+      await page.route('**/rest/v1/rpc/founding_fifty_public_status*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ starts_at: liveDates.starts_at, ends_at: liveDates.ends_at, claimed_count: 3, enabled: true }),
+        })
+      );
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+
+      await page.getByTestId('about-faq-how-much').scrollIntoViewIfNeeded();
+      await page.getByTestId('about-faq-how-much').click();
+      await page.waitForTimeout(250);
+      const howMuchText = await page.getByTestId('about-faq-how-much-answer').innerText().catch(() => '');
+      record(
+        '[about-v2/faq-pricing/how-much] HOW MUCH IS THE APP? renders the exact final copy',
+        howMuchText ===
+          'Online Monthly is $27 a month and starts with 2 weeks free. Online Annual is $243 a year, which works out to 3 months free. Monthly Unlimited (in person) is $120 a month and includes the full app. A 10 Class Pack is $200 and a Drop In is $25. Those two book classes at the Boathouse but do not include the workouts in the app. Downbeach Pilates with Marina is $20 a class for everyone.',
+        JSON.stringify({ howMuchText })
+      );
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'about-faq-how-much.png') }).catch(() => {});
+
+      await page.getByTestId('about-faq-free-trial').scrollIntoViewIfNeeded();
+      await page.getByTestId('about-faq-free-trial').click();
+      await page.waitForTimeout(250);
+      const freeTrialText = await page.getByTestId('about-faq-free-trial-answer').innerText().catch(() => '');
+      record(
+        '[about-v2/faq-pricing/free-trial] IS THERE A FREE TRIAL? renders the exact final copy',
+        freeTrialText ===
+          'Yes. Online Monthly starts with 2 weeks free. Your card goes in up front and you will not be charged until the trial ends. Cancel anytime before then and you pay nothing. One free trial per account.',
+        JSON.stringify({ freeTrialText })
+      );
+
+      const foundingFaqVisibleOn = await page.getByTestId('about-faq-founding-50').isVisible().catch(() => false);
+      await page.getByTestId('about-faq-founding-50').scrollIntoViewIfNeeded().catch(() => {});
+      await page.getByTestId('about-faq-founding-50').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(250);
+      const foundingFaqText = await page.getByTestId('about-faq-founding-50-answer').innerText().catch(() => '');
+      record(
+        '[about-v2/faq-pricing/founding-50-on] WHAT IS THE FOUNDING 50? is present while the launch window is ON, with the exact final copy',
+        foundingFaqVisibleOn &&
+          foundingFaqText === 'The first 50 online members lock in $17 a month for life, as long as they stay active. 50 spots, ever. A canceled spot never reopens.',
+        JSON.stringify({ foundingFaqVisibleOn, foundingFaqText })
+      );
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'about-faq-founding-50-on.png') }).catch(() => {});
+      await context.close();
+    }
+
+    // --- Window OFF: the Founding 50 question is gone entirely, the
+    // other two new questions are untouched. ---
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page);
+      await page.route('**/rest/v1/rpc/founding_fifty_public_status*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ starts_at: liveDates.starts_at, ends_at: liveDates.ends_at, claimed_count: 3, enabled: false }),
+        })
+      );
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+
+      const foundingFaqGoneOff = (await page.getByTestId('about-faq-founding-50').count().catch(() => -1)) === 0;
+      await page.getByTestId('about-faq-how-much').scrollIntoViewIfNeeded().catch(() => {});
+      const howMuchStillVisible = await page.getByTestId('about-faq-how-much').isVisible().catch(() => false);
+      record(
+        '[about-v2/faq-pricing/founding-50-off] WHAT IS THE FOUNDING 50? is completely absent (not a locked row) while the launch window is OFF, and the other new questions are unaffected',
+        foundingFaqGoneOff && howMuchStillVisible,
+        JSON.stringify({ foundingFaqGoneOff, howMuchStillVisible })
+      );
+      // Scrolled to the FAQ section itself (not the page top) so the
+      // screenshot actually shows the thing it is meant to prove: the
+      // same question list as the ON screenshot, minus the Founding 50
+      // row, with no locked/teaser row standing in for it.
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'about-faq-founding-50-off.png') }).catch(() => {});
+      await context.close();
+    }
   }
 
   await browser.close();

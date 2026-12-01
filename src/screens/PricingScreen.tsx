@@ -33,9 +33,19 @@ export default function PricingScreen({ onBack }: Props) {
   // matching whatever the card on screen already says.
   const choosePlan = (plan: OnlinePlan, founding: boolean) => {
     const title = founding ? 'Start Your Founding 50 Checkout?' : `Start Checkout For ${plan.name}?`;
+    // FIX ROUND, owner decision: Annual never trials -- this body text
+    // used to say "with a 14-day free trial" for every non-founding plan,
+    // Annual included, even though create-checkout now always charges it
+    // immediately. Every real account reaching this screen is brand new
+    // (PricingScreen only ever renders mid-onboarding, right after
+    // signUp() and before any checkout has run) so trial HISTORY is never
+    // the question here, only which PLAN is actually trial-eligible.
+    const eligibleForTrial = !founding && plan.key === 'monthly';
     const body = founding
       ? `You'll go to Stripe to lock in the FOUNDING 50 RATE. ${FOUNDING_NO_TRIAL_SENTENCE} You can cancel anytime.`
-      : `You'll go to Stripe to start ${plan.name} with a 14-day free trial. Card required to start; you won't be charged until the trial ends, and you can cancel anytime.`;
+      : eligibleForTrial
+        ? `You'll go to Stripe to start ${plan.name} with a 14-day free trial. Card required to start; you won't be charged until the trial ends, and you can cancel anytime.`
+        : `You'll go to Stripe to start ${plan.name} today. You can cancel anytime.`;
     showAlert(title, body, [
       { text: 'Cancel', style: 'cancel' },
       {

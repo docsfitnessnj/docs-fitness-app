@@ -4,15 +4,7 @@ import { AppModal } from './AppModal';
 import { BadgeIcon } from './icons/BadgeIcon';
 import { ExternalLinkPressable } from './ExternalLinkPressable';
 import { BadgeId, BADGE_MAP } from '../data/badges';
-import {
-  DECK_FREE_TIER_NOTE,
-  DECK_MEMBER_CHECKOUT_NOTE,
-  DECK_MEMBER_NOTE,
-  DECK_MEMBER_PRICE,
-  DECK_REGULAR_PRICE,
-  deckStoreUrl,
-} from '../data/deckPricing';
-import { useMembership } from '../context/MembershipContext';
+import { DECK_REGULAR_PRICE, DECK_STORE_URL } from '../data/deckPricing';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -31,7 +23,6 @@ type Props = {
 // ones render as gray silhouettes instead of disappearing: this modal is
 // what tells you how to go earn one.
 export function BadgeDetailModal({ badgeId, earned, onClose, onVerifyJoker, legacyMilestone }: Props) {
-  const { fullContentAccess } = useMembership();
   if (!badgeId) return null;
   const def = BADGE_MAP[badgeId];
 
@@ -59,29 +50,15 @@ export function BadgeDetailModal({ badgeId, earned, onClose, onVerifyJoker, lega
                   <Text style={styles.verifyButtonText}>VERIFY OWNERSHIP</Text>
                 </Pressable>
               )}
-              {/* Round 65 Part 4: a standing member price, not a sale. */}
+              {/* FIX ROUND, owner decision: no standing member discount
+                  anymore -- one flat price, no note. */}
               <View style={styles.priceRow} testID="deck-price-row">
                 <Text style={styles.price} testID="deck-price-value">
-                  {fullContentAccess ? DECK_MEMBER_PRICE : DECK_REGULAR_PRICE}
+                  {DECK_REGULAR_PRICE}
                 </Text>
-                {fullContentAccess && (
-                  <Text style={styles.struckPrice} testID="deck-struck-price">
-                    {DECK_REGULAR_PRICE}
-                  </Text>
-                )}
-              </View>
-              <View style={styles.priceNoteGroup}>
-                <Text style={styles.priceNote} testID="deck-price-note">
-                  {fullContentAccess ? DECK_MEMBER_NOTE : DECK_FREE_TIER_NOTE}
-                </Text>
-                {fullContentAccess && (
-                  <Text style={styles.priceNote} testID="deck-price-checkout-note">
-                    {DECK_MEMBER_CHECKOUT_NOTE}
-                  </Text>
-                )}
               </View>
               <ExternalLinkPressable
-                href={deckStoreUrl(fullContentAccess)}
+                href={DECK_STORE_URL}
                 style={styles.getDeckButton}
                 testID="get-the-deck-button"
               >
@@ -181,28 +158,13 @@ const styles = StyleSheet.create({
     alignItems: 'baseline',
     justifyContent: 'center',
     gap: 8,
-    marginBottom: 2,
+    marginBottom: 12,
   },
   price: {
     color: colors.text,
     fontFamily: fonts.headline,
     fontSize: 22,
     letterSpacing: 0.5,
-  },
-  struckPrice: {
-    color: colors.textMuted,
-    fontFamily: fonts.bodyMedium,
-    fontSize: 15,
-    textDecorationLine: 'line-through',
-  },
-  priceNoteGroup: {
-    marginBottom: 12,
-  },
-  priceNote: {
-    color: colors.textMuted,
-    fontFamily: fonts.body,
-    fontSize: 12,
-    textAlign: 'center',
   },
   getDeckButton: {
     width: '100%',

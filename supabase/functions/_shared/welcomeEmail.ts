@@ -41,13 +41,35 @@ const STEP_1_REST =
 // Shared closing line, also byte-identical between both versions.
 const CLOSING_LINE = 'Questions? Just reply to this email. A real person reads it.';
 
+// FIX ROUND: the literal "cheering it all on" -> "cheering you on" swap is
+// final, word for word, per the brief. Separately — a real finding, not
+// part of that literal swap — step2/step3 and the intro's own feature list
+// previously assumed every ONLINE-door signup ends up with full workout
+// access. They don't: this email fires the instant the account row is
+// created (handle_new_user -> notify-new-signup, migration_033), strictly
+// BEFORE either real checkout path that could grant access even runs
+// (App.tsx's own onContinue calls signUp() first, then starts Stripe
+// Checkout — or, for the "undecided" signup_path, routes to
+// howDoYouTrain -> Drop In -> enterFreeTier(), with no checkout at all).
+// A card-abandoned trial, or an "undecided" signup who ends up choosing
+// Drop In, both receive this exact version while remaining a real
+// Dockside account (zero workouts, Round 77) — the old step2
+// ("CHECK TODAY'S WORKOUT") and step3 ("Your first logged workout earns
+// your first badge") are promises that account can never keep. The one
+// specific false claim in the intro's own list ("the workouts") is
+// dropped for the same reason; "the Challenge of the Week" and "the
+// leaderboard" stay, since both are genuinely visible to Dockside too
+// (the COW room opens for every signed-in tier, Round 77 Part 3 — only
+// posting a score is gated). The new step2/step3 name nothing tier-
+// specific at all, so they're true for every real recipient regardless
+// of which door they end up behind.
 const ONLINE = {
   intro:
-    "Welcome to the crew. Your training lives in the app now: the workouts, the Challenge of the Week, the leaderboard, and the community board cheering it all on.",
-  step2Lead: "2. CHECK TODAY'S WORKOUT.",
-  step2Rest: "It's waiting on the Community screen.",
-  step3Lead: '3. DO IT, THEN POST IT.',
-  step3Rest: 'Your first logged workout earns your first badge. Everybody has a Day One.',
+    "Welcome to the crew. Your training lives in the app now: the Challenge of the Week, the leaderboard, and the community board cheering you on.",
+  step2Lead: '2. OPEN THE COMMUNITY TAB.',
+  step2Rest: 'Everything that comes with your plan is waiting there.',
+  step3Lead: '3. JUMP IN.',
+  step3Rest: 'Say hey in the group chat, or post something on the board. Everybody has a Day One.',
 };
 
 const IN_PERSON = {
