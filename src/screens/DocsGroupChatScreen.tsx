@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   Easing,
   FlatList,
@@ -52,6 +53,13 @@ type Props = {
 // device — phone or desktop alike, since insets.top is 0 on desktop and
 // this still applies on top of that.
 const HEADER_TOP_BREATHING_ROOM = 14;
+// FIX ROUND: how many real animation frames the message list gets to
+// settle (lay out + scrollToEnd) while still hidden, before it's revealed
+// already positioned at the bottom — see the `positioned` effect below.
+// A few frames (well under 100ms at 60fps) is plenty for a realistic
+// ~50-message window; it's invisible to begin with, so erring generous
+// costs nothing the member can perceive.
+const GROUP_CHAT_SETTLE_TICKS = 6;
 
 function LockedView({ onClose }: { onClose: () => void }) {
   const insets = useSafeAreaInsets();
@@ -252,6 +260,25 @@ const MessageRow = React.memo(function MessageRow({
   const canShowMenu = isMine || canModerate;
   const hasMedia = !!message.mediaUrl;
 
+  // FIX ROUND: the real cause of "a photo renders as a blank white box"
+  // -- confirmed by reading sendMessage directly, not guessed at. Today's
+  // send path already uploads the real file to Supabase Storage and
+  // writes the real public URL (uploadGroupChatMedia, see useGroupChat.ts)
+  // before the insert ever happens; the one deliberate exception is a GIF,
+  // which sends GIPHY's own CDN URL as-is. A message with a dead/blob:
+  // media_url is therefore stale DATA from before that upload mechanism
+  // existed (the exact "logged landmine" this house's own AGENTS.md
+  // already documents for the Community feed's older addTextPost bug) --
+  // nothing in this round's send path can produce one today. What WAS
+  // missing is any rendering-side signal for when that old data (or any
+  // other dead URL) fails to load at all: the <Image> had no onError, so
+  // a failed load painted nothing but messagePhotoWrap's own flat
+  // background -- indistinguishable from "still loading." These two flags
+  // (one per message instance, since a FlatList row remounts fresh per
+  // distinct key) just track that and swap in an honest fallback instead.
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const [thumbFailed, setThumbFailed] = useState(false);
+
   const confirmDelete = () => {
     showAlert('Delete This Message?', "This can't be undone.", [
       { text: 'Keep Message', style: 'cancel' },
@@ -304,17 +331,32 @@ const MessageRow = React.memo(function MessageRow({
                 // send time (see videoThumbnail.ts). The real file is only
                 // fetched once the viewer taps through to MediaViewer. No
                 // thumbnail (capture failed, or an older message sent
-                // before this fix) falls back to the plain placeholder.
+                // before this fix) falls back to the plain placeholder --
+                // same treatment now for a thumbnail that EXISTS but fails
+                // to actually load.
                 <View style={styles.messageVideo}>
-                  {message.thumbnailUrl && (
-                    <Image source={{ uri: message.thumbnailUrl }} style={styles.messageVideoThumb} />
+                  {message.thumbnailUrl && !thumbFailed && (
+                    <Image
+                      source={{ uri: message.thumbnailUrl }}
+                      style={styles.messageVideoThumb}
+                      onError={() => setThumbFailed(true)}
+                    />
                   )}
                   <Ionicons name="play-circle" size={40} color={colors.white} style={styles.messageVideoPlayIcon} />
                   {message.pending && <UploadProgressOverlay progress={message.uploadProgress} />}
                 </View>
+              ) : photoFailed ? (
+                <View style={[styles.messagePhotoWrap, styles.messagePhotoFailed]} testID={`group-chat-message-media-failed-${message.id}`}>
+                  <Ionicons name="image-outline" size={28} color={colors.textMuted} />
+                  <Text style={styles.messagePhotoFailedText}>Photo unavailable</Text>
+                </View>
               ) : (
                 <View style={styles.messagePhotoWrap}>
-                  <Image source={{ uri: message.mediaUrl! }} style={styles.messagePhoto} />
+                  <Image
+                    source={{ uri: message.mediaUrl! }}
+                    style={styles.messagePhoto}
+                    onError={() => setPhotoFailed(true)}
+                  />
                   {message.pending && <UploadProgressOverlay progress={message.uploadProgress} />}
                 </View>
               )}
@@ -682,6 +724,59 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
   // a separate IntersectionObserver-style mechanism.
   const items = useMemo(() => buildListItems(chat.messages), [chat.messages]);
 
+  // FIX ROUND: the real root cause of the "opens mid-conversation, freezes
+  // a few seconds, then jumps to the bottom" bug. The list's only
+  // scroll-to-bottom mechanism was `onContentSizeChange` -> `scrollToEnd`
+  // (still below, unchanged, still what keeps a live new message or a
+  // closing "load older" pinned correctly) -- which can only ever CORRECT
+  // the scroll position AFTER a frame has already painted at the wrong
+  // spot, never prevent that frame from painting in the first place. Two
+  // real paths hit this: a first-ever open (no cache) paints zero items
+  // while the real fetch is in flight, then all ~50 arrive at once and the
+  // FlatList's own windowed virtualization phases them in over several
+  // renders, each nudging `scrollToEnd` a little further down -- visually,
+  // a few ticks of "somewhere in the middle" before the final jump. A
+  // cached reopen (useGroupChat's own module-level `cache`) paints
+  // instantly, but at whatever scroll position the browser defaults a
+  // freshly laid-out list to (the top of the cached batch), not the
+  // bottom, until that same reactive `onContentSizeChange` finally fires.
+  //
+  // The fix: never let any of that be visible at all. The list stays
+  // `opacity: 0` (still mounted, still laying out and firing its own
+  // `onContentSizeChange`/`scrollToEnd` calls underneath) until this
+  // effect has let it settle for a few real animation frames after
+  // loading resolves -- immediately for a cached reopen (chat.loading is
+  // already false), after the real fetch for a first-ever open -- then
+  // reveals it already sitting at the true bottom. `chat.loading` only
+  // reads the message-fetch's own loading flag (not loadingOlder's
+  // "scrolled up" pagination), so paginating further up a chat the member
+  // already has open can never re-trigger this.
+  const [positioned, setPositioned] = useState(false);
+  useEffect(() => {
+    if (visible) setPositioned(false);
+  }, [visible]);
+  useEffect(() => {
+    if (!visible || chat.loading) return;
+    let cancelled = false;
+    let raf = 0;
+    let ticks = 0;
+    const settle = () => {
+      if (cancelled) return;
+      listRef.current?.scrollToEnd({ animated: false });
+      ticks += 1;
+      if (ticks < GROUP_CHAT_SETTLE_TICKS) {
+        raf = requestAnimationFrame(settle);
+      } else {
+        setPositioned(true);
+      }
+    };
+    raf = requestAnimationFrame(settle);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
+  }, [visible, chat.loading]);
+
   if (!visible) return null;
   if (!fullContentAccess) return <LockedView onClose={onClose} />;
 
@@ -782,33 +877,47 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
         {chat.error ? (
           <BackendErrorNotice message={chat.error} />
         ) : (
-          <FlatList
-            ref={listRef}
-            data={items}
-            renderItem={renderItem}
-            keyExtractor={(item) => item.key}
-            style={styles.list}
-            contentContainerStyle={styles.listContent}
-            onScroll={handleScroll}
-            scrollEventThrottle={32}
-            // The idiomatic FlatList way to handle "prepend older items at
-            // the top without the visible content jumping" — replaces the
-            // old ScrollView version's manual height-diff-and-scrollTo
-            // dance (measure the delta, scrollTo by that delta) with
-            // something the list itself guarantees.
-            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-            onContentSizeChange={() => {
-              if (!isLoadingOlderRef.current) listRef.current?.scrollToEnd({ animated: false });
-              isLoadingOlderRef.current = false;
-            }}
-            ListHeaderComponent={chat.loadingOlder ? <Text style={styles.loadingOlderText}>Loading earlier messages…</Text> : null}
-            // FIX 4: the welcome card only ever shows up in the one gap a
-            // pinned prompt doesn't already fill — empty thread, nothing
-            // pinned. A pinned prompt set (chat.pinnedPrompt, rendered
-            // above the list regardless of message count) always takes
-            // precedence and this renders nothing extra underneath it.
-            ListEmptyComponent={!chat.loading ? (chat.pinnedPrompt ? null : <WelcomeCard />) : null}
-          />
+          <View style={styles.listWrap}>
+            <FlatList
+              ref={listRef}
+              data={items}
+              renderItem={renderItem}
+              keyExtractor={(item) => item.key}
+              style={[styles.list, { opacity: positioned ? 1 : 0 }]}
+              pointerEvents={positioned ? 'auto' : 'none'}
+              contentContainerStyle={styles.listContent}
+              onScroll={handleScroll}
+              scrollEventThrottle={32}
+              // The idiomatic FlatList way to handle "prepend older items at
+              // the top without the visible content jumping" — replaces the
+              // old ScrollView version's manual height-diff-and-scrollTo
+              // dance (measure the delta, scrollTo by that delta) with
+              // something the list itself guarantees.
+              maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+              onContentSizeChange={() => {
+                if (!isLoadingOlderRef.current) listRef.current?.scrollToEnd({ animated: false });
+                isLoadingOlderRef.current = false;
+              }}
+              ListHeaderComponent={chat.loadingOlder ? <Text style={styles.loadingOlderText}>Loading earlier messages…</Text> : null}
+              // FIX 4: the welcome card only ever shows up in the one gap a
+              // pinned prompt doesn't already fill — empty thread, nothing
+              // pinned. A pinned prompt set (chat.pinnedPrompt, rendered
+              // above the list regardless of message count) always takes
+              // precedence and this renders nothing extra underneath it.
+              ListEmptyComponent={!chat.loading ? (chat.pinnedPrompt ? null : <WelcomeCard />) : null}
+            />
+            {/* Covers the exact "shows the middle, freezes, jumps" window —
+                see the `positioned` effect above. Never visible for more
+                than a handful of frames on a cached reopen; a first-ever
+                open (real network fetch) can sit here for however long
+                that takes, same honest loading state every other screen in
+                this app already shows instead of a blank list. */}
+            {!positioned && (
+              <View style={styles.listLoadingOverlay} pointerEvents="none" testID="group-chat-initial-loading">
+                <ActivityIndicator color={colors.green} />
+              </View>
+            )}
+          </View>
         )}
 
         {/* The keyboard already occupies the safe-area inset while it's up —
@@ -895,9 +1004,21 @@ const styles = StyleSheet.create({
     fontSize: 14,
     letterSpacing: 1.2,
   },
+  // Wraps the FlatList so the initial-loading overlay can sit on top of
+  // it (absolutely positioned, see listLoadingOverlay) while the list
+  // itself stays mounted and laying out underneath, invisible.
+  listWrap: {
+    flex: 1,
+  },
   list: {
     flex: 1,
     paddingHorizontal: 16,
+  },
+  listLoadingOverlay: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.background,
   },
   listContent: {
     // A bit more than the old 12 — clean separation between the last
@@ -992,6 +1113,20 @@ const styles = StyleSheet.create({
   messagePhoto: {
     width: '100%',
     height: '100%',
+  },
+  // FIX ROUND: a photo whose URL fails to actually load (dead/blob: data
+  // from before this app's own real-upload mechanism existed, or any
+  // other dead link) now shows this instead of the same box's flat
+  // background with nothing on top of it.
+  messagePhotoFailed: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  messagePhotoFailedText: {
+    color: colors.textMuted,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12,
   },
   messageVideo: {
     width: 180,

@@ -28,6 +28,7 @@ import { openMovementVault } from '../lib/movementVaultModal';
 import {
   isCowDayFor,
   releasedWeekMonday,
+  revealLabelFor,
   useIsCowDay,
   useSteadyStateSaturday,
   useSundaySetup,
@@ -212,7 +213,7 @@ export default function DocsWodsScreen() {
             {revealedTomorrow ? (
               <>
                 <View style={styles.divider} />
-                <Text style={styles.comingSoonText}>Revealed tomorrow.</Text>
+                <Text style={styles.comingSoonText}>{revealLabelFor(selectedDay)}</Text>
               </>
             ) : (
               <>
@@ -270,7 +271,7 @@ export default function DocsWodsScreen() {
             {revealedTomorrow ? (
               <>
                 <View style={styles.divider} />
-                <Text style={styles.comingSoonText}>Revealed tomorrow.</Text>
+                <Text style={styles.comingSoonText}>{revealLabelFor(selectedDay)}</Text>
               </>
             ) : saturdayContent ? (
               <>

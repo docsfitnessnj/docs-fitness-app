@@ -113,7 +113,7 @@ export const BADGE_DEFS: BadgeDef[] = [
     id: 'legacy',
     name: 'LEGACY',
     description:
-      "Lifetime classes taken at Doc's Fitness. The number on the badge is your milestone: 50, 100, 250, 500, 750, 1000. Every class you have ever booked counts, including the years before this app existed.",
+      "Lifetime classes taken at Doc's Fitness. The anchor marks 50 to 249 lifetime classes. From 250 on, the badge shows your milestone instead: 250, 500, 750, 1000. Every class you have ever booked counts, including the years before this app existed.",
     kind: 'permanent',
     order: 6.5,
   },

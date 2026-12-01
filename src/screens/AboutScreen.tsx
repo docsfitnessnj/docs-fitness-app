@@ -67,12 +67,26 @@ function GymAnswer() {
   );
 }
 
+// FIX ROUND: three pricing FAQ questions, final word for word. "HOW MUCH
+// IS THE APP?" and "WHAT IS THE FOUNDING 50?" are new; "IS THERE A FREE
+// TRIAL?" already existed (a shorter, older answer) -- its own answer is
+// REPLACED below, not duplicated as a second question. "WHAT IS THE
+// FOUNDING 50?" is the one item in this array that's conditional -- see
+// `buildFaqs()` below, which drops it entirely while the launch window is
+// off, the same gate the About page's own door banner already uses
+// (`founding50.isLive`).
 const FAQS: FaqItem[] = [
   {
     key: 'what-is-the-app',
     question: "WHAT IS THE DOC'S FITNESS APP?",
     answer:
       "Your one stop shop for all kettlebell training at Doc's Fitness. Whether you train online or in person, this is where it all lives: your weekly workouts, the Challenge of the Week with a leaderboard, the community board, the full Deck of WODs, and class booking for upstairs of the boathouse in Ventnor City, NJ.",
+  },
+  {
+    key: 'how-much',
+    question: 'HOW MUCH IS THE APP?',
+    answer:
+      'Online Monthly is $27 a month and starts with 2 weeks free. Online Annual is $243 a year, which works out to 3 months free. Monthly Unlimited (in person) is $120 a month and includes the full app. A 10 Class Pack is $200 and a Drop In is $25. Those two book classes at the Boathouse but do not include the workouts in the app. Downbeach Pilates with Marina is $20 a class for everyone.',
   },
   {
     key: 'how-long',
@@ -99,7 +113,13 @@ const FAQS: FaqItem[] = [
     key: 'free-trial',
     question: 'IS THERE A FREE TRIAL?',
     answer:
-      "Online comes with a 2 week free trial. You won't be charged until it ends and you can cancel anytime. Training in person? Your first class is free.",
+      'Yes. Online Monthly starts with 2 weeks free. Your card goes in up front and you will not be charged until the trial ends. Cancel anytime before then and you pay nothing. One free trial per account.',
+  },
+  {
+    key: 'founding-50',
+    question: 'WHAT IS THE FOUNDING 50?',
+    answer:
+      'The first 50 online members lock in $17 a month for life, as long as they stay active. 50 spots, ever. A canceled spot never reopens.',
   },
   {
     key: 'whats-cow',
@@ -123,6 +143,14 @@ const FAQS: FaqItem[] = [
     answer: () => <GymAnswer />,
   },
 ];
+
+// Drops the Founding 50 question entirely while the launch window is off
+// -- never a locked/teaser row, the question itself simply isn't in the
+// list, same treatment every other founding-gated surface in this app
+// already gives a visitor who can't claim the rate right now.
+function buildFaqs(foundingLive: boolean): FaqItem[] {
+  return foundingLive ? FAQS : FAQS.filter((item) => item.key !== 'founding-50');
+}
 
 // Round 57: 5, not 4 -- the COW now counts as the 5th weekly workout,
 // which is also why "Plus" comes out of the second bullet (it's no longer
@@ -362,7 +390,7 @@ export function AboutScreen({ variant, onBack, onStartFree, onBookClass, onSignI
           </View>
 
           <Text style={styles.faqHeading}>FREQUENTLY ASKED QUESTIONS</Text>
-          <FaqAccordion items={FAQS} defaultOpenKey="what-is-the-app" />
+          <FaqAccordion items={buildFaqs(founding50.isLive)} defaultOpenKey="what-is-the-app" />
 
           <View style={[styles.whosDocRow, isDesktop && styles.whosDocRowDesktop]}>
             <Image

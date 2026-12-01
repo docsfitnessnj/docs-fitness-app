@@ -32,6 +32,7 @@ import {
   useIsCowDay,
   useSteadyStateSaturday,
   useSundaySetup,
+  revealLabelFor,
   useTomorrowsWorkoutHidden,
   useWeekdayWod,
 } from '../lib/weekendContent';
@@ -306,7 +307,7 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
                   <Text style={[styles.cardHeading, isDesktop && styles.cardHeadingDesktop]}>
                     {dateLabel.toUpperCase()}
                   </Text>
-                  <Text style={styles.comingSoonText}>Revealed tomorrow.</Text>
+                  <Text style={styles.comingSoonText}>{revealLabelFor(day)}</Text>
                 </View>
               ) : (
               <View style={styles.card}>
@@ -353,7 +354,7 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
                     <Text style={[styles.cardHeading, isDesktop && styles.cardHeadingDesktop]}>
                       {dateLabel.toUpperCase()}
                     </Text>
-                    <Text style={styles.comingSoonText}>Revealed tomorrow.</Text>
+                    <Text style={styles.comingSoonText}>{revealLabelFor(day)}</Text>
                   </>
                 ) : saturdayContent ? (
                   <>

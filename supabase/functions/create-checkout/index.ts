@@ -51,9 +51,11 @@ Deno.serve(async (req) => {
 
     // Find or create this member's Stripe customer, remembering it so the
     // next checkout (or the billing portal) doesn't create a duplicate.
+    // `trial_end` is read here too — see `hasEverTrialed` below, which
+    // needs this row exactly as it stood BEFORE this checkout started.
     const { data: existingSub } = await admin
       .from('subscriptions')
-      .select('stripe_customer_id')
+      .select('stripe_customer_id, trial_end')
       .eq('user_id', user.id)
       .maybeSingle();
 
@@ -191,11 +193,37 @@ Deno.serve(async (req) => {
       }
     }
 
-    // No trial on the Founding 50 rate ($17 charges immediately) or on
+    // FIX ROUND, owner decision: ANNUAL (ONLINE) gets no trial, ever --
+    // before this change `noTrial` never named it, so annual charged a
+    // trial_period_days: 14 exactly like monthly, identical to the trial
+    // path. It now charges immediately at checkout, same as founding/
+    // in-person, unconditionally -- never gated on trial history, since it
+    // was never eligible for a trial in the first place.
+    //
+    // Separately, a real gap: ONE TRIAL PER ACCOUNT, EVER, was never
+    // actually enforced here for monthly -- `trial_period_days: 14` was
+    // unconditional, so a member who cancelled and resubscribed got a
+    // fresh trial every time Stripe created a new subscription object.
+    // `subscriptions` carries exactly one row per user_id (upsert
+    // onConflict: 'user_id', stripe-webhook's own upsertSubscription) and a
+    // real cancellation (customer.subscription.deleted) only ever flips
+    // `status` to 'canceled', never clearing `trial_end` or deleting the
+    // row -- so a non-null `trial_end` on the row read above, BEFORE this
+    // checkout call can overwrite it, reliably means this account has
+    // already had a Stripe trial on some subscription (active, canceled,
+    // expired, or converted), on monthly OR annual, regardless of which
+    // plan it was on. A brand-new account with no row at all, or one whose
+    // only history is an in-person-only plan (never trialed), both read
+    // null and stay eligible.
+    const hasEverTrialed = existingSub?.trial_end != null;
+
+    // No trial on the Founding 50 rate ($17 charges immediately), on
     // in-person Monthly Unlimited (the first-class-free hook replaces a
-    // trial for in person). Standard monthly and annual keep the 14-day
-    // trial.
-    const noTrial = planLabel === 'founding' || planLabel === 'in_person_monthly';
+    // trial for in person), on Annual (never trials, see above), or for
+    // any account that's already had a trial before, on any plan, ever.
+    // Only a never-trialed account picking Monthly reaches a real trial.
+    const noTrial =
+      planLabel === 'founding' || planLabel === 'in_person_monthly' || planLabel === 'annual' || hasEverTrialed;
 
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',

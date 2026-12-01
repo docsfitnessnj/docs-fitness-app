@@ -3,15 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
 import { ExternalLinkPressable } from './ExternalLinkPressable';
-import { useMembership } from '../context/MembershipContext';
-import {
-  DECK_FREE_TIER_NOTE,
-  DECK_MEMBER_CHECKOUT_NOTE,
-  DECK_MEMBER_NOTE,
-  DECK_MEMBER_PRICE,
-  DECK_REGULAR_PRICE,
-  deckStoreUrl,
-} from '../data/deckPricing';
+import { DECK_REGULAR_PRICE, DECK_STORE_URL } from '../data/deckPricing';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -20,7 +12,6 @@ type Props = {
 };
 
 export function DeckUpsellModal({ visible, onDismiss }: Props) {
-  const { fullContentAccess } = useMembership();
   return (
     <AppModal visible={visible} transparent animationType="fade" onRequestClose={onDismiss}>
       <Pressable style={styles.backdrop} onPress={onDismiss}>
@@ -34,30 +25,16 @@ export function DeckUpsellModal({ visible, onDismiss }: Props) {
           <Text style={styles.headline}>WANT THE{'\n'}REAL THING?</Text>
           <Text style={styles.subtext}>The physical Deck of WODs — 54 cards.</Text>
 
-          {/* Round 65 Part 4: a standing member price, not a sale. */}
+          {/* FIX ROUND, owner decision: no standing member discount
+              anymore -- one flat price, no note. */}
           <View style={styles.priceRow} testID="deck-price-row">
             <Text style={styles.price} testID="deck-price-value">
-              {fullContentAccess ? DECK_MEMBER_PRICE : DECK_REGULAR_PRICE}
+              {DECK_REGULAR_PRICE}
             </Text>
-            {fullContentAccess && (
-              <Text style={styles.struckPrice} testID="deck-struck-price">
-                {DECK_REGULAR_PRICE}
-              </Text>
-            )}
-          </View>
-          <View style={styles.priceNoteGroup}>
-            <Text style={styles.priceNote} testID="deck-price-note">
-              {fullContentAccess ? DECK_MEMBER_NOTE : DECK_FREE_TIER_NOTE}
-            </Text>
-            {fullContentAccess && (
-              <Text style={[styles.priceNote, styles.priceNoteSecondLine]} testID="deck-price-checkout-note">
-                {DECK_MEMBER_CHECKOUT_NOTE}
-              </Text>
-            )}
           </View>
 
           <ExternalLinkPressable
-            href={deckStoreUrl(fullContentAccess)}
+            href={DECK_STORE_URL}
             style={styles.getButton}
             onPress={onDismiss}
             testID="deck-upsell-get"
@@ -128,32 +105,13 @@ const styles = StyleSheet.create({
     alignItems: 'baseline',
     gap: 8,
     marginTop: 14,
+    marginBottom: 22,
   },
   price: {
     color: colors.text,
     fontFamily: fonts.headline,
     fontSize: 26,
     letterSpacing: 0.5,
-  },
-  struckPrice: {
-    color: colors.textMuted,
-    fontFamily: fonts.bodyMedium,
-    fontSize: 17,
-    textDecorationLine: 'line-through',
-  },
-  priceNoteGroup: {
-    marginTop: 4,
-    marginBottom: 22,
-    alignItems: 'center',
-  },
-  priceNote: {
-    color: colors.textMuted,
-    fontFamily: fonts.body,
-    fontSize: 12,
-    textAlign: 'center',
-  },
-  priceNoteSecondLine: {
-    marginTop: 2,
   },
   getButton: {
     backgroundColor: colors.green,
