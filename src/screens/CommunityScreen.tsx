@@ -17,7 +17,9 @@ import { DayPanel } from '../components/DayPanel';
 import { ThisWeekCard } from '../components/ThisWeekCard';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { Post, REACTION_EMOJIS, useCommunity } from '../context/CommunityContext';
+import { useAuth } from '../context/AuthContext';
 import { useMembership } from '../context/MembershipContext';
+import { prefetchGroupChat } from '../lib/groupChatCache';
 import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
 import { useStories } from '../context/StoriesContext';
@@ -344,6 +346,7 @@ export default function CommunityScreen() {
     communityAccess,
     hasActivePack,
     isAdmin: isAdminTier,
+    fullContentAccess,
     stateLoading: membershipLoading,
     stateRefetching: membershipRefetching,
   } = useMembership();
@@ -428,6 +431,17 @@ export default function CommunityScreen() {
   // asking explicitly keeps the "user is on the Community tab" rule from
   // rule 1 real rather than assumed).
   const isFocused = useIsFocused();
+  // PERFORMANCE ROUND, requirement 6's second trigger ("or the Community
+  // tab is shown") — App.tsx's own MainApp effect already fires once on
+  // sign-in; this fires every time this tab regains focus too, which also
+  // covers a member coming BACK to Community after time away elsewhere in
+  // the app, not just the very first mount. prefetchGroupChat's own
+  // in-flight dedupe (groupChatCache.ts) means this is never a second,
+  // wasted network round trip on top of App.tsx's call.
+  const { user: groupChatPrefetchUser } = useAuth();
+  useEffect(() => {
+    if (isFocused && fullContentAccess && groupChatPrefetchUser) prefetchGroupChat(groupChatPrefetchUser.id);
+  }, [isFocused, fullContentAccess, groupChatPrefetchUser]);
   const tourStarted = useRef(false);
   // Deliberately gated on member state being settled, not just focus — a
   // background refetch (tab refocus, token refresh) racing this screen's

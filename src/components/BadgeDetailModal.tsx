@@ -4,7 +4,7 @@ import { AppModal } from './AppModal';
 import { BadgeIcon } from './icons/BadgeIcon';
 import { ExternalLinkPressable } from './ExternalLinkPressable';
 import { BadgeId, BADGE_MAP } from '../data/badges';
-import { DECK_REGULAR_PRICE, DECK_STORE_URL } from '../data/deckPricing';
+import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_REGULAR_PRICE, DECK_STORE_URL } from '../data/deckPricing';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -51,7 +51,12 @@ export function BadgeDetailModal({ badgeId, earned, onClose, onVerifyJoker, lega
                 </Pressable>
               )}
               {/* FIX ROUND, owner decision: no standing member discount
-                  anymore -- one flat price, no note. */}
+                  anymore -- one flat price, no note. PERFORMANCE ROUND: a
+                  short supporting line above the price, and a new button
+                  label -- see deckPricing.ts. */}
+              <Text style={styles.phoneBreakLine} testID="deck-phone-break-line">
+                {DECK_PHONE_BREAK_LINE}
+              </Text>
               <View style={styles.priceRow} testID="deck-price-row">
                 <Text style={styles.price} testID="deck-price-value">
                   {DECK_REGULAR_PRICE}
@@ -62,7 +67,7 @@ export function BadgeDetailModal({ badgeId, earned, onClose, onVerifyJoker, lega
                 style={styles.getDeckButton}
                 testID="get-the-deck-button"
               >
-                <Text style={styles.getDeckButtonText}>GET THE DECK</Text>
+                <Text style={styles.getDeckButtonText}>{DECK_BUTTON_LABEL}</Text>
               </ExternalLinkPressable>
             </View>
           )}
@@ -153,11 +158,19 @@ const styles = StyleSheet.create({
     fontSize: 13,
     letterSpacing: 1,
   },
+  phoneBreakLine: {
+    color: colors.textMuted,
+    fontFamily: fonts.body,
+    fontSize: 13,
+    textAlign: 'center',
+    marginTop: 10,
+  },
   priceRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'center',
     gap: 8,
+    marginTop: 4,
     marginBottom: 12,
   },
   price: {

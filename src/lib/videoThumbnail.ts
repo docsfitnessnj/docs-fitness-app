@@ -1,5 +1,17 @@
 import { Platform } from 'react-native';
 
+export type VideoThumbnail = {
+  blob: Blob;
+  // The real decoded video's own natural width/height — read directly off
+  // the off-screen <video> element below, the same number this file
+  // already used to size the capture canvas. PERFORMANCE ROUND: group
+  // chat's sendMessage stores these as media_width/media_height so the
+  // message list can reserve a video bubble's exact box up front, at the
+  // video's own real aspect ratio, instead of a fixed square.
+  width: number;
+  height: number;
+};
+
 // Captures a single frame from a local video file as a JPEG Blob, for use
 // as a poster thumbnail — the message list renders this instead of the
 // video itself (see FIX 3: "stop loading full video files in the message
@@ -11,7 +23,7 @@ import { Platform } from 'react-native';
 // on native this resolves to null and the message simply sends without a
 // thumbnail (the existing green placeholder), same as before this fix —
 // never a failure that blocks sending.
-export async function captureVideoThumbnail(localUri: string): Promise<Blob | null> {
+export async function captureVideoThumbnail(localUri: string): Promise<VideoThumbnail | null> {
   if (Platform.OS !== 'web') return null;
   try {
     const video = document.createElement('video');
@@ -37,16 +49,19 @@ export async function captureVideoThumbnail(localUri: string): Promise<Blob | nu
       video.currentTime = seekTo;
     });
 
+    const width = video.videoWidth || 320;
+    const height = video.videoHeight || 320;
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 320;
-    canvas.height = video.videoHeight || 320;
+    canvas.width = width;
+    canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-    return await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.8);
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((result) => resolve(result), 'image/jpeg', 0.8);
     });
+    return blob ? { blob, width, height } : null;
   } catch {
     // Thumbnail capture is a nice-to-have, never a reason to block sending
     // the video itself.
