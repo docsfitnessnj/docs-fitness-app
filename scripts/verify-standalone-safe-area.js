@@ -23034,9 +23034,16 @@ async function run() {
         route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([basePost({ id: 'r2-feed-loading-post' })]) })
       );
       await seedSignedInSession(page, USER_ID);
-      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
-      await page.waitForTimeout(900);
+      // domcontentloaded, not networkidle -- the gated photo fetch above
+      // starts the instant this default Community tab renders, so
+      // networkidle (which waits for the network to go quiet) could never
+      // resolve while that one request stays deliberately held open (the
+      // identical, already-documented lesson from Round 83's own
+      // [polish/community-feed-photo] check just above this one).
+      await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(1200);
       await dismissR2Nudge(page);
+      await page.waitForTimeout(400);
 
       const loadingVisible = await page.getByTestId('post-media-r2-feed-loading-post-image-loading').isVisible().catch(() => false);
       if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'feed-photo-loading.png') }).catch(() => {});
