@@ -22455,8 +22455,12 @@ async function run() {
         })
       );
       await seedSignedInSession(page, USER_ID);
-      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
-      await page.waitForTimeout(900);
+      // domcontentloaded, not networkidle -- the gated photo fetch above
+      // starts the instant this default Community tab renders, so
+      // networkidle (which waits for the network to go quiet) could never
+      // resolve while that one request stays deliberately held open.
+      await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(1200);
       await dismissNudge(page);
       await page.waitForTimeout(400);
 
@@ -22507,8 +22511,13 @@ async function run() {
         })
       );
       await seedSignedInSession(page, USER_ID);
-      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
-      await page.waitForTimeout(900);
+      // domcontentloaded, not networkidle -- the gated avatar_url above is
+      // ALSO the Community tab's own composer-bar avatar (the default
+      // landing screen), which starts fetching it the instant that tab
+      // mounts, the identical deadlock the two checks above already hit
+      // and were fixed for.
+      await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(1200);
       await dismissNudge(page);
       await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(400);
@@ -22620,8 +22629,13 @@ async function run() {
         })
       );
       await seedSignedInSession(page, USER_ID);
-      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
-      await page.waitForTimeout(900);
+      // domcontentloaded, not networkidle -- the gated avatar fetch above
+      // is also the signed-in member's own composer-bar avatar, which
+      // renders the instant this default Community tab mounts, so
+      // networkidle could never resolve while it stays deliberately held
+      // open (the exact same trap the feed-photo check above just hit).
+      await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(1200);
       await dismissNudge(page);
       await page.waitForTimeout(400);
 
