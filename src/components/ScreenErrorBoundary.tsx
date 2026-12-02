@@ -9,6 +9,17 @@ type Props = {
   // wraps ("Doc's Group Chat ran into a problem") rather than generic, so
   // a member who sees it has some idea what just happened.
   label: string;
+  // STABILITY ROUND, item 1 — optional, and off by default: the two
+  // existing call sites (the app's own top-level boundary, which has
+  // nowhere to "go back" to; StoryViewer.tsx's media-only boundary,
+  // which already has a real close button OUTSIDE this boundary that
+  // keeps working regardless) are both untouched by this addition. When
+  // given, a real way all the way OUT of the broken screen sits
+  // alongside TRY AGAIN — for a screen like DOC'S GROUP CHAT, re-rendering
+  // the exact same children in place (TRY AGAIN alone) can just crash
+  // again immediately if whatever's wrong is still true; a guaranteed
+  // exit matters more here than anywhere this boundary already wraps.
+  onBack?: () => void;
 };
 
 type State = { hasError: boolean };
@@ -45,14 +56,22 @@ export class ScreenErrorBoundary extends React.Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
+      const { onBack } = this.props;
       return (
         <View style={styles.container} testID="screen-error-boundary">
           <Ionicons name="warning-outline" size={32} color={colors.textMuted} />
           <Text style={styles.title}>{this.props.label} ran into a problem</Text>
-          <Text style={styles.body}>Nothing else is affected. Try again.</Text>
-          <Pressable style={styles.button} onPress={this.retry} testID="screen-error-boundary-retry">
-            <Text style={styles.buttonText}>TRY AGAIN</Text>
-          </Pressable>
+          <Text style={styles.body}>Nothing else is affected.{onBack ? '' : ' Try again.'}</Text>
+          <View style={styles.buttonRow}>
+            <Pressable style={styles.button} onPress={this.retry} testID="screen-error-boundary-retry">
+              <Text style={styles.buttonText}>TRY AGAIN</Text>
+            </Pressable>
+            {onBack && (
+              <Pressable style={styles.backButton} onPress={onBack} testID="screen-error-boundary-back">
+                <Text style={styles.backButtonText}>BACK</Text>
+              </Pressable>
+            )}
+          </View>
         </View>
       );
     }
@@ -84,6 +103,10 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 20,
   },
+  buttonRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
   button: {
     backgroundColor: colors.green,
     paddingHorizontal: 28,
@@ -92,6 +115,19 @@ const styles = StyleSheet.create({
   },
   buttonText: {
     color: colors.white,
+    fontFamily: fonts.labelBold,
+    fontSize: 13,
+    letterSpacing: 1,
+  },
+  backButton: {
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    paddingHorizontal: 28,
+    paddingVertical: 13,
+    borderRadius: 10,
+  },
+  backButtonText: {
+    color: colors.textMuted,
     fontFamily: fonts.labelBold,
     fontSize: 13,
     letterSpacing: 1,

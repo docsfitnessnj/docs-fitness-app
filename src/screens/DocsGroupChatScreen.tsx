@@ -832,6 +832,19 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
 
   if (!visible) return null;
   if (!fullContentAccess) return <LockedView onClose={onClose} />;
+  // STABILITY ROUND, item 1, test-only hook: this sandbox has no way to
+  // genuinely reproduce a real-device WebKit memory-pressure crash (that's
+  // a process-level kill, not a JS exception — see ScreenErrorBoundary's
+  // own comment on this). This forces a real, ordinary render-phase throw
+  // instead, so a check can prove App.tsx's wrapping ScreenErrorBoundary
+  // (and its own BACK button, added this round) genuinely catches
+  // whatever DOES throw here, without taking down the rest of the app --
+  // the exact same "force what the real mechanism would produce"
+  // convention StoryViewer.tsx's own __storyMediaTestForceCrash already
+  // established. Real app code never reads or writes this global.
+  if (typeof window !== 'undefined' && (window as unknown as { __groupChatTestForceCrash?: boolean }).__groupChatTestForceCrash) {
+    throw new Error('forced test crash (window.__groupChatTestForceCrash)');
+  }
 
   const renderItem = ({ item }: { item: ListItem }) =>
     item.kind === 'divider' ? (

@@ -791,7 +791,6 @@ function MainApp({
           onOpenProfile={() => setProfileOpen(true)}
           onOpenMemberships={() => openMemberships('all')}
           onOpenMyWorkouts={() => setMyWorkoutsOpen(true)}
-          onOpenGroupChat={onOpenGroupChat}
           onOpenCloseFriends={() => setCloseFriendsOpen(true)}
           onOpenMessages={onOpenMessages}
           onOpenAdminRoster={() => setAdminRosterOpen(true)}
@@ -820,24 +819,39 @@ function MainApp({
           initialDraft={messagesDraft}
         />
       </ScreenOverlay>
-      {/* Deliberately hardcoded `fullBleed`, unlike every other row nested
-          under the drawer above — DOC'S GROUP CHAT must be a true full
-          screen takeover regardless of entry point (the Community top bar
-          icon and the desktop sidebar row both open it with sidebarOpen
-          false), matching the one other screen in the app that's a real
-          full-bleed takeover: the hamburger drawer itself. Member report
-          on a real phone: with fullBleed tied to sidebarOpen, opening the
-          chat from the top bar icon left the Community tab's content
-          (and the tab bar) still visible/scrollable behind it — the tab
-          bar hiding below (tabBarHidden includes groupChatOpen) is the
-          other half of actually covering everything, not just this
-          overlay's own box. */}
+      {/* Deliberately hardcoded `fullBleed` — DOC'S GROUP CHAT is always a
+          true full screen takeover, matching the one other screen in the
+          app that's a real full-bleed takeover: the hamburger drawer
+          itself. Member report on a real phone: with fullBleed tied to
+          sidebarOpen, opening the chat from the top bar icon left the
+          Community tab's content (and the tab bar) still
+          visible/scrollable behind it — the tab bar hiding below
+          (tabBarHidden includes groupChatOpen) is the other half of
+          actually covering everything, not just this overlay's own box.
+          STABILITY ROUND: the top-right icon is now the chat's ONLY entry
+          point (see SidebarDrawer.tsx's/IdentitySidebar.tsx's own matching
+          comments) — sidebarOpen can therefore never be true while
+          groupChatOpen is, so the real double-mount this round found and
+          fixed (both the hamburger drawer's full render tree and this
+          entire screen active at once) can't recur by construction,
+          independent of fullBleed itself. */}
       <ScreenOverlay visible={groupChatOpen} fullBleed>
         {/* Unmounting via ScreenOverlay's own `!visible` early-return
             (rather than toggling a prop) means reopening after a caught
             error gets a genuinely fresh ScreenErrorBoundary instance —
-            `hasError` naturally resets, no manual key/reset wiring needed. */}
-        <ScreenErrorBoundary label="DOC'S GROUP CHAT">
+            `hasError` naturally resets, no manual key/reset wiring needed.
+            STABILITY ROUND, item 1 — onBack now gives a real way all the
+            way out (closing this overlay, same as the screen's own BACK
+            button) alongside TRY AGAIN, since a crash severe enough to
+            reach this boundary can just happen again immediately on a
+            bare retry if whatever's wrong is still true. This can't, and
+            isn't meant to, catch a true WebKit content-process crash (a
+            real OOM "black screen" is a process-level kill, not a JS
+            exception any error boundary ever sees) — that class of
+            failure is addressed by removing the real memory pressure
+            instead (see the double-mount fix above and
+            useGroupChat.ts's own un-downscaled-preview fix). */}
+        <ScreenErrorBoundary label="DOC'S GROUP CHAT" onBack={onCloseGroupChat}>
           <DocsGroupChatScreen visible={groupChatOpen} onClose={onCloseGroupChat} />
         </ScreenErrorBoundary>
       </ScreenOverlay>
@@ -1255,10 +1269,7 @@ function ResponsiveShell({ onLayoutRootView }: ResponsiveShellProps) {
           contentContainerStyle={styles.sidebarColumnContent}
           showsVerticalScrollIndicator={false}
         >
-          <IdentitySidebar
-            onOpenMessages={() => setMessagesOpen(true)}
-            onOpenGroupChat={() => setGroupChatOpen(true)}
-          />
+          <IdentitySidebar onOpenMessages={() => setMessagesOpen(true)} />
         </ScrollView>
       )}
         </View>

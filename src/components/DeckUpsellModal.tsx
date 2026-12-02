@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
 import { ExternalLinkPressable } from './ExternalLinkPressable';
-import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_REGULAR_PRICE, DECK_STORE_URL } from '../data/deckPricing';
+import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_STORE_URL } from '../data/deckPricing';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -25,19 +25,10 @@ export function DeckUpsellModal({ visible, onDismiss }: Props) {
           <Text style={styles.headline}>WANT THE{'\n'}REAL THING?</Text>
           <Text style={styles.subtext}>The physical Deck of WODs — 54 cards.</Text>
 
-          {/* FIX ROUND, owner decision: no standing member discount
-              anymore -- one flat price, no note. PERFORMANCE ROUND: a
-              short supporting line above the price, and a new button
-              label -- see deckPricing.ts. */}
-          <Text style={styles.phoneBreakLine} testID="deck-phone-break-line">
-            {DECK_PHONE_BREAK_LINE}
-          </Text>
-          <View style={styles.priceRow} testID="deck-price-row">
-            <Text style={styles.price} testID="deck-price-value">
-              {DECK_REGULAR_PRICE}
-            </Text>
-          </View>
-
+          {/* STABILITY ROUND, owner decision: the price is gone, and the
+              button now comes first -- the supporting line (reworded in
+              parentheses) sits directly below it instead of above a
+              price that no longer shows -- see deckPricing.ts. */}
           <ExternalLinkPressable
             href={DECK_STORE_URL}
             style={styles.getButton}
@@ -46,6 +37,9 @@ export function DeckUpsellModal({ visible, onDismiss }: Props) {
           >
             <Text style={styles.getButtonText}>{DECK_BUTTON_LABEL}</Text>
           </ExternalLinkPressable>
+          <Text style={styles.phoneBreakLine} testID="deck-phone-break-line">
+            {DECK_PHONE_BREAK_LINE}
+          </Text>
 
           <Pressable onPress={onDismiss} hitSlop={8} style={styles.dismissLink} testID="deck-upsell-dismiss">
             <Text style={styles.dismissLinkText}>NOT YET</Text>
@@ -105,26 +99,18 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 10,
   },
+  // STABILITY ROUND: now the line BELOW the button -- same muted body
+  // style, a modest gap under the button it now follows.
   phoneBreakLine: {
     color: colors.textMuted,
     fontFamily: fonts.body,
     fontSize: 13,
     textAlign: 'center',
-    marginTop: 14,
+    marginTop: 10,
   },
-  priceRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 8,
-    marginTop: 4,
-    marginBottom: 22,
-  },
-  price: {
-    color: colors.text,
-    fontFamily: fonts.headline,
-    fontSize: 26,
-    letterSpacing: 0.5,
-  },
+  // STABILITY ROUND: carries the exact gap the old price block's own
+  // marginBottom used to provide between it and this button, now that
+  // the button directly follows `subtext` instead.
   getButton: {
     backgroundColor: colors.green,
     borderRadius: 10,
@@ -132,6 +118,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 32,
     alignSelf: 'stretch',
     alignItems: 'center',
+    marginTop: 22,
   },
   getButtonText: {
     color: colors.white,

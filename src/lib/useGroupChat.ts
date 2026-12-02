@@ -492,13 +492,37 @@ export function useGroupChat(active: boolean) {
     // for this exact topic before reusing it, instead of ever risking a
     // stale teardown landing on the channel a new mount depends on.
     const channel = getOrCreateChannel('group-chat-presence', { config: { presence: { key: presenceKey } } });
+    // STABILITY ROUND, item 3 — "IN THE CHAT" used to count PRESENCE KEYS
+    // (one per mount: one per device, tab, or session a single account
+    // has open — see presenceKey's own per-mount random suffix above),
+    // never unique ACCOUNTS. A real device report showed "2 IN THE CHAT"
+    // with only Doc present: the honest explanation is that a presence
+    // key from an earlier, uncleanly-ended session (the app backgrounded
+    // or swipe-quit rather than this screen's own cleanup running —
+    // untrack/unsubscribe never got the chance to fire) can briefly
+    // linger server-side alongside a freshly-joined one, both carrying
+    // the SAME account's own userId. Deduping by the real `userId` each
+    // presence entry already carries (channel.track below) means a
+    // lingering stale entry from the same account can never inflate the
+    // displayed count above 1 for that account, regardless of how many
+    // presence keys/sessions/devices/tabs it's spread across, and
+    // regardless of how long the stale one takes to actually clear on
+    // the server. 'sync' already fires on every join AND leave with the
+    // full current state, so a clean leave (this effect's own cleanup,
+    // below) is reflected the next time it fires — "promptly" for any
+    // leave this app's own code can control; a genuinely dead connection
+    // (a swipe-quit, no clean unsubscribe at all) is cleared by the
+    // server's own heartbeat timeout, which no client-side code can
+    // speed up.
     channel.on('presence', { event: 'sync' }, () => {
-      const state = channel.presenceState();
-      let count = 0;
+      const state = channel.presenceState<{ userId: string; at: number }>();
+      const uniqueUserIds = new Set<string>();
       Object.values(state).forEach((entries) => {
-        if ((entries as unknown[]).length > 0) count += 1;
+        entries.forEach((entry) => {
+          if (entry && typeof entry.userId === 'string') uniqueUserIds.add(entry.userId);
+        });
       });
-      setPresenceCount(count || 1);
+      setPresenceCount(uniqueUserIds.size || 1);
     });
     channel.subscribe((status) => {
       if (status === 'SUBSCRIBED') {
@@ -575,6 +599,18 @@ export function useGroupChat(active: boolean) {
     let mediaBlob: Blob | null = null;
     let mediaWidth: number | null = null;
     let mediaHeight: number | null = null;
+    // STABILITY ROUND, item 1 — the optimistic bubble must never decode
+    // the RAW, full-camera-resolution picked file while a send is in
+    // flight. A real iPhone photo is routinely 10-15MB at 4000px+ on a
+    // side; downscaleImageForUpload already produces the real,
+    // ~1600px-capped blob this message will actually upload (see
+    // downscaleImage.ts) — this object URL points the optimistic
+    // <Image> at THAT already-small blob instead of media.uri (the
+    // original, un-downscaled file), so the preview decode is bounded by
+    // the exact same ~1600px cap the final, uploaded photo always is.
+    // Revoked in both the success and failure branches below, once the
+    // real (or no) message has taken over rendering.
+    let localPreviewUrl: string | null = null;
     // A GIF's "attachment" is already GIPHY's own CDN URL (see GifPicker /
     // giphy.ts) — nothing to fetch, downscale, size-check, or upload.
     // GIPHY's terms prohibit rehosting their media, so this is the one
@@ -599,10 +635,21 @@ export function useGroupChat(active: boolean) {
         mediaBlob = downscaled.blob;
         mediaWidth = downscaled.width;
         mediaHeight = downscaled.height;
+        // Best-effort — on any environment without a real URL.createObjectURL
+        // (there is none on native; this feature's real target is web, see
+        // downscaleImageForUpload's own Platform.OS check), the optimistic
+        // preview below just falls back to media.uri, same as before this
+        // fix.
+        try {
+          localPreviewUrl = URL.createObjectURL(mediaBlob);
+        } catch {
+          localPreviewUrl = null;
+        }
       } else {
         mediaBlob = fetchedBlob;
       }
       if (mediaBlob.size > MAX_GROUP_CHAT_UPLOAD_BYTES) {
+        if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
         showSendError(media.type === 'video' ? VIDEO_TOO_LARGE_MESSAGE : PHOTO_TOO_LARGE_MESSAGE);
         return false;
       }
@@ -619,9 +666,13 @@ export function useGroupChat(active: boolean) {
         senderName: displayName,
         senderAvatarUrl: photoUri ?? null,
         text: trimmed,
-        // The LOCAL file uri — shows the actual photo/video frame
-        // immediately rather than a blank gap while it uploads.
-        mediaUrl: media?.uri ?? null,
+        // The LOCAL preview — shows the actual photo/video frame
+        // immediately rather than a blank gap while it uploads. A photo
+        // uses the already-downscaled blob's own object URL
+        // (localPreviewUrl, above), never the raw picked file; a video
+        // has no local-file preview at all (it shows the placeholder +
+        // upload overlay below, same as before this round).
+        mediaUrl: media?.type === 'image' ? localPreviewUrl ?? media.uri : media?.uri ?? null,
         mediaType: media?.type ?? null,
         thumbnailUrl: null,
         mediaWidth,
@@ -667,8 +718,15 @@ export function useGroupChat(active: boolean) {
         if (withoutTemp.some((m) => m.id === realRow.id)) return withoutTemp; // Realtime echo already added it
         return [...withoutTemp, rowToMessage(realRow, user.id)];
       });
+      // Only now, after the real (uploaded) row has already taken over
+      // rendering — revoking any earlier would leave the still-on-screen
+      // optimistic bubble pointed at a dead URL for the brief window
+      // between "upload finished" and "the database insert resolved,"
+      // flashing the "Photo unavailable" fallback for no reason.
+      if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
       return true;
     } catch (err) {
+      if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       showSendError(describeChatFailure(err, "Message didn't send. Check your connection and try again."));
       return false;

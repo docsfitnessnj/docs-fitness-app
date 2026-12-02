@@ -4,7 +4,7 @@ import { AppModal } from './AppModal';
 import { BadgeIcon } from './icons/BadgeIcon';
 import { ExternalLinkPressable } from './ExternalLinkPressable';
 import { BadgeId, BADGE_MAP } from '../data/badges';
-import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_REGULAR_PRICE, DECK_STORE_URL } from '../data/deckPricing';
+import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_STORE_URL } from '../data/deckPricing';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -50,18 +50,11 @@ export function BadgeDetailModal({ badgeId, earned, onClose, onVerifyJoker, lega
                   <Text style={styles.verifyButtonText}>VERIFY OWNERSHIP</Text>
                 </Pressable>
               )}
-              {/* FIX ROUND, owner decision: no standing member discount
-                  anymore -- one flat price, no note. PERFORMANCE ROUND: a
-                  short supporting line above the price, and a new button
-                  label -- see deckPricing.ts. */}
-              <Text style={styles.phoneBreakLine} testID="deck-phone-break-line">
-                {DECK_PHONE_BREAK_LINE}
-              </Text>
-              <View style={styles.priceRow} testID="deck-price-row">
-                <Text style={styles.price} testID="deck-price-value">
-                  {DECK_REGULAR_PRICE}
-                </Text>
-              </View>
+              {/* STABILITY ROUND, owner decision: the price is gone, and
+                  the button now comes first -- the supporting line
+                  (reworded in parentheses) sits directly below it
+                  instead of above a price that no longer shows -- see
+                  deckPricing.ts. */}
               <ExternalLinkPressable
                 href={DECK_STORE_URL}
                 style={styles.getDeckButton}
@@ -69,6 +62,9 @@ export function BadgeDetailModal({ badgeId, earned, onClose, onVerifyJoker, lega
               >
                 <Text style={styles.getDeckButtonText}>{DECK_BUTTON_LABEL}</Text>
               </ExternalLinkPressable>
+              <Text style={styles.phoneBreakLine} testID="deck-phone-break-line">
+                {DECK_PHONE_BREAK_LINE}
+              </Text>
             </View>
           )}
         </Pressable>
@@ -158,6 +154,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     letterSpacing: 1,
   },
+  // STABILITY ROUND: now the line BELOW the button -- same muted body
+  // style, same gap it already carried (this file's own convention
+  // already matched the other three).
   phoneBreakLine: {
     color: colors.textMuted,
     fontFamily: fonts.body,
@@ -165,20 +164,10 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 10,
   },
-  priceRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'center',
-    gap: 8,
-    marginTop: 4,
-    marginBottom: 12,
-  },
-  price: {
-    color: colors.text,
-    fontFamily: fonts.headline,
-    fontSize: 22,
-    letterSpacing: 0.5,
-  },
+  // STABILITY ROUND: this button directly follows verifyButton now
+  // (whose own marginBottom:10 already provides part of the gap) -- the
+  // added marginTop here replicates the price block's own old
+  // marginTop:4 plus the breathing room it used to sit in.
   getDeckButton: {
     width: '100%',
     borderWidth: 1.5,
@@ -186,6 +175,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingVertical: 13,
     alignItems: 'center',
+    marginTop: 10,
   },
   getDeckButtonText: {
     color: colors.greenDeep,

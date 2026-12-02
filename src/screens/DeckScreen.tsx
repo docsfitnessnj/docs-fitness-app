@@ -9,7 +9,7 @@ import { CardBack } from '../components/CardBack';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { DECK_CARDS, DeckCardData, deckCardLabel, isRedSuit } from '../data/deckCards';
-import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_REGULAR_PRICE, DECK_STORE_URL } from '../data/deckPricing';
+import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_STORE_URL } from '../data/deckPricing';
 import { openCompletionShareCard } from '../lib/completionShareCard';
 import { colors, fonts } from '../theme';
 
@@ -103,18 +103,11 @@ function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
         <Text style={styles.shuffleButtonText}>{shuffling ? 'SHUFFLING…' : 'SHUFFLE THE DECK'}</Text>
       </Pressable>
 
-      {/* FIX ROUND, owner decision: no standing member discount anymore --
-          one flat price, no note, for every tier. PERFORMANCE ROUND: a
-          short supporting line now sits directly above the price, and the
-          button's own label changed -- see deckPricing.ts. */}
-      <Text style={styles.deckPhoneBreakLine} testID="deck-phone-break-line">
-        {DECK_PHONE_BREAK_LINE}
-      </Text>
-      <View style={styles.deckPriceRow} testID="deck-price-row">
-        <Text style={styles.deckPrice} testID="deck-price-value">
-          {DECK_REGULAR_PRICE}
-        </Text>
-      </View>
+      {/* STABILITY ROUND, owner decision: the price is gone, and the
+          button now comes first -- the supporting line (reworded in
+          parentheses) sits directly below it instead of above a price
+          that no longer shows. Same button/link as always -- see
+          deckPricing.ts. */}
       <ExternalLinkPressable
         href={DECK_STORE_URL}
         style={styles.physicalDeckButton}
@@ -122,6 +115,9 @@ function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
       >
         <Text style={styles.physicalDeckButtonText}>{DECK_BUTTON_LABEL}</Text>
       </ExternalLinkPressable>
+      <Text style={styles.deckPhoneBreakLine} testID="deck-phone-break-line">
+        {DECK_PHONE_BREAK_LINE}
+      </Text>
     </View>
   );
 }
@@ -324,32 +320,27 @@ const styles = StyleSheet.create({
     fontSize: 16,
     letterSpacing: 1,
   },
+  // STABILITY ROUND: now the line BELOW the button -- same muted body
+  // style as before, same gap the button itself used to carry (10),
+  // since it's taking that button's own old "something above me" spot.
   deckPhoneBreakLine: {
     color: colors.textMuted,
     fontFamily: fonts.body,
     fontSize: 13,
     textAlign: 'center',
-    marginTop: 14,
+    marginTop: 10,
   },
-  deckPriceRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 8,
-    marginTop: 4,
-  },
-  deckPrice: {
-    color: colors.text,
-    fontFamily: fonts.headline,
-    fontSize: 22,
-    letterSpacing: 0.5,
-  },
+  // STABILITY ROUND: the button now sits directly under SHUFFLE THE DECK
+  // -- marginTop:14 is exactly what the old break line (the first thing
+  // after the shuffle button) used to carry, so the button lands at the
+  // same vertical position the price block used to start at.
   physicalDeckButton: {
     borderWidth: 1,
     borderColor: colors.hairline,
     borderRadius: 10,
     paddingHorizontal: 24,
     paddingVertical: 11,
-    marginTop: 10,
+    marginTop: 14,
   },
   physicalDeckButtonText: {
     color: colors.textMuted,
