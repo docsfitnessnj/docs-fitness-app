@@ -4,6 +4,7 @@ import { planForPriceId } from '../_shared/prices.ts';
 import { sendEmail } from '../_shared/resend.ts';
 import { dispatchToMembers } from '../_shared/memberEmailDispatch.ts';
 import { buildWelcomeEmail } from '../_shared/welcomeEmail.ts';
+import { buildTrialReminderEmail } from '../_shared/trialReminderEmail.ts';
 
 type SupabaseAdmin = ReturnType<typeof getSupabaseAdmin>;
 
@@ -220,6 +221,88 @@ async function upsertSubscriptionByCustomer(admin: SupabaseAdmin, customerId: st
   await upsertSubscription(admin, row.user_id, customerId, subscription, undefined);
 }
 
+// EMAIL ROUND: the real user id for a subscription object, the identical
+// metadata-first-then-customer-lookup fallback upsertSubscription()'s own
+// two call sites already use — never trusted from the client, re-derived
+// server-side every time.
+// deno-lint-ignore no-explicit-any
+async function resolveUserIdForSubscription(admin: SupabaseAdmin, subscription: any): Promise<string | null> {
+  const metaUserId: string | undefined = subscription.metadata?.supabase_user_id;
+  if (metaUserId) return metaUserId;
+  const { data: row } = await admin
+    .from('subscriptions')
+    .select('user_id')
+    .eq('stripe_customer_id', subscription.customer as string)
+    .maybeSingle();
+  return row?.user_id ?? null;
+}
+
+// EMAIL ROUND: the trial ending reminder's own preferred, real-time
+// trigger — Stripe's own customer.subscription.trial_will_end event,
+// which it fires 3 days before a trial ends. See migration_046.sql's own
+// top comment for the full design (why this lives on subscriptions, why
+// it's safe against upsertSubscription()'s own full-row upsert, and the
+// daily pg_cron backstop this round also builds for the one real gap
+// here: this webhook endpoint has never listened for this event type
+// before, so there is real evidence the live Stripe dashboard isn't
+// currently subscribed to it — see this round's own PR description for
+// the exact dashboard step Doc must take).
+//
+// "Skip it if the member already canceled (including cancel at period
+// end)": Stripe can still fire this event for a subscription scheduled to
+// cancel (cancel_at_period_end true) or one that's genuinely already
+// gone (status no longer 'trialing') — both checked here, not just left
+// to the guarded claim below, so neither case ever reaches Resend at all.
+//
+// The claim itself is the identical shape upsertSubscription()'s own CREW
+// welcome send already uses: an UPDATE guarded on
+// `is('trial_reminder_sent_at', null)`, so a redelivered event (or two
+// real trial_will_end events landing moments apart, which Stripe can do)
+// only ever lets the ONE invocation whose own UPDATE genuinely affects a
+// row go on to dispatch anything. A failure anywhere in this block only
+// ever logs — it can never surface as a failed webhook, and the money/
+// access side of this event (there isn't any — trial_will_end carries no
+// billing action of its own) is never at risk either way.
+// deno-lint-ignore no-explicit-any
+async function sendTrialEndingReminderIfDue(admin: SupabaseAdmin, subscription: any) {
+  if (subscription.status !== 'trialing' || subscription.cancel_at_period_end || !subscription.trial_end) {
+    return;
+  }
+
+  const userId = await resolveUserIdForSubscription(admin, subscription);
+  if (!userId) {
+    console.error('stripe-webhook: trial_will_end could not resolve a user for customer', subscription.customer);
+    return;
+  }
+
+  try {
+    const { data: claimed } = await admin
+      .from('subscriptions')
+      .update({ trial_reminder_sent_at: new Date().toISOString() })
+      .eq('user_id', userId)
+      .is('trial_reminder_sent_at', null)
+      .select('user_id');
+    if (!claimed || claimed.length === 0) return;
+
+    const { data: authUser } = await admin.auth.admin.getUserById(userId);
+    const email = authUser?.user?.email;
+    if (!email) {
+      console.error('stripe-webhook: trial reminder claimed but no email found for', userId);
+      return;
+    }
+    const { data: profile } = await admin.from('profiles').select('display_name').eq('id', userId).maybeSingle();
+    const reminder = buildTrialReminderEmail(new Date(subscription.trial_end * 1000).toISOString());
+    const dispatchResult = await dispatchToMembers(reminder.subject, reminder.html, [
+      { email, display_name: profile?.display_name ?? 'Member' },
+    ]);
+    if (!dispatchResult.ok) {
+      console.error('stripe-webhook: trial reminder dispatch failed for', userId, dispatchResult.errors);
+    }
+  } catch (err) {
+    console.error('stripe-webhook: trial reminder send failed for', userId, err);
+  }
+}
+
 // Stripe -> this app's one source of truth for who's actually paying for
 // what. Verifies the request really came from Stripe (STRIPE_WEBHOOK_SECRET,
 // a Supabase project secret Doc sets himself — see the pull request
@@ -405,6 +488,12 @@ Deno.serve(async (req) => {
             .eq('id', canceledRow.user_id)
             .eq('in_person_plan', 'monthly_unlimited');
         }
+        break;
+      }
+
+      case 'customer.subscription.trial_will_end': {
+        const subscription = event.data.object;
+        await sendTrialEndingReminderIfDue(admin, subscription);
         break;
       }
 

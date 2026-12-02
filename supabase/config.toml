@@ -62,3 +62,15 @@ verify_jwt = true
 # shared-secret shape as notify-new-signup/send-weekly-release-email above.
 [functions.send-neutral-welcome-email]
 verify_jwt = false
+
+# EMAIL ROUND: migration_046.sql's own send_trial_ending_reminders_if_due()
+# daily pg_cron sweep calls this over pg_net, never a signed-in member —
+# same shared-secret shape as notify-new-signup/send-weekly-release-email
+# above.
+[functions.send-trial-reminder-email]
+verify_jwt = false
+
+# EMAIL ROUND: the EMAIL admin screen's SEND TEST TRIAL REMINDER button —
+# same admin-only gate as admin-send-test-email above.
+[functions.admin-send-test-trial-reminder-email]
+verify_jwt = true
