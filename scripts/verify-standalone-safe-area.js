@@ -23127,7 +23127,7 @@ async function run() {
     }
     await page.getByTestId('wod-bar-toggle').click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(400);
-    await page.getByTestId('day-panel-log-results').click({ timeout: 5000 }).catch(() => {});
+    await page.getByTestId('day-panel-log').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
     const notesPlaceholder = await page.locator('#log-results-notes-input').getAttribute('placeholder').catch(() => null);
     record(
