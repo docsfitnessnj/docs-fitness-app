@@ -5,7 +5,7 @@ import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { BadgeIcon } from '../components/icons/BadgeIcon';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { BADGE_MAP, BadgeId, MEMBERSHIP_DISPLAY_ORDER, permanentDisplayOrder, WEEKLY_DISPLAY_ORDER } from '../data/badges';
-import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_REGULAR_PRICE, DECK_STORE_URL } from '../data/deckPricing';
+import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_STORE_URL } from '../data/deckPricing';
 import { HUNDRED_DOWN_TARGET, useBadges } from '../context/BadgeContext';
 import { useFoundingFifty } from '../context/FoundingFiftyContext';
 import { useMembership } from '../context/MembershipContext';
@@ -118,20 +118,11 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
 
         {id === 'joker' && (
           <>
-            {/* FIX ROUND, owner decision: no standing member discount
-                anymore -- one flat price, no note. PERFORMANCE ROUND: a
-                short supporting line above the price, and a new button
-                label -- see deckPricing.ts. */}
-            <View style={styles.jokerDeckPriceBlock}>
-              <Text style={styles.jokerPhoneBreakLine} testID="deck-phone-break-line">
-                {DECK_PHONE_BREAK_LINE}
-              </Text>
-              <View style={styles.jokerDeckPriceRow} testID="deck-price-row">
-                <Text style={styles.jokerDeckPrice} testID="deck-price-value">
-                  {DECK_REGULAR_PRICE}
-                </Text>
-              </View>
-            </View>
+            {/* STABILITY ROUND, owner decision: the price block above this
+                row is gone -- the divider that used to sit above IT now
+                sits above this button row instead (jokerButtonRow, below),
+                and the supporting line (reworded in parentheses) moves to
+                directly below the row -- see deckPricing.ts. */}
             <View style={styles.jokerButtonRow}>
               <Pressable style={styles.verifyButton} onPress={onVerifyJoker} testID="verify-ownership-button">
                 <Text style={styles.verifyButtonText}>VERIFY OWNERSHIP</Text>
@@ -144,6 +135,9 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
                 <Text style={styles.getDeckButtonText}>{DECK_BUTTON_LABEL}</Text>
               </ExternalLinkPressable>
             </View>
+            <Text style={styles.jokerPhoneBreakLine} testID="deck-phone-break-line">
+              {DECK_PHONE_BREAK_LINE}
+            </Text>
           </>
         )}
       </View>
@@ -267,34 +261,26 @@ const styles = StyleSheet.create({
   cardStatusEarned: {
     color: colors.gold,
   },
-  jokerDeckPriceBlock: {
-    marginTop: 14,
-    paddingTop: 14,
-    borderTopWidth: 1,
-    borderTopColor: colors.hairline,
-  },
+  // STABILITY ROUND: now the line BELOW the button row -- same muted
+  // body style as every other entry point, a modest top gap under the
+  // row it now follows.
   jokerPhoneBreakLine: {
     color: colors.textMuted,
     fontFamily: fonts.body,
     fontSize: 13,
     textAlign: 'center',
-    marginBottom: 6,
+    marginTop: 10,
   },
-  jokerDeckPriceRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 8,
-  },
-  jokerDeckPrice: {
-    color: colors.text,
-    fontFamily: fonts.headline,
-    fontSize: 20,
-    letterSpacing: 0.5,
-  },
+  // STABILITY ROUND: the divider that used to sit above the (now-removed)
+  // price block moves here instead, directly above this button row --
+  // the one thing above these two buttons in this card now.
   jokerButtonRow: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 10,
+    marginTop: 14,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: colors.hairline,
   },
   verifyButton: {
     flex: 1,

@@ -11,7 +11,6 @@ import { UnreadCountBadge } from './UnreadCountBadge';
 import { useChallenge } from '../context/ChallengeContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { useDocsInbox } from '../context/DocsInboxContext';
-import { useGroupChatUnread } from '../context/GroupChatUnreadContext';
 import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileContext';
 import { useTour } from '../context/TourContext';
 import { useWorkoutLog } from '../context/WorkoutLogContext';
@@ -26,7 +25,6 @@ type Props = {
   onOpenProfile: () => void;
   onOpenMemberships: () => void;
   onOpenMyWorkouts: () => void;
-  onOpenGroupChat: () => void;
   onOpenCloseFriends: () => void;
   onOpenMessages: () => void;
   onOpenAdminRoster: () => void;
@@ -67,7 +65,6 @@ export function SidebarDrawer({
   onOpenProfile,
   onOpenMemberships,
   onOpenMyWorkouts,
-  onOpenGroupChat,
   onOpenCloseFriends,
   onOpenMessages,
   onOpenAdminRoster,
@@ -88,7 +85,6 @@ export function SidebarDrawer({
   const isAdmin = useCanModerate();
   const inbox = useDocsInbox();
   const docsInboxUnread = inbox.threads.some((t) => t.unread);
-  const { unreadCount: groupChatUnreadCount } = useGroupChatUnread();
   // Real admin only (not the dev-preview OR) — a regular member must never
   // even see the tier-preview toggle or the tour-reset dev control, let
   // alone flip them.
@@ -130,13 +126,23 @@ export function SidebarDrawer({
       meta: String(myWorkoutsCount),
       onPress: () => openNested(onOpenMyWorkouts),
     },
-    {
-      key: 'group-chat',
-      label: "DOC'S GROUP CHAT",
-      icon: 'chatbubbles-outline',
-      badgeCount: groupChatUnreadCount,
-      onPress: () => openNested(onOpenGroupChat),
-    },
+    // STABILITY ROUND, owner decision, final: DOC'S GROUP CHAT is removed
+    // from this menu entirely — the top-right chat icon is now the ONE
+    // way into the chat, app-wide (see AppTopBar.tsx's own
+    // open-group-chat icon, which already carried its own identical
+    // unread badge independently of this file, untouched). Opening it
+    // from here used openNested(), which deliberately leaves this whole
+    // drawer mounted underneath the chat's own full-bleed overlay — a
+    // real, reproduced double-mount (this entire SidebarDrawer render
+    // tree PLUS the full DocsGroupChatScreen, including a fresh set of
+    // Realtime channel subscriptions, all active at once) that was a
+    // genuine contributing factor in a real-device freeze/black-screen
+    // report. See AGENTS.md's STABILITY ROUND writeup for the full
+    // investigation; removing this row (and the matching desktop-sidebar
+    // link, IdentitySidebar.tsx) eliminates the double-mount by
+    // construction, not just by convention, since there is no longer any
+    // code path that can set groupChatOpen true while this drawer's own
+    // sidebarOpen stays true.
     // Admin's own messaging surface is DOC'S INBOX, not MESSAGE DOC
     // DIRECTLY (which is just the member-side "message Doc" thread —
     // pointless for Doc himself). Sits right below MY WORKOUTS, near the
