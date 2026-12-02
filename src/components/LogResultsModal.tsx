@@ -333,7 +333,13 @@ export function LogResultsModal({ visible, onClose, dayKey, workoutTitle, dateLa
 
           <Text style={styles.label}>PHOTO / VIDEO</Text>
           <View style={styles.mediaWrap}>
-            <MediaAttachmentPicker media={log.media} onChange={handleMediaChange} />
+            {/* POLISH ROUND, item 3 -- only POST TO COMMUNITY (runPost,
+                via addWodResultPost -> resolveMedia) genuinely re-uploads
+                this attachment; SAVE RESULTS writes wod_completions
+                directly with no Storage upload at all (a real, separate,
+                pre-existing gap -- see AGENTS.md's Round 28 writeup), so
+                `uploading` is deliberately scoped to postStatus alone. */}
+            <MediaAttachmentPicker media={log.media} onChange={handleMediaChange} uploading={postStatus === 'busy' && !!log.media} />
           </View>
 
           <View style={styles.actionRow}>

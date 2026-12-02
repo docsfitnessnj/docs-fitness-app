@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from './AppPressable';
+import { LoadingImage } from './LoadingImage';
 import { GiphyGif, fetchTrendingGifs, searchGifs } from '../lib/giphy';
 import { useDebouncedValue } from '../lib/useDebouncedValue';
 import { useFocusRing } from '../lib/useFocusRing';
@@ -98,7 +99,7 @@ export function GifPicker({ onSelect, onClose }: Props) {
               style={styles.tile}
               testID={`gif-picker-result-${gif.id}`}
             >
-              <Image source={{ uri: gif.gridUrl }} style={styles.tileImage} resizeMode="cover" />
+              <LoadingImage uri={gif.gridUrl} style={styles.tileImage} resizeMode="cover" />
             </AppPressable>
           ))
         )}

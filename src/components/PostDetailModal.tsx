@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { Image, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
 import { Avatar } from './Avatar';
 import { GifPicker } from './GifPicker';
+import { LoadingImage } from './LoadingImage';
 import { MediaViewer } from './MediaViewer';
 import { ModalHeader } from './ModalHeader';
 import { PostAuthorBadges } from './PostAuthorBadges';
@@ -145,7 +146,7 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
           {post.media && (
             <AppPressable onPress={() => setViewerOpen(true)} testID="post-detail-media">
               {post.media.type === 'image' ? (
-                <Image source={{ uri: post.media.uri }} style={styles.media} resizeMode="cover" />
+                <LoadingImage uri={post.media.uri} style={styles.media} resizeMode="cover" />
               ) : (
                 <View style={styles.mediaVideo}>
                   <Ionicons name="play-circle" size={48} color={colors.white} />
@@ -204,8 +205,8 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
                     </View>
                     {!!comment.text && <Text style={styles.commentText}>{comment.text}</Text>}
                     {!!comment.mediaUrl && (
-                      <Image
-                        source={{ uri: comment.mediaUrl }}
+                      <LoadingImage
+                        uri={comment.mediaUrl}
                         style={styles.commentGifImage}
                         resizeMode="cover"
                         testID={`comment-gif-${comment.id}`}
@@ -254,7 +255,7 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
         )}
         {commentGifUrl && (
           <View style={styles.commentGifPreview} testID="post-detail-gif-preview">
-            <Image source={{ uri: commentGifUrl }} style={styles.commentGifPreviewImage} />
+            <LoadingImage uri={commentGifUrl} style={styles.commentGifPreviewImage} />
             <AppPressable
               style={styles.commentGifPreviewRemove}
               onPress={() => setCommentGifUrl(null)}

@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Animated,
-  Easing,
   FlatList,
   Image,
   KeyboardAvoidingView,
@@ -23,6 +21,8 @@ import { Avatar } from '../components/Avatar';
 import { DocsBadge } from '../components/brand/DocsBadge';
 import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { GifPicker } from '../components/GifPicker';
+import { LoadingImage } from '../components/LoadingImage';
+import { MediaLoadingOverlay } from '../components/MediaLoadingOverlay';
 import { MediaViewer } from '../components/MediaViewer';
 import { ModalHeader } from '../components/ModalHeader';
 import { PostAuthorBadges } from '../components/PostAuthorBadges';
@@ -220,44 +220,24 @@ function MediaReactionRow({
   );
 }
 
-// A thin gold bar along the bottom of a pending photo/video bubble, driven
-// by real upload progress from the storage upload (see uploadFileWithProgress
-// in supabaseClient.ts) — a 26-second video takes ~20-25s on real wifi, and
-// the bubble used to just sit there gray and silent the whole time, which
-// read as frozen rather than working. `progress` is a 0-1 fraction once
-// real progress is available, or the literal string 'indeterminate' when it
-// isn't (no session token yet, or any other reason the progress-tracked
-// upload path couldn't be used) — see useGroupChat.ts's uploadGroupChatFile,
-// which always prefers real progress and only ever falls back to this.
+// POLISH ROUND, item 3 -- replaces the old gold horizontal bar + "SENDING"
+// label with the one shared sending overlay (MediaLoadingOverlay, dark
+// tone) every other upload surface in this app now uses: a real progress
+// sweep when useGroupChat.ts's own uploadGroupChatFile has a progress-
+// tracked upload underway (a photo, or a video on a path with a session
+// token for the progress-tracked XHR), or an honest indeterminate spin
+// when it doesn't -- the same real-progress-or-honest-spin rule this file
+// already followed before this round, just reusing the shared ring
+// mechanism (Doc's Stories own pattern, Round 67) instead of a bespoke bar.
 function UploadProgressOverlay({ progress }: { progress: number | 'indeterminate' | undefined }) {
   return (
-    <View style={styles.uploadOverlay} pointerEvents="none" testID="group-chat-upload-progress">
-      <Text style={styles.uploadLabel}>SENDING</Text>
-      {typeof progress === 'number' ? (
-        <View style={styles.uploadTrack}>
-          <View style={[styles.uploadFill, { width: `${Math.min(100, Math.max(4, Math.round(progress * 100)))}%` }]} />
-        </View>
-      ) : (
-        <IndeterminateUploadBar />
-      )}
-    </View>
-  );
-}
-
-function IndeterminateUploadBar() {
-  const anim = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.timing(anim, { toValue: 1, duration: 1100, easing: Easing.inOut(Easing.ease), useNativeDriver: true })
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [anim]);
-  const translateX = anim.interpolate({ inputRange: [0, 1], outputRange: ['-120%', '120%'] });
-  return (
-    <View style={styles.uploadTrack}>
-      <Animated.View style={[styles.uploadFill, styles.uploadFillIndeterminate, { transform: [{ translateX }] }]} />
-    </View>
+    <MediaLoadingOverlay
+      tone="dark"
+      size={32}
+      progress={typeof progress === 'number' ? progress : undefined}
+      indeterminate={typeof progress !== 'number'}
+      testID="group-chat-upload-progress"
+    />
   );
 }
 
@@ -313,6 +293,15 @@ const MessageRow = React.memo(function MessageRow({
   // distinct key) just track that and swap in an honest fallback instead.
   const [photoFailed, setPhotoFailed] = useState(false);
   const [thumbFailed, setThumbFailed] = useState(false);
+  // POLISH ROUND, item 2 -- tracks whether the real bytes have actually
+  // decoded and painted yet, so the shared MediaLoadingOverlay (below) can
+  // cover the box until then instead of the blank "under a second of
+  // white" a real device reported. Reset isn't needed per-message here --
+  // each FlatList row remounts fresh per distinct message id (see the
+  // comment on photoFailed/thumbFailed above), so these always start
+  // false for a genuinely new message.
+  const [photoLoaded, setPhotoLoaded] = useState(false);
+  const [thumbLoaded, setThumbLoaded] = useState(false);
 
   const confirmDelete = () => {
     showAlert('Delete This Message?', "This can't be undone.", [
@@ -374,10 +363,19 @@ const MessageRow = React.memo(function MessageRow({
                     <Image
                       source={{ uri: message.thumbnailUrl }}
                       style={styles.messageVideoThumb}
+                      onLoad={() => setThumbLoaded(true)}
                       onError={() => setThumbFailed(true)}
                     />
                   )}
                   <Ionicons name="play-circle" size={40} color={colors.white} style={styles.messageVideoPlayIcon} />
+                  {/* POLISH ROUND, item 2 -- only a real thumbnail that's
+                      actually still loading gets the spinner; no
+                      thumbnail at all (capture failed, or an older
+                      message) is the intentional green-placeholder-plus-
+                      play-icon state, never "loading." */}
+                  {!!message.thumbnailUrl && !thumbFailed && !thumbLoaded && (
+                    <MediaLoadingOverlay tone="dark" testID="group-chat-video-thumb-loading" />
+                  )}
                   {message.pending && <UploadProgressOverlay progress={message.uploadProgress} />}
                 </View>
               ) : photoFailed ? (
@@ -393,8 +391,15 @@ const MessageRow = React.memo(function MessageRow({
                   <Image
                     source={{ uri: message.mediaUrl! }}
                     style={styles.messagePhoto}
+                    onLoad={() => setPhotoLoaded(true)}
                     onError={() => setPhotoFailed(true)}
                   />
+                  {/* POLISH ROUND, item 1 -- the real "blank white box for
+                      under a second" bug: never a bare background while
+                      the photo (a real remote URL, or the Round 82
+                      downscaled local blob preview for a still-pending
+                      send) decodes. */}
+                  {!photoLoaded && <MediaLoadingOverlay tone="light" testID="group-chat-photo-loading" />}
                   {message.pending && <UploadProgressOverlay progress={message.uploadProgress} />}
                 </View>
               )}
@@ -603,7 +608,7 @@ function Composer({
               <Ionicons name="videocam" size={16} color={colors.white} />
             </View>
           ) : (
-            <Image source={{ uri: media.uri }} style={styles.composerMediaImage} />
+            <LoadingImage uri={media.uri} style={styles.composerMediaImage} />
           )}
           <AppPressable style={styles.composerMediaRemove} onPress={() => setMedia(null)} testID="group-chat-remove-photo">
             <Ionicons name="close" size={12} color={colors.white} />
@@ -617,7 +622,7 @@ function Composer({
               <Ionicons name="chevron-back" size={16} color={colors.textMuted} />
               <Text style={styles.gifBackText}>BACK TO GIFS</Text>
             </AppPressable>
-            <Image source={{ uri: selectedGifUrl }} style={styles.gifSelectedImage} resizeMode="contain" />
+            <LoadingImage uri={selectedGifUrl} style={styles.gifSelectedImage} resizeMode="contain" />
             <AppPressable style={styles.gifSelectedSend} onPress={handleSendSelectedGif} testID="group-chat-send-gif">
               <Text style={styles.gifSelectedSendText}>SEND</Text>
             </AppPressable>
@@ -1264,46 +1269,6 @@ const styles = StyleSheet.create({
   messageVideoPlayIcon: {
     // Sits on top of the thumbnail image (or the plain green placeholder,
     // if there isn't one) — same position either way.
-  },
-  // PART 4 — visible upload progress on a pending photo/video bubble,
-  // replacing the old silent gray dimming (messageRowPending's opacity
-  // still applies to the row as a whole, but this scrim+bar reads clearly
-  // as "actively sending" rather than frozen even dimmed). Anchored to the
-  // bottom edge of the 180x180 media box; the parent's overflow:hidden
-  // clips it to the same rounded corners.
-  uploadOverlay: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    paddingHorizontal: 8,
-    paddingTop: 16,
-    paddingBottom: 6,
-    backgroundColor: 'rgba(5,76,61,0.55)',
-  },
-  uploadLabel: {
-    color: colors.white,
-    fontFamily: fonts.labelBold,
-    fontSize: 9,
-    letterSpacing: 1.2,
-    marginBottom: 4,
-  },
-  uploadTrack: {
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.35)',
-    overflow: 'hidden',
-  },
-  uploadFill: {
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: colors.gold,
-  },
-  // The indeterminate fallback: a fixed-width gold segment that sweeps
-  // back and forth across the track (see IndeterminateUploadBar) instead
-  // of filling left-to-right, since there's no real fraction to report.
-  uploadFillIndeterminate: {
-    width: '40%',
   },
   reactionRow: {
     flexDirection: 'row',

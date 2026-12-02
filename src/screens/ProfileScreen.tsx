@@ -299,7 +299,13 @@ export function ProfileScreen({ visible, onClose, memberId }: Props) {
 
       <ScrollView contentContainerStyle={styles.body}>
           <AppPressable onPress={pickPhoto} style={styles.photoWrap} testID="profile-photo-picker">
-            <Avatar name={displayName} uri={draftPhotoUri} size={96} />
+            {/* POLISH ROUND, item 3 -- SAVE genuinely re-uploads a freshly
+                picked/cropped photo (updateProfile -> uploadAvatar,
+                ProfileContext.tsx); `uploading` shows the sending overlay
+                over the already-visible local preview for exactly that
+                window, never for an unrelated field edit saving alongside
+                an unchanged photo. */}
+            <Avatar name={displayName} uri={draftPhotoUri} size={96} uploading={saving && draftPhotoUri !== photoUri} />
             <View style={styles.photoEditBadge}>
               <Ionicons name="camera" size={16} color={colors.white} />
             </View>

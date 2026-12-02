@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AppPressable } from '../components/AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused, useNavigation, useRoute } from '@react-navigation/native';
 import { Avatar } from '../components/Avatar';
 import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { CreatePostModal } from '../components/CreatePostModal';
+import { LoadingImage } from '../components/LoadingImage';
 import { PostAuthorBadges } from '../components/PostAuthorBadges';
 import { PostDetailModal } from '../components/PostDetailModal';
 import { renderWeeklyReleaseBody } from '../components/WeeklyReleasePostBody';
@@ -208,7 +209,7 @@ function PostCard({
             {post.media && (
               <View style={styles.thumbnail}>
                 {post.media.type === 'image' ? (
-                  <Image source={{ uri: post.media.uri }} style={styles.thumbnailImage} />
+                  <LoadingImage uri={post.media.uri} style={styles.thumbnailImage} />
                 ) : (
                   <Ionicons name="videocam-outline" size={22} color={colors.textMuted} />
                 )}
@@ -229,7 +230,7 @@ function PostCard({
             {post.media && (
               <View style={styles.thumbnail}>
                 {post.media.type === 'image' ? (
-                  <Image source={{ uri: post.media.uri }} style={styles.thumbnailImage} />
+                  <LoadingImage uri={post.media.uri} style={styles.thumbnailImage} />
                 ) : (
                   <Ionicons name="videocam-outline" size={22} color={colors.textMuted} />
                 )}

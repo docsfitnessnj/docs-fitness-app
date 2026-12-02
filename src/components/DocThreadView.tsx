@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Image, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -12,6 +12,8 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LoadingImage } from './LoadingImage';
+import { MediaLoadingOverlay } from './MediaLoadingOverlay';
 import { MediaViewer } from './MediaViewer';
 import { SafeAreaBottomFill } from './SafeAreaBottomFill';
 import { DocMessage, SendMessageInput, VoiceNote } from '../context/DocsInboxContext';
@@ -104,6 +106,13 @@ export function DocThreadView({ messages, onSend, onUnsend, initialDraft, emptyS
   const [draftHeight, setDraftHeight] = useState(MIN_INPUT_HEIGHT);
   const draftFocusRing = useFocusRing();
   const [media, setMedia] = useState<MediaAttachment | null>(null);
+  // POLISH ROUND, item 3 -- this screen's own send() used to clear `media`
+  // immediately, before the real upload (uploadMessageFile,
+  // DocsInboxContext.tsx) even started, so there was never anything left
+  // to show a sending state ON. `sending` now gates both when `media`
+  // actually clears (only on a genuine success) and the dark overlay
+  // rendered over the still-visible local preview below.
+  const [sending, setSending] = useState(false);
   const [photoPromptVisible, setPhotoPromptVisible] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordedVoice, setRecordedVoice] = useState<VoiceNote | null>(null);
@@ -141,13 +150,18 @@ export function DocThreadView({ messages, onSend, onUnsend, initialDraft, emptyS
     const mediaToSend = media;
     setDraft('');
     setDraftHeight(MIN_INPUT_HEIGHT);
-    setMedia(null);
     setPhotoPromptVisible(false);
+    // `media` stays visible (now under the sending overlay, below) for the
+    // whole real upload -- only cleared on a genuine success, so a
+    // failure never has to "restore" anything it never actually lost.
+    setSending(true);
     const ok = await onSend({ text, media: mediaToSend });
-    if (!ok) {
+    setSending(false);
+    if (ok) {
+      setMedia(null);
+    } else {
       showAlert("Couldn't Send", "That message didn't go through. Check your connection and try again.");
       setDraft(text);
-      setMedia(mediaToSend);
     }
   };
 
@@ -244,7 +258,7 @@ export function DocThreadView({ messages, onSend, onUnsend, initialDraft, emptyS
             {message.media && (
               <AppPressable onPress={() => setViewerMedia(message.media!)} testID={`message-media-${message.id}`}>
                 {message.media.type === 'image' ? (
-                  <Image source={{ uri: message.media.uri }} style={styles.bubbleImage} />
+                  <LoadingImage uri={message.media.uri} style={styles.bubbleImage} />
                 ) : (
                   <View style={styles.bubbleVideo}>
                     <Ionicons name="play-circle" size={40} color={colors.white} />
@@ -272,15 +286,23 @@ export function DocThreadView({ messages, onSend, onUnsend, initialDraft, emptyS
         {media && (
           <View style={styles.mediaPreviewWrap} testID="message-media-preview">
             {media.type === 'image' ? (
-              <Image source={{ uri: media.uri }} style={styles.mediaPreviewThumb} />
+              <LoadingImage uri={media.uri} style={styles.mediaPreviewThumb} uploading={sending} />
             ) : (
               <View style={[styles.mediaPreviewThumb, styles.mediaPreviewVideo]}>
                 <Ionicons name="videocam" size={16} color={colors.white} />
+                {/* POLISH ROUND, item 3 -- no real upload progress is
+                    tracked for this send path (plain supabase.storage
+                    .upload(), DocsInboxContext.tsx), so this is the honest
+                    indeterminate spin, same as a video send anywhere else
+                    in the app that has no progress-tracked path either. */}
+                {sending && <MediaLoadingOverlay tone="dark" testID="message-media-preview-uploading" />}
               </View>
             )}
-            <AppPressable style={styles.mediaPreviewRemove} onPress={() => setMedia(null)} testID="message-media-remove">
-              <Ionicons name="close" size={12} color={colors.white} />
-            </AppPressable>
+            {!sending && (
+              <AppPressable style={styles.mediaPreviewRemove} onPress={() => setMedia(null)} testID="message-media-remove">
+                <Ionicons name="close" size={12} color={colors.white} />
+              </AppPressable>
+            )}
           </View>
         )}
 

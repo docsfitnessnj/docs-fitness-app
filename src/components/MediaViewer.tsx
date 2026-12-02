@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Animated,
   GestureResponderEvent,
-  Image,
   NativeTouchEvent,
   Platform,
   StyleSheet,
@@ -14,6 +13,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { AppModal } from './AppModal';
 import { AppPressable } from './AppPressable';
+import { LoadingImage } from './LoadingImage';
+import { MediaLoadingOverlay } from './MediaLoadingOverlay';
 import { ViewableMedia } from '../lib/media';
 import {
   canShareFilesOfType,
@@ -176,13 +177,19 @@ export function MediaViewer({ media, onClose, filenameHint = 'docs-fitness-media
           ) : (
             // Image and gif both render here -- a GIF is just an <img> the
             // browser already animates natively, same as any other image.
-            <Image
-              source={{ uri: media.uri }}
+            // POLISH ROUND, item 2 -- 'dark' tone: this viewer's own
+            // backdrop is near-black (styles.container below), so the
+            // shared spinner reads as "the photo is loading," not a
+            // separate bright flash of its own.
+            <LoadingImage
+              uri={media.uri}
               style={[
                 styles.image,
                 { transform: [{ translateX: translate.x }, { translateY: translate.y }, { scale }] },
               ]}
               resizeMode="contain"
+              tone="dark"
+              testID="media-viewer-image"
             />
           )}
         </View>
@@ -428,6 +435,14 @@ function VideoPane({ uri, posterUri }: { uri: string; posterUri?: string }) {
   const [codecVerdict, setCodecVerdict] = useState<CodecVerdict>('checking');
   const [hasInteracted, setHasInteracted] = useState(false);
   const isDesktop = useIsDesktop();
+  // POLISH ROUND, item 2 -- "no black or white box while it buffers,"
+  // for the one real case this viewer could still show one: a video with
+  // no captured poster frame at all (Community, Message Doc -- see
+  // media.ts's own comment on posterUri, which only Group Chat populates).
+  // The browser's own native `poster` attribute already covers the other
+  // case; this is a belt-and-suspenders spinner for when there's nothing
+  // for that attribute to show.
+  const [firstFrameReady, setFirstFrameReady] = useState(false);
 
   // PART 3 — asks the file's own container what codec it actually carries
   // (videoCodec.ts, via a couple of small HTTP Range reads against the
@@ -493,6 +508,15 @@ function VideoPane({ uri, posterUri }: { uri: string; posterUri?: string }) {
       if (posterUri) el.poster = posterUri;
     }
   }, [uri, posterUri]);
+
+  useEffect(() => {
+    setFirstFrameReady(false);
+    const el = viewRef.current?.nativeRef?.current ?? null;
+    if (!el) return;
+    const onReady = () => setFirstFrameReady(true);
+    el.addEventListener('loadeddata', onReady);
+    return () => el.removeEventListener('loadeddata', onReady);
+  }, [uri]);
 
   useEffect(() => {
     setHasInteracted(false);
@@ -581,6 +605,9 @@ function VideoPane({ uri, posterUri }: { uri: string; posterUri?: string }) {
             style={StyleSheet.absoluteFill}
             testID="media-viewer-video-tap-fullscreen"
           />
+        )}
+        {!posterUri && !firstFrameReady && !cannotPlay && (
+          <MediaLoadingOverlay tone="dark" testID="media-viewer-video-loading" />
         )}
         {cannotPlay && (
           <View style={styles.undecodableBanner} testID="media-viewer-undecodable" pointerEvents="none">
