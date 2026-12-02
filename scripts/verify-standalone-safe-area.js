@@ -22558,11 +22558,20 @@ async function run() {
       await dismissNudge(page);
       await page.waitForTimeout(400);
 
-      const feedLoadingVisible = await page.getByTestId('media-loading-overlay').isVisible().catch(() => false);
+      // POLISH ROUND 2 (item 1): this post's own photo now renders through
+      // FeedMediaThumbnail, which passes an explicit, per-post testID down
+      // into LoadingImage -- the overlay's own derived id is now namespaced
+      // (`post-media-<id>-image-loading`), never the bare generic default
+      // this check used to look for. Collision-safe by design (several
+      // photos can be on screen in the same feed at once), confirmed
+      // correct by reading LoadingImage.tsx directly before updating this
+      // selector to match.
+      const feedOverlayTestId = 'post-media-polish-feed-post-1-image-loading';
+      const feedLoadingVisible = await page.getByTestId(feedOverlayTestId).isVisible().catch(() => false);
       if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-community-feed-photo-loading.png') }).catch(() => {});
       resolveFeedPhoto();
       await page.waitForTimeout(500);
-      const feedLoadingGone = (await page.getByTestId('media-loading-overlay').count().catch(() => -1)) === 0;
+      const feedLoadingGone = (await page.getByTestId(feedOverlayTestId).count().catch(() => -1)) === 0;
       record(
         "[polish/community-feed-photo] a post's own thumbnail shows the branded loading overlay (never a blank box) until it genuinely decodes",
         feedLoadingVisible && feedLoadingGone,
