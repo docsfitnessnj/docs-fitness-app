@@ -179,7 +179,17 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
           <View style={styles.composeDivider} />
 
           <View style={styles.composeToolbar}>
-            <MediaAttachmentPicker media={media} onChange={setMedia} compact />
+            {/* POLISH ROUND, item 3 -- SUBMIT genuinely uploads a picked
+                attachment (resolveMedia -> uploadCommunityMedia,
+                CommunityContext.tsx) before the real database write;
+                `uploading` shows the sending overlay over the still-
+                visible local preview for exactly that window. */}
+            <MediaAttachmentPicker
+              media={media}
+              onChange={setMedia}
+              compact
+              uploading={submitStatus === 'busy' && !!media}
+            />
           </View>
           </View>
         </ScrollView>

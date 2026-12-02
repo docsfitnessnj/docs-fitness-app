@@ -22165,6 +22165,573 @@ async function run() {
     }
   }
 
+
+  // ===========================================================================
+  // POLISH ROUND -- no white flash, branded loading state for every upload
+  // and every piece of media. A new, shared MediaLoadingOverlay (an
+  // off-white #FBFBF9 box + a green CircularProgressRing in the ordinary
+  // 'light' tone, or a translucent dark scrim + white ring in the 'dark'
+  // tone used over a full-bleed black viewer or any SENDING overlay) fills
+  // the exact box a photo/video/GIF/avatar already reserves, replacing a
+  // bare blank frame between "nothing yet" and "genuinely decoded." A real
+  // device reported this specifically for a group chat photo send; the
+  // same gap existed on every other media surface in the app, confirmed by
+  // reading each one directly before touching it, per AGENTS.md.
+  // ===========================================================================
+  {
+    const dismissNudge = async (page) => {
+      if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+        await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(400);
+      }
+    };
+    // A small, controllable "network fetch" whose own response is held
+    // open until the check itself releases it -- the one mechanism every
+    // scenario below reuses to make an otherwise sub-second loading state
+    // actually observable (and screenshot-able) rather than racing it.
+    function gatedRoute(page, url, contentType, body) {
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      page.route(url, async (route) => {
+        await gate;
+        await route.fulfill({ status: 200, contentType, body });
+      });
+      return () => release();
+    }
+
+    // --- Group chat, VIEWING a received photo. ---
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      registerGroupChatMock(page, [
+        gcRow('polish-photo-1', '', 10, {
+          media_url: 'https://example.test/polish-group-chat-photo.jpg',
+          media_type: 'image',
+          media_width: 300,
+          media_height: 200,
+        }),
+      ]);
+      const resolvePhoto = gatedRoute(page, 'https://example.test/polish-group-chat-photo.jpg', 'image/png', ASPECT_RATIO_FIXTURE_PNG);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissNudge(page);
+      await page.getByTestId('open-group-chat').click({ timeout: 8000 }).catch(() => {});
+      await page.getByTestId('group-chat-initial-loading').waitFor({ state: 'hidden', timeout: 6000 }).catch(() => {});
+      await page.waitForTimeout(400);
+
+      const loadingVisibleBeforeResolve = await page.getByTestId('group-chat-photo-loading').isVisible().catch(() => false);
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-group-chat-photo-loading.png') }).catch(() => {});
+      resolvePhoto();
+      await page.waitForTimeout(500);
+      const loadingGoneAfterResolve = (await page.getByTestId('group-chat-photo-loading').count().catch(() => -1)) === 0;
+      const realImgLoaded = await page
+        .evaluate(() => {
+          const box = document.querySelector('[data-testid^="group-chat-message-media-box-"]');
+          const img = box ? box.querySelector('img') : null;
+          return !!img && img.complete && img.naturalWidth > 0;
+        })
+        .catch(() => false);
+      record(
+        '[polish/group-chat-photo-viewing] a received photo shows the branded loading overlay (never a blank box) until it genuinely decodes, then fades in to a real loaded image',
+        loadingVisibleBeforeResolve && loadingGoneAfterResolve && realImgLoaded,
+        JSON.stringify({ loadingVisibleBeforeResolve, loadingGoneAfterResolve, realImgLoaded })
+      );
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-group-chat-photo-loaded.png') }).catch(() => {});
+      await context.close();
+    }
+
+    // --- Group chat, VIEWING a received video's poster thumbnail --
+    // "the thumbnail or poster while it loads," item 2's own exact wording. ---
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      registerGroupChatMock(page, [
+        gcRow('polish-video-1', '', 10, {
+          media_url: 'https://example.test/polish-group-chat-video.mp4',
+          media_type: 'video',
+          thumbnail_url: 'https://example.test/polish-group-chat-video-thumb.jpg',
+          media_width: 300,
+          media_height: 200,
+        }),
+      ]);
+      const resolveThumb = gatedRoute(page, 'https://example.test/polish-group-chat-video-thumb.jpg', 'image/png', ASPECT_RATIO_FIXTURE_PNG);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissNudge(page);
+      await page.getByTestId('open-group-chat').click({ timeout: 8000 }).catch(() => {});
+      await page.getByTestId('group-chat-initial-loading').waitFor({ state: 'hidden', timeout: 6000 }).catch(() => {});
+      await page.waitForTimeout(400);
+
+      const thumbLoadingVisible = await page.getByTestId('group-chat-video-thumb-loading').isVisible().catch(() => false);
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-group-chat-video-loading.png') }).catch(() => {});
+      resolveThumb();
+      await page.waitForTimeout(500);
+      const thumbLoadingGone = (await page.getByTestId('group-chat-video-thumb-loading').count().catch(() => -1)) === 0;
+      record(
+        "[polish/group-chat-video-thumb] a video message's poster thumbnail shows the branded loading overlay until it decodes, never a black/blank box while it buffers",
+        thumbLoadingVisible && thumbLoadingGone,
+        JSON.stringify({ thumbLoadingVisible, thumbLoadingGone })
+      );
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-group-chat-video-loaded.png') }).catch(() => {});
+      await context.close();
+    }
+
+    // --- Group chat, SENDING a photo: the member's own item shows the
+    // loading state over its still-visible local (already-downscaled blob)
+    // preview from the instant they hit send, gating the real storage
+    // upload the exact same way the Stability round's own optimistic-
+    // preview check already does. ---
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await seedSignedInSession(page, USER_ID);
+      registerGroupChatMock(page, [gcRow('polish-m1', 'hey', 20)]);
+      let uploadRelease;
+      const uploadGate = new Promise((resolve) => { uploadRelease = resolve; });
+      await page.route('**/storage/v1/object/group-chat-media/**', async (route) => {
+        await uploadGate;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ Key: 'group-chat-media/polish-test.jpg', Id: 'mock-upload-id' }) });
+      });
+      await page.route('**/storage/v1/object/public/group-chat-media/**', (route) =>
+        route.fulfill({ status: 200, contentType: 'image/jpeg', body: LARGE_JPEG_FIXTURE })
+      );
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissNudge(page);
+      await page.getByTestId('open-group-chat').click({ timeout: 8000 }).catch(() => {});
+      await page.getByTestId('group-chat-initial-loading').waitFor({ state: 'hidden', timeout: 6000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      await page.getByTestId('group-chat-attach-photo').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(200);
+      const [fileChooser] = await Promise.all([
+        page.waitForEvent('filechooser', { timeout: 5000 }),
+        page.getByText('Photo Library', { exact: false }).click({ timeout: 5000 }),
+      ]);
+      await fileChooser.setFiles({ name: 'polish-photo.jpg', mimeType: 'image/jpeg', buffer: LARGE_JPEG_FIXTURE });
+      await page.waitForTimeout(300);
+      await page.getByTestId('group-chat-send').click({ timeout: 5000 }).catch(() => {});
+
+      await page
+        .locator('[data-testid^="group-chat-message-pending-"]')
+        .first()
+        .waitFor({ state: 'visible', timeout: 8000 })
+        .catch(() => {});
+      await page.waitForTimeout(150);
+      const sendingOverlayVisible = await page.getByTestId('group-chat-upload-progress').isVisible().catch(() => false);
+      const pendingPreviewSrc = await page
+        .evaluate(() => {
+          const boxes = Array.from(document.querySelectorAll('[data-testid^="group-chat-message-media-box-"]'));
+          const box = boxes[boxes.length - 1];
+          const img = box ? box.querySelector('img') : null;
+          return img ? img.getAttribute('src') : null;
+        })
+        .catch(() => null);
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-group-chat-photo-sending.png') }).catch(() => {});
+      uploadRelease();
+      await page.waitForTimeout(600);
+      const sendingOverlayGoneAfterUpload = (await page.getByTestId('group-chat-upload-progress').count().catch(() => -1)) === 0;
+      record(
+        '[polish/group-chat-photo-sending] the instant a photo is sent, the loading overlay shows over the already-visible local (downscaled blob) preview, and clears once the real upload finishes',
+        sendingOverlayVisible && !!pendingPreviewSrc && pendingPreviewSrc.startsWith('blob:') && sendingOverlayGoneAfterUpload,
+        JSON.stringify({ sendingOverlayVisible, pendingPreviewSrc, sendingOverlayGoneAfterUpload })
+      );
+      await context.close();
+    }
+
+    // --- GIF picker: a single trending GIF's own grid tile shows the
+    // loading state until its real gridUrl decodes, then selecting it
+    // moves to the "about to send" preview -- the SAME shared LoadingImage,
+    // now showing the real send-quality rendition, a separate, typically
+    // larger file with its own genuine decode time. Shared by both DOC'S
+    // GROUP CHAT and the Community comment composer (GifPicker.tsx's own
+    // comment); testing it via the former covers the one shared component
+    // both use. ---
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await page.route('https://api.giphy.com/v1/gifs/trending*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: [
+              {
+                id: 'polish-gif-1',
+                title: 'Polish Test',
+                images: {
+                  fixed_width_downsampled: { url: 'https://example.test/polish-gif-grid.gif', width: '200', height: '200' },
+                  downsized_medium: { url: 'https://example.test/polish-gif-send.gif', width: '400', height: '400' },
+                },
+              },
+            ],
+          }),
+        })
+      );
+      const resolveGrid = gatedRoute(page, 'https://example.test/polish-gif-grid.gif', 'image/png', ASPECT_RATIO_FIXTURE_PNG);
+      await seedSignedInSession(page, USER_ID);
+      registerGroupChatMock(page, [gcRow('polish-gm1', 'hi', 20)]);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissNudge(page);
+      await page.getByTestId('open-group-chat').click({ timeout: 8000 }).catch(() => {});
+      await page.getByTestId('group-chat-initial-loading').waitFor({ state: 'hidden', timeout: 6000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      await page.getByTestId('group-chat-attach-gif').click({ timeout: 5000 }).catch(() => {});
+      await page.getByTestId('gif-picker-result-polish-gif-1').waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+
+      const tileLoadingVisible = await page.getByTestId('media-loading-overlay').isVisible().catch(() => false);
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-gif-tile-loading.png') }).catch(() => {});
+      resolveGrid();
+      await page.waitForTimeout(500);
+      const tileLoadingGone = (await page.getByTestId('media-loading-overlay').count().catch(() => -1)) === 0;
+      record(
+        '[polish/gif-picker-tile] a GIF picker grid tile shows the branded loading overlay until its real gridUrl decodes, then fades in',
+        tileLoadingVisible && tileLoadingGone,
+        JSON.stringify({ tileLoadingVisible, tileLoadingGone })
+      );
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-gif-tile-loaded.png') }).catch(() => {});
+
+      const resolveSend = gatedRoute(page, 'https://example.test/polish-gif-send.gif', 'image/png', ASPECT_RATIO_FIXTURE_PNG);
+      await page.getByTestId('gif-picker-result-polish-gif-1').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      const selectedLoadingVisible = await page.getByTestId('media-loading-overlay').isVisible().catch(() => false);
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-gif-selected-loading.png') }).catch(() => {});
+      resolveSend();
+      await page.waitForTimeout(500);
+      const selectedLoadingGone = (await page.getByTestId('media-loading-overlay').count().catch(() => -1)) === 0;
+      const sendButtonVisible = await page.getByTestId('group-chat-send-gif').isVisible().catch(() => false);
+      record(
+        '[polish/gif-selected-preview] after picking a GIF, its own full send-quality preview (before SEND) also shows the branded loading overlay until decoded, never a blank box',
+        selectedLoadingVisible && selectedLoadingGone && sendButtonVisible,
+        JSON.stringify({ selectedLoadingVisible, selectedLoadingGone, sendButtonVisible })
+      );
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-gif-selected-loaded.png') }).catch(() => {});
+      await context.close();
+    }
+
+    // --- Community feed, VIEWING a post's own photo thumbnail. ---
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      const resolveFeedPhoto = gatedRoute(
+        page,
+        '**/storage/v1/object/public/community-media/**',
+        'image/png',
+        ASPECT_RATIO_FIXTURE_PNG
+      );
+      await page.route('**/rest/v1/community_posts*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              id: 'polish-feed-post-1',
+              title: 'Polish Feed Test',
+              body: 'Testing the loading state.',
+              category: 'General',
+              kind: 'text',
+              media_url: `${BASE}/storage/v1/object/public/community-media/polish-feed-photo.png`,
+              media_type: 'image',
+              workout_title: null,
+              workout_notes: null,
+              workout_results_line: null,
+              is_pb: false,
+              pinned: false,
+              created_at: new Date().toISOString(),
+              author_id: USER_ID,
+              profiles: { display_name: 'Test Member' },
+              community_comments: [],
+              community_reactions: [],
+            },
+          ]),
+        })
+      );
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissNudge(page);
+      await page.waitForTimeout(400);
+
+      const feedLoadingVisible = await page.getByTestId('media-loading-overlay').isVisible().catch(() => false);
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-community-feed-photo-loading.png') }).catch(() => {});
+      resolveFeedPhoto();
+      await page.waitForTimeout(500);
+      const feedLoadingGone = (await page.getByTestId('media-loading-overlay').count().catch(() => -1)) === 0;
+      record(
+        "[polish/community-feed-photo] a post's own thumbnail shows the branded loading overlay (never a blank box) until it genuinely decodes",
+        feedLoadingVisible && feedLoadingGone,
+        JSON.stringify({ feedLoadingVisible, feedLoadingGone })
+      );
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-community-feed-photo-loaded.png') }).catch(() => {});
+      await context.close();
+    }
+
+    // --- Profile photo: the editable 96px avatar on the Profile screen
+    // genuinely crosses SPINNER_THRESHOLD, so a slow-loading real
+    // avatar_url shows the branded spinner, never the initials fallback
+    // (that fallback is reserved for every OTHER, much smaller member
+    // avatar in the app -- tested separately below). Same screen, then
+    // SENDING a freshly picked+cropped photo: the dark sending overlay
+    // shows over the fresh local preview while the real avatars upload
+    // is gated, clearing once SAVE finishes. ---
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      const resolveAvatar = gatedRoute(page, 'https://example.test/polish-profile-photo.jpg', 'image/png', ASPECT_RATIO_FIXTURE_PNG);
+      await page.route('**/rest/v1/profiles*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              display_name: 'Test Member',
+              instagram_handle: '',
+              favorite_quote: '',
+              avatar_url: 'https://example.test/polish-profile-photo.jpg',
+              how_train: 'boathouse',
+              is_admin: false,
+              show_tomorrows_workout: true,
+              tour_completed_at: new Date(Date.now() - 30 * 86400000).toISOString(),
+              group_chat_muted: false,
+            },
+          ]),
+        })
+      );
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissNudge(page);
+      await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      await page.getByTestId('sidebar-profile').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+
+      const profileLoadingVisible = await page.getByTestId('avatar-loading').isVisible().catch(() => false);
+      const noInitialsWhileLoading = (await page.getByTestId('avatar-initials').count().catch(() => -1)) === 0;
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-profile-photo-loading.png') }).catch(() => {});
+      resolveAvatar();
+      await page.waitForTimeout(500);
+      const profileLoadingGone = (await page.getByTestId('avatar-loading').count().catch(() => -1)) === 0;
+      const profilePhotoShown = await page.getByTestId('avatar-photo').isVisible().catch(() => false);
+      record(
+        '[polish/profile-photo-viewing] the 96px editable profile photo shows a real branded spinner (never the initials fallback) while its real avatar_url loads, then the real photo',
+        profileLoadingVisible && noInitialsWhileLoading && profileLoadingGone && profilePhotoShown,
+        JSON.stringify({ profileLoadingVisible, noInitialsWhileLoading, profileLoadingGone, profilePhotoShown })
+      );
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-profile-photo-loaded.png') }).catch(() => {});
+
+      let uploadAvatarRelease;
+      const uploadAvatarGate = new Promise((resolve) => { uploadAvatarRelease = resolve; });
+      await page.route('**/storage/v1/object/avatars/**', async (route) => {
+        await uploadAvatarGate;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ Key: 'avatars/polish-test.jpg', Id: 'mock-upload-id' }) });
+      });
+      const [avatarFileChooser] = await Promise.all([
+        page.waitForEvent('filechooser', { timeout: 5000 }),
+        page.getByTestId('profile-photo-picker').click({ timeout: 5000 }),
+      ]).catch(() => [null]);
+      if (avatarFileChooser) {
+        await avatarFileChooser.setFiles({ name: 'polish-avatar.png', mimeType: 'image/png', buffer: ASPECT_RATIO_FIXTURE_PNG });
+        await page.waitForTimeout(500);
+        await page.getByTestId('crop-confirm').click({ timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(800);
+        await page.getByTestId('save-profile').click({ timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(400);
+
+        const sendingOverlayVisible = await page.getByTestId('avatar-uploading').isVisible().catch(() => false);
+        if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-profile-photo-sending.png') }).catch(() => {});
+        uploadAvatarRelease();
+        await page.waitForTimeout(600);
+        const sendingOverlayGone = (await page.getByTestId('avatar-uploading').count().catch(() => -1)) === 0;
+        record(
+          '[polish/profile-photo-sending] saving a freshly picked+cropped photo shows the dark sending overlay over the local preview until the real avatars upload finishes',
+          sendingOverlayVisible && sendingOverlayGone,
+          JSON.stringify({ sendingOverlayVisible, sendingOverlayGone })
+        );
+      } else {
+        record('[polish/profile-photo-sending] saving a freshly picked+cropped photo shows the dark sending overlay over the local preview until the real avatars upload finishes', false, 'file chooser never fired');
+      }
+      await context.close();
+    }
+
+    // --- Member avatar at a TINY size (36px, the signed-in member's own
+    // post-author avatar on the Community feed -- well under
+    // SPINNER_THRESHOLD): initials show while a real avatar_url is still
+    // loading, never a spinner or a blank circle, per item 2's own
+    // explicit carve-out. ---
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      const resolveTinyAvatar = gatedRoute(page, 'https://example.test/polish-tiny-avatar.jpg', 'image/png', ASPECT_RATIO_FIXTURE_PNG);
+      await page.route('**/rest/v1/profiles*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              display_name: 'Test Member',
+              instagram_handle: '',
+              favorite_quote: '',
+              avatar_url: 'https://example.test/polish-tiny-avatar.jpg',
+              how_train: 'boathouse',
+              is_admin: false,
+              show_tomorrows_workout: true,
+              tour_completed_at: new Date(Date.now() - 30 * 86400000).toISOString(),
+              group_chat_muted: false,
+            },
+          ]),
+        })
+      );
+      await page.route('**/rest/v1/community_posts*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              id: 'polish-avatar-post-1',
+              title: 'Avatar Fallback Test',
+              body: 'Testing the tiny-avatar fallback.',
+              category: 'General',
+              kind: 'text',
+              media_url: null,
+              media_type: null,
+              workout_title: null,
+              workout_notes: null,
+              workout_results_line: null,
+              is_pb: false,
+              pinned: false,
+              created_at: new Date().toISOString(),
+              author_id: USER_ID,
+              profiles: { display_name: 'Test Member' },
+              community_comments: [],
+              community_reactions: [],
+            },
+          ]),
+        })
+      );
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissNudge(page);
+      await page.waitForTimeout(400);
+
+      const initialsShownTiny = await page.getByTestId('avatar-initials').first().isVisible().catch(() => false);
+      const noSpinnerTiny = (await page.getByTestId('avatar-loading').count().catch(() => -1)) === 0;
+      resolveTinyAvatar();
+      await page.waitForTimeout(500);
+      const photoShownAfter = await page.getByTestId('avatar-photo').first().isVisible().catch(() => false);
+      record(
+        '[polish/member-avatar-tiny-fallback] a 36px member avatar falls back to the existing initials style (never a spinner) while a real avatar_url is still loading, then shows the real photo once it decodes',
+        initialsShownTiny && noSpinnerTiny && photoShownAfter,
+        JSON.stringify({ initialsShownTiny, noSpinnerTiny, photoShownAfter })
+      );
+      await context.close();
+    }
+
+    // --- Doc's Story, VIEWING a photo. ---
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await page.route('**/rest/v1/rpc/stories_feed*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              id: 'polish-story-1',
+              media_url: 'https://example.test/polish-story-photo.jpg',
+              media_type: 'photo',
+              created_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+            },
+          ]),
+        })
+      );
+      const resolveStoryPhoto = gatedRoute(page, 'https://example.test/polish-story-photo.jpg', 'image/png', ASPECT_RATIO_FIXTURE_PNG);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissNudge(page);
+      await page.getByTestId('story-ring-doc').click({ timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(400);
+
+      const storyLoadingVisible = await page.getByTestId('story-photo-loading').isVisible().catch(() => false);
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-story-photo-loading.png') }).catch(() => {});
+      resolveStoryPhoto();
+      await page.waitForTimeout(500);
+      const storyLoadingGone = (await page.getByTestId('story-photo-loading').count().catch(() => -1)) === 0;
+      const storyPhotoVisible = await page.getByTestId('story-photo').isVisible().catch(() => false);
+      record(
+        "[polish/story-photo-viewing] Doc's Story photo shows the branded (dark-tone) loading overlay until it genuinely decodes, then the real photo",
+        storyLoadingVisible && storyLoadingGone && storyPhotoVisible,
+        JSON.stringify({ storyLoadingVisible, storyLoadingGone, storyPhotoVisible })
+      );
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-story-photo-loaded.png') }).catch(() => {});
+      await context.close();
+    }
+
+    // --- Doc's Story, VIEWING a video: confirms the NEW branded overlay
+    // testID specifically (story-video-loading), layered on top of the
+    // existing Round 68 hidden-until-ready mechanism (untouched by this
+    // round) -- previously that mechanism left only the plain black
+    // backdrop showing through with no loading signal at all. ---
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await page.route('**/rest/v1/rpc/stories_feed*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              id: 'polish-story-video-1',
+              media_url: `${BASE}/__fixtures__/polish-story-video.mp4`,
+              media_type: 'video',
+              created_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+            },
+          ]),
+        })
+      );
+      let storyVideoFirstRequest = true;
+      await page.route('**/__fixtures__/polish-story-video.mp4', async (route) => {
+        if (storyVideoFirstRequest) {
+          storyVideoFirstRequest = false;
+          await new Promise((r) => setTimeout(r, 400));
+        }
+        await route.fulfill({ status: 200, contentType: 'video/mp4', body: STORY_H264_FIXTURE });
+      });
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissNudge(page);
+      await page.getByTestId('story-ring-doc').click({ timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(100);
+
+      const storyVideoLoadingVisibleEarly = await page.getByTestId('story-video-loading').isVisible().catch(() => false);
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-story-video-loading.png') }).catch(() => {});
+      await page.waitForTimeout(700);
+      const storyVideoLoadingGone = (await page.getByTestId('story-video-loading').count().catch(() => -1)) === 0;
+      record(
+        "[polish/story-video-viewing] Doc's Story video shows the branded loading overlay while its first frame decodes, never a bare black box",
+        storyVideoLoadingVisibleEarly && storyVideoLoadingGone,
+        JSON.stringify({ storyVideoLoadingVisibleEarly, storyVideoLoadingGone })
+      );
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-story-video-loaded.png') }).catch(() => {});
+      await context.close();
+    }
+  }
+
   await browser.close();
   console.log('\n=== SUMMARY ===');
   const failed = results.filter((r) => !r.pass);

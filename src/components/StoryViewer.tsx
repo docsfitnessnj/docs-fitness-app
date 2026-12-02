@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Image, PanResponder, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, PanResponder, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { AppModal } from './AppModal';
+import { LoadingImage } from './LoadingImage';
+import { MediaLoadingOverlay } from './MediaLoadingOverlay';
 import { ScreenErrorBoundary } from './ScreenErrorBoundary';
 import { StoryItem, useStories } from '../context/StoriesContext';
 import { browserCanDecodeHevc, detectVideoCodecFromUrl } from '../lib/videoCodec';
@@ -226,6 +228,14 @@ function VideoSegment({
         onFirstFrameRender={() => setFrameReady(true)}
         testID="story-video"
       />
+      {/* POLISH ROUND, item 2 -- the real device fix for "no black box
+          while it buffers": while hiddenUntilReady keeps the real video
+          invisible (above), this spinner fills exactly the same window
+          instead of the plain black backdrop showing through with no
+          signal at all that anything is loading. */}
+      {!frameReady && codecVerdict !== 'known-undecodable' && (
+        <MediaLoadingOverlay tone="dark" testID="story-video-loading" />
+      )}
       {frameReady && buffering && codecVerdict !== 'known-undecodable' && (
         <View style={styles.bufferingOverlay} testID="story-buffering" pointerEvents="none">
           <ActivityIndicator color={colors.white} size="small" />
@@ -469,7 +479,13 @@ export function StoryViewer({ stories, startIndex, onClose, isAdmin = false }: P
               // below) when the ratios differ, instead of the old "cover"
               // crop, which is what zoomed and cropped the owner's real
               // posted 1080x1350 portrait photo.
-              <Image source={{ uri: current.mediaUri }} style={StyleSheet.absoluteFill} resizeMode="contain" testID="story-photo" />
+              <LoadingImage
+                uri={current.mediaUri}
+                style={StyleSheet.absoluteFill}
+                resizeMode="contain"
+                tone="dark"
+                testID="story-photo"
+              />
             )}
           </ScreenErrorBoundary>
         </View>

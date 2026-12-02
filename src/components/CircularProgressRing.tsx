@@ -20,6 +20,13 @@ type Props = {
   // page/card background) so the sweep reads as a genuine ring, not a
   // solid disc with a dim halo.
   trackColor: string;
+  // POLISH ROUND: this component is now reused by MediaLoadingOverlay
+  // (shared media loading/sending spinner) on top of its original
+  // Stories-only call site -- defaulting to the original hardcoded value
+  // keeps StoryRow.tsx's own two call sites, and every pre-existing check
+  // that reads this id, byte-for-byte unchanged; a new caller passes its
+  // own testID so the two mechanisms never collide on one id.
+  testID?: string;
 };
 
 const KEYFRAMES_ID = 'docs-fitness-story-ring-spin';
@@ -50,7 +57,15 @@ function injectSpinKeyframes() {
   document.head.appendChild(style);
 }
 
-export function CircularProgressRing({ size, strokeWidth, progress = 0, indeterminate = false, color, trackColor }: Props) {
+export function CircularProgressRing({
+  size,
+  strokeWidth,
+  progress = 0,
+  indeterminate = false,
+  color,
+  trackColor,
+  testID = 'story-upload-progress-ring',
+}: Props) {
   useEffect(() => {
     injectSpinKeyframes();
   }, []);
@@ -85,7 +100,7 @@ export function CircularProgressRing({ size, strokeWidth, progress = 0, indeterm
   const innerSize = Math.max(0, size - strokeWidth * 2);
 
   return (
-    <View testID="story-upload-progress-ring" style={outerStyle}>
+    <View testID={testID} style={outerStyle}>
       <View style={{ width: innerSize, height: innerSize, borderRadius: innerSize / 2, backgroundColor: trackColor }} />
     </View>
   );

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Image, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LoadingImage } from './LoadingImage';
+import { MediaLoadingOverlay } from './MediaLoadingOverlay';
 import { MediaAttachment } from '../lib/media';
 import { useMediaPicker } from '../lib/useMediaPicker';
 import { colors, fonts } from '../theme';
@@ -13,6 +15,14 @@ type Props = {
   // "add" button Log Results still uses — same picker and preview either
   // way, just a slimmer trigger when nothing's attached yet.
   compact?: boolean;
+  // POLISH ROUND, item 3 -- forces the sending overlay on top of the
+  // already-visible local preview while CreatePostModal/LogResultsModal's
+  // own SAVE/POST action is actually uploading this attachment
+  // (CommunityContext.tsx's resolveMedia -> uploadCommunityMedia). No real
+  // progress is tracked for that upload path, so this is the same honest
+  // indeterminate spin every other no-progress-tracked upload in this app
+  // already falls back to.
+  uploading?: boolean;
 };
 
 // Fraction of the screen's own height the preview may use before it caps
@@ -41,7 +51,7 @@ const DEFAULT_PREVIEW_RATIO = 4 / 3;
 // composer — same picker, same thumbnail-preview-with-remove/replace
 // pattern, so an attachment picked in one place looks and behaves like one
 // picked in the other.
-export function MediaAttachmentPicker({ media, onChange, compact }: Props) {
+export function MediaAttachmentPicker({ media, onChange, compact, uploading }: Props) {
   const { pick } = useMediaPicker(onChange);
   const { height: screenHeight } = useWindowDimensions();
   const [naturalRatio, setNaturalRatio] = useState<number | null>(null);
@@ -101,8 +111,8 @@ export function MediaAttachmentPicker({ media, onChange, compact }: Props) {
     return (
       <View style={styles.previewWrap} testID="media-preview">
         {media.type === 'image' ? (
-          <Image
-            source={{ uri: media.uri }}
+          <LoadingImage
+            uri={media.uri}
             // 'contain' always: once the real ratio is known the box
             // matches it exactly (nothing cropped); before that, or if it
             // never arrives, contain is what keeps the whole photo visible
@@ -111,11 +121,13 @@ export function MediaAttachmentPicker({ media, onChange, compact }: Props) {
             // maxHeight actually binds.
             resizeMode="contain"
             style={[styles.previewImage, { aspectRatio: ratio, maxHeight }]}
+            uploading={uploading}
           />
         ) : (
           <View style={styles.previewVideo}>
             <Ionicons name="videocam" size={26} color={colors.white} />
             <Text style={styles.previewVideoText}>VIDEO ATTACHED</Text>
+            {uploading && <MediaLoadingOverlay tone="dark" testID="media-preview-video-uploading" />}
           </View>
         )}
         <View style={styles.previewActions}>
