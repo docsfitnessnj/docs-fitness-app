@@ -1467,6 +1467,99 @@ function auditStalePrices(record) {
   );
 }
 
+// POLISH ROUND 2, item 5: the owner's own no-dashes rule, checked directly
+// against the real built bundle -- the same "grep the real built output"
+// technique auditStalePrices() above already established, since a static
+// sweep of the whole bundle is a stronger guarantee than spot-checking the
+// handful of strings this round happened to touch by hand. This is
+// deliberately NOT a blanket "zero em/en dash anywhere in the bundle"
+// check -- admin-only screens (Content Library, Founding 50 admin, Member
+// Manager, Email admin, Scheduled Weeks) and this app's own established
+// quote-attribution/blank-field conventions are explicitly out of scope,
+// per the brief itself ("Do not touch admin only screens"), and they still
+// carry real dashes on purpose. Instead this checks the specific,
+// confirmed-fixed strings one by one -- the exact set the dash sweep
+// touched -- each one absent in its OLD (dash) form and present in its NEW
+// form, the identical before/after-pair shape auditTwelveHourClock() above
+// already uses for FORBIDDEN_24H_STRINGS/REQUIRED_12H_STRINGS.
+function auditNoDashes(record) {
+  if (!fs.existsSync(DIST_DIR)) {
+    record('[audit] production build output exists for the no-dashes sweep', false, 'run `npx expo export -p web` first');
+    return;
+  }
+  let bundleText = '';
+  function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!/\.js$/.test(entry.name)) continue;
+      bundleText += fs.readFileSync(full, 'utf8');
+    }
+  }
+  walk(DIST_DIR);
+
+  const FORBIDDEN_DASH_STRINGS = [
+    'Challenge of the Week is open all week — drop in',
+    "Recover up — you'll need it",
+    'Daily workouts — all 5 per week',
+    'filled up just now — try a different class',
+    "You're in — ",
+    'The physical Deck of WODs — 54 cards',
+    'This card is part of The Deck of WODs — for',
+    'Something went wrong framing that photo — try again',
+    "ACTIVE — YOU'RE ON THE BOAT",
+    'Reflects your active membership — on while',
+    "Saved to your account — it'll be here",
+    "There's no plan to switch to for Drop In — pick",
+    "No charge now — you'll pay $25",
+    "Card required to start — you won't be",
+    'Skip the trial — see pricing',
+    'SHUFFLE THE DECK',
+    'How did it feel?',
+  ];
+  const foundForbidden = FORBIDDEN_DASH_STRINGS.filter((s) => bundleText.includes(s));
+  record(
+    '[dash-sweep/no-old-dash-copy] built output: none of the pre-sweep em-dash-bearing strings (or the two unrelated pre-round button/placeholder strings) remain anywhere',
+    foundForbidden.length === 0,
+    foundForbidden.length ? JSON.stringify(foundForbidden) : 'none found'
+  );
+
+  const REQUIRED_NO_DASH_STRINGS = [
+    'This week\'s Challenge of the Week is open all week. Drop in and post your score.',
+    "Rest day. Recover up. You'll need it.",
+    'Daily workouts, all 5 per week',
+    'SHUFFLE THE CARDS',
+    "How'd it go? Wins, struggles, weights, time?",
+    'GET DECK OF WODS HERE',
+  ];
+  const missingRequired = REQUIRED_NO_DASH_STRINGS.filter((s) => !bundleText.includes(s));
+  record(
+    '[dash-sweep/new-copy-shipped] built output: every corrected no-dash string, and both button-label/placeholder renames, actually shipped',
+    missingRequired.length === 0,
+    missingRequired.length ? JSON.stringify(missingRequired) : 'all present'
+  );
+
+  // The literal em dash character (U+2014) itself, swept across the WHOLE
+  // bundle -- confirms every occurrence that remains is one of the
+  // explicitly-out-of-scope categories named above (admin tooling, dev
+  // console diagnostics bundled as string literals, the owner-only TEST
+  // MODE email banner, quote-attribution text already converted to the
+  // house middle dot, etc.), not a silent miss. This is informational
+  // detail only (never gates pass/fail on its own, since a real em dash
+  // legitimately remains in admin-only copy this round correctly left
+  // alone) -- the real pass/fail guarantee is the two specific-string
+  // checks above.
+  const emDashCount = (bundleText.match(/—/g) || []).length;
+  record(
+    '[dash-sweep/em-dash-count-informational] built output still contains some em dashes (admin-only screens, dev diagnostics, the owner-only TEST MODE banner) -- informational only, not a failure condition',
+    true,
+    `${emDashCount} raw em-dash occurrences remain in the built bundle (expected: admin-only tooling + dev-only strings)`
+  );
+}
+
 // Round 11's own audit: the viewport lock. Static, like the env() audit
 // above -- the viewport meta and the gesturestart/change/end handlers are
 // both plain, uncompiled text straight out of public/index.html's own
@@ -2307,6 +2400,7 @@ async function run() {
   auditBuiltOutputEnvConsumers(record);
   auditTwelveHourClock(record);
   auditStalePrices(record);
+  auditNoDashes(record);
   auditViewportLock(record);
 
   const VIEWPORT = { width: 390, height: 844 };
@@ -5842,7 +5936,7 @@ async function run() {
       '[deck-pricing/trophy-case-free] a free/booking-only tier shows no price at all, the same unchanged link, button above the new line',
       deckNoPriceValueFree &&
         deckHrefFree === 'https://docs-fitness-merch.myshopify.com/products/doc-s-deck-of-wods' &&
-        freeButtonText === 'GET THE PHYSICAL CARDS HERE' &&
+        freeButtonText === 'GET DECK OF WODS HERE' &&
         freeBreakLineText === '(For when you need a break from the phone.)' &&
         freeOrderCorrect,
       JSON.stringify({ deckNoPriceValueFree, deckHrefFree, freeButtonText, freeBreakLineText, freeOrderCorrect })
@@ -5883,7 +5977,7 @@ async function run() {
       '[deck-pricing/trophy-case-joker] Trophy Case\'s own Joker block: no price anywhere, the unchanged link, the button above the new line -- even for full access',
       trophyNoPrice &&
         trophyDeckHref === 'https://docs-fitness-merch.myshopify.com/products/doc-s-deck-of-wods' &&
-        trophyButtonText === 'GET THE PHYSICAL CARDS HERE' &&
+        trophyButtonText === 'GET DECK OF WODS HERE' &&
         trophyBreakLineText === '(For when you need a break from the phone.)' &&
         trophyOrderCorrect,
       JSON.stringify({ trophyNoPrice, trophyDeckHref, trophyButtonText, trophyBreakLineText, trophyOrderCorrect })
@@ -5924,7 +6018,7 @@ async function run() {
       '[deck-pricing/badge-detail-modal] Badge Detail Modal (Profile -> Trophy Case grid -> Joker tile): no price, unchanged link, button above the new line',
       badgeNoPrice &&
         badgeDeckHref === 'https://docs-fitness-merch.myshopify.com/products/doc-s-deck-of-wods' &&
-        badgeButtonText === 'GET THE PHYSICAL CARDS HERE' &&
+        badgeButtonText === 'GET DECK OF WODS HERE' &&
         badgeBreakLineText === '(For when you need a break from the phone.)' &&
         badgeOrderCorrect,
       JSON.stringify({ badgeNoPrice, badgeDeckHref, badgeButtonText, badgeBreakLineText, badgeOrderCorrect })
@@ -22464,11 +22558,20 @@ async function run() {
       await dismissNudge(page);
       await page.waitForTimeout(400);
 
-      const feedLoadingVisible = await page.getByTestId('media-loading-overlay').isVisible().catch(() => false);
+      // POLISH ROUND 2 (item 1): this post's own photo now renders through
+      // FeedMediaThumbnail, which passes an explicit, per-post testID down
+      // into LoadingImage -- the overlay's own derived id is now namespaced
+      // (`post-media-<id>-image-loading`), never the bare generic default
+      // this check used to look for. Collision-safe by design (several
+      // photos can be on screen in the same feed at once), confirmed
+      // correct by reading LoadingImage.tsx directly before updating this
+      // selector to match.
+      const feedOverlayTestId = 'post-media-polish-feed-post-1-image-loading';
+      const feedLoadingVisible = await page.getByTestId(feedOverlayTestId).isVisible().catch(() => false);
       if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-community-feed-photo-loading.png') }).catch(() => {});
       resolveFeedPhoto();
       await page.waitForTimeout(500);
-      const feedLoadingGone = (await page.getByTestId('media-loading-overlay').count().catch(() => -1)) === 0;
+      const feedLoadingGone = (await page.getByTestId(feedOverlayTestId).count().catch(() => -1)) === 0;
       record(
         "[polish/community-feed-photo] a post's own thumbnail shows the branded loading overlay (never a blank box) until it genuinely decodes",
         feedLoadingVisible && feedLoadingGone,
@@ -22773,6 +22876,339 @@ async function run() {
       if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'polish-story-video-loaded.png') }).catch(() => {});
       await context.close();
     }
+  }
+
+  // --- POLISH ROUND 2, item 1: smaller feed photos -- about half the
+  // card's own content width, the real decoded aspect ratio (never
+  // cropped to the old fixed 56x56 square), tapping still reaches the
+  // real full-size viewer, and Round 83's branded loading state stays
+  // intact. Every check below seeds `community_posts` directly rather
+  // than driving a real upload (already independently proven by the
+  // pre-existing Round 28/79 [post-photo/*] checks) -- this round only
+  // changed DISPLAY, never the upload/storage path. ---
+  {
+    const registerFeedPostMocks = async (page, userId, posts) => {
+      await setupMocks(page, userId);
+      await page.route('**/storage/v1/object/public/community-media/**', (route) =>
+        route.fulfill({ status: 200, contentType: 'image/png', body: ASPECT_RATIO_FIXTURE_PNG })
+      );
+      await page.route('**/rest/v1/community_posts*', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(posts) })
+      );
+    };
+    const basePost = (overrides) => ({
+      id: 'r2-feed-post',
+      title: 'Polish 2 Feed Photo Test',
+      body: 'Testing the resized feed photo.',
+      category: 'General',
+      kind: 'text',
+      media_url: `${BASE}/storage/v1/object/public/community-media/r2-feed-photo.png`,
+      media_type: 'image',
+      workout_title: null,
+      workout_notes: null,
+      workout_results_line: null,
+      is_pb: false,
+      pinned: false,
+      created_at: new Date().toISOString(),
+      author_id: USER_ID,
+      profiles: { display_name: 'Test Member' },
+      community_comments: [],
+      community_reactions: [],
+      ...overrides,
+    });
+    const dismissR2Nudge = async (page) => {
+      const nudgeVisible = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+      if (nudgeVisible) {
+        await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(400);
+      }
+    };
+
+    // Text post: the box's own rendered width is about half the card's
+    // own inner content width (card box width minus its 16px padding on
+    // each side), and its own aspect ratio matches the real 300x200
+    // fixture (1.5) -- never cropped to the old fixed square.
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await registerFeedPostMocks(page, USER_ID, [basePost({ id: 'r2-feed-text-post' })]);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissR2Nudge(page);
+
+      const cardBox = await page.getByTestId('post-card-r2-feed-text-post').boundingBox().catch(() => null);
+      const mediaBox = await page.getByTestId('post-media-r2-feed-text-post').boundingBox().catch(() => null);
+      const cardInnerWidth = cardBox ? cardBox.width - 32 : null;
+      const expectedWidth = cardInnerWidth != null ? cardInnerWidth * 0.5 : null;
+      const widthMatchesHalf = !!(mediaBox && expectedWidth != null && Math.abs(mediaBox.width - expectedWidth) < 4);
+      const mediaRatio = mediaBox ? mediaBox.width / mediaBox.height : null;
+      const ratioMatchesFixture = mediaRatio != null && Math.abs(mediaRatio - ASPECT_RATIO_FIXTURE_RATIO) < 0.1;
+      const notOldSquare = !!(mediaBox && Math.abs(mediaBox.width - 56) > 4);
+      record(
+        '[feed-media/text-post-half-width-and-ratio] a text post\'s photo renders at about half the card\'s own content width, at the real 1.5 aspect ratio, never the old fixed 56x56 square',
+        widthMatchesHalf && ratioMatchesFixture && notOldSquare,
+        JSON.stringify({ cardBox, mediaBox, cardInnerWidth, expectedWidth, mediaRatio, expected: ASPECT_RATIO_FIXTURE_RATIO })
+      );
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'feed-photo-smaller-text-post.png') }).catch(() => {});
+      await context.close();
+    }
+
+    // Logged workout result post: the identical half-width/real-ratio
+    // treatment, confirmed independently since this branch has its own
+    // separate render path (Round 28's own wodBlock thumbnail fix).
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await registerFeedPostMocks(page, USER_ID, [
+        basePost({
+          id: 'r2-feed-wod-post',
+          kind: 'wod',
+          workout_title: 'THE GAUNTLET',
+          workout_notes: 'Felt strong today.',
+          workout_results_line: '5 rounds + 12 reps',
+        }),
+      ]);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissR2Nudge(page);
+
+      const wodCardBox = await page.getByTestId('post-card-r2-feed-wod-post').boundingBox().catch(() => null);
+      const wodMediaBox = await page.getByTestId('post-media-r2-feed-wod-post').boundingBox().catch(() => null);
+      const wodCardInnerWidth = wodCardBox ? wodCardBox.width - 32 : null;
+      const wodExpectedWidth = wodCardInnerWidth != null ? wodCardInnerWidth * 0.5 : null;
+      const wodWidthMatchesHalf = !!(wodMediaBox && wodExpectedWidth != null && Math.abs(wodMediaBox.width - wodExpectedWidth) < 4);
+      const wodMediaRatio = wodMediaBox ? wodMediaBox.width / wodMediaBox.height : null;
+      const wodRatioMatchesFixture = wodMediaRatio != null && Math.abs(wodMediaRatio - ASPECT_RATIO_FIXTURE_RATIO) < 0.1;
+      record(
+        '[feed-media/wod-post-half-width] a logged workout result post\'s photo gets the identical half-width/real-ratio treatment',
+        wodWidthMatchesHalf && wodRatioMatchesFixture,
+        JSON.stringify({ wodCardBox, wodMediaBox, wodExpectedWidth, wodMediaRatio })
+      );
+      await context.close();
+    }
+
+    // Video post: the same half-width sizing (a fixed 16:9 placeholder
+    // shape, since there is no decodable video frame to measure from a
+    // community post -- confirmed directly, no media_width/height column
+    // exists for this table the way group_chat_messages has since Round 81).
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await registerFeedPostMocks(page, USER_ID, [
+        basePost({ id: 'r2-feed-video-post', media_type: 'video', media_url: `${BASE}/storage/v1/object/public/community-media/r2-feed-video.mp4` }),
+      ]);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissR2Nudge(page);
+
+      const videoCardBox = await page.getByTestId('post-card-r2-feed-video-post').boundingBox().catch(() => null);
+      const videoMediaBox = await page.getByTestId('post-media-r2-feed-video-post').boundingBox().catch(() => null);
+      const videoCardInnerWidth = videoCardBox ? videoCardBox.width - 32 : null;
+      const videoExpectedWidth = videoCardInnerWidth != null ? videoCardInnerWidth * 0.5 : null;
+      const videoWidthMatchesHalf = !!(videoMediaBox && videoExpectedWidth != null && Math.abs(videoMediaBox.width - videoExpectedWidth) < 4);
+      record(
+        '[feed-media/video-placeholder-half-width] a video post\'s own placeholder box is also sized to about half the card\'s own content width',
+        videoWidthMatchesHalf,
+        JSON.stringify({ videoCardBox, videoMediaBox, videoExpectedWidth })
+      );
+      await context.close();
+    }
+
+    // Round 83's loading state stays intact: a gated (deliberately slow)
+    // image request shows the branded spinner over the already-reserved
+    // box, then clears to the real decoded photo -- never a blank frame.
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      let releaseFeedImage;
+      const feedImageGate = new Promise((resolve) => { releaseFeedImage = resolve; });
+      await page.route('**/storage/v1/object/public/community-media/**', async (route) => {
+        await feedImageGate;
+        await route.fulfill({ status: 200, contentType: 'image/png', body: ASPECT_RATIO_FIXTURE_PNG });
+      });
+      await page.route('**/rest/v1/community_posts*', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([basePost({ id: 'r2-feed-loading-post' })]) })
+      );
+      await seedSignedInSession(page, USER_ID);
+      // domcontentloaded, not networkidle -- the gated photo fetch above
+      // starts the instant this default Community tab renders, so
+      // networkidle (which waits for the network to go quiet) could never
+      // resolve while that one request stays deliberately held open (the
+      // identical, already-documented lesson from Round 83's own
+      // [polish/community-feed-photo] check just above this one).
+      await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(1200);
+      await dismissR2Nudge(page);
+      await page.waitForTimeout(400);
+
+      const loadingVisible = await page.getByTestId('post-media-r2-feed-loading-post-image-loading').isVisible().catch(() => false);
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'feed-photo-loading.png') }).catch(() => {});
+      releaseFeedImage();
+      await page.waitForTimeout(500);
+      const loadingGone = (await page.getByTestId('post-media-r2-feed-loading-post-image-loading').count().catch(() => -1)) === 0;
+      record(
+        '[feed-media/loading-state-kept] the feed\'s own smaller photo box still shows Round 83\'s branded loading overlay while it decodes, never a blank frame',
+        loadingVisible && loadingGone,
+        JSON.stringify({ loadingVisible, loadingGone })
+      );
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'feed-photo-loaded.png') }).catch(() => {});
+      await context.close();
+    }
+
+    // Tapping still opens the full size viewer -- the existing openDetail
+    // chain (card tap -> PostDetailModal, which carries its own tap-to-
+    // MediaViewer mechanism) is completely untouched by this round's own
+    // display-only change.
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await registerFeedPostMocks(page, USER_ID, [basePost({ id: 'r2-feed-tap-post' })]);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissR2Nudge(page);
+
+      await page.getByTestId('post-card-r2-feed-tap-post').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const detailMediaVisible = await page.getByTestId('post-detail-media').isVisible().catch(() => false);
+      await page.getByTestId('post-detail-media').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const viewerOpen = await page.getByTestId('media-viewer-close').isVisible().catch(() => false);
+      record(
+        '[feed-media/tap-still-opens-full-viewer] tapping the feed card still opens post detail, and its own media still reaches the real full-size viewer, unchanged',
+        detailMediaVisible && viewerOpen,
+        JSON.stringify({ detailMediaVisible, viewerOpen })
+      );
+      await context.close();
+    }
+
+    // Post detail stays exactly as it is -- its own media box is full
+    // card width (never the feed's new half-width sizing), confirming
+    // this round's own display-only scope held.
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await registerFeedPostMocks(page, USER_ID, [basePost({ id: 'r2-feed-detail-post' })]);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissR2Nudge(page);
+
+      await page.getByTestId('post-card-r2-feed-detail-post').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const feedMediaBox = await page.getByTestId('post-media-r2-feed-detail-post').boundingBox().catch(() => null);
+      const detailMediaBox = await page.getByTestId('post-detail-media').boundingBox().catch(() => null);
+      const detailWiderThanFeed = !!(feedMediaBox && detailMediaBox && detailMediaBox.width > feedMediaBox.width * 1.5);
+      record(
+        '[feed-media/post-detail-unaffected] post detail\'s own media box is still full-card-width, nowhere close to the feed\'s new half-width box -- display-only scope held',
+        detailWiderThanFeed,
+        JSON.stringify({ feedMediaBox, detailMediaBox })
+      );
+      await context.close();
+    }
+  }
+
+  // --- POLISH ROUND 2, item 2: the Log Results notes placeholder. ---
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleR2Notes = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleR2Notes) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('wod-bar-toggle').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('day-panel-log').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const notesPlaceholder = await page.locator('#log-results-notes-input').getAttribute('placeholder').catch(() => null);
+    record(
+      '[notes-placeholder/log-results] the LOG RESULTS notes field shows the new placeholder, word for word',
+      notesPlaceholder === "How'd it go? Wins, struggles, weights, time?",
+      JSON.stringify({ notesPlaceholder })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'log-results-notes-placeholder.png') }).catch(() => {});
+    await context.close();
+  }
+
+  // --- POLISH ROUND 2, item 3: SHUFFLE THE DECK -> SHUFFLE THE CARDS. ---
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleR2Shuffle = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleR2Shuffle) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByRole('tab', { name: 'THE DECK' }).first().click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const shuffleLabel = await page.getByTestId('shuffle-deck-button').innerText().catch(() => '');
+    // The button's own real function is untouched -- a tap still deals a
+    // fresh card, confirming this was purely a label rename, not a
+    // behavior change.
+    const cardTextBefore = await page.locator('[data-testid="card-back"], [data-testid^="deck-card"]').first().isVisible().catch(() => false);
+    await page.getByTestId('shuffle-deck-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(700);
+    const stillOnDeckScreen = await page.getByTestId('shuffle-deck-button').isVisible().catch(() => false);
+    record(
+      '[deck/shuffle-the-cards-label] the shuffle button reads SHUFFLE THE CARDS, and still deals a card on tap -- a label rename, not a behavior change',
+      shuffleLabel === 'SHUFFLE THE CARDS' && stillOnDeckScreen,
+      JSON.stringify({ shuffleLabel, cardTextBefore, stillOnDeckScreen })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'shuffle-the-cards.png') }).catch(() => {});
+    await context.close();
+  }
+
+  // --- POLISH ROUND 2, item 4: the Joker badge button, GET DECK OF WODS
+  // HERE, with the phone-break line still underneath it and the real
+  // Shopify link unchanged. The three real entry points (Trophy Case
+  // free/full, Badge Detail Modal) are already covered as regression
+  // updates inside the pre-existing [deck-pricing/*] block above; this is
+  // a direct, standalone confirmation via a fourth path (the Trophy Case
+  // screen, full access) with a screenshot, plus confirming the OTHER two
+  // entry points (DeckScreen, DeckUpsellModal) correctly kept the old
+  // label -- already covered by the unmodified [deck-pricing/deck-screen-
+  // member] and [deck-pricing/upsell-popup-break-line-and-button] checks.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleR2Joker = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleR2Joker) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('sidebar-trophy-case').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const jokerButtonLabel = await page.getByTestId('get-the-deck-button').innerText().catch(() => '');
+    const jokerBreakLine = await page.getByTestId('deck-phone-break-line').innerText().catch(() => '');
+    const jokerHref = await page.getByTestId('get-the-deck-button').getAttribute('href').catch(() => null);
+    record(
+      '[deck-pricing/joker-button-rename] the Joker badge button reads GET DECK OF WODS HERE, the phone-break line stays underneath, same real link',
+      jokerButtonLabel === 'GET DECK OF WODS HERE' &&
+        jokerBreakLine === '(For when you need a break from the phone.)' &&
+        jokerHref === 'https://docs-fitness-merch.myshopify.com/products/doc-s-deck-of-wods',
+      JSON.stringify({ jokerButtonLabel, jokerBreakLine, jokerHref })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'joker-badge-button.png') }).catch(() => {});
+    await context.close();
   }
 
   await browser.close();

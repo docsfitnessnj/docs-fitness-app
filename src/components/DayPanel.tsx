@@ -286,7 +286,7 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
             <View style={styles.card}>
               <Text style={styles.cowDayLabel}>IT'S COW DAY</Text>
               <Text style={styles.cowDayText}>
-                This week's Challenge of the Week is open all week — drop in and post your score.
+                This week's Challenge of the Week is open all week. Drop in and post your score.
               </Text>
               <AppPressable style={styles.completeButton} onPress={() => navigateToTab('DocsCows')} testID="day-panel-go-to-cow">
                 <Text style={styles.completeButtonText}>GO TO THIS WEEK'S COW</Text>
@@ -406,7 +406,7 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
                 )}
                 <View style={styles.quoteBlock}>
                   <Text style={styles.quoteText}>"{sundaySetup.quote.text}"</Text>
-                  <Text style={styles.quoteAttribution}>— {sundaySetup.quote.attribution}</Text>
+                  <Text style={styles.quoteAttribution}>· {sundaySetup.quote.attribution}</Text>
                 </View>
               </View>
             )
@@ -420,7 +420,7 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
         ) : (
           <View style={styles.lockedCard}>
             <Ionicons name="moon-outline" size={24} color={colors.textMuted} />
-            <Text style={styles.lockedText}>Rest day. Recover up — you'll need it.</Text>
+            <Text style={styles.lockedText}>Rest day. Recover up. You'll need it.</Text>
           </View>
         ))}
 

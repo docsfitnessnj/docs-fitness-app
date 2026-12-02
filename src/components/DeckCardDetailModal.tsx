@@ -52,7 +52,7 @@ export function DeckCardDetailModal({ card, onClose, isComplete, onToggleComplet
               <Ionicons name="close" size={22} color={colors.textMuted} />
             </Pressable>
             <View style={styles.lockedBody}>
-              <JoinBoathouseLock subtext="This card is part of The Deck of WODs — for members." onUnlock={onClose} />
+              <JoinBoathouseLock subtext="This card is part of The Deck of WODs, for members." onUnlock={onClose} />
             </View>
           </Pressable>
         </Pressable>

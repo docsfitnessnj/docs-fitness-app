@@ -97,7 +97,7 @@ export function useClassBooking() {
           // The client's own capacity check above just missed a real race
           // (someone else took the last spot a moment earlier) — still a
           // dead end, just reported after the fact instead of before.
-          showAlert('Class Full', `${label} filled up just now — try a different class.`);
+          showAlert('Class Full', `${label} filled up just now. Try a different class.`);
         } else {
           showAlert("Couldn't Book That Class", result.message);
         }
@@ -124,7 +124,7 @@ export function useClassBooking() {
           classPack.refetch();
           showAlert("YOU'RE IN", `${label}\n${remaining - 1} classes left`);
         } else if (result.code === 'CLASS_FULL') {
-          showAlert('Class Full', `${label} filled up just now — try a different class.`);
+          showAlert('Class Full', `${label} filled up just now. Try a different class.`);
         } else {
           showAlert("Couldn't Book That Class", result.message);
         }
@@ -144,9 +144,9 @@ export function useClassBooking() {
           onPress: async () => {
             const result = await booking.book(session.id, 'first_class_free');
             if (result.ok) {
-              showAlert('Your First Class Is On Us', `You're in — ${label}.`);
+              showAlert('Your First Class Is On Us', `You're in: ${label}.`);
             } else if (result.code === 'CLASS_FULL') {
-              showAlert('Class Full', `${label} filled up just now — try a different class, your free first class is still waiting.`);
+              showAlert('Class Full', `${label} filled up just now. Try a different class, your free first class is still waiting.`);
             } else {
               showAlert("Couldn't Book That Class", result.message);
             }

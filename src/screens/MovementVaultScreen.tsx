@@ -189,7 +189,7 @@ export function MovementVaultScreen({ visible, onClose, initialMovementId, initi
                     color={colors.green}
                   />
                   <Text style={styles.referenceText} numberOfLines={1}>
-                    {ref.type === 'deck' ? `${deckCardLabel(ref.card)} — ${ref.card.title}` : ref.wod.title}
+                    {ref.type === 'deck' ? `${deckCardLabel(ref.card)} · ${ref.card.title}` : ref.wod.title}
                   </Text>
                   <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
                 </Pressable>

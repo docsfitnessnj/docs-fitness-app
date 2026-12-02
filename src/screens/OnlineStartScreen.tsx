@@ -47,7 +47,7 @@ export default function OnlineStartScreen({ onBack, onSkipToPricing }: Props) {
           <>
             <Text style={styles.title}>2 WEEKS FREE,{'\n'}ON US</Text>
             <Text style={styles.subtext}>
-              Full access to Doc's WODs, COWS, The Deck, and Community. Card required to start — you won't be
+              Full access to Doc's WODs, COWS, The Deck, and Community. Card required to start. You won't be
               charged until your trial ends, and you can cancel anytime.
             </Text>
           </>
@@ -62,7 +62,7 @@ export default function OnlineStartScreen({ onBack, onSkipToPricing }: Props) {
         </Pressable>
 
         <Pressable onPress={onSkipToPricing} hitSlop={8} style={styles.skipLink} testID="skip-to-pricing">
-          <Text style={styles.skipLinkText}>{founding ? 'See other plans' : 'Skip the trial — see pricing'}</Text>
+          <Text style={styles.skipLinkText}>{founding ? 'See other plans' : 'Skip the trial, see pricing'}</Text>
         </Pressable>
       </View>
     </View>

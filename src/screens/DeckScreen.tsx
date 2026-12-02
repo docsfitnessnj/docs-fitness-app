@@ -100,7 +100,7 @@ function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
         disabled={shuffling}
         testID="shuffle-deck-button"
       >
-        <Text style={styles.shuffleButtonText}>{shuffling ? 'SHUFFLING…' : 'SHUFFLE THE DECK'}</Text>
+        <Text style={styles.shuffleButtonText}>{shuffling ? 'SHUFFLING…' : 'SHUFFLE THE CARDS'}</Text>
       </Pressable>
 
       {/* STABILITY ROUND, owner decision: the price is gone, and the
@@ -330,7 +330,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 10,
   },
-  // STABILITY ROUND: the button now sits directly under SHUFFLE THE DECK
+  // STABILITY ROUND: the button now sits directly under SHUFFLE THE CARDS
   // -- marginTop:14 is exactly what the old break line (the first thing
   // after the shuffle button) used to carry, so the button lands at the
   // same vertical position the price block used to start at.

@@ -71,12 +71,12 @@ function useMembershipLine(): string {
   const { tier, hasActivePack, tenPackClassesRemaining } = useMembership();
   const parts: string[] = [];
   if (tier === 'ten_pack') {
-    parts.push(`10 CLASS PACK — ${tenPackClassesRemaining ?? 0} CLASSES LEFT`);
+    parts.push(`10 CLASS PACK · ${tenPackClassesRemaining ?? 0} CLASSES LEFT`);
   } else if (MANAGEABLE_TIERS.includes(tier)) {
     parts.push(membershipTierLabel(tier));
   }
   if (hasActivePack && tier !== 'ten_pack') {
-    parts.push(`10 CLASS PACK — ${tenPackClassesRemaining ?? 0} CLASSES LEFT`);
+    parts.push(`10 CLASS PACK · ${tenPackClassesRemaining ?? 0} CLASSES LEFT`);
   }
   return parts.join('   ·   ');
 }
@@ -411,7 +411,7 @@ export function ProfileScreen({ visible, onClose, memberId }: Props) {
 
           <ProfileBadgeCase />
 
-        <Text style={styles.footnote}>Saved to your account — it'll be here on any device you sign into.</Text>
+        <Text style={styles.footnote}>Saved to your account. It'll be here on any device you sign into.</Text>
       </ScrollView>
 
       <ProfilePhotoCropModal

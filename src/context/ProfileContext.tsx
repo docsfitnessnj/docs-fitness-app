@@ -232,7 +232,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
           console.error('[memberState:profile] fetch error', fetchError);
           setError(
             isBackendUnavailableError(fetchError)
-              ? "Can't load your profile right now — the backend isn't reachable."
+              ? "Can't load your profile right now. The backend isn't reachable."
               : fetchError.message
           );
           setLoading(false);
@@ -326,7 +326,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
           return { error: null };
         } catch (err) {
           const message = isBackendUnavailableError(err)
-            ? "Can't save your profile right now — the backend isn't reachable."
+            ? "Can't save your profile right now. The backend isn't reachable."
             : err instanceof Error
               ? err.message
               : 'Something went wrong saving your profile.';

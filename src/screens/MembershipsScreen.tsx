@@ -154,7 +154,7 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
   const chooseDropIn = () => {
     showAlert(
       'Drop In Is Paid Per Class',
-      "There's no plan to switch to for Drop In — pick a class on the schedule and pay $25 right there. Your first class at Doc's Fitness is free.",
+      "There's no plan to switch to for Drop In. Pick a class on the schedule and pay $25 right there. Your first class at Doc's Fitness is free.",
       [{ text: 'Got It' }]
     );
   };
@@ -174,7 +174,7 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
     const comparisonLine = plan.key === 'monthly_unlimited' ? priceDifferenceLine(tier, priceNumber(plan.price)) : '';
     showAlert(
       `Start Checkout For ${plan.name}?`,
-      `You'll go to Stripe to ${plan.key === 'monthly_unlimited' ? 'start' : 'buy'} ${plan.name} — ${plan.price}${plan.cadence}.${comparisonLine}`,
+      `You'll go to Stripe to ${plan.key === 'monthly_unlimited' ? 'start' : 'buy'} ${plan.name}: ${plan.price}${plan.cadence}.${comparisonLine}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {

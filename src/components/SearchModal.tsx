@@ -109,7 +109,7 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
     const deckResults: Result[] = fullContentAccess
       ? DECK_CARDS.filter((c) => isComplete(c.id) && (matchesWordStart(deckCardLabel(c), q) || matchesWordStart(c.title, q)))
           .slice(0, 8)
-          .map((c) => ({ id: `deck-${c.id}`, section: 'DECK CARDS', title: `${deckCardLabel(c)} — ${c.title}`, subtitle: c.format, cardId: c.id }))
+          .map((c) => ({ id: `deck-${c.id}`, section: 'DECK CARDS', title: `${deckCardLabel(c)} · ${c.title}`, subtitle: c.format, cardId: c.id }))
       : [];
 
     const communityResults: Result[] = posts

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AppPressable } from '../components/AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused, useNavigation, useRoute } from '@react-navigation/native';
@@ -59,6 +59,92 @@ function ComposerBar({ onOpen }: { onOpen: () => void }) {
   );
 }
 
+// POLISH ROUND 2, item 1 -- the feed's own box for a post's attached photo
+// or video, sized to about half the card's own content width rather than
+// the old fixed 56x56 square crop, and sized by the real photo's own
+// decoded aspect ratio rather than cropped to fit a box. Same "measure,
+// never guess" technique MediaAttachmentPicker.tsx already established
+// (Round 44/79) for exactly this shape of problem -- a plain window.Image()
+// probe on web (react-native-web's own onLoad forwards a browser Event
+// whose `target` goes stale one microtask after decode, confirmed directly
+// in that round), Image.getSize() on native, falling back to a sensible
+// default ratio if it never resolves so the box is never blank. A video
+// has no decodable frame to measure from here at all (no stored thumbnail
+// exists for a community post, confirmed directly -- community_posts
+// carries no media_width/media_height the way group_chat_messages does
+// since Round 81), so a video box uses a fixed 16:9 placeholder shape
+// instead of a measured one.
+const FEED_MEDIA_WIDTH_FRACTION = 0.5;
+const FEED_MEDIA_DEFAULT_RATIO = 4 / 3;
+const FEED_MEDIA_VIDEO_RATIO = 16 / 9;
+const FEED_MEDIA_MAX_HEIGHT = 240;
+
+function FeedMediaThumbnail({
+  media,
+  containerWidth,
+  testID,
+}: {
+  media: { uri: string; type: 'image' | 'video' };
+  containerWidth: number;
+  testID: string;
+}) {
+  const [naturalRatio, setNaturalRatio] = useState<number | null>(null);
+
+  useEffect(() => {
+    setNaturalRatio(null);
+    if (media.type !== 'image') return;
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || typeof window.Image !== 'function') {
+      let cancelled = false;
+      Image.getSize(
+        media.uri,
+        (w, h) => {
+          if (!cancelled && h > 0) setNaturalRatio(w / h);
+        },
+        () => {}
+      );
+      return () => {
+        cancelled = true;
+      };
+    }
+    let cancelled = false;
+    const probe = new window.Image();
+    probe.onload = () => {
+      if (cancelled) return;
+      const { naturalWidth: w, naturalHeight: h } = probe;
+      if (w && h) setNaturalRatio(w / h);
+    };
+    probe.src = media.uri;
+    return () => {
+      cancelled = true;
+    };
+  }, [media.uri, media.type]);
+
+  // Nothing measured yet (containerWidth itself still 0, before the card's
+  // own onLayout has ever fired) -- rather than render at a 0-width box for
+  // one frame, fall back to the same default-ratio-at-some-width shape
+  // MediaAttachmentPicker.tsx uses, just keyed off a flat value instead of
+  // the screen's own width, since this box is already deliberately small.
+  const width = containerWidth > 0 ? containerWidth * FEED_MEDIA_WIDTH_FRACTION : 160;
+
+  if (media.type === 'video') {
+    return (
+      <View
+        style={[styles.feedMediaWrap, styles.feedMediaVideo, { width, aspectRatio: FEED_MEDIA_VIDEO_RATIO, maxHeight: FEED_MEDIA_MAX_HEIGHT }]}
+        testID={testID}
+      >
+        <Ionicons name="videocam-outline" size={22} color={colors.textMuted} />
+      </View>
+    );
+  }
+
+  const ratio = naturalRatio ?? FEED_MEDIA_DEFAULT_RATIO;
+  return (
+    <View style={[styles.feedMediaWrap, { width, aspectRatio: ratio, maxHeight: FEED_MEDIA_MAX_HEIGHT }]} testID={testID}>
+      <LoadingImage uri={media.uri} resizeMode="contain" style={styles.feedMediaImage} testID={`${testID}-image`} />
+    </View>
+  );
+}
+
 function CategoryTag({ category }: { category: string }) {
   return (
     <View style={styles.categoryTag}>
@@ -85,6 +171,11 @@ function PostCard({
   const isDesktop = useIsDesktop();
 
   const isOwn = post.author === displayName;
+  // POLISH ROUND 2, item 1 -- measured once the card's own inner content
+  // area has actually laid out, from a plain, padding-free wrapper (never
+  // the card's own padded box directly, which would include that padding
+  // in the measurement) -- see FeedMediaThumbnail above.
+  const [cardWidth, setCardWidth] = useState(0);
 
   const interactionBlockedNudge = () =>
     showAlert('Join to Participate', 'Sign up to like, comment, and post in the community.');
@@ -174,71 +265,59 @@ function PostCard({
         )}
       </View>
 
-      {post.kind === 'wod' && post.meta ? (
-        <View style={styles.wodBlock}>
-          <View style={styles.wodBadgeRow}>
-            <Text style={styles.wodBadge}>WORKOUT COMPLETE</Text>
-            {/* Round 44 — a small gold PB marker, read off the already-
-                persisted is_pb flag and carried along at POST TO
-                COMMUNITY time (see LogResultsModal's isPbNow). No popup,
-                no card -- the tag itself is the celebration. */}
-            {post.meta.isPb && (
-              <View style={styles.pbPill} testID={`post-pb-marker-${post.id}`}>
-                <Text style={styles.pbPillText}>PB</Text>
-              </View>
-            )}
-          </View>
-          <View style={styles.titleRow}>
-            {post.unread && <View style={styles.unreadDot} />}
-            <Text style={[styles.wodTitle, isDesktop && styles.wodTitleDesktop]}>{post.title}</Text>
-          </View>
-          {/* Round 28: a WOD-result post's own attached photo/video never
-              rendered here at all -- this branch had no thumbnail block of
-              its own, unlike the text-post branch below. Same thumbnail
-              treatment, just alongside the notes/results text instead of
-              the post body. */}
-          <View style={styles.previewRow}>
-            <View style={{ flex: 1 }}>
-              {!!post.meta.notes && (
-                <Text style={styles.wodNotes} numberOfLines={3}>
-                  {post.meta.notes}
-                </Text>
+      <View style={{ width: '100%' }} onLayout={(e) => setCardWidth(e.nativeEvent.layout.width)}>
+        {post.kind === 'wod' && post.meta ? (
+          <View style={styles.wodBlock}>
+            <View style={styles.wodBadgeRow}>
+              <Text style={styles.wodBadge}>WORKOUT COMPLETE</Text>
+              {/* Round 44 — a small gold PB marker, read off the already-
+                  persisted is_pb flag and carried along at POST TO
+                  COMMUNITY time (see LogResultsModal's isPbNow). No popup,
+                  no card -- the tag itself is the celebration. */}
+              {post.meta.isPb && (
+                <View style={styles.pbPill} testID={`post-pb-marker-${post.id}`}>
+                  <Text style={styles.pbPillText}>PB</Text>
+                </View>
               )}
-              {!!post.meta.resultsLine && <Text style={styles.wodResults}>{post.meta.resultsLine}</Text>}
             </View>
+            <View style={styles.titleRow}>
+              {post.unread && <View style={styles.unreadDot} />}
+              <Text style={[styles.wodTitle, isDesktop && styles.wodTitleDesktop]}>{post.title}</Text>
+            </View>
+            {/* Round 28: a WOD-result post's own attached photo/video never
+                rendered here at all -- this branch had no thumbnail block of
+                its own, unlike the text-post branch below. Same thumbnail
+                treatment as that branch, just alongside the notes/results
+                text instead of the post body. POLISH ROUND 2 stacks the
+                thumbnail below the text instead of beside it (see
+                FeedMediaThumbnail above) -- a row layout squeezed against a
+                half-card-width photo would have left almost nothing for
+                the text itself. */}
+            {!!post.meta.notes && (
+              <Text style={styles.wodNotes} numberOfLines={3}>
+                {post.meta.notes}
+              </Text>
+            )}
+            {!!post.meta.resultsLine && <Text style={styles.wodResults}>{post.meta.resultsLine}</Text>}
             {post.media && (
-              <View style={styles.thumbnail}>
-                {post.media.type === 'image' ? (
-                  <LoadingImage uri={post.media.uri} style={styles.thumbnailImage} />
-                ) : (
-                  <Ionicons name="videocam-outline" size={22} color={colors.textMuted} />
-                )}
-              </View>
+              <FeedMediaThumbnail media={post.media} containerWidth={cardWidth} testID={`post-media-${post.id}`} />
             )}
           </View>
-        </View>
-      ) : (
-        <View>
-          <View style={styles.titleRow}>
-            {post.unread && <View style={styles.unreadDot} />}
-            <Text style={[styles.postTitle, isDesktop && styles.postTitleDesktop]}>{post.title}</Text>
-          </View>
-          <View style={styles.previewRow}>
+        ) : (
+          <View>
+            <View style={styles.titleRow}>
+              {post.unread && <View style={styles.unreadDot} />}
+              <Text style={[styles.postTitle, isDesktop && styles.postTitleDesktop]}>{post.title}</Text>
+            </View>
             <Text style={[styles.postText, isDesktop && styles.postTextDesktop]} numberOfLines={3}>
               {post.isWeeklyRelease ? renderWeeklyReleaseBody(post.text) : post.text}
             </Text>
             {post.media && (
-              <View style={styles.thumbnail}>
-                {post.media.type === 'image' ? (
-                  <LoadingImage uri={post.media.uri} style={styles.thumbnailImage} />
-                ) : (
-                  <Ionicons name="videocam-outline" size={22} color={colors.textMuted} />
-                )}
-              </View>
+              <FeedMediaThumbnail media={post.media} containerWidth={cardWidth} testID={`post-media-${post.id}`} />
             )}
           </View>
-        </View>
-      )}
+        )}
+      </View>
 
       <View style={styles.reactionRow}>
         {REACTION_EMOJIS.map((emoji) => {
@@ -770,10 +849,6 @@ const styles = StyleSheet.create({
   postTitleDesktop: {
     fontSize: 27,
   },
-  previewRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
   postText: {
     flex: 1,
     color: colors.text,
@@ -786,17 +861,24 @@ const styles = StyleSheet.create({
     fontSize: 17,
     lineHeight: 25,
   },
-  thumbnail: {
-    width: 56,
-    height: 56,
+  // POLISH ROUND 2, item 1 -- replaces the old fixed 56x56 `thumbnail`
+  // square (which cropped every photo to a square via a plain width/height
+  // box with no resizeMode set of its own, i.e. the Image's own default
+  // 'cover'). Width is set inline per-instance (FEED_MEDIA_WIDTH_FRACTION
+  // of the measured card width); aspectRatio/maxHeight are set inline too,
+  // same convention MediaAttachmentPicker.tsx's own previewImage already
+  // uses, so this box's shape always matches the real decoded photo.
+  feedMediaWrap: {
+    marginTop: 10,
     borderRadius: 8,
     backgroundColor: colors.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginLeft: 10,
     overflow: 'hidden',
   },
-  thumbnailImage: {
+  feedMediaVideo: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  feedMediaImage: {
     width: '100%',
     height: '100%',
   },
