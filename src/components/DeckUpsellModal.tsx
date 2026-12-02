@@ -23,7 +23,7 @@ export function DeckUpsellModal({ visible, onDismiss }: Props) {
             <Ionicons name="albums" size={30} color={colors.gold} />
           </View>
           <Text style={styles.headline}>WANT THE{'\n'}REAL THING?</Text>
-          <Text style={styles.subtext}>The physical Deck of WODs — 54 cards.</Text>
+          <Text style={styles.subtext}>The physical Deck of WODs, 54 cards.</Text>
 
           {/* STABILITY ROUND, owner decision: the price is gone, and the
               button now comes first -- the supporting line (reworded in

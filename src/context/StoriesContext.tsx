@@ -59,7 +59,7 @@ function describeStoryFailure(error: unknown): string {
   if (err.__isStorageError) {
     if (/exceeded the maximum allowed size/i.test(message)) return STORY_TOO_LARGE_MESSAGE;
     if (/mime type|not supported|invalid (file|mime)/i.test(message)) return "That file type isn't supported here.";
-    return message ? `Couldn't post that: ${message}` : "Couldn't post that — something went wrong with the upload.";
+    return message ? `Couldn't post that: ${message}` : "Couldn't post that. Something went wrong with the upload.";
   }
   return STORY_GENERIC_FAILURE_MESSAGE;
 }

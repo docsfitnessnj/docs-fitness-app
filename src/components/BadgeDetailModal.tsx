@@ -4,7 +4,7 @@ import { AppModal } from './AppModal';
 import { BadgeIcon } from './icons/BadgeIcon';
 import { ExternalLinkPressable } from './ExternalLinkPressable';
 import { BadgeId, BADGE_MAP } from '../data/badges';
-import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_STORE_URL } from '../data/deckPricing';
+import { DECK_JOKER_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_STORE_URL } from '../data/deckPricing';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -60,7 +60,7 @@ export function BadgeDetailModal({ badgeId, earned, onClose, onVerifyJoker, lega
                 style={styles.getDeckButton}
                 testID="get-the-deck-button"
               >
-                <Text style={styles.getDeckButtonText}>{DECK_BUTTON_LABEL}</Text>
+                <Text style={styles.getDeckButtonText}>{DECK_JOKER_BUTTON_LABEL}</Text>
               </ExternalLinkPressable>
               <Text style={styles.phoneBreakLine} testID="deck-phone-break-line">
                 {DECK_PHONE_BREAK_LINE}

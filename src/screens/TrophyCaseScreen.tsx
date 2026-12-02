@@ -5,7 +5,7 @@ import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { BadgeIcon } from '../components/icons/BadgeIcon';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { BADGE_MAP, BadgeId, MEMBERSHIP_DISPLAY_ORDER, permanentDisplayOrder, WEEKLY_DISPLAY_ORDER } from '../data/badges';
-import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_STORE_URL } from '../data/deckPricing';
+import { DECK_JOKER_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_STORE_URL } from '../data/deckPricing';
 import { HUNDRED_DOWN_TARGET, useBadges } from '../context/BadgeContext';
 import { useFoundingFifty } from '../context/FoundingFiftyContext';
 import { useMembership } from '../context/MembershipContext';
@@ -67,7 +67,7 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
       case 'cow_champ': {
         if (!badges.cowChampEarned || !badges.cowChampEarnedAt) return 'NOT YET EARNED';
         const first = `EARNED ${formatEarnedDate(badges.cowChampEarnedAt)}`;
-        return badges.cowChampCount > 1 ? `${first} — WON ${badges.cowChampCount} TIMES` : first;
+        return badges.cowChampCount > 1 ? `${first} · WON ${badges.cowChampCount} TIMES` : first;
       }
       case 'legacy':
         return badges.legacyEarned
@@ -79,7 +79,7 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
   };
 
   const crewStatus = (): string =>
-    badges.crewEarned ? "ACTIVE — YOU'RE ON THE BOAT" : 'JOIN THE CREW TO EARN THIS';
+    badges.crewEarned ? "ACTIVE · YOU'RE ON THE BOAT" : 'JOIN THE CREW TO EARN THIS';
 
   const weeklyStatus = (id: BadgeId): string => {
     switch (id) {
@@ -132,7 +132,7 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
                 style={styles.getDeckButton}
                 testID="get-the-deck-button"
               >
-                <Text style={styles.getDeckButtonText}>{DECK_BUTTON_LABEL}</Text>
+                <Text style={styles.getDeckButtonText}>{DECK_JOKER_BUTTON_LABEL}</Text>
               </ExternalLinkPressable>
             </View>
             <Text style={styles.jokerPhoneBreakLine} testID="deck-phone-break-line">
@@ -157,7 +157,7 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
         </Text>
 
         <Text style={styles.sectionHeading}>MEMBERSHIP</Text>
-        <Text style={styles.sectionNote}>Reflects your active membership — on while you have full access, off the moment you don't.</Text>
+        <Text style={styles.sectionNote}>Reflects your active membership. On while you have full access, off the moment you don't.</Text>
         {MEMBERSHIP_DISPLAY_ORDER.map((id) => renderCard(id, crewStatus()))}
 
         <Text style={[styles.sectionHeading, styles.sectionHeadingSpaced]}>PERMANENT</Text>

@@ -7,4 +7,11 @@
 // (the regular $52 checkout) are completely unchanged by this round.
 export const DECK_STORE_URL = 'https://docs-fitness-merch.myshopify.com/products/doc-s-deck-of-wods';
 export const DECK_BUTTON_LABEL = 'GET THE PHYSICAL CARDS HERE';
+// POLISH ROUND 2, owner decision: the Joker badge's own button (reached
+// only from TrophyCaseScreen.tsx and BadgeDetailModal.tsx, both already
+// gated to badgeId === 'joker') gets a different label naming the real
+// product -- same link, same DECK_PHONE_BREAK_LINE underneath it. Every
+// other entry point (DeckScreen.tsx, DeckUpsellModal.tsx) keeps
+// DECK_BUTTON_LABEL above, untouched.
+export const DECK_JOKER_BUTTON_LABEL = 'GET DECK OF WODS HERE';
 export const DECK_PHONE_BREAK_LINE = '(For when you need a break from the phone.)';

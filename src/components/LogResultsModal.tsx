@@ -321,7 +321,7 @@ export function LogResultsModal({ visible, onClose, dayKey, workoutTitle, dateLa
             style={[styles.input, styles.notesInput]}
             value={log.notes}
             onChangeText={(v) => updateLog('notes', v)}
-            placeholder="How did it feel?"
+            placeholder="How'd it go? Wins, struggles, weights, time?"
             placeholderTextColor={colors.textMuted}
             multiline
             autoCapitalize="sentences"

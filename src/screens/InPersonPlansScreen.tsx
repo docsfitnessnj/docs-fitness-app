@@ -26,7 +26,7 @@ export default function InPersonPlansScreen({ onBack, onSelectPlan }: Props) {
     if (plan.key === 'drop_in') {
       showAlert(
         'Drop In Is Paid Per Class',
-        "No charge now — you'll pay $25 right from the class schedule when you book, and your first class at Doc's Fitness is free.",
+        "No charge now. You'll pay $25 right from the class schedule when you book, and your first class at Doc's Fitness is free.",
         [
           { text: 'Cancel', style: 'cancel' },
           { text: 'Continue', onPress: () => onSelectPlan(plan.key) },
@@ -36,7 +36,7 @@ export default function InPersonPlansScreen({ onBack, onSelectPlan }: Props) {
     }
     showAlert(
       `Start Checkout For ${plan.name}?`,
-      `You'll go to Stripe to ${plan.key === 'monthly_unlimited' ? 'start' : 'buy'} ${plan.name} — ${plan.price}${plan.cadence}.`,
+      `You'll go to Stripe to ${plan.key === 'monthly_unlimited' ? 'start' : 'buy'} ${plan.name}: ${plan.price}${plan.cadence}.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {

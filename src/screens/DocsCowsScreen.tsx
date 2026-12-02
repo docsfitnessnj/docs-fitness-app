@@ -381,10 +381,10 @@ function EntryForm({
     if (!canSubmit) return;
     onSubmit({
       name: displayName,
-      kettlebell: kettlebell.trim() || '—',
-      rounds: rounds.trim() || '—',
-      reps: showReps ? reps.trim() || '—' : undefined,
-      time: showTime ? time.trim() || '—' : '—',
+      kettlebell: kettlebell.trim() || '·',
+      rounds: rounds.trim() || '·',
+      reps: showReps ? reps.trim() || '·' : undefined,
+      time: showTime ? time.trim() || '·' : '·',
       level: level ?? undefined,
       team: classicLive ? team ?? undefined : undefined,
     });

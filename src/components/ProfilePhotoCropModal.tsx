@@ -271,7 +271,7 @@ export function ProfilePhotoCropModal({ visible, uri, onCancel, onConfirm }: Pro
       );
       onConfirm(result.uri);
     } catch (err) {
-      showAlert('Could Not Crop Photo', "Something went wrong framing that photo — try again, or pick a different one.");
+      showAlert('Could Not Crop Photo', "Something went wrong framing that photo. Try again, or pick a different one.");
     } finally {
       setSaving(false);
     }

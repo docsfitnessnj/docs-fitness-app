@@ -73,7 +73,7 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
       kind: 'DECK',
       date: formatEntryDate(ts),
       timestamp: ts,
-      title: card ? `${deckCardLabel(card)} — ${card.title}` : cardId,
+      title: card ? `${deckCardLabel(card)} · ${card.title}` : cardId,
       results: summary || (card?.format ?? ''),
       isPb: !!pbCardIds[cardId],
     };

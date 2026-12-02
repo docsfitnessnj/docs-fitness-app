@@ -66,9 +66,9 @@ export function describeChatFailure(error: unknown, fallback: string): string {
     if (/mime type|not supported|invalid (file|mime)/i.test(message)) {
       return "That file type isn't supported here.";
     }
-    return message ? `Couldn't send that: ${message}` : "Couldn't send that — something went wrong with the upload.";
+    return message ? `Couldn't send that: ${message}` : "Couldn't send that. Something went wrong with the upload.";
   }
-  return message ? `Didn't go through: ${message}` : 'Something went wrong — try again.';
+  return message ? `Didn't go through: ${message}` : 'Something went wrong. Try again.';
 }
 
 // @supabase/storage-js's own `.upload()` is built on `fetch()`, which has

@@ -38,7 +38,7 @@ Deno.serve(async (req) => {
       .maybeSingle();
 
     if (!row?.stripe_customer_id) {
-      return json({ error: "You don't have a billing account yet — start a plan first." }, 400);
+      return json({ error: "You don't have a billing account yet. Start a plan first." }, 400);
     }
 
     const stripe = getStripe();

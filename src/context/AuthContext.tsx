@@ -72,7 +72,7 @@ function friendlyAuthError(message: string): string {
     return 'Choose a longer password (at least 6 characters).';
   }
   if (m.includes('failed to fetch') || m.includes('network')) {
-    return "Can't reach the server right now — check your connection and try again.";
+    return "Can't reach the server right now. Check your connection and try again.";
   }
   return message;
 }

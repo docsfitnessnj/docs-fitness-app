@@ -481,7 +481,7 @@ const MONTH_NAMES = [
 ];
 
 function buildRecapTitle(d: Date = new Date()): string {
-  return `THE TROPHY CASE — ${MONTH_NAMES[d.getMonth()]} RECAP`;
+  return `THE TROPHY CASE · ${MONTH_NAMES[d.getMonth()]} RECAP`;
 }
 
 function buildRecapBody({
@@ -514,7 +514,7 @@ function buildRecapBody({
   const hundreds = holdersOf('hundred_down');
   if (hundreds.length) lines.push(`New HUNDRED DOWNs: ${hundreds.join(', ')}`);
 
-  if (lines.length === 0) return 'No standouts to report yet this month — go earn one.';
+  if (lines.length === 0) return 'No standouts to report yet this month. Go earn one.';
   return lines.join('\n');
 }
 

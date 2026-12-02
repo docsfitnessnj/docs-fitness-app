@@ -9,7 +9,7 @@ import { openBillingPortal } from '../lib/stripeCheckout';
 import { colors, fonts } from '../theme';
 
 const INCLUDED = [
-  'Daily workouts — all 5 per week',
+  'Daily workouts, all 5 per week',
   'The full Deck of WODs',
   "Doc's COWS weekly challenge + leaderboard",
   'Full Community access',
@@ -79,7 +79,7 @@ export function TrialExpiryModal() {
             {daysLeftInTrial === 0
               ? 'Your trial ends today.'
               : `${daysLeftInTrial} day${daysLeftInTrial === 1 ? '' : 's'} left.`}{' '}
-            Your card will be charged automatically and your plan will continue — nothing to do unless you'd like to
+            Your card will be charged automatically and your plan will continue. Nothing to do unless you'd like to
             switch plans or cancel first.
           </Text>
 

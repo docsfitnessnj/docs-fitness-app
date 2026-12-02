@@ -42,7 +42,7 @@ function CowDayCard() {
     <View style={styles.card}>
       <View style={styles.cardBody}>
         <Text style={styles.cowDayLabel}>IT'S COW DAY</Text>
-        <Text style={styles.cowDayText}>This week's Challenge of the Week is open all week — drop in and post your score.</Text>
+        <Text style={styles.cowDayText}>This week's Challenge of the Week is open all week. Drop in and post your score.</Text>
         <Pressable
           style={styles.cowDayButton}
           onPress={() => navigateToTab('DocsCows')}
@@ -59,7 +59,7 @@ function RestDay() {
   return (
     <View style={styles.lockedCard}>
       <Ionicons name="moon-outline" size={26} color={colors.textMuted} />
-      <Text style={styles.lockedText}>Rest day. Recover up — you'll need it.</Text>
+      <Text style={styles.lockedText}>Rest day. Recover up. You'll need it.</Text>
     </View>
   );
 }
@@ -327,7 +327,7 @@ export default function DocsWodsScreen() {
             )}
             <View style={styles.quoteBlock}>
               <Text style={styles.quoteText}>"{sundaySetup.quote.text}"</Text>
-              <Text style={styles.quoteAttribution}>— {sundaySetup.quote.attribution}</Text>
+              <Text style={styles.quoteAttribution}>· {sundaySetup.quote.attribution}</Text>
             </View>
           </View>
         </View>
