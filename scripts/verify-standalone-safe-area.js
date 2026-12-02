@@ -22530,7 +22530,19 @@ async function run() {
       resolveAvatar();
       await page.waitForTimeout(500);
       const profileLoadingGone = (await page.getByTestId('avatar-loading').count().catch(() => -1)) === 0;
-      const profilePhotoShown = await page.getByTestId('avatar-photo').isVisible().catch(() => false);
+      // Scoped to profile-photo-picker (the Pressable wrapping this exact
+      // 96px Avatar) rather than a bare getByTestId('avatar-photo') --
+      // confirmed directly (a standalone repro) that the Community tab's
+      // own 36px composer-bar avatar, still mounted underneath this
+      // overlay, resolves the identical gated avatar_url at the same
+      // moment and shares the exact same "avatar-photo" testID the
+      // instant both have loaded -- an unscoped locator throws a
+      // Playwright strict-mode violation on that 2-element match, which
+      // .catch(() => false) was silently swallowing into a false negative.
+      const profilePhotoShown = await page
+        .locator('[data-testid="profile-photo-picker"] [data-testid="avatar-photo"]')
+        .isVisible()
+        .catch(() => false);
       record(
         '[polish/profile-photo-viewing] the 96px editable profile photo shows a real branded spinner (never the initials fallback) while its real avatar_url loads, then the real photo',
         profileLoadingVisible && noInitialsWhileLoading && profileLoadingGone && profilePhotoShown,
@@ -22639,15 +22651,26 @@ async function run() {
       await dismissNudge(page);
       await page.waitForTimeout(400);
 
-      const initialsShownTiny = await page.getByTestId('avatar-initials').first().isVisible().catch(() => false);
+      // Avatar.tsx's own real behavior for a tiny (<64px) avatar: once a
+      // real uri exists at all, the wrapper itself always carries
+      // testID="avatar-photo" (never "avatar-initials" -- that one's
+      // reserved for the true no-uri-at-all case) -- the initials
+      // fallback renders as plain text DIRECTLY INSIDE that same wrapper
+      // while !loaded, confirmed directly via a standalone repro before
+      // writing this. So the real "is the fallback showing" signal is the
+      // wrapper's own rendered text, not a separate testID.
+      const tinyAvatarPhoto = page.locator('[data-testid="avatar-photo"]').first();
+      const fallbackTextBefore = (await tinyAvatarPhoto.innerText().catch(() => '')).trim();
+      const initialsShownTiny = fallbackTextBefore === 'T';
       const noSpinnerTiny = (await page.getByTestId('avatar-loading').count().catch(() => -1)) === 0;
       resolveTinyAvatar();
       await page.waitForTimeout(500);
-      const photoShownAfter = await page.getByTestId('avatar-photo').first().isVisible().catch(() => false);
+      const photoShownAfter = await tinyAvatarPhoto.isVisible().catch(() => false);
+      const fallbackTextGoneAfter = (await tinyAvatarPhoto.innerText().catch(() => 'still here')).trim() === '';
       record(
         '[polish/member-avatar-tiny-fallback] a 36px member avatar falls back to the existing initials style (never a spinner) while a real avatar_url is still loading, then shows the real photo once it decodes',
-        initialsShownTiny && noSpinnerTiny && photoShownAfter,
-        JSON.stringify({ initialsShownTiny, noSpinnerTiny, photoShownAfter })
+        initialsShownTiny && noSpinnerTiny && photoShownAfter && fallbackTextGoneAfter,
+        JSON.stringify({ fallbackTextBefore, initialsShownTiny, noSpinnerTiny, photoShownAfter, fallbackTextGoneAfter })
       );
       await context.close();
     }
@@ -22717,12 +22740,18 @@ async function run() {
           ]),
         })
       );
-      let storyVideoFirstRequest = true;
+      // Delay EVERY request to this URL, not just the first one observed --
+      // confirmed directly (a standalone repro instrumenting this exact
+      // route) that a real <video> element issues two near-simultaneous
+      // requests for the same source (a partial-range probe immediately
+      // followed by a full-range GET, ~10ms apart) -- a "delay only the
+      // first" flag flips to false before the second one even arrives,
+      // so it sails through with no delay at all and the whole gate
+      // becomes a no-op. Delaying every request is also the more honest
+      // simulation of what this is standing in for (a slow connection
+      // delays ALL of a page's requests, not selectively the first).
       await page.route('**/__fixtures__/polish-story-video.mp4', async (route) => {
-        if (storyVideoFirstRequest) {
-          storyVideoFirstRequest = false;
-          await new Promise((r) => setTimeout(r, 400));
-        }
+        await new Promise((r) => setTimeout(r, 400));
         await route.fulfill({ status: 200, contentType: 'video/mp4', body: STORY_H264_FIXTURE });
       });
       await seedSignedInSession(page, USER_ID);
