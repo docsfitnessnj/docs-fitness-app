@@ -23263,8 +23263,16 @@ async function run() {
         // than re-deriving its own logic a second time here.
         const fnMatch = trialReminderEmailSrc.match(/export function formatTrialEndDateLabel[\s\S]*?\n}/);
         if (!fnMatch) return false;
+        // Strip the leading `export` -- a bare `new Function` body isn't a
+        // module, so the real export keyword is a syntax error there -- and
+        // the TS-only type annotations on the signature line, which
+        // `new Function` can't parse either. The function's own BODY (the
+        // real logic under test) is passed through completely untouched.
+        const fnSrc = fnMatch[0]
+          .replace(/^export\s+/, '')
+          .replace('function formatTrialEndDateLabel(trialEndIso: string): string {', 'function formatTrialEndDateLabel(trialEndIso) {');
         // eslint-disable-next-line no-new-func
-        const fn = new Function(`${fnMatch[0]}\nreturn formatTrialEndDateLabel;`)();
+        const fn = new Function(`${fnSrc}\nreturn formatTrialEndDateLabel;`)();
         const label = fn('2026-01-14T18:00:00.000Z');
         return /^[A-Za-z]+, [A-Za-z]+ \d{1,2}$/.test(label) && !/\d{4}/.test(label);
       })()
