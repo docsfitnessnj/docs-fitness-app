@@ -1,8 +1,33 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { MovementVideoPlayer } from './movement/MovementVideoPlayer';
 import { extractYoutubeId } from '../lib/youtubeUrl';
+import {
+  BADGE_COLLISION_GAP,
+  BADGE_CORNER_MARGIN,
+  BADGE_MIN_SIZE,
+  BADGE_SIZE_RATIO,
+  NAME_LETTER_SPACING,
+  NAME_MAX_FONT_RATIO,
+  NAME_MIN_FONT_SIZE,
+  NAME_SIDE_INSET,
+  NAME_TOP_INSET,
+  PLAY_CIRCLE_RADIUS,
+  PLAY_CIRCLE_SIZE,
+  PLAY_ICON_SIZE,
+  TAG_BORDER_RADIUS,
+  TAG_BOTTOM_INSET,
+  TAG_FONT_SIZE,
+  TAG_LEFT_INSET,
+  TAG_LETTER_SPACING,
+  TAG_PADDING_H,
+  TAG_PADDING_V,
+  computeBadgeSize,
+  fitTextWidth,
+  getMeasureCtx,
+  whenFontsReady,
+} from '../lib/videoThumbnailShared';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -33,66 +58,10 @@ const GREEN_GRADIENT = {
 // Round 54: the real DOC'S FITNESS NEW JERSEY circular badge, as a bottom-
 // right watermark stamp. Confirmed directly (not trusted from the filename)
 // that this asset's own real pixels are solid white with alpha -- a real
-// 1384x1384 square, so no separate aspect ratio to compute.
+// 1384x1384 square, so no separate aspect ratio to compute. Unchanged this
+// round -- white reads correctly against this thumbnail's own deep green
+// background, so only its SIZE changes (see videoThumbnailShared.ts).
 const BADGE_IMAGE = require('../../assets/brand/badge-black.png');
-
-const NAME_SIDE_INSET = 16;
-const NAME_TOP_INSET = 14;
-// The approved mockup's own 1040px-wide frame rendered the name at 104px --
-// exactly 10% of the cover's own width -- so this is a ratio of the cover's
-// real rendered width, never a fixed pixel size, and scales correctly to
-// any real device/column width.
-const NAME_MAX_FONT_RATIO = 0.1;
-const NAME_MIN_FONT_SIZE = 11;
-const NAME_LETTER_SPACING = 0.5;
-
-// FIX ROUND, item 6: 1.5x the original 0.18 ratio, per the brief's own
-// "make the logo about 1.5 times bigger" -- the existing collision-
-// avoidance math below (widthBudget/heightBudget) is untouched, so a
-// narrow cover still shrinks this exactly as before, just from a bigger
-// starting point.
-const BADGE_SIZE_RATIO = 0.27;
-const BADGE_CORNER_MARGIN = 12;
-const BADGE_MIN_SIZE = 26;
-// Minimum clearance kept between the badge and whichever neighbor (the tag,
-// the play button) it's being measured against before it's allowed to
-// shrink any further than that neighbor's own real edge requires.
-const COLLISION_GAP = 10;
-
-let measureCtx: CanvasRenderingContext2D | null | undefined;
-// Web-only -- lazily created once and reused for every measurement this
-// component ever performs, never recreated per render.
-function getMeasureCtx(): CanvasRenderingContext2D | null {
-  if (Platform.OS !== 'web') return null;
-  if (measureCtx !== undefined) return measureCtx;
-  const canvas = document.createElement('canvas');
-  measureCtx = canvas.getContext('2d');
-  return measureCtx;
-}
-
-function measureTrackedWidth(ctx: CanvasRenderingContext2D, text: string, fontPx: number, family: string, letterSpacing: number): number {
-  ctx.font = `${fontPx}px ${family}`;
-  if (!text.length) return 0;
-  let width = 0;
-  for (const ch of text) width += ctx.measureText(ch).width + letterSpacing;
-  return width - letterSpacing;
-}
-
-// Shrinks from `startSize` down to `minSize`, one pixel at a time (fine
-// enough for a UI label, unlike the share card's own coarser -2px steps),
-// until `text` -- tracked at `letterSpacing` -- measures at or under
-// `maxWidth` against the real, currently-loaded font. Measured directly via
-// a throwaway canvas 2D context, the same "measure, don't guess" principle
-// shareCardRender.ts's own fitFontSize already established, adapted here
-// to a real rendered component instead of an exported canvas image.
-function fitTextWidth(ctx: CanvasRenderingContext2D, text: string, family: string, startSize: number, minSize: number, maxWidth: number, letterSpacing: number): number {
-  let size = Math.max(Math.round(startSize), minSize);
-  while (size > minSize) {
-    if (measureTrackedWidth(ctx, text, size, family, letterSpacing) <= maxWidth) break;
-    size -= 1;
-  }
-  return size;
-}
 
 export function WorkoutVideoBreakdown({ videoUrl, name }: Props) {
   const [playing, setPlaying] = useState(false);
@@ -109,9 +78,7 @@ export function WorkoutVideoBreakdown({ videoUrl, name }: Props) {
       setNameFontSize(0);
       return undefined;
     }
-    let cancelled = false;
-    const measure = () => {
-      if (cancelled) return;
+    return whenFontsReady(() => {
       const ctx = getMeasureCtx();
       if (!ctx) {
         // No DOM canvas to measure against (native) -- this app's own real
@@ -123,23 +90,7 @@ export function WorkoutVideoBreakdown({ videoUrl, name }: Props) {
       const startSize = coverWidth * NAME_MAX_FONT_RATIO;
       const maxWidth = coverWidth - NAME_SIDE_INSET * 2;
       setNameFontSize(fitTextWidth(ctx, name, fonts.headline, startSize, NAME_MIN_FONT_SIZE, maxWidth, NAME_LETTER_SPACING));
-    };
-    // Measuring against a not-yet-loaded web font falls back to a generic
-    // system font's own (different) metrics -- waiting for the browser's
-    // own document.fonts.ready before measuring, capped so a font-load
-    // failure can never hang this effect, is the same technique
-    // TourOverlay.tsx's own measurement effect already established.
-    if (typeof document !== 'undefined' && 'fonts' in document) {
-      Promise.race([
-        (document as unknown as { fonts: { ready: Promise<unknown> } }).fonts.ready,
-        new Promise((resolve) => setTimeout(resolve, 1500)),
-      ]).then(measure, measure);
-    } else {
-      measure();
-    }
-    return () => {
-      cancelled = true;
-    };
+    });
   }, [coverWidth, name]);
 
   if (!videoUrl) return null;
@@ -149,24 +100,22 @@ export function WorkoutVideoBreakdown({ videoUrl, name }: Props) {
     return <MovementVideoPlayer video={youtubeId ? { type: 'youtube', youtubeId } : null} />;
   }
 
-  // Round 54: the badge is the one element allowed to shrink below its own
-  // preferred 18%-of-width size -- "the badge scales down before anything
-  // else moves" -- computed directly against the tag's own real measured
-  // width and the play button's own fixed geometry, never guessed. The tag
-  // sits bottom-left at a fixed inset; the badge sits bottom-right -- on a
-  // narrow enough cover the two would otherwise collide, since the tag's
-  // own size is a fixed pixel size while the badge's preferred size is a
-  // percentage of a shrinking cover width.
+  // Item 2c/2d: the badge is the one element allowed to shrink below its
+  // own preferred size -- computed via the shared point-to-rectangle
+  // collision check against the (now shared, bigger) play circle and the
+  // tag's own real measured width, never guessed.
   const coverHeight = coverWidth / (16 / 9);
-  const preferredBadgeSize = coverWidth * BADGE_SIZE_RATIO;
-  let badgeSize = preferredBadgeSize;
-  if (coverWidth > 0) {
-    const tagRightEdge = 12 /* tag's own left inset, unchanged from before this round */ + tagWidth;
-    const widthBudget = coverWidth - BADGE_CORNER_MARGIN - tagRightEdge - COLLISION_GAP;
-    const playBottomEdge = coverHeight / 2 + 35 /* playCircle's own radius */ + COLLISION_GAP;
-    const heightBudget = coverHeight - BADGE_CORNER_MARGIN - playBottomEdge;
-    badgeSize = Math.max(BADGE_MIN_SIZE, Math.min(preferredBadgeSize, widthBudget, heightBudget));
-  }
+  const badgeSize = computeBadgeSize({
+    coverWidth,
+    coverHeight,
+    tagLeftInset: TAG_LEFT_INSET,
+    tagWidth,
+    cornerMargin: BADGE_CORNER_MARGIN,
+    collisionGap: BADGE_COLLISION_GAP,
+    preferredRatio: BADGE_SIZE_RATIO,
+    minSize: BADGE_MIN_SIZE,
+    playCircleRadius: PLAY_CIRCLE_RADIUS,
+  });
 
   return (
     <Pressable
@@ -187,8 +136,8 @@ export function WorkoutVideoBreakdown({ videoUrl, name }: Props) {
           {name}
         </Text>
       )}
-      <View style={styles.playCircle}>
-        <Ionicons name="play" size={26} color={colors.green} />
+      <View style={styles.playCircle} testID="watch-video-breakdown-play">
+        <Ionicons name="play" size={PLAY_ICON_SIZE} color={colors.green} />
       </View>
       <View style={styles.tag} onLayout={(e) => setTagWidth(e.nativeEvent.layout.width)}>
         <Text style={styles.tagText}>WATCH THE BREAKDOWN</Text>
@@ -236,27 +185,27 @@ const styles = StyleSheet.create({
     letterSpacing: NAME_LETTER_SPACING,
   },
   playCircle: {
-    width: 70,
-    height: 70,
-    borderRadius: 35,
+    width: PLAY_CIRCLE_SIZE,
+    height: PLAY_CIRCLE_SIZE,
+    borderRadius: PLAY_CIRCLE_SIZE / 2,
     backgroundColor: '#E7ECE9',
     alignItems: 'center',
     justifyContent: 'center',
   },
   tag: {
     position: 'absolute',
-    left: 12,
-    bottom: 12,
+    left: TAG_LEFT_INSET,
+    bottom: TAG_BOTTOM_INSET,
     backgroundColor: '#0F2922',
-    borderRadius: 10,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
+    borderRadius: TAG_BORDER_RADIUS,
+    paddingHorizontal: TAG_PADDING_H,
+    paddingVertical: TAG_PADDING_V,
   },
   tagText: {
     color: colors.white,
     fontFamily: fonts.labelBold,
-    fontSize: 14,
-    letterSpacing: 1,
+    fontSize: TAG_FONT_SIZE,
+    letterSpacing: TAG_LETTER_SPACING,
   },
   badgeWrap: {
     position: 'absolute',
