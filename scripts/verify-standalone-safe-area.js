@@ -1530,7 +1530,11 @@ function auditNoDashes(record) {
   const REQUIRED_NO_DASH_STRINGS = [
     'This week\'s Challenge of the Week is open all week. Drop in and post your score.',
     "Rest day. Recover up. You'll need it.",
-    'Daily workouts, all 5 per week',
+    // EMAIL ROUND (trial ending reminder): TrialExpiryModal.tsx's own
+    // INCLUDED line was changed by that round's own explicit brief, not
+    // reverted -- "all 5 per week" became "all 4 per week, plus the COW".
+    // The old Round-84 string is gone from the bundle for good.
+    'Daily workouts, all 4 per week, plus the COW',
     'SHUFFLE THE CARDS',
     "How'd it go? Wins, struggles, weights, time?",
     'GET DECK OF WODS HERE',
