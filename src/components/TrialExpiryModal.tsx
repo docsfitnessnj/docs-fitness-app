@@ -9,7 +9,7 @@ import { openBillingPortal } from '../lib/stripeCheckout';
 import { colors, fonts } from '../theme';
 
 const INCLUDED = [
-  'Daily workouts, all 5 per week',
+  'Daily workouts, all 4 per week, plus the COW',
   'The full Deck of WODs',
   "Doc's COWS weekly challenge + leaderboard",
   'Full Community access',

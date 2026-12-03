@@ -38,7 +38,20 @@ in the browser.
   round one (`checkout.session.completed`, `customer.subscription.created/
   updated/deleted`, `invoice.payment_failed`) — no Stripe dashboard webhook
   configuration change has ever been needed since round one, as long as the
-  endpoint stays subscribed to those 4 event types.
+  endpoint stays subscribed to those 4 event types. EMAIL ROUND: also
+  handles `customer.subscription.trial_will_end` now (the trial ending
+  reminder's own preferred, real-time trigger, below) — **this is a FIFTH
+  event type this endpoint has never listened for before, and there is
+  real evidence (not just an inability to check from here) that the live
+  Stripe dashboard's webhook endpoint is NOT currently subscribed to it.
+  Doc must add it: Stripe Dashboard -> Developers -> Webhooks -> the real
+  endpoint URL -> "+ Select events" (or "Update details") -> check
+  `customer.subscription.trial_will_end` under the Subscription category ->
+  Save.** Until that's done, the real-time path above simply never fires
+  (Stripe never sends the event at all) and every member relies entirely
+  on the daily pg_cron backstop below instead — no reminder is lost
+  either way, just delayed to within one day of the deadline rather than
+  firing the instant Stripe computes it, 3 days out.
 - `customer-portal` — a signed-in member with an existing subscription (online
   or in-person Monthly Unlimited) calls this to open Stripe's hosted billing
   portal (update card, cancel).
@@ -159,6 +172,29 @@ in the browser.
   Same asymmetry as `admin-send-test-email`: deliberately never imports
   `dispatchToMembers`, so it's unaffected by EMAIL TEST MODE. `verify_jwt`
   is `true`, same admin check as every other admin-only function here.
+- `send-trial-reminder-email` (migration_046, EMAIL ROUND) — called by
+  `send_trial_ending_reminders_if_due()`'s own `pg_net` call, once daily,
+  for any `monthly`-plan subscription still genuinely `trialing`, not
+  scheduled to cancel, not yet reminded, whose trial ends exactly 3
+  calendar days out (America/New_York) — the real atomic claim (the same
+  `trial_reminder_sent_at is null`-guarded UPDATE shape) already happened
+  inside that SQL function, per candidate, before this call was ever made,
+  so this function has no idempotency logic of its own: it takes only
+  `{user_id}`, re-derives the real trial end date/email/display name live,
+  renders `_shared/trialReminderEmail.ts`, and sends it through
+  `dispatchToMembers()`. This is the backstop for the real-time path
+  above — see that entry's own dashboard step. Same `DB_WEBHOOK_SECRET`
+  gate as every other trigger-fired function here.
+- `admin-send-test-trial-reminder-email` (migration_046, EMAIL ROUND) — a
+  **permanent** admin-only feature (the EMAIL admin screen's SEND TEST
+  TRIAL REMINDER button), reachable any number of times. Sends the real
+  trial ending reminder, with a trial end date 3 days out from whenever
+  it's pressed, straight to Doc's own inbox through the exact same
+  `_shared/trialReminderEmail.ts` renderer the two real send paths above
+  use. Same asymmetry as `admin-send-test-email`: deliberately never
+  imports `dispatchToMembers`, so it's unaffected by EMAIL TEST MODE.
+  `verify_jwt` is `true`, same admin check as every other admin-only
+  function here.
 
 ## Deploying
 

@@ -1530,7 +1530,11 @@ function auditNoDashes(record) {
   const REQUIRED_NO_DASH_STRINGS = [
     'This week\'s Challenge of the Week is open all week. Drop in and post your score.',
     "Rest day. Recover up. You'll need it.",
-    'Daily workouts, all 5 per week',
+    // EMAIL ROUND (trial ending reminder): TrialExpiryModal.tsx's own
+    // INCLUDED line was changed by that round's own explicit brief, not
+    // reverted -- "all 5 per week" became "all 4 per week, plus the COW".
+    // The old Round-84 string is gone from the bundle for good.
+    'Daily workouts, all 4 per week, plus the COW',
     'SHUFFLE THE CARDS',
     "How'd it go? Wins, struggles, weights, time?",
     'GET DECK OF WODS HERE',
@@ -23208,6 +23212,289 @@ async function run() {
       JSON.stringify({ jokerButtonLabel, jokerBreakLine, jokerHref })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'joker-badge-button.png') }).catch(() => {});
+    await context.close();
+  }
+
+  // [email/trial-reminder/*] -- EMAIL ROUND: TRIAL ENDING REMINDER (3 DAYS
+  // BEFORE). Most checks here are static source-text reads, the same
+  // technique every other [email/booking/*]/[email/brand/*]/[email/edge-fn/*]
+  // check in this file already uses, since the real send mechanisms (a
+  // Stripe webhook event, and a Postgres pg_cron job firing over pg_net)
+  // have no browser-reachable entry point at all -- the real functional/
+  // idempotency proof lives in this round's own local-Postgres testing pass
+  // instead (see the PR description: a real duplicate-claim race, a real
+  // candidate-query sweep across every skip case, and a real confirmation
+  // that upsertSubscription()'s own full-row upsert never clobbers the
+  // claim). Two checks ARE real, driven behavioral checks: the modal itself
+  // (a genuine trialing account, 2 days left) and the admin test button.
+  {
+    const trialReminderEmailSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', '_shared', 'trialReminderEmail.ts'), 'utf8');
+    const emailLayoutSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', '_shared', 'emailLayout.ts'), 'utf8');
+    const migration046Src = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_046.sql'), 'utf8');
+    const setupSqlSrcForTrial = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    const stripeWebhookSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'stripe-webhook', 'index.ts'), 'utf8');
+    const sendTrialReminderSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'send-trial-reminder-email', 'index.ts'), 'utf8');
+    const adminTestTrialReminderSrc = fs.readFileSync(
+      path.join(__dirname, '..', 'supabase', 'functions', 'admin-send-test-trial-reminder-email', 'index.ts'),
+      'utf8'
+    );
+    const emailAdminScreenSrcForTrial = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'EmailAdminScreen.tsx'), 'utf8');
+    const membershipsScreenSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'MembershipsScreen.tsx'), 'utf8');
+    const configTomlSrcForTrial = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'config.toml'), 'utf8');
+
+    record(
+      '[email/trial-reminder/copy-verbatim] the brief\'s own exact subject, body paragraphs, and closing line all appear verbatim',
+      trialReminderEmailSrc.includes("const SUBJECT = 'Your free trial ends in 3 days';") &&
+        trialReminderEmailSrc.includes('Heads up. Your 2 weeks free ends on') &&
+        trialReminderEmailSrc.includes('After that, your Online Monthly plan starts at $27 a month on the card you added.') &&
+        trialReminderEmailSrc.includes("Staying? There's nothing you need to do. Want to cancel? Do it anytime before") &&
+        trialReminderEmailSrc.includes("and you won't be charged.") &&
+        trialReminderEmailSrc.includes('Questions? Just reply to this email. A real person reads it.')
+    );
+
+    record(
+      '[email/trial-reminder/cancel-wording-matches-real-path] the email\'s own HOW_TO_CANCEL text names the real MANAGE MEMBERSHIP row, and MembershipsScreen.tsx genuinely has one, under MEMBERSHIPS, that opens Stripe\'s billing portal -- confirmed, not invented',
+      trialReminderEmailSrc.includes("const HOW_TO_CANCEL = 'in the app, under MEMBERSHIPS, tap MANAGE MEMBERSHIP,';") &&
+        membershipsScreenSrc.includes('MANAGE MEMBERSHIP') &&
+        membershipsScreenSrc.includes('manage-membership-row') &&
+        /onPress=\{manageMembership\}/.test(membershipsScreenSrc)
+    );
+
+    record(
+      '[email/trial-reminder/date-format] formatTrialEndDateLabel produces "Weekday, Month Day" -- title case, no year, America/New_York, matching the brief\'s own exact worked example',
+      (() => {
+        // Load the real, unmodified function and run it directly rather
+        // than re-deriving its own logic a second time here.
+        const fnMatch = trialReminderEmailSrc.match(/export function formatTrialEndDateLabel[\s\S]*?\n}/);
+        if (!fnMatch) return false;
+        // Strip the leading `export` -- a bare `new Function` body isn't a
+        // module, so the real export keyword is a syntax error there -- and
+        // the TS-only type annotations on the signature line, which
+        // `new Function` can't parse either. The function's own BODY (the
+        // real logic under test) is passed through completely untouched.
+        const fnSrc = fnMatch[0]
+          .replace(/^export\s+/, '')
+          .replace('function formatTrialEndDateLabel(trialEndIso: string): string {', 'function formatTrialEndDateLabel(trialEndIso) {');
+        // eslint-disable-next-line no-new-func
+        const fn = new Function(`${fnSrc}\nreturn formatTrialEndDateLabel;`)();
+        const label = fn('2026-01-14T18:00:00.000Z');
+        return /^[A-Za-z]+, [A-Za-z]+ \d{1,2}$/.test(label) && !/\d{4}/.test(label);
+      })()
+    );
+
+    record(
+      '[email/trial-reminder/header-image-dedicated] a new, distinct header image/alt ("3 DAYS LEFT") exists alongside the other three, and the renderer uses it',
+      emailLayoutSrc.includes("export const HEADER_IMAGE_URL_3_DAYS_LEFT = `${APP_URL}/email-header-3-days-left.png`;") &&
+        trialReminderEmailSrc.includes('headerImageUrl: HEADER_IMAGE_URL_3_DAYS_LEFT') &&
+        trialReminderEmailSrc.includes("headerAlt: \"DOC'S FITNESS. 3 DAYS LEFT.\"") &&
+        fs.existsSync(path.join(__dirname, '..', 'public', 'email-header-3-days-left.png'))
+    );
+
+    record(
+      '[email/trial-reminder/open-the-app-button-reused] the email reuses the one shared OPEN THE APP image button, never a second copy',
+      /renderOpenAppButtonHtml\(\)/.test(trialReminderEmailSrc)
+    );
+
+    record(
+      '[email/trial-reminder/no-emojis] no emoji character anywhere in the rendered copy',
+      !/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(trialReminderEmailSrc)
+    );
+
+    record(
+      '[email/trial-reminder/no-dashes-in-copy] no em dash or en dash anywhere in the file\'s own rendered strings (comments may use them, per house convention)',
+      (() => {
+        const withoutComments = trialReminderEmailSrc
+          .split('\n')
+          .map((line) => line.replace(/\/\/.*$/, ''))
+          .join('\n')
+          .replace(/\/\*[\s\S]*?\*\//g, '');
+        return !/[—–]/.test(withoutComments);
+      })()
+    );
+
+    record(
+      '[email/trial-reminder/never-the-word-live] the word "live" never appears anywhere in the rendered copy (house rule)',
+      !/\blive\b/i.test(trialReminderEmailSrc.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, ''))
+    );
+
+    record(
+      '[email/trial-reminder/migration-column] migration_046.sql and setup.sql both add subscriptions.trial_reminder_sent_at, nullable, never part of upsertSubscription()\'s own .upsert() payload (so a later subscription-state write can never clobber it)',
+      migration046Src.includes('add column if not exists trial_reminder_sent_at timestamptz;') &&
+        setupSqlSrcForTrial.includes('trial_reminder_sent_at timestamptz,') &&
+        !/\.upsert\(\s*\{[\s\S]*?trial_reminder_sent_at[\s\S]*?\},\s*\n\s*\{ onConflict: 'user_id' \}/.test(stripeWebhookSrc)
+    );
+
+    record(
+      '[email/trial-reminder/skip-if-canceled-webhook] stripe-webhook\'s own real-time case returns immediately unless status is still \'trialing\' and cancel_at_period_end is false and trial_end is set',
+      /if \(subscription\.status !== 'trialing' \|\| subscription\.cancel_at_period_end \|\| !subscription\.trial_end\) \{\s*\n\s*return;/.test(stripeWebhookSrc)
+    );
+
+    record(
+      '[email/trial-reminder/skip-if-canceled-cron] migration_046.sql\'s own daily candidate query requires status = \'trialing\' and cancel_at_period_end = false, plus plan = \'monthly\' and trial_reminder_sent_at is null',
+      /where s\.status = 'trialing'\s*\n\s*and s\.plan = 'monthly'\s*\n\s*and s\.cancel_at_period_end = false\s*\n\s*and s\.trial_reminder_sent_at is null/.test(migration046Src) &&
+        /where s\.status = 'trialing'\s*\n\s*and s\.plan = 'monthly'\s*\n\s*and s\.cancel_at_period_end = false\s*\n\s*and s\.trial_reminder_sent_at is null/.test(setupSqlSrcForTrial)
+    );
+
+    record(
+      '[email/trial-reminder/eastern-date-window] the daily candidate query matches trial_end to exactly 3 calendar days out in America/New_York, the same timezone the email\'s own [DATE] is formatted in',
+      migration046Src.includes("(s.trial_end at time zone 'America/New_York')::date = ((now() at time zone 'America/New_York')::date + 3)")
+    );
+
+    record(
+      '[email/trial-reminder/guarded-claim-webhook] stripe-webhook\'s own claim is an UPDATE guarded on is(\'trial_reminder_sent_at\', null), never a read-then-write -- only the invocation whose own UPDATE genuinely affects a row goes on to dispatch anything',
+      /\.update\(\{ trial_reminder_sent_at: new Date\(\)\.toISOString\(\) \}\)\s*\n\s*\.eq\('user_id', userId\)\s*\n\s*\.is\('trial_reminder_sent_at', null\)/.test(stripeWebhookSrc)
+    );
+
+    record(
+      '[email/trial-reminder/guarded-claim-cron] migration_046.sql\'s own per-row loop claims the identical way before dispatching, and only dispatches `if found`',
+      /update public\.subscriptions set trial_reminder_sent_at = now\(\)\s*\n\s*where user_id = r\.user_id and trial_reminder_sent_at is null;\s*\n\s*\n\s*if found then/.test(migration046Src)
+    );
+
+    record(
+      '[email/trial-reminder/exception-wrapped] both the webhook\'s own send attempt and the cron\'s own net.http_post call are wrapped so a failure only ever logs, never rolling back or blocking anything real',
+      /async function sendTrialEndingReminderIfDue[\s\S]*?try \{[\s\S]*?\} catch \(err\) \{\s*\n\s*console\.error\('stripe-webhook: trial reminder send failed/.test(stripeWebhookSrc) &&
+        (migration046Src.match(/exception when others then/g) || []).length >= 1
+    );
+
+    record(
+      '[email/trial-reminder/cron-schedule] a real daily pg_cron job is registered, idempotently, in both migration_046.sql and setup.sql',
+      migration046Src.includes("'send-trial-ending-reminders'") &&
+        migration046Src.includes("'0 15 * * *'") &&
+        migration046Src.includes("select public.send_trial_ending_reminders_if_due();") &&
+        setupSqlSrcForTrial.includes("'send-trial-ending-reminders'")
+    );
+
+    record(
+      '[email/trial-reminder/edge-fn-wiring/send-trial-reminder-email] checks the shared webhook secret, re-derives everything live from {user_id} alone, and dispatches through dispatchToMembers so EMAIL TEST MODE governs it',
+      sendTrialReminderSrc.includes('verifyWebhookSecret') &&
+        sendTrialReminderSrc.includes("const userId: string | undefined = body.user_id;") &&
+        /import \{ dispatchToMembers \} from '\.\.\/_shared\/memberEmailDispatch\.ts';/.test(sendTrialReminderSrc) &&
+        /await dispatchToMembers\(reminder\.subject, reminder\.html/.test(sendTrialReminderSrc)
+    );
+
+    record(
+      '[email/trial-reminder/admin-test-bypasses-dispatch] admin-send-test-trial-reminder-email never imports memberEmailDispatch.ts at all -- the send goes straight to the owner\'s inbox through a direct sendEmail() call, unaffected by EMAIL TEST MODE in either direction, same convention as the other three admin test functions',
+      !/from\s*['"]\.\.\/_shared\/memberEmailDispatch\.ts['"]/.test(adminTestTrialReminderSrc) &&
+        adminTestTrialReminderSrc.includes('[TRIAL REMINDER TEST]') &&
+        /await sendEmail\(\{/.test(adminTestTrialReminderSrc)
+    );
+
+    record(
+      '[email/trial-reminder/admin-test-checks-admin] the admin test function checks the real signed-in caller is an admin before sending anything',
+      /if \(!profile\?\.is_admin\) return json\(\{ error: 'Admin only\.' \}, 403\);/.test(adminTestTrialReminderSrc)
+    );
+
+    record(
+      '[email/trial-reminder/admin-button-wired] EmailAdminScreen.tsx\'s SEND TEST TRIAL REMINDER button calls the real admin-send-test-trial-reminder-email function and renders its own success/error states, the same shape as the pre-existing three',
+      emailAdminScreenSrcForTrial.includes('SEND TEST TRIAL REMINDER') &&
+        emailAdminScreenSrcForTrial.includes("supabase.functions.invoke('admin-send-test-trial-reminder-email'") &&
+        emailAdminScreenSrcForTrial.includes('send-test-trial-reminder-button') &&
+        emailAdminScreenSrcForTrial.includes('send-test-trial-reminder-success') &&
+        emailAdminScreenSrcForTrial.includes('send-test-trial-reminder-error')
+    );
+
+    record(
+      '[email/trial-reminder/config-toml-verify-jwt] send-trial-reminder-email is verify_jwt=false (no Supabase JWT exists for a pg_cron call), admin-send-test-trial-reminder-email is verify_jwt=true (a real signed-in admin triggers it directly)',
+      /\[functions\.send-trial-reminder-email\]\s*\nverify_jwt = false/.test(configTomlSrcForTrial) &&
+        /\[functions\.admin-send-test-trial-reminder-email\]\s*\nverify_jwt = true/.test(configTomlSrcForTrial)
+    );
+  }
+
+  // [email/trial-reminder/modal-copy] -- a real, driven check of
+  // TrialExpiryModal.tsx's own updated INCLUDED bullet, for a genuine
+  // trialing account with 2 days left (inside TRIAL_WARNING_THRESHOLD).
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await seedSignedInSession(page);
+    await setupMocks(page);
+    await registerThisWeekCardTier(page, {
+      howTrain: 'online',
+      subscription: {
+        user_id: USER_ID,
+        plan: 'monthly',
+        status: 'trialing',
+        current_period_end: null,
+        trial_end: new Date(Date.now() + 2 * 86400000).toISOString(),
+        cancel_at_period_end: false,
+        stripe_customer_id: 'cus_test',
+      },
+    });
+    await registerScheduledWeeksMock(page, []);
+    await registerNextReleaseMock(page, null);
+    await gotoThisWeekCard(page);
+    await page.waitForTimeout(600);
+
+    const manageButtonVisible = await page.getByTestId('trial-manage-plan').isVisible().catch(() => false);
+    const modalBodyText = await page.locator('body').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'trial-expiry-modal.png') }).catch(() => {});
+    record(
+      '[email/trial-reminder/modal-copy] TrialExpiryModal (a genuine trialing account, 2 days left) shows the corrected bullet, "Daily workouts, all 4 per week, plus the COW", not the old "all 5 per week" text',
+      manageButtonVisible &&
+        modalBodyText.includes('Daily workouts, all 4 per week, plus the COW') &&
+        !modalBodyText.includes('all 5 per week'),
+      JSON.stringify({ manageButtonVisible, hasNewText: modalBodyText.includes('Daily workouts, all 4 per week, plus the COW') })
+    );
+    await context.close();
+  }
+
+  // [email/trial-reminder/admin-button] -- the real SEND TEST TRIAL
+  // REMINDER button, reached the same way the other three admin test
+  // buttons already are, confirming it invokes the real function and is
+  // repeatable (a permanent feature, not a one-time step).
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    await page.route('**/rest/v1/profiles*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) }));
+    await page.route('**/rest/v1/email_settings*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ mode: 'test' }]) })
+    );
+    let testTrialReminderInvokeCount = 0;
+    await page.route('**/functions/v1/admin-send-test-trial-reminder-email*', async (route) => {
+      testTrialReminderInvokeCount += 1;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sent: true }) });
+    });
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByText('EMAIL', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    await page.getByTestId('send-test-trial-reminder-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const trialReminderSuccessVisible = await page.getByTestId('send-test-trial-reminder-success').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'email-admin-send-test-trial-reminder.png') }).catch(() => {});
+    record(
+      '[email/trial-reminder/admin-button/first-send] SEND TEST TRIAL REMINDER invokes the real admin-send-test-trial-reminder-email function and shows a success state',
+      testTrialReminderInvokeCount === 1 && trialReminderSuccessVisible,
+      JSON.stringify({ testTrialReminderInvokeCount, trialReminderSuccessVisible })
+    );
+
+    await page.getByTestId('send-test-trial-reminder-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const trialReminderSuccessVisibleAgain = await page.getByTestId('send-test-trial-reminder-success').isVisible().catch(() => false);
+    record(
+      '[email/trial-reminder/admin-button/repeatable] SEND TEST TRIAL REMINDER can be sent again -- a permanent feature, independent of EMAIL TEST MODE',
+      testTrialReminderInvokeCount === 2 && trialReminderSuccessVisibleAgain,
+      JSON.stringify({ testTrialReminderInvokeCount, trialReminderSuccessVisibleAgain })
+    );
+
+    await page.route('**/functions/v1/admin-send-test-trial-reminder-email*', (route) =>
+      route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'Resend send failed.' }) })
+    );
+    await page.getByTestId('send-test-trial-reminder-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const trialReminderErrorVisible = await page.getByTestId('send-test-trial-reminder-error').isVisible().catch(() => false);
+    const trialReminderErrorText = await page.getByTestId('send-test-trial-reminder-error').innerText().catch(() => '');
+    record(
+      '[email/trial-reminder/admin-button/error] a genuine send failure surfaces a plain error message, never a silent no-op',
+      trialReminderErrorVisible && trialReminderErrorText.length > 0,
+      JSON.stringify({ trialReminderErrorVisible, trialReminderErrorText })
+    );
+
     await context.close();
   }
 

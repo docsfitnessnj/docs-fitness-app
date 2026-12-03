@@ -1534,6 +1534,76 @@ end;
 $$;
 
 -- ----------------------------------------------------------------------------
+-- EMAIL ROUND (migration_046) -- the trial ending reminder's own daily
+-- backstop. See that migration's own top comment for why both this and
+-- the real-time customer.subscription.trial_will_end webhook case
+-- (stripe-webhook/index.ts) exist, and why there is real evidence (not
+-- just an inability to check) that the live Stripe dashboard isn't
+-- currently subscribed to that event.
+-- ----------------------------------------------------------------------------
+create or replace function public.send_trial_ending_reminders_if_due()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  r record;
+  v_secret text;
+begin
+  begin
+    select decrypted_secret into v_secret from vault.decrypted_secrets where name = 'db_webhook_secret';
+  exception when others then
+    v_secret := null;
+  end;
+
+  if v_secret is null then
+    return;
+  end if;
+
+  for r in
+    select s.user_id
+    from public.subscriptions s
+    where s.status = 'trialing'
+      and s.plan = 'monthly'
+      and s.cancel_at_period_end = false
+      and s.trial_reminder_sent_at is null
+      and s.trial_end is not null
+      and (s.trial_end at time zone 'America/New_York')::date = ((now() at time zone 'America/New_York')::date + 3)
+  loop
+    update public.subscriptions set trial_reminder_sent_at = now()
+    where user_id = r.user_id and trial_reminder_sent_at is null;
+
+    if found then
+      begin
+        perform net.http_post(
+          url := 'https://qooezwnskaqvmquydijg.supabase.co/functions/v1/send-trial-reminder-email',
+          body := jsonb_build_object('user_id', r.user_id),
+          headers := jsonb_build_object('Content-Type', 'application/json', 'x-webhook-secret', v_secret)
+        );
+      exception when others then
+        raise warning 'send_trial_ending_reminders_if_due: could not dispatch for % (%)', r.user_id, sqlerrm;
+      end;
+    end if;
+  end loop;
+end;
+$$;
+
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    if not exists (select 1 from cron.job where jobname = 'send-trial-ending-reminders') then
+      perform cron.schedule(
+        'send-trial-ending-reminders',
+        '0 15 * * *',
+        $cron$select public.send_trial_ending_reminders_if_due();$cron$
+      );
+    end if;
+  end if;
+end;
+$$;
+
+-- ----------------------------------------------------------------------------
 -- FOUNDING 50 LAUNCH OFFER
 -- The first 50 online members to claim a spot during a launch window Doc
 -- sets (see FOUNDING 50 LAUNCH in the admin area) get MONTHLY (ONLINE)
@@ -1802,6 +1872,13 @@ create table if not exists public.subscriptions (
   current_period_end timestamptz,
   trial_end timestamptz,
   cancel_at_period_end boolean not null default false,
+  -- EMAIL ROUND (migration_046): the one permanent, append-only flag
+  -- behind "exactly one trial-ending reminder per trial, ever" — never
+  -- included in upsertSubscription()'s own .upsert() payload, so a later
+  -- subscription-state write for this same account can never clobber it.
+  -- See that migration's own top comment for why one column here is
+  -- enough (has_used_trial already makes a second real trial impossible).
+  trial_reminder_sent_at timestamptz,
   updated_at timestamptz not null default now()
 );
 
