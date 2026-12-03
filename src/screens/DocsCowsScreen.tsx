@@ -139,6 +139,20 @@ function ChallengeHero({ current }: { current: CurrentChallenge }) {
 
       {hasRichBody ? (
         <>
+          {/* FIX ROUND, item 7: the prescribed kettlebells box moves to sit
+              directly below WORKOUT (it used to render above it) -- same
+              box/row/line styling as before, just reordered. */}
+          {!!current.theWork && (
+            <View style={styles.bodySection}>
+              <Text style={styles.sectionHeading}>WORKOUT</Text>
+              <FirstLineBoldText
+                text={current.theWork}
+                style={styles.bodyText}
+                boldStyle={styles.bodyTextBold}
+              />
+            </View>
+          )}
+
           {(current.kettlebellsDudes || current.kettlebellsFemales) && (
             <View style={styles.kettlebellBox} testID="cow-kettlebells-box">
               <Text style={styles.sectionHeading}>DOC'S PRESCRIBED KETTLEBELLS</Text>
@@ -165,20 +179,9 @@ function ChallengeHero({ current }: { current: CurrentChallenge }) {
             </View>
           )}
 
-          {!!current.theWork && (
-            <View style={styles.bodySection}>
-              <Text style={styles.sectionHeading}>THE WORK</Text>
-              <FirstLineBoldText
-                text={current.theWork}
-                style={styles.bodyText}
-                boldStyle={styles.bodyTextBold}
-              />
-            </View>
-          )}
-
           {!!current.catchIntro && (
             <View style={styles.bodySection}>
-              <Text style={styles.sectionHeading}>THE CATCH</Text>
+              <Text style={styles.sectionHeading}>HOW TO SCORE</Text>
               <Text style={styles.bodyText}>{current.catchIntro}</Text>
               {current.catchPenalties && current.catchPenalties.length > 0 && (
                 <View style={styles.catchBox} testID="cow-catch-box">
@@ -202,7 +205,7 @@ function ChallengeHero({ current }: { current: CurrentChallenge }) {
               no intro/penalty-list/follow-up split for this shape. */}
           {!!current.catchText && (
             <View style={styles.bodySection}>
-              <Text style={styles.sectionHeading}>THE CATCH</Text>
+              <Text style={styles.sectionHeading}>HOW TO SCORE</Text>
               <View style={styles.catchBox} testID="cow-catch-box">
                 <TappableMovementText
                   style={styles.catchLine}
@@ -504,7 +507,7 @@ function PostScoreCard({
             <Text style={styles.postScoreButtonText}>POST YOUR SCORE</Text>
           </Pressable>
           <Text style={styles.postScoreHint}>
-            Done? Drop your time and bell below. Posting is optional, but the board is a lot more fun with you on it.
+            Done? Drop your score and bell below. Posting is optional, but the board is a lot more fun with you on it.
           </Text>
         </>
       ) : (

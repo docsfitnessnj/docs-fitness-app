@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from '../components/AppPressable';
@@ -6,7 +6,7 @@ import { ModalHeader } from '../components/ModalHeader';
 import { SaveConfirmation } from '../components/SaveConfirmation';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { useSaveConfirmation } from '../lib/useSaveConfirmation';
-import { supabase } from '../lib/supabaseClient';
+import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -184,6 +184,265 @@ function CapacityEditor() {
   );
 }
 
+// FIX ROUND, item 9: CLASS ROSTER HISTORY — direct client-side REST reads
+// against class_sessions ("anyone signed in reads class sessions", RLS
+// `using (true)`) and class_bookings ("a member reads their own bookings,
+// admin reads all"), no new RPC or migration needed at all. The existing
+// admin_class_roster() RPC was built for a single UPCOMING session
+// (booked-only, one class at a time) — this is a whole month's worth of
+// classes at once, booked AND cancelled together, so a plain batched
+// select is both simpler and avoids N round trips for N sessions.
+type PastSessionRow = {
+  id: string;
+  start_at: string;
+  class_name: string;
+  class_type: string;
+  capacity: number | null;
+};
+
+type PastBookingRow = {
+  id: string;
+  session_id: string;
+  user_id: string;
+  status: 'booked' | 'cancelled';
+  payment_method: string;
+  booked_at: string;
+  cancelled_at: string | null;
+  // A plain belongs-to FK embed (class_bookings.user_id -> profiles.id) —
+  // PostgREST always serves this direction as a bare object or null, the
+  // same "child embeds its one parent" shape this file's own sibling
+  // context (ClassBookingContext's class_sessions embed) already handles
+  // defensively — kept that same defensive either-shape typing here too.
+  profiles: { display_name: string | null } | { display_name: string | null }[] | null;
+};
+
+type PastClass = {
+  session: PastSessionRow;
+  bookings: PastBookingRow[];
+};
+
+function monthLabelOf(year: number, month: number): string {
+  return new Date(year, month, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }).toUpperCase();
+}
+
+function dateOnlyString(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function profileName(row: PastBookingRow): string {
+  const p = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+  return p?.display_name?.trim() || 'Member';
+}
+
+// The last 24 months, including the current one, newest first — far more
+// than this app's own real class-booking history could ever need (classes
+// only started being booked through the real server in migration_023),
+// and harmless to offer past that: an empty month just shows "No classes."
+function monthOptions(): { year: number; month: number }[] {
+  const now = new Date();
+  const options: { year: number; month: number }[] = [];
+  for (let i = 0; i < 24; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    options.push({ year: d.getFullYear(), month: d.getMonth() });
+  }
+  return options;
+}
+
+function MonthYearPicker({
+  year,
+  month,
+  onChange,
+}: {
+  year: number;
+  month: number;
+  onChange: (year: number, month: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const options = useMemo(monthOptions, []);
+
+  return (
+    <View style={styles.monthPickerWrap}>
+      <AppPressable
+        style={styles.monthPickerButton}
+        onPress={() => setOpen((v) => !v)}
+        testID="roster-month-picker-toggle"
+      >
+        <Text style={styles.monthPickerButtonText} testID="roster-month-picker-value">
+          {monthLabelOf(year, month)}
+        </Text>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.green} />
+      </AppPressable>
+      {open && (
+        <ScrollView style={styles.monthPickerList} testID="roster-month-picker-list" nestedScrollEnabled>
+          {options.map((o) => (
+            <AppPressable
+              key={`${o.year}-${o.month}`}
+              style={styles.monthPickerOption}
+              onPress={() => {
+                onChange(o.year, o.month);
+                setOpen(false);
+              }}
+              testID={`roster-month-option-${o.year}-${o.month}`}
+            >
+              <Text style={[styles.monthPickerOptionText, o.year === year && o.month === month && styles.monthPickerOptionTextActive]}>
+                {monthLabelOf(o.year, o.month)}
+              </Text>
+            </AppPressable>
+          ))}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
+function PastClassCard({ item }: { item: PastClass }) {
+  const [expanded, setExpanded] = useState(false);
+  const booked = item.bookings.filter((b) => b.status === 'booked');
+  const cancelled = item.bookings.filter((b) => b.status === 'cancelled');
+
+  return (
+    <AppPressable style={styles.classCard} onPress={() => setExpanded((v) => !v)} testID={`past-class-${item.session.id}`}>
+      <View style={styles.classHeader}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.classDate}>
+            {new Date(item.session.start_at).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()}
+          </Text>
+          <Text style={styles.className}>
+            {new Date(item.session.start_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })} · {item.session.class_name} · {item.session.class_type}
+          </Text>
+        </View>
+        <View style={styles.headcountBadge}>
+          <Ionicons name="people" size={13} color={colors.white} />
+          <Text style={styles.headcountText} testID={`past-headcount-${item.session.id}`}>
+            {item.session.capacity !== null ? `${booked.length}/${item.session.capacity}` : booked.length}
+          </Text>
+        </View>
+        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} style={{ marginLeft: 8 }} />
+      </View>
+
+      {expanded && (
+        <View style={styles.expandedBody}>
+          {item.bookings.length === 0 ? (
+            <Text style={styles.noBookers}>No one booked this class.</Text>
+          ) : (
+            <>
+              {booked.map((r) => (
+                <View key={r.id} style={styles.bookerRow}>
+                  <Text style={styles.bookerName}>{profileName(r)}</Text>
+                  <View style={styles.bookerBadges}>
+                    <View style={styles.planBadge}>
+                      <Text style={styles.planBadgeText}>{paymentMethodLabel(r.payment_method)}</Text>
+                    </View>
+                  </View>
+                </View>
+              ))}
+              {cancelled.map((r) => (
+                <View key={r.id} style={styles.bookerRow}>
+                  <Text style={[styles.bookerName, styles.bookerNameCancelled]}>{profileName(r)}</Text>
+                  <View style={styles.bookerBadges}>
+                    <View style={styles.cancelledBadge}>
+                      <Text style={styles.cancelledBadgeText}>CANCELED</Text>
+                    </View>
+                  </View>
+                </View>
+              ))}
+            </>
+          )}
+        </View>
+      )}
+    </AppPressable>
+  );
+}
+
+function PastClassesView() {
+  const now = new Date();
+  const [year, setYear] = useState(now.getFullYear());
+  const [month, setMonth] = useState(now.getMonth());
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [classes, setClasses] = useState<PastClass[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    const monthStart = new Date(year, month, 1);
+    const monthEnd = new Date(year, month + 1, 1);
+    (async () => {
+      const { data: sessionRows, error: sessionsError } = await supabase
+        .from('class_sessions')
+        .select('id, start_at, class_name, class_type, capacity')
+        .gte('session_date', dateOnlyString(monthStart))
+        .lt('session_date', dateOnlyString(monthEnd))
+        .order('start_at', { ascending: false });
+      if (cancelled) return;
+      if (sessionsError) {
+        setError(isBackendUnavailableError(sessionsError) ? "Can't load past classes right now." : sessionsError.message);
+        setLoading(false);
+        return;
+      }
+      // "PAST shows every past class" — a class later in the selected
+      // month that hasn't happened yet (relevant only when the current,
+      // still-in-progress month is selected) isn't a past class yet.
+      const pastSessions = ((sessionRows as PastSessionRow[] | null) ?? []).filter(
+        (s) => new Date(s.start_at).getTime() < Date.now()
+      );
+      if (pastSessions.length === 0) {
+        setClasses([]);
+        setLoading(false);
+        return;
+      }
+      const ids = pastSessions.map((s) => s.id);
+      const { data: bookingRows, error: bookingsError } = await supabase
+        .from('class_bookings')
+        .select('id, session_id, user_id, status, payment_method, booked_at, cancelled_at, profiles(display_name)')
+        .in('session_id', ids);
+      if (cancelled) return;
+      if (bookingsError) {
+        setError(isBackendUnavailableError(bookingsError) ? "Can't load past classes right now." : bookingsError.message);
+        setLoading(false);
+        return;
+      }
+      const bySession = new Map<string, PastBookingRow[]>();
+      for (const row of (bookingRows as PastBookingRow[] | null) ?? []) {
+        const list = bySession.get(row.session_id) ?? [];
+        list.push(row);
+        bySession.set(row.session_id, list);
+      }
+      setClasses(pastSessions.map((session) => ({ session, bookings: bySession.get(session.id) ?? [] })));
+      setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [year, month]);
+
+  return (
+    <View>
+      <MonthYearPicker
+        year={year}
+        month={month}
+        onChange={(y, m) => {
+          setYear(y);
+          setMonth(m);
+        }}
+      />
+      {loading ? (
+        <Text style={styles.noBookers}>Loading...</Text>
+      ) : error ? (
+        <Text style={styles.noBookers}>{error}</Text>
+      ) : classes.length === 0 ? (
+        <Text style={styles.noBookers}>No classes in this month.</Text>
+      ) : (
+        classes.map((item) => <PastClassCard key={item.session.id} item={item} />)
+      )}
+    </View>
+  );
+}
+
 function PilatesRevenueCard() {
   const [summary, setSummary] = useState<{ bookings_count: number; gross_revenue_cents: number } | null>(null);
   const now = new Date();
@@ -221,6 +480,11 @@ function PilatesRevenueCard() {
 
 export function AdminRosterScreen({ visible, onClose }: Props) {
   const { sessions, loading } = useClassBookingData();
+  // FIX ROUND, item 9 — the class list grows UPCOMING/PAST tabs; the
+  // PILATES REVENUE and CLASS CAPACITY sections above it are admin config
+  // and stats, not roster history, so they stay visible regardless of
+  // which tab is selected.
+  const [rosterTab, setRosterTab] = useState<'upcoming' | 'past'>('upcoming');
 
   if (!visible) return null;
 
@@ -240,22 +504,42 @@ export function AdminRosterScreen({ visible, onClose }: Props) {
         <Text style={[styles.sectionHeading, styles.sectionHeadingSpaced]}>CLASS CAPACITY</Text>
         <CapacityEditor />
 
-        <Text style={[styles.sectionHeading, styles.sectionHeadingSpaced]}>UPCOMING CLASSES</Text>
-        {loading ? (
-          <Text style={styles.noBookers}>Loading...</Text>
-        ) : upcoming.length === 0 ? (
-          <Text style={styles.noBookers}>No classes scheduled in the next 7 days.</Text>
+        <View style={[styles.tabRow, styles.sectionHeadingSpaced]}>
+          <AppPressable
+            style={[styles.tab, rosterTab === 'upcoming' && styles.tabActive]}
+            onPress={() => setRosterTab('upcoming')}
+            testID="roster-tab-upcoming"
+          >
+            <Text style={[styles.tabText, rosterTab === 'upcoming' && styles.tabTextActive]}>UPCOMING</Text>
+          </AppPressable>
+          <AppPressable
+            style={[styles.tab, rosterTab === 'past' && styles.tabActive]}
+            onPress={() => setRosterTab('past')}
+            testID="roster-tab-past"
+          >
+            <Text style={[styles.tabText, rosterTab === 'past' && styles.tabTextActive]}>PAST</Text>
+          </AppPressable>
+        </View>
+
+        {rosterTab === 'upcoming' ? (
+          loading ? (
+            <Text style={styles.noBookers}>Loading...</Text>
+          ) : upcoming.length === 0 ? (
+            <Text style={styles.noBookers}>No classes scheduled in the next 7 days.</Text>
+          ) : (
+            upcoming.map((session) => (
+              <ClassRosterCard
+                key={session.id}
+                sessionId={session.id}
+                label={`${new Date(session.startAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })} · ${session.className} · ${session.classType}`}
+                dateLabel={new Date(session.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+                capacity={session.capacity}
+                bookedCount={session.bookedCount}
+              />
+            ))
+          )
         ) : (
-          upcoming.map((session) => (
-            <ClassRosterCard
-              key={session.id}
-              sessionId={session.id}
-              label={`${new Date(session.startAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })} · ${session.className} · ${session.classType}`}
-              dateLabel={new Date(session.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
-              capacity={session.capacity}
-              bookedCount={session.bookedCount}
-            />
-          ))
+          <PastClassesView />
         )}
       </ScrollView>
     </View>
@@ -454,5 +738,91 @@ const styles = StyleSheet.create({
     fontFamily: fonts.labelSemiBold,
     fontSize: 10,
     letterSpacing: 0.5,
+  },
+  bookerNameCancelled: {
+    color: colors.textMuted,
+    textDecorationLine: 'line-through',
+  },
+  cancelledBadge: {
+    backgroundColor: colors.background,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  cancelledBadgeText: {
+    color: colors.scoreboardRed,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 10,
+    letterSpacing: 0.5,
+  },
+  tabRow: {
+    flexDirection: 'row',
+    gap: 8,
+    backgroundColor: colors.hairline,
+    borderRadius: 12,
+    padding: 4,
+    marginBottom: 16,
+  },
+  tab: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderRadius: 9,
+  },
+  tabActive: {
+    backgroundColor: colors.green,
+  },
+  tabText: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelBold,
+    fontSize: 12,
+    letterSpacing: 0.5,
+  },
+  tabTextActive: {
+    color: colors.white,
+  },
+  monthPickerWrap: {
+    marginBottom: 14,
+  },
+  monthPickerButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  monthPickerButtonText: {
+    color: colors.text,
+    fontFamily: fonts.labelBold,
+    fontSize: 13,
+    letterSpacing: 0.5,
+  },
+  monthPickerList: {
+    marginTop: 6,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    borderRadius: 10,
+    maxHeight: 260,
+    overflow: 'hidden',
+  },
+  monthPickerOption: {
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderTopWidth: 1,
+    borderTopColor: colors.background,
+  },
+  monthPickerOptionText: {
+    color: colors.textMuted,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 14,
+  },
+  monthPickerOptionTextActive: {
+    color: colors.green,
+    fontFamily: fonts.bodyBold,
   },
 });

@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { ModalHeader } from '../components/ModalHeader';
 import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { Avatar } from '../components/Avatar';
+import { AppPressable } from '../components/AppPressable';
 import { MediaLoadingOverlay } from '../components/MediaLoadingOverlay';
 import { UnreadDot } from '../components/UnreadDot';
 import { DocThreadView } from '../components/DocThreadView';
+import { MemberSearchScreen } from './MemberSearchScreen';
 import { useDocsInbox } from '../context/DocsInboxContext';
 import { useDocThread } from '../lib/useDocThread';
 import { colors, fonts } from '../theme';
@@ -38,17 +41,47 @@ function relativeTimeLabel(ms: number): string {
 export function DocsInboxScreen({ visible, onClose }: Props) {
   const inbox = useDocsInbox();
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  // Only ever a fallback for a thread MemberSearchScreen just started --
+  // inbox.threads (the list's own cached summary) hasn't refetched yet, so
+  // this is what keeps the header reading the real name instead of a bare
+  // "MEMBER" on a brand new conversation's very first open. A thread
+  // reached from the list below always has a real summary already, so this
+  // stays null for that path.
+  const [newThreadMemberName, setNewThreadMemberName] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
   const thread = useDocThread(selectedMemberId, visible && !!selectedMemberId);
 
   if (!visible) return null;
+
+  // FIX ROUND, item 8: tapping a search result opens the exact same
+  // useDocThread(memberId) path a reply from the list already uses -- a
+  // brand new conversation and an existing one are indistinguishable here,
+  // since the thread row is created lazily the instant that hook's own
+  // markRead() upserts, never by this screen itself.
+  if (searchOpen) {
+    return (
+      <MemberSearchScreen
+        visible
+        onBack={() => setSearchOpen(false)}
+        onSelect={(memberId, memberName) => {
+          setSearchOpen(false);
+          setNewThreadMemberName(memberName);
+          setSelectedMemberId(memberId);
+        }}
+      />
+    );
+  }
 
   if (selectedMemberId) {
     const summary = inbox.threads.find((t) => t.memberId === selectedMemberId);
     return (
       <View style={styles.container}>
         <ModalHeader
-          title={summary?.memberName ?? 'MEMBER'}
-          onBack={() => setSelectedMemberId(null)}
+          title={summary?.memberName ?? newThreadMemberName ?? 'MEMBER'}
+          onBack={() => {
+            setSelectedMemberId(null);
+            setNewThreadMemberName(null);
+          }}
           backTestID="docs-inbox-thread-back"
         />
         <DocThreadView
@@ -67,10 +100,21 @@ export function DocsInboxScreen({ visible, onClose }: Props) {
     );
   }
 
+  // FIX ROUND, item 8: a NEW MESSAGE button at the top of Doc's inbox --
+  // Doc must be able to message any member first, not just reply to one
+  // who already wrote in. Shown in every list-level state (loading,
+  // errored, or populated) since there's no reason to withhold it just
+  // because the existing-threads fetch happens to still be in flight.
+  const newMessageButton = (
+    <AppPressable onPress={() => setSearchOpen(true)} hitSlop={8} style={styles.newMessageButton} testID="docs-inbox-new-message">
+      <Ionicons name="create-outline" size={20} color={colors.green} />
+    </AppPressable>
+  );
+
   if (inbox.loading) {
     return (
       <View style={styles.container}>
-        <ModalHeader title="DOC'S INBOX" onBack={onClose} backTestID="close-docs-inbox" />
+        <ModalHeader title="DOC'S INBOX" onBack={onClose} backTestID="close-docs-inbox" rightElement={newMessageButton} />
         <View style={styles.listLoading} testID="docs-inbox-list-loading">
           <MediaLoadingOverlay />
         </View>
@@ -81,7 +125,7 @@ export function DocsInboxScreen({ visible, onClose }: Props) {
   if (inbox.error) {
     return (
       <View style={styles.container}>
-        <ModalHeader title="DOC'S INBOX" onBack={onClose} backTestID="close-docs-inbox" />
+        <ModalHeader title="DOC'S INBOX" onBack={onClose} backTestID="close-docs-inbox" rightElement={newMessageButton} />
         <BackendErrorNotice message={inbox.error} />
       </View>
     );
@@ -89,7 +133,7 @@ export function DocsInboxScreen({ visible, onClose }: Props) {
 
   return (
     <View style={styles.container}>
-      <ModalHeader title="DOC'S INBOX" onBack={onClose} backTestID="close-docs-inbox" />
+      <ModalHeader title="DOC'S INBOX" onBack={onClose} backTestID="close-docs-inbox" rightElement={newMessageButton} />
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
         {inbox.threads.length === 0 ? (
           <Text style={styles.emptyText}>No conversations yet.</Text>
@@ -131,6 +175,12 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background,
+  },
+  newMessageButton: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   listLoading: {
     flex: 1,

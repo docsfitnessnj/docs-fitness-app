@@ -186,6 +186,35 @@ export function ContentLibraryScreen({ visible, onClose }: Props) {
     () => workouts.filter((w) => w.type === 'cow').sort((a, b) => a.createdAt - b.createdAt),
     [workouts]
   );
+  // FIX ROUND, item 1: every scheduled week's own COW (migration_030's
+  // scheduled_cows, read live via ScheduledContentContext) is a completely
+  // separate system from this screen's own local ContentLibraryContext
+  // drafts -- that's the ROOT CAUSE this round fixes: the COWs tab only
+  // ever rendered `cowList` above, so a COW imported into a scheduled week
+  // (ScheduledWeekImportScreen / WEEKLY RELEASES, Round 46/71) never
+  // mirrored into the local library at all and simply never appeared here,
+  // even though it was already live, correctly, in the WEEKLY RELEASES
+  // tab the whole time. The fix doesn't merge the two data models into
+  // one -- that would mean either mirroring writes both ways (a real,
+  // separate migration-sized change) or losing the "two systems" design
+  // Round 46 deliberately chose -- it just makes the COWs tab READ from
+  // both sources for display. No duplicates by construction: each
+  // scheduled week carries at most one COW, keyed by that COW's own real
+  // database id, and admin's own RLS already returns the full, real
+  // content for every week (released or not) -- never the name-only
+  // overlay a locked member tier would see.
+  const scheduledCowRows = useMemo(
+    () =>
+      scheduledWeeks
+        .filter((w) => !!w.cow)
+        .map((w) => ({ week: w, cow: w.cow! }))
+        .sort((a, b) => a.week.weekStartDate - b.week.weekStartDate),
+    [scheduledWeeks]
+  );
+  // Tapping a scheduled COW's own row jumps to WEEKLY RELEASES and opens
+  // that exact week's card with its COW editor already expanded -- see
+  // ScheduledWeeksScreen.tsx's own `focusWeekId` prop.
+  const [focusScheduledWeekId, setFocusScheduledWeekId] = useState<string | null>(null);
   const steadyStateList = useMemo(
     () => workouts.filter((w) => w.type === 'steady_state').sort((a, b) => a.releaseAt - b.releaseAt),
     [workouts]
@@ -622,10 +651,47 @@ export function ContentLibraryScreen({ visible, onClose }: Props) {
         </View>
 
         {activeTab === 'wod' && renderInventoryList(wodList, 'wod')}
-        {activeTab === 'cow' && renderInventoryList(cowList, 'cow')}
+        {activeTab === 'cow' && (
+          <>
+            {renderInventoryList(cowList, 'cow')}
+            {scheduledCowRows.length > 0 && (
+              <View style={styles.scheduledCowsSection} testID="content-scheduled-cows-section">
+                <Text style={styles.scheduledCowsSectionTitle}>SCHEDULED (FROM WEEKLY RELEASES)</Text>
+                {scheduledCowRows.map(({ week, cow }) => (
+                  <Pressable
+                    key={cow.id}
+                    style={styles.inventoryRow}
+                    onPress={() => {
+                      setFocusScheduledWeekId(week.id);
+                      setActiveTab('weekly-releases');
+                    }}
+                    testID={`content-scheduled-cow-${cow.id}`}
+                  >
+                    <Ionicons name="calendar-outline" size={16} color={colors.green} />
+                    <View style={{ flex: 1, marginLeft: 10 }}>
+                      <Text style={styles.workoutName} numberOfLines={1}>
+                        {cow.name}
+                      </Text>
+                      <Text style={styles.workoutDate}>WEEK OF {scheduleWeekLabel(week.weekStartDate)}</Text>
+                    </View>
+                    <View style={styles.scheduledPill}>
+                      <Text style={styles.scheduledPillText}>SCHEDULED</Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </>
+        )}
         {activeTab === 'weekend' && renderWeekend()}
         {activeTab === 'schedule' && renderSchedule()}
-        {activeTab === 'weekly-releases' && <ScheduledWeeksScreen onImport={() => setView({ kind: 'scheduled-import' })} />}
+        {activeTab === 'weekly-releases' && (
+          <ScheduledWeeksScreen
+            onImport={() => setView({ kind: 'scheduled-import' })}
+            focusWeekId={focusScheduledWeekId}
+          />
+        )}
       </ScrollView>
     </View>
   );
@@ -797,6 +863,34 @@ const styles = StyleSheet.create({
     color: colors.gold,
     fontFamily: fonts.labelBold,
     fontSize: 10,
+    letterSpacing: 0.5,
+  },
+  // FIX ROUND, item 1 -- the scheduled-COW section under DOC'S COWS.
+  scheduledCowsSection: {
+    marginTop: 20,
+    borderTopWidth: 1,
+    borderTopColor: colors.hairline,
+    paddingTop: 12,
+  },
+  scheduledCowsSectionTitle: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 11,
+    letterSpacing: 0.8,
+    marginBottom: 6,
+  },
+  scheduledPill: {
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.green,
+  },
+  scheduledPillText: {
+    color: colors.green,
+    fontFamily: fonts.labelBold,
+    fontSize: 9,
     letterSpacing: 0.5,
   },
   usedBadge: {

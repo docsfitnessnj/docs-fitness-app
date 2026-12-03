@@ -74,3 +74,17 @@ verify_jwt = false
 # same admin-only gate as admin-send-test-email above.
 [functions.admin-send-test-trial-reminder-email]
 verify_jwt = true
+
+# FIX ROUND, item 11a: called directly from a signed-in member's own
+# Settings screen (the newsletter toggle) — a real Supabase JWT exists
+# here, checked before anything else.
+[functions.sync-newsletter-contact]
+verify_jwt = true
+
+# FIX ROUND, item 11b: called by Resend itself, never a signed-in member —
+# no Supabase JWT exists for this call. Verifies the caller a different
+# way instead: Resend's own Svix-signed svix-id/svix-timestamp/
+# svix-signature headers, checked against RESEND_WEBHOOK_SECRET inside the
+# function itself — see supabase/functions/_shared/svixVerify.ts.
+[functions.resend-contact-webhook]
+verify_jwt = false

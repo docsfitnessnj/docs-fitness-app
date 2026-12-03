@@ -452,7 +452,7 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
               testID="content-form-kettlebells-females"
             />
 
-            <Text style={styles.label}>THE WORK</Text>
+            <Text style={styles.label}>WORKOUT</Text>
             <TextInput
               style={[styles.input, styles.multilineInput]}
               value={theWork}
@@ -463,12 +463,12 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
               autoCapitalize="sentences"
               autoCorrect
               spellCheck
-              aria-label="The work"
+              aria-label="Workout"
               testID="content-form-the-work"
             />
             <Text style={styles.hint}>Members see the first line bold, exactly as typed.</Text>
 
-            <Text style={styles.label}>THE CATCH — INTRO LINE</Text>
+            <Text style={styles.label}>HOW TO SCORE · INTRO LINE</Text>
             <TextInput
               style={styles.input}
               value={catchIntro}
@@ -478,10 +478,10 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
               autoCapitalize="sentences"
               autoCorrect
               spellCheck
-              aria-label="The catch intro line"
+              aria-label="How to score intro line"
               testID="content-form-catch-intro"
             />
-            <Text style={styles.label}>THE CATCH — PENALTY LIST (ONE PER LINE)</Text>
+            <Text style={styles.label}>HOW TO SCORE · PENALTY LIST (ONE PER LINE)</Text>
             <TextInput
               style={[styles.input, styles.multilineInput]}
               value={catchPenaltiesText}
@@ -492,10 +492,10 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
               autoCapitalize="sentences"
               autoCorrect
               spellCheck
-              aria-label="The catch penalty list, one per line"
+              aria-label="How to score penalty list, one per line"
               testID="content-form-catch-penalties"
             />
-            <Text style={styles.label}>THE CATCH — FOLLOW-UP LINE</Text>
+            <Text style={styles.label}>HOW TO SCORE · FOLLOW-UP LINE</Text>
             <TextInput
               style={styles.input}
               value={catchFollowUp}
@@ -505,7 +505,7 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
               autoCapitalize="sentences"
               autoCorrect
               spellCheck
-              aria-label="The catch follow-up line"
+              aria-label="How to score follow-up line"
               testID="content-form-catch-followup"
             />
 

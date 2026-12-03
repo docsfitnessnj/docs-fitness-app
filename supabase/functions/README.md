@@ -195,6 +195,35 @@ in the browser.
   imports `dispatchToMembers`, so it's unaffected by EMAIL TEST MODE.
   `verify_jwt` is `true`, same admin check as every other admin-only
   function here.
+- `sync-newsletter-contact` (migration_048, FIX ROUND item 11a) — the
+  app -> Resend direction of the Settings "The Weekly Kettlebell" toggle.
+  Called from `ProfileContext.tsx`'s `setNewsletterOptIn`, alongside (not
+  instead of) its own existing `profiles.newsletter_opt_in` write.
+  `verify_jwt` is `true` — the email/display name used both directions
+  (subscribe or unsubscribe) come from the CALLER's own verified session,
+  never a client-supplied value, so a member can only ever sync their own
+  contact. Flipping the toggle ON adds/resubscribes them in the real
+  Resend Audience (`_shared/resend.ts`'s `setContactSubscribed`); flipping
+  it OFF genuinely unsubscribes them there too — the gap the app only ever
+  ADDING, never removing, used to leave open.
+- `resend-contact-webhook` (migration_048, FIX ROUND item 11b) — the
+  Resend -> app direction: when a member unsubscribes directly from one of
+  Doc's emails (the footer link, or Resend's own hosted preference
+  center), Resend fires a real `contact.updated`/`contact.deleted`
+  webhook, and this function flips `profiles.newsletter_opt_in` back to
+  `false` to match, via `find_profile_id_by_email()` (migration_048 —
+  `profiles` has no email column of its own; this is the one place that
+  ever needs to map a bare email back to a member id, granted ONLY to
+  `service_role`). A webhook was chosen over a scheduled polling job: it's
+  real-time (reflects the change within seconds, at the moment it
+  happens) rather than laggy by however long a schedule's own interval is,
+  and it never has to list Resend's whole audience just to notice the rare
+  unsubscribe. `verify_jwt` is `false` — Resend has no Supabase session at
+  all; its own Svix-signed `svix-id`/`svix-timestamp`/`svix-signature`
+  headers (verified in `_shared/svixVerify.ts`, pure and offline-testable
+  with no external imports — see `svixVerify.test.ts`) are the real gate,
+  checked against the raw, unparsed request body before anything touches
+  it as JSON.
 
 ## Deploying
 
@@ -229,6 +258,23 @@ Functions -> Secrets), never in this repo:
   while importing the existing subscriber list via CSV). If unset,
   `notify-new-signup` looks it up by name on first use and creates it if
   it doesn't exist yet — setting this just skips that lookup.
+- `RESEND_WEBHOOK_SECRET` (FIX ROUND, item 11b) — lets
+  `resend-contact-webhook` prove a request genuinely came from Resend, not
+  a stranger POSTing to a public URL. **Two steps, in the Resend
+  dashboard, one time:**
+  1. In the Resend dashboard, go to Webhooks -> Add Webhook. Set the
+     endpoint URL to
+     `https://qooezwnskaqvmquydijg.supabase.co/functions/v1/resend-contact-webhook`.
+  2. Under "Events to send," select `contact.updated` and
+     `contact.deleted` (under the Audiences / Contacts category — no other
+     event types are needed for this). Save.
+  Resend shows you the webhook's own signing secret (starts with
+  `whsec_`) right after you create it — set that exact value as
+  `RESEND_WEBHOOK_SECRET` here, as an Edge Function secret (never in this
+  repo). Until this is done, a real unsubscribe from a Doc's Fitness email
+  is silently never reflected back in the app's own Settings toggle
+  (caught and logged by the function itself returning a plain "not
+  configured" response — nothing else breaks).
 - `DB_WEBHOOK_SECRET` (Round 56; also read by every later trigger-fired
   function added since, including migration_044's own
   `send-neutral-welcome-email`) — a shared secret ONLY you generate, used

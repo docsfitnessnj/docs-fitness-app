@@ -46,7 +46,12 @@ const NAME_MAX_FONT_RATIO = 0.1;
 const NAME_MIN_FONT_SIZE = 11;
 const NAME_LETTER_SPACING = 0.5;
 
-const BADGE_SIZE_RATIO = 0.18;
+// FIX ROUND, item 6: 1.5x the original 0.18 ratio, per the brief's own
+// "make the logo about 1.5 times bigger" -- the existing collision-
+// avoidance math below (widthBudget/heightBudget) is untouched, so a
+// narrow cover still shrinks this exactly as before, just from a bigger
+// starting point.
+const BADGE_SIZE_RATIO = 0.27;
 const BADGE_CORNER_MARGIN = 12;
 const BADGE_MIN_SIZE = 26;
 // Minimum clearance kept between the badge and whichever neighbor (the tag,

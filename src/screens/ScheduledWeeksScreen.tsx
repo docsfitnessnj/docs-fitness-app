@@ -191,9 +191,9 @@ function CowEditor({ week, cow }: { week: ScheduledWeek; cow: ScheduledCow | nul
       </View>
       <Text style={styles.fieldLabel}>PRESCRIBED KETTLEBELLS</Text>
       <TextInput style={styles.input} value={kettlebells} onChangeText={setKettlebells} />
-      <Text style={styles.fieldLabel}>THE WORK</Text>
+      <Text style={styles.fieldLabel}>WORKOUT</Text>
       <TextInput style={[styles.input, styles.textArea]} value={theWork} onChangeText={setTheWork} multiline />
-      <Text style={styles.fieldLabel}>THE CATCH</Text>
+      <Text style={styles.fieldLabel}>HOW TO SCORE</Text>
       <TextInput style={[styles.input, styles.textArea]} value={theCatch} onChangeText={setTheCatch} multiline />
       <Text style={styles.fieldLabel}>FINISH NOTE</Text>
       <TextInput style={[styles.input, styles.textArea]} value={finishNote} onChangeText={setFinishNote} multiline />
@@ -205,12 +205,17 @@ function CowEditor({ week, cow }: { week: ScheduledWeek; cow: ScheduledCow | nul
   );
 }
 
-function WeekCard({ week }: { week: ScheduledWeek }) {
+function WeekCard({ week, focusWeekId }: { week: ScheduledWeek; focusWeekId?: string | null }) {
   const { deleteWeek } = useScheduledContent();
-  const [expanded, setExpanded] = useState(false);
+  // FIX ROUND, item 1: the DOC'S COWS tab's own "SCHEDULED" row jumps here
+  // and wants this exact week's card already open, with its COW editor
+  // already showing -- read once, at mount, via a lazy initializer (this
+  // screen is conditionally rendered by ContentLibraryScreen, so every
+  // navigation here from that row is a genuinely fresh mount).
+  const [expanded, setExpanded] = useState(() => focusWeekId === week.id);
   const [editingWodId, setEditingWodId] = useState<string | null>(null);
   const [addingDay, setAddingDay] = useState<ScheduledDayOfWeek | null>(null);
-  const [editingCow, setEditingCow] = useState(false);
+  const [editingCow, setEditingCow] = useState(() => focusWeekId === week.id);
   const missingDays = (['mon', 'tue', 'thu', 'fri'] as ScheduledDayOfWeek[]).filter(
     (d) => !week.wods.some((w) => w.dayOfWeek === d)
   );
@@ -291,7 +296,18 @@ function WeekCard({ week }: { week: ScheduledWeek }) {
   );
 }
 
-export function ScheduledWeeksScreen({ onImport }: { onImport: () => void }) {
+export function ScheduledWeeksScreen({
+  onImport,
+  focusWeekId,
+}: {
+  onImport: () => void;
+  // FIX ROUND, item 1 -- set by ContentLibraryScreen's own DOC'S COWS tab
+  // when a scheduled COW's row is tapped, so the matching week's card
+  // opens with its COW editor already expanded. Undefined/null for the
+  // screen's own normal entry point (the WEEKLY RELEASES tab button) --
+  // every card then starts collapsed, exactly as before this round.
+  focusWeekId?: string | null;
+}) {
   const { weeks, loading } = useScheduledContent();
 
   return (
@@ -306,7 +322,9 @@ export function ScheduledWeeksScreen({ onImport }: { onImport: () => void }) {
       ) : weeks.length === 0 ? (
         <Text style={styles.emptyText}>No scheduled weeks yet.</Text>
       ) : (
-        [...weeks].sort((a, b) => a.weekStartDate - b.weekStartDate).map((week) => <WeekCard key={week.id} week={week} />)
+        [...weeks]
+          .sort((a, b) => a.weekStartDate - b.weekStartDate)
+          .map((week) => <WeekCard key={week.id} week={week} focusWeekId={focusWeekId} />)
       )}
     </View>
   );

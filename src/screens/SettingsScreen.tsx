@@ -300,7 +300,7 @@ export function SettingsScreen({ visible, onClose, onOpenMemberships }: Props) {
             testID="weekly-email-toggle"
           >
             <View style={{ flex: 1 }}>
-              <Text style={styles.rowLabel}>New Week Email</Text>
+              <Text style={styles.rowLabel}>The Sunday Drop</Text>
               <Text style={styles.rowSubtext}>A heads up every Sunday night when the new week drops.</Text>
             </View>
             <Toggle on={weeklyEmailOptIn} />

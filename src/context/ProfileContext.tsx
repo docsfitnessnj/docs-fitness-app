@@ -362,11 +362,18 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
         if (updateError) {
           // Best-effort, same as setHowTrain/setShowTomorrowsWorkout above
           // — the toggle still reflects instantly on this device even if
-          // the write didn't land. Note: this does NOT remove an already-
-          // synced contact from the Resend Audience — the app only ever
-          // adds (see notify-new-signup), an unsubscribe is Resend's own
-          // state from here on, same as a direct unsubscribe link would be.
+          // the write didn't land.
         }
+        // FIX ROUND, item 11a: the toggle now genuinely syncs BOTH ways —
+        // switching it on adds/resubscribes the member in the real Resend
+        // Audience, switching it off actually unsubscribes them there too
+        // (sync-newsletter-contact, _shared/resend.ts's own
+        // setContactSubscribed). Fire-and-forget, same posture as the
+        // profile write above — a failed sync never blocks the toggle
+        // itself from reflecting instantly on this device.
+        supabase.functions.invoke('sync-newsletter-contact', { body: { subscribed: value } }).catch(() => {
+          // Best-effort — never worth failing the toggle over.
+        });
       },
       setWeeklyEmailOptIn: async (value) => {
         if (!user) return;
