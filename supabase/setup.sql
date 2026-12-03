@@ -1801,6 +1801,65 @@ create policy "the sender or admin can unsend a message"
   to authenticated
   using (sender_id = auth.uid() or public.is_admin(auth.uid()));
 
+-- MESSAGE DOC ROUND (migration_047) -- speeds up both the per-thread
+-- pagination fetch (useDocThread.ts) and the lateral join inside
+-- doc_thread_summaries() just below.
+create index if not exists doc_messages_member_id_created_at_idx
+  on public.doc_messages (member_id, created_at desc);
+
+-- doc_thread_summaries() -- the admin-only, lightweight thread list.
+-- Returns one row per member who has ever sent or received at least one
+-- message, with that thread's own real latest message and both read
+-- timestamps -- everything DocsInboxScreen's list view and the hamburger
+-- drawer's "DOC'S INBOX" unread dot need, computed server-side instead of
+-- scanning every message in the whole table on the client. See
+-- migration_047.sql's own header comment for the full reasoning.
+create or replace function public.doc_thread_summaries()
+returns table (
+  member_id uuid,
+  member_name text,
+  member_avatar_url text,
+  last_message_id uuid,
+  last_text text,
+  last_has_voice boolean,
+  last_media_type text,
+  last_sender_id uuid,
+  last_created_at timestamptz,
+  member_last_read_at timestamptz,
+  admin_last_read_at timestamptz
+)
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select
+    t.member_id,
+    coalesce(p.display_name, 'Member') as member_name,
+    p.avatar_url as member_avatar_url,
+    m.id as last_message_id,
+    m.body as last_text,
+    (m.voice_url is not null) as last_has_voice,
+    m.media_type as last_media_type,
+    m.sender_id as last_sender_id,
+    m.created_at as last_created_at,
+    t.member_last_read_at,
+    t.admin_last_read_at
+  from public.doc_threads t
+  join public.profiles p on p.id = t.member_id
+  join lateral (
+    select dm.id, dm.body, dm.voice_url, dm.media_type, dm.sender_id, dm.created_at
+    from public.doc_messages dm
+    where dm.member_id = t.member_id
+    order by dm.created_at desc
+    limit 1
+  ) m on true
+  where public.is_admin(auth.uid())
+  order by m.created_at desc;
+$$;
+
+grant execute on function public.doc_thread_summaries() to authenticated;
+
 -- ----------------------------------------------------------------------------
 -- STORAGE: message-media bucket
 -- Photo/video attachments and voice notes sent through MESSAGE DOC, so a

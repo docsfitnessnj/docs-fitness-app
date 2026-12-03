@@ -1,11 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ModalHeader } from '../components/ModalHeader';
 import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { Avatar } from '../components/Avatar';
+import { MediaLoadingOverlay } from '../components/MediaLoadingOverlay';
 import { UnreadDot } from '../components/UnreadDot';
 import { DocThreadView } from '../components/DocThreadView';
-import { DocMessage, useDocsInbox } from '../context/DocsInboxContext';
+import { useDocsInbox } from '../context/DocsInboxContext';
+import { useDocThread } from '../lib/useDocThread';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -24,34 +26,54 @@ function relativeTimeLabel(ms: number): string {
   return `${days}d ago`;
 }
 
-function previewOf(message: DocMessage): string {
-  if (message.text.trim().length > 0) return message.text.trim();
-  if (message.voice) return '🎤 Voice note';
-  if (message.media?.type === 'video') return '📹 Video';
-  if (message.media) return '📷 Photo';
-  return '';
-}
-
 // Doc's real inbox — every member's thread, newest activity first, with a
 // gold dot for any thread that has a member message she hasn't opened yet.
 // Reads/writes the same doc_threads / doc_messages tables MessagesScreen
-// does (see DocsInboxContext) — this is simply the admin-side view of all
-// of them instead of just one.
+// does. MESSAGE DOC ROUND, JOB 1 — the LIST (inbox.threads, below) and a
+// SELECTED THREAD's own conversation (useDocThread, below) are two
+// independent data sources now: opening a thread never waits on the
+// list's own fetch, and the list itself is a small, cached summary
+// (DocsInboxContext + migration_047's doc_thread_summaries()) rather than
+// a scan of every message ever sent.
 export function DocsInboxScreen({ visible, onClose }: Props) {
   const inbox = useDocsInbox();
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (selectedMemberId) inbox.markThreadRead(selectedMemberId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedMemberId]);
+  const thread = useDocThread(selectedMemberId, visible && !!selectedMemberId);
 
   if (!visible) return null;
+
+  if (selectedMemberId) {
+    const summary = inbox.threads.find((t) => t.memberId === selectedMemberId);
+    return (
+      <View style={styles.container}>
+        <ModalHeader
+          title={summary?.memberName ?? 'MEMBER'}
+          onBack={() => setSelectedMemberId(null)}
+          backTestID="docs-inbox-thread-back"
+        />
+        <DocThreadView
+          messages={thread.messages}
+          onSend={thread.sendMessage}
+          onUnsend={thread.unsendMessage}
+          emptyStateText="No messages in this thread yet."
+          loading={thread.loading}
+          loadingOlder={thread.loadingOlder}
+          hasMoreOlder={thread.hasMoreOlder}
+          onLoadOlder={thread.loadOlder}
+          error={thread.error}
+          sending={thread.sending}
+        />
+      </View>
+    );
+  }
 
   if (inbox.loading) {
     return (
       <View style={styles.container}>
         <ModalHeader title="DOC'S INBOX" onBack={onClose} backTestID="close-docs-inbox" />
+        <View style={styles.listLoading} testID="docs-inbox-list-loading">
+          <MediaLoadingOverlay />
+        </View>
       </View>
     );
   }
@@ -65,25 +87,6 @@ export function DocsInboxScreen({ visible, onClose }: Props) {
     );
   }
 
-  if (selectedMemberId) {
-    const thread = inbox.threads.find((t) => t.memberId === selectedMemberId);
-    return (
-      <View style={styles.container}>
-        <ModalHeader
-          title={thread?.memberName ?? 'MEMBER'}
-          onBack={() => setSelectedMemberId(null)}
-          backTestID="docs-inbox-thread-back"
-        />
-        <DocThreadView
-          messages={inbox.getThreadMessages(selectedMemberId)}
-          onSend={(input) => inbox.sendReply(selectedMemberId, input)}
-          onUnsend={inbox.unsendMessage}
-          emptyStateText="No messages in this thread yet."
-        />
-      </View>
-    );
-  }
-
   return (
     <View style={styles.container}>
       <ModalHeader title="DOC'S INBOX" onBack={onClose} backTestID="close-docs-inbox" />
@@ -91,25 +94,25 @@ export function DocsInboxScreen({ visible, onClose }: Props) {
         {inbox.threads.length === 0 ? (
           <Text style={styles.emptyText}>No conversations yet.</Text>
         ) : (
-          inbox.threads.map((thread) => (
+          inbox.threads.map((item) => (
             <Pressable
-              key={thread.memberId}
+              key={item.memberId}
               style={styles.threadRow}
-              onPress={() => setSelectedMemberId(thread.memberId)}
-              testID={`docs-inbox-thread-${thread.memberId}`}
+              onPress={() => setSelectedMemberId(item.memberId)}
+              testID={`docs-inbox-thread-${item.memberId}`}
             >
-              <Avatar name={thread.memberName} uri={thread.memberAvatarUrl} size={44} />
+              <Avatar name={item.memberName} uri={item.memberAvatarUrl} size={44} />
               <View style={styles.threadTextWrap}>
                 <View style={styles.threadTopRow}>
                   <Text style={styles.threadName} numberOfLines={1}>
-                    {thread.memberName}
+                    {item.memberName}
                   </Text>
-                  <Text style={styles.threadTime}>{relativeTimeLabel(thread.lastActivityAt)}</Text>
+                  <Text style={styles.threadTime}>{relativeTimeLabel(item.lastActivityAt)}</Text>
                 </View>
                 <View style={styles.threadPreviewRow}>
-                  {thread.unread && <UnreadDot style={styles.threadUnreadDot} />}
-                  <Text style={[styles.threadPreview, thread.unread && styles.threadPreviewUnread]} numberOfLines={1}>
-                    {previewOf(thread.lastMessage)}
+                  {item.unread && <UnreadDot style={styles.threadUnreadDot} />}
+                  <Text style={[styles.threadPreview, item.unread && styles.threadPreviewUnread]} numberOfLines={1}>
+                    {item.lastPreviewText}
                   </Text>
                 </View>
               </View>
@@ -128,6 +131,11 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background,
+  },
+  listLoading: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   body: {
     paddingHorizontal: 20,

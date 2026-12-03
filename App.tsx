@@ -32,7 +32,7 @@ import { SubscriptionProvider } from './src/context/SubscriptionContext';
 import { CommunityProvider, useCommunity } from './src/context/CommunityContext';
 import { WorkoutLogProvider } from './src/context/WorkoutLogContext';
 import { CloseFriendsProvider } from './src/context/CloseFriendsContext';
-import { ProfileProvider, useProfile } from './src/context/ProfileContext';
+import { ProfileProvider, useCanModerate, useProfile } from './src/context/ProfileContext';
 import { StoriesProvider } from './src/context/StoriesContext';
 import { DeckProgressProvider, useDeckProgress } from './src/context/DeckProgressContext';
 import { ChallengeProvider } from './src/context/ChallengeContext';
@@ -45,6 +45,7 @@ import { ContentLibraryProvider } from './src/context/ContentLibraryContext';
 import { ScheduledContentProvider } from './src/context/ScheduledContentContext';
 import { GroupChatUnreadProvider } from './src/context/GroupChatUnreadContext';
 import { prefetchGroupChat } from './src/lib/groupChatCache';
+import { prefetchMyThread, prefetchThreadSummaries } from './src/lib/docsInboxCache';
 import { TourProvider, useTour } from './src/context/TourContext';
 import { AppTopBar } from './src/components/AppTopBar';
 import { DebugOverlay } from './src/components/DebugOverlay';
@@ -607,7 +608,27 @@ function MainApp({
   useEffect(() => {
     if (fullContentAccess && groupChatPrefetchUser) prefetchGroupChat(groupChatPrefetchUser.id);
   }, [fullContentAccess, groupChatPrefetchUser]);
+  // MESSAGE DOC ROUND, JOB 1 — "prefetch the member's thread when the app
+  // loads or when the drawer opens." Unlike group chat, MESSAGE DOC has no
+  // tier gate at all — every signed-in account gets this, fired here
+  // (app load) and again, below, whenever the hamburger drawer opens
+  // (both functions are cheap, in-flight-deduped "what's new" fetches —
+  // see docsInboxCache.ts — so calling this twice is never two real
+  // network round trips racing each other). isDocsInboxAdmin decides
+  // which of the two things actually needs fetching: Doc's own thread
+  // LIST, or the signed-in member's own single thread.
+  const isDocsInboxAdmin = useCanModerate();
+  useEffect(() => {
+    if (!groupChatPrefetchUser) return;
+    if (isDocsInboxAdmin) prefetchThreadSummaries();
+    else prefetchMyThread(groupChatPrefetchUser.id);
+  }, [groupChatPrefetchUser, isDocsInboxAdmin]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  useEffect(() => {
+    if (!sidebarOpen || !groupChatPrefetchUser) return;
+    if (isDocsInboxAdmin) prefetchThreadSummaries();
+    else prefetchMyThread(groupChatPrefetchUser.id);
+  }, [sidebarOpen, groupChatPrefetchUser, isDocsInboxAdmin]);
   const [profileOpen, setProfileOpen] = useState(false);
   const [membershipsOpen, setMembershipsOpen, membershipsMode] = useMembershipsModalState();
   const [myWorkoutsOpen, setMyWorkoutsOpen] = useState(false);
@@ -810,14 +831,30 @@ function MainApp({
           (e.g. desktop Messages, the schedule strip link) leave sidebarOpen
           false and keep the original non-fullBleed behavior. */}
       <ScreenOverlay visible={messagesOpen} fullBleed={sidebarOpen} topBasePadding={60}>
-        <MessagesScreen
-          visible={messagesOpen}
-          onClose={() => {
+        {/* MESSAGE DOC ROUND, JOB 1, item 3 — the same real-device-crash
+            backstop DOC'S GROUP CHAT already carries (see that screen's
+            own ScreenErrorBoundary comment below for the full reasoning):
+            whatever actually goes wrong inside this thread, the rest of
+            the app survives, with a real way all the way out (onBack)
+            alongside TRY AGAIN. Unmounting via ScreenOverlay's own
+            `!visible` early-return means reopening after a caught error
+            gets a genuinely fresh boundary instance. */}
+        <ScreenErrorBoundary
+          label="MESSAGE DOC DIRECTLY"
+          onBack={() => {
             setMessagesDraft(undefined);
             onCloseMessages();
           }}
-          initialDraft={messagesDraft}
-        />
+        >
+          <MessagesScreen
+            visible={messagesOpen}
+            onClose={() => {
+              setMessagesDraft(undefined);
+              onCloseMessages();
+            }}
+            initialDraft={messagesDraft}
+          />
+        </ScreenErrorBoundary>
       </ScreenOverlay>
       {/* Deliberately hardcoded `fullBleed` — DOC'S GROUP CHAT is always a
           true full screen takeover, matching the one other screen in the
@@ -905,7 +942,11 @@ function MainApp({
         <ContentLibraryScreen visible={contentLibraryOpen} onClose={() => setContentLibraryOpen(false)} />
       </ScreenOverlay>
       <ScreenOverlay visible={docsInboxOpen} fullBleed={sidebarOpen} topBasePadding={60}>
-        <DocsInboxScreen visible={docsInboxOpen} onClose={() => setDocsInboxOpen(false)} />
+        {/* MESSAGE DOC ROUND, JOB 1, item 3 — the identical boundary added
+            to MESSAGE DOC DIRECTLY above, for the same reason. */}
+        <ScreenErrorBoundary label="DOC'S INBOX" onBack={() => setDocsInboxOpen(false)}>
+          <DocsInboxScreen visible={docsInboxOpen} onClose={() => setDocsInboxOpen(false)} />
+        </ScreenErrorBoundary>
       </ScreenOverlay>
       <ScreenOverlay visible={scheduleOpen} fullBleed={sidebarOpen} topBasePadding={60}>
         <FullScheduleScreen visible={scheduleOpen} onClose={() => setScheduleOpen(false)} />
