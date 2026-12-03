@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { MovementVideoPlayer } from '../movement/MovementVideoPlayer';
 import { extractYoutubeId } from '../../lib/youtubeUrl';
@@ -9,6 +9,26 @@ type Props = {
   videoUrl: string;
   title: string;
 };
+
+// FIX ROUND, item 6: Doc's real kettlewave mark -- the committed asset's
+// own baked-in ink is already exactly colors.green (#076652), confirmed
+// directly by sampling its pixels before relying on it, so no runtime
+// tint is needed at all; this is the identical asset KettlewaveMark.tsx
+// and PullToRefreshIndicator.tsx already use elsewhere in this app, never
+// a drawn/generic kettlebell icon.
+const KETTLEWAVE_MARK = require('../../../assets/brand/kettlewave-green.png');
+const KETTLEWAVE_ASPECT_RATIO = 219 / 311;
+const MARK_HEIGHT = 30;
+const MARK_TOP_INSET = 10;
+const MARK_RIGHT_INSET = 12;
+// Reserves REAL vertical space at the top of the cover via `paddingTop`
+// below (not just an absolute overlay) -- padding genuinely shrinks the
+// box `centerStack` centers within, so the title/eyebrow/play-circle
+// stack can never paint into this band regardless of how long the title
+// wraps, at any phone width. The mark itself (MARK_TOP_INSET +
+// MARK_HEIGHT = 40) sits comfortably inside this reserved band with an
+// 8px margin to spare.
+const MARK_RESERVED_TOP = 48;
 
 // Round 39, Part 2: the COW's own video is presented as a designed cover,
 // not a raw video frame, so it looks intentional every week -- a flat
@@ -45,7 +65,7 @@ export function ChallengeVideoCover({ videoUrl, title }: Props) {
       style={[styles.cover, GOLD_GRADIENT]}
       onPress={() => setPlaying(true)}
       testID="challenge-video-cover"
-      accessibilityLabel={`Watch Doc break down ${title}`}
+      accessibilityLabel={`Watch the breakdown of ${title}`}
     >
       <View style={styles.centerStack}>
         <Text style={styles.eyebrow}>THIS WEEK'S COW</Text>
@@ -57,7 +77,10 @@ export function ChallengeVideoCover({ videoUrl, title }: Props) {
         </View>
       </View>
       <View style={styles.tag}>
-        <Text style={styles.tagText}>WATCH DOC BREAK IT DOWN</Text>
+        <Text style={styles.tagText}>WATCH THE BREAKDOWN</Text>
+      </View>
+      <View style={styles.markWrap} pointerEvents="none">
+        <Image source={KETTLEWAVE_MARK} resizeMode="contain" style={styles.mark} testID="challenge-video-cover-mark" />
       </View>
     </Pressable>
   );
@@ -70,9 +93,19 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     marginTop: 14,
     marginBottom: 14,
+    paddingTop: MARK_RESERVED_TOP,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
+  },
+  markWrap: {
+    position: 'absolute',
+    top: MARK_TOP_INSET,
+    right: MARK_RIGHT_INSET,
+  },
+  mark: {
+    width: MARK_HEIGHT * KETTLEWAVE_ASPECT_RATIO,
+    height: MARK_HEIGHT,
   },
   playerWrap: {
     marginTop: 14,

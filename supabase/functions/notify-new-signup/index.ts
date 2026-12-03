@@ -1,6 +1,6 @@
 import { corsHeaders } from '../_shared/cors.ts';
 import { verifyWebhookSecret } from '../_shared/webhookAuth.ts';
-import { sendEmail, findOrCreateAudience, addContactToAudience } from '../_shared/resend.ts';
+import { sendEmail, findOrCreateAudience, addContactToAudience, NEWSLETTER_AUDIENCE_NAME } from '../_shared/resend.ts';
 import { dispatchToMembers } from '../_shared/memberEmailDispatch.ts';
 import { buildWelcomeEmail, pickWelcomeVersion } from '../_shared/welcomeEmail.ts';
 
@@ -10,7 +10,6 @@ function json(body: unknown, status = 200) {
 
 const OWNER_EMAIL = 'docsfitnessnj@gmail.com';
 const FROM_ALERTS = "Doc's Fitness Alerts <alerts@docsfitnessnj.com>";
-const NEWSLETTER_AUDIENCE_NAME = 'The Weekly Kettlebell';
 
 function labelForSignupPath(path: string | null): string {
   switch (path) {

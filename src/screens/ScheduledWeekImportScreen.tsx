@@ -93,7 +93,7 @@ export function ScheduledWeekImportScreen({ onBack, onImported }: Props) {
         <Text style={styles.intro}>
           Upload an .xlsx or .csv with a WODs sheet (Release date, Day, Workout name, Format, Format description,
           Movements, Video URL, Notes) and/or a COWs sheet (Week of, Challenge name, Video URL, Scoring type,
-          Prescribed kettlebells, The Work, The Catch, Finish note). Nothing is saved until you review the preview
+          Prescribed kettlebells, Workout, How to score, Finish note). Nothing is saved until you review the preview
           below and confirm.
         </Text>
 

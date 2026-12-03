@@ -1442,6 +1442,32 @@ $$;
 
 grant execute on function public.weekly_release_email_recipients() to service_role;
 
+-- FIX ROUND (migration_048): the resend-contact-webhook Edge Function's
+-- own lookup -- Resend's webhook carries only an email, never a Supabase
+-- user id, and profiles has no email column of its own. Deliberately no
+-- grant to authenticated/anon -- only the webhook's own service-role
+-- client ever calls this. See migration_048.sql's own comment for the
+-- full reasoning (including why a webhook, not a scheduled poll).
+create or replace function public.find_profile_id_by_email(p_email text)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+stable
+as $$
+declare
+  v_id uuid;
+begin
+  select u.id into v_id
+  from auth.users u
+  where lower(u.email) = lower(p_email)
+  limit 1;
+  return v_id;
+end;
+$$;
+
+grant execute on function public.find_profile_id_by_email(text) to service_role;
+
 do $$
 begin
   if exists (select 1 from pg_extension where extname = 'pg_cron') then

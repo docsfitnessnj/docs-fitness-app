@@ -5,6 +5,12 @@
 // logged.
 const RESEND_API = 'https://api.resend.com';
 
+// The one real Resend Audience this app ever syncs a member into — shared
+// here so notify-new-signup (the signup-time add) and
+// sync-newsletter-contact (the Settings toggle, both directions) can never
+// drift onto two different audience names.
+export const NEWSLETTER_AUDIENCE_NAME = 'The Weekly Kettlebell';
+
 function getResendKey(): string {
   const key = Deno.env.get('RESEND_API_KEY');
   if (!key) {
@@ -138,5 +144,50 @@ export async function addContactToAudience(audienceId: string, email: string, fi
     });
   } catch {
     // Best-effort — never worth failing anything over.
+  }
+}
+
+// FIX ROUND, item 11: the one place this round's toggle actually goes both
+// ways. Resend's own PATCH /audiences/:id/contacts/:id_or_email endpoint
+// accepts an EMAIL in place of the contact's own id — exactly what both
+// callers of this function have on hand (a member's own session, Resend's
+// own webhook payload), never a stored Resend contact id. `subscribed:
+// true` upserts the contact un-unsubscribed, the same end state
+// addContactToAudience already produces for the signup-time add (this is
+// the one function both the Settings toggle's own ON path and OFF path
+// call, so there's exactly one real "add or resubscribe" code path and one
+// real "unsubscribe" code path, not a parallel pair). `subscribed: false`
+// is the genuinely new direction — Resend's documented, idempotent way to
+// mark a contact unsubscribed without deleting them outright, so a later
+// re-subscribe still finds the same contact. Returns a real
+// {ok, error?} result (unlike addContactToAudience's own best-effort
+// void) since this is the one newsletter-sync call site a caller actually
+// needs to react to the outcome of.
+export async function setContactSubscribed(
+  audienceId: string,
+  email: string,
+  subscribed: boolean,
+  firstName?: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${RESEND_API}/audiences/${audienceId}/contacts/${encodeURIComponent(email)}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${getResendKey()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ unsubscribed: !subscribed }),
+    });
+    if (res.ok) return { ok: true };
+    // A PATCH to a contact that doesn't exist yet (e.g. the member
+    // unchecked the box at signup, then turns it back ON later in
+    // Settings, having never been added at all) 404s — the real fix there
+    // is the same "add" addContactToAudience already does, which also
+    // correctly lands them un-unsubscribed.
+    if (res.status === 404 && subscribed) {
+      await addContactToAudience(audienceId, email, firstName);
+      return { ok: true };
+    }
+    const body = await res.text().catch(() => '');
+    return { ok: false, error: `Resend ${res.status}: ${body}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Unknown error calling Resend.' };
   }
 }

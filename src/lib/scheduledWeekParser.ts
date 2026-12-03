@@ -188,9 +188,13 @@ function parseCowSheet(sheet: XLSX.WorkSheet, weeks: Map<number, ParsedWeekPrevi
       name: row['challenge name'],
       videoUrl: row['video url'] ?? '',
       scoringType,
+      // FIX ROUND: the columns were renamed WORKOUT / HOW TO SCORE (member
+      // and admin facing) -- the parser still accepts the old "The Work" /
+      // "The Catch" header names too, so a sheet built before this round
+      // still imports correctly, with no re-export needed.
       kettlebells: row['prescribed kettlebells'] || undefined,
-      theWork: row['the work'] || undefined,
-      theCatch: row['the catch'] || undefined,
+      theWork: row['workout'] || row['the work'] || undefined,
+      theCatch: row['how to score'] || row['the catch'] || undefined,
       finishNote: row['finish note'] || undefined,
     };
   });

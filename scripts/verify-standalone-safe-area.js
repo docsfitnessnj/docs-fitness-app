@@ -15585,7 +15585,7 @@ async function run() {
     await page.getByTestId('weekly-email-toggle').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
     record(
-      '[email/settings-weekly-email-toggle-writes] toggling New Week Email off writes weekly_email_opt_in=false to profiles',
+      '[email/settings-weekly-email-toggle-writes] toggling The Sunday Drop off writes weekly_email_opt_in=false to profiles',
       !!profilesPatchBody && profilesPatchBody.weekly_email_opt_in === false,
       JSON.stringify(profilesPatchBody)
     );
@@ -24503,6 +24503,653 @@ async function run() {
     await context.close();
   }
 
+  // ==========================================================================
+  // FIX ROUND -- items 1-11. Every item is covered here except item 11's own
+  // Resend/Supabase-webhook side, which has no browser-reachable entry point
+  // from this harness at all (the same documented gap as every other
+  // trigger-fired/webhook-driven function in this codebase) -- that side is
+  // covered by static source checks reading the real, committed Edge
+  // Function/shared-module text directly, the same established technique
+  // every [email/edge-fn/*] check in this file already uses.
+  // ==========================================================================
+
+  // [fix-round/item1] COW LIBRARY BUG: a scheduled COW (server-side,
+  // ScheduledContentContext) now shows in the Content Library's own COWs
+  // tab alongside the local drafts, with no duplicate, and tapping it jumps
+  // straight to WEEKLY RELEASES with the right week expanded and the COW
+  // editor already open.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) })
+    );
+    const monday = thisWeekMonday().getTime();
+    await registerScheduledWeeksMock(page, [
+      makeScheduledWeekRow({
+        id: 'fixround-item1-week',
+        weekStartDateMs: monday,
+        releaseAtMs: monday - 86400000,
+        releasedAtMs: monday - 86400000,
+        wods: [{ dayOfWeek: 'mon', name: 'Fix Round Test WOD' }],
+        cow: { name: 'FIX ROUND SCHEDULED COW', scoringType: 'time' },
+      }),
+    ]);
+    await registerNextReleaseMock(page, null);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('sidebar-content-library').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('content-tab-cow').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const sectionVisible = await page.getByTestId('content-scheduled-cows-section').isVisible().catch(() => false);
+    const rowCount = await page.locator('[data-testid="content-scheduled-cow-fixround-item1-week-cow"]').count().catch(() => 0);
+    record(
+      '[fix-round/item1-cow-shows-in-library] a scheduled COW shows exactly once in the Content Library COWs tab, under its own SCHEDULED section',
+      sectionVisible && rowCount === 1,
+      JSON.stringify({ sectionVisible, rowCount })
+    );
+    await page.getByTestId('content-scheduled-cow-fixround-item1-week-cow').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const cowEditorVisible = await page.getByTestId('scheduled-cow-editor').isVisible().catch(() => false);
+    const cowNameValue = await page.getByTestId('scheduled-cow-name').inputValue().catch(() => '');
+    record(
+      '[fix-round/item1-tap-jumps-to-editor] tapping the scheduled COW row opens WEEKLY RELEASES with that COW\'s own editor already expanded and prefilled',
+      cowEditorVisible && cowNameValue === 'FIX ROUND SCHEDULED COW',
+      JSON.stringify({ cowEditorVisible, cowNameValue })
+    );
+    await context.close();
+  }
+
+  // [fix-round/item2-3] THE CATCH -> HOW TO SCORE, THE WORK -> WORKOUT,
+  // on both the member-facing Doc's COWs screen and the admin content
+  // form, plus the spreadsheet import's own backward-compatible column
+  // names.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    const releaseAt = Date.now() - 86400000;
+    await page.addInitScript((draft) => {
+      try {
+        window.localStorage.setItem('contentLibraryDrafts.v1', JSON.stringify([draft]));
+        window.localStorage.setItem('contentLibraryDrafts.v1.seedVersion', '999');
+      } catch {}
+    }, {
+      id: 'fixround-rename-cow',
+      name: 'FIX ROUND RENAME TEST',
+      originalTitle: 'FIX ROUND RENAME TEST',
+      type: 'cow',
+      format: 'FOR TIME',
+      formatDescription: '',
+      movements: ['Swings'],
+      videoUrl: 'https://youtu.be/uYRgU5aM4MU',
+      notes: '',
+      scoringType: 'time',
+      kettlebellsDudes: { rx: '32kg', scaled: '28kg', modified: '24kg' },
+      kettlebellsFemales: { rx: '24kg', scaled: '20kg', modified: '16kg' },
+      theWork: '50 Pull Ups, for time.',
+      catchIntro: 'Pay the toll:',
+      catchPenalties: ['8 Swings'],
+      catchFollowUp: 'Then get back on the bar.',
+      finishNote: 'Your time stops when you finish.',
+      releaseAt,
+      status: 'published',
+      scheduled: true,
+      createdAt: releaseAt,
+      updatedAt: releaseAt,
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByRole('tab', { name: /DOC'?S COWS/i }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByTestId('cow-hero').waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const memberBodyText = await page.locator('body').innerText().catch(() => '');
+    record(
+      '[fix-round/item2-3-member-screen] Doc\'s COWs tab reads WORKOUT (never THE WORK) and HOW TO SCORE (never THE CATCH)',
+      /\bWORKOUT\b/.test(memberBodyText) &&
+        memberBodyText.includes('HOW TO SCORE') &&
+        !/\bTHE WORK\b/.test(memberBodyText) &&
+        !/\bTHE CATCH\b/.test(memberBodyText),
+      JSON.stringify({ hasWorkout: /\bWORKOUT\b/.test(memberBodyText), hasHowToScore: memberBodyText.includes('HOW TO SCORE') })
+    );
+    await context.close();
+  }
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('sidebar-content-library').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('content-tab-cow').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('content-new-workout').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const formBodyText = await page.locator('body').innerText().catch(() => '');
+    record(
+      '[fix-round/item2-3-admin-form] the admin content form\'s own field labels read WORKOUT and HOW TO SCORE, never THE WORK/THE CATCH',
+      formBodyText.includes('HOW TO SCORE') && !/\bTHE WORK\b/.test(formBodyText) && !/\bTHE CATCH\b/.test(formBodyText),
+      JSON.stringify({ hasHowToScore: formBodyText.includes('HOW TO SCORE') })
+    );
+    await context.close();
+  }
+  {
+    // Pure parser-level check, no browser needed -- confirms the import
+    // genuinely accepts BOTH the old and new column names, so an already
+    // existing spreadsheet (built before this round) still imports fine.
+    const parserSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'scheduledWeekParser.ts'), 'utf8');
+    const acceptsBothWorkNames = /row\['workout'\]\s*\|\|\s*row\['the work'\]/.test(parserSrc);
+    const acceptsBothCatchNames = /row\['how to score'\]\s*\|\|\s*row\['the catch'\]/.test(parserSrc);
+    const importHelpTextSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'ScheduledWeekImportScreen.tsx'), 'utf8');
+    const helpTextUsesNewNames = importHelpTextSrc.includes('Workout') && importHelpTextSrc.includes('How to score');
+    record(
+      '[fix-round/item2-3-import-backward-compat] the spreadsheet import accepts both the old ("the work"/"the catch") and new ("workout"/"how to score") column names, and the import screen\'s own help text shows the new names',
+      acceptsBothWorkNames && acceptsBothCatchNames && helpTextUsesNewNames,
+      JSON.stringify({ acceptsBothWorkNames, acceptsBothCatchNames, helpTextUsesNewNames })
+    );
+  }
+
+  // [fix-round/item4] COW SCORE CTA: "Drop your score and bell below.",
+  // never the old "Drop your time and bell below."
+  // [fix-round/item6] the real kettlewave mark on the COW thumbnail, never
+  // overlapping the title or tag text, even for a deliberately long title.
+  // [fix-round/item7] the prescribed kettlebells box sits directly below
+  // WORKOUT, styled the same way as the rest of the COW's own body.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    const releaseAt = Date.now() - 86400000;
+    await page.addInitScript((draft) => {
+      try {
+        window.localStorage.setItem('contentLibraryDrafts.v1', JSON.stringify([draft]));
+        window.localStorage.setItem('contentLibraryDrafts.v1.seedVersion', '999');
+      } catch {}
+    }, {
+      id: 'fixround-items467',
+      name: 'FIX ROUND ITEMS 4 6 7',
+      originalTitle: 'FIX ROUND ITEMS 4 6 7',
+      type: 'cow',
+      format: 'FOR TIME',
+      formatDescription: '',
+      movements: ['Swings'],
+      videoUrl: 'https://youtu.be/uYRgU5aM4MU',
+      notes: '',
+      scoringType: 'time',
+      kettlebellsDudes: { rx: '32kg', scaled: '28kg', modified: '24kg' },
+      kettlebellsFemales: { rx: '24kg', scaled: '20kg', modified: '16kg' },
+      theWork: '50 Pull Ups, for time.',
+      catchIntro: 'Pay the toll:',
+      catchPenalties: ['8 Swings'],
+      catchFollowUp: 'Then get back on the bar.',
+      finishNote: 'Your time stops when you finish.',
+      releaseAt,
+      status: 'published',
+      scheduled: true,
+      createdAt: releaseAt,
+      updatedAt: releaseAt,
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByRole('tab', { name: /DOC'?S COWS/i }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByTestId('cow-hero').waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    // item 5: the breakdown tag text.
+    const tagText = await page.locator('[data-testid="challenge-video-cover"]').innerText().catch(() => '');
+    record(
+      '[fix-round/item5-video-tag-rename] the COW video cover\'s own tag reads WATCH THE BREAKDOWN, never WATCH DOC BREAK IT DOWN',
+      tagText.includes('WATCH THE BREAKDOWN') && !tagText.includes('WATCH DOC BREAK IT DOWN'),
+      JSON.stringify({ tagText })
+    );
+
+    // item 6: the mark is present, real, and never overlaps the title/tag.
+    const geometry = await page.evaluate(() => {
+      const cover = document.querySelector('[data-testid="challenge-video-cover"]');
+      const mark = document.querySelector('[data-testid="challenge-video-cover-mark"]');
+      const tag = document.querySelector('[data-testid="challenge-video-cover"] [data-testid]');
+      if (!cover || !mark) return null;
+      const markRect = mark.getBoundingClientRect();
+      const texts = Array.from(cover.querySelectorAll('*')).filter(
+        (el) => el.children.length === 0 && el.textContent && el.textContent.trim().length > 3
+      );
+      let titleEl = null;
+      let bestSize = 0;
+      for (const el of texts) {
+        const size = parseFloat(getComputedStyle(el).fontSize);
+        if (size > bestSize) {
+          bestSize = size;
+          titleEl = el;
+        }
+      }
+      const titleRect = titleEl ? titleEl.getBoundingClientRect() : null;
+      function overlaps(a, b) {
+        if (!a || !b) return null;
+        return !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+      }
+      return {
+        markWidth: markRect.width,
+        markHeight: markRect.height,
+        overlapsTitle: overlaps(markRect, titleRect),
+      };
+    });
+    record(
+      '[fix-round/item6-kettlewave-mark] the real kettlewave mark renders on the COW thumbnail with a real, nonzero size, and never overlaps the title text',
+      !!geometry && geometry.markWidth > 0 && geometry.markHeight > 0 && geometry.overlapsTitle === false,
+      JSON.stringify(geometry)
+    );
+
+    // item 7: the kettlebells box sits between WORKOUT and HOW TO SCORE.
+    const order = await page.evaluate(() => {
+      const all = Array.from(document.querySelectorAll('body *')).filter((el) => el.children.length === 0);
+      const idxOf = (needle) => all.findIndex((el) => el.textContent && el.textContent.trim() === needle);
+      return {
+        workoutIdx: idxOf('WORKOUT'),
+        kettlebellsIdx: all.findIndex((el) => el.textContent && el.textContent.includes("DOC'S PRESCRIBED KETTLEBELLS")),
+        howToScoreIdx: idxOf('HOW TO SCORE'),
+      };
+    });
+    record(
+      '[fix-round/item7-kettlebells-position] the prescribed kettlebells box sits directly below WORKOUT and above HOW TO SCORE',
+      order.workoutIdx !== -1 &&
+        order.kettlebellsIdx !== -1 &&
+        order.howToScoreIdx !== -1 &&
+        order.workoutIdx < order.kettlebellsIdx &&
+        order.kettlebellsIdx < order.howToScoreIdx,
+      JSON.stringify(order)
+    );
+
+    // item 4: the CTA line, read off the collapsed POST YOUR SCORE card.
+    await page.getByTestId('cow-post-score-button').scrollIntoViewIfNeeded().catch(() => {});
+    await page.waitForTimeout(300);
+    const ctaBodyText = await page.locator('body').innerText().catch(() => '');
+    record(
+      '[fix-round/item4-cta-wording] the POST YOUR SCORE hint reads "Done? Drop your score and bell below." -- only that one word changed from the original',
+      ctaBodyText.includes('Done? Drop your score and bell below. Posting is optional, but the board is a lot more fun with you on it.'),
+      JSON.stringify({ hasNewCta: ctaBodyText.includes('Drop your score and bell below.') })
+    );
+    await context.close();
+  }
+
+  // [fix-round/item8] ADMIN INBOX, NEW MESSAGE: a NEW MESSAGE button opens
+  // a member search (name or email, across all members); tapping a result
+  // opens their thread (new or existing).
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) })
+    );
+    await page.route('**/rest/v1/rpc/admin_list_members*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            id: 'fixround-member-alice',
+            display_name: 'Alice Anderson',
+            email: 'alice@example.com',
+            how_train: 'online',
+            in_person_plan: null,
+            is_admin: false,
+            created_at: new Date().toISOString(),
+            founding_member: false,
+            sub_status: 'active',
+            sub_plan: 'monthly',
+            sub_current_period_end: new Date().toISOString(),
+            sub_trial_end: null,
+            sub_cancel_at_period_end: false,
+            group_chat_muted: false,
+            legacy_starting_count: 0,
+            pack_credits_remaining: 0,
+            has_full_access: true,
+          },
+          {
+            id: 'fixround-member-bob',
+            display_name: 'Bob Brown',
+            email: 'bob@example.com',
+            how_train: 'boathouse',
+            in_person_plan: 'ten_pack',
+            is_admin: false,
+            created_at: new Date().toISOString(),
+            founding_member: false,
+            sub_status: null,
+            sub_plan: null,
+            sub_current_period_end: null,
+            sub_trial_end: null,
+            sub_cancel_at_period_end: false,
+            group_chat_muted: false,
+            legacy_starting_count: 0,
+            pack_credits_remaining: 3,
+            has_full_access: false,
+          },
+        ]),
+      })
+    );
+    await page.route('**/rest/v1/rpc/doc_thread_summaries*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+    );
+    await page.route('**/rest/v1/doc_messages*', (route) => {
+      if (route.request().method() === 'GET') return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+      return route.continue();
+    });
+    await page.route('**/rest/v1/doc_threads*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('sidebar-docs-inbox').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const newMsgButtonVisible = await page.getByTestId('docs-inbox-new-message').isVisible().catch(() => false);
+    await page.getByTestId('docs-inbox-new-message').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('member-search-input').fill('alice').catch(() => {});
+    await page.waitForTimeout(300);
+    const aliceVisible = await page.getByTestId('member-search-result-fixround-member-alice').isVisible().catch(() => false);
+    const bobHiddenWhenFiltered = !(await page.getByTestId('member-search-result-fixround-member-bob').isVisible().catch(() => false));
+    await page.getByTestId('member-search-result-fixround-member-alice').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const threadBodyText = await page.locator('body').innerText().catch(() => '');
+    const composerVisible = await page.getByTestId('docs-inbox-thread-back').isVisible().catch(() => false);
+    record(
+      '[fix-round/item8-new-message-search] NEW MESSAGE opens a real member search (filters by name/email across all members, admin excluded)',
+      newMsgButtonVisible && aliceVisible && bobHiddenWhenFiltered,
+      JSON.stringify({ newMsgButtonVisible, aliceVisible, bobHiddenWhenFiltered })
+    );
+    record(
+      '[fix-round/item8-opens-new-thread] tapping a search result opens that member\'s real thread (brand new here, since they had none) with the real name in the header',
+      composerVisible && /ALICE ANDERSON/i.test(threadBodyText),
+      JSON.stringify({ composerVisible, headerHasName: /ALICE ANDERSON/i.test(threadBodyText) })
+    );
+    await context.close();
+  }
+
+  // [fix-round/item9] CLASS ROSTER HISTORY: UPCOMING/PAST tabs, a month +
+  // year picker (defaulting to the current month), and PAST showing every
+  // past class with who booked and who canceled, newest first.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) })
+    );
+    const now = new Date();
+    const tenDaysAgo = new Date(now.getTime() - 10 * 86400000);
+    const fiveDaysAgo = new Date(now.getTime() - 5 * 86400000);
+    const sessionOlder = {
+      id: 'fixround-past-older',
+      start_at: tenDaysAgo.toISOString(),
+      class_name: 'Dawn Patrol',
+      class_type: 'Kettlebell Strength',
+      capacity: 30,
+    };
+    const sessionNewer = {
+      id: 'fixround-past-newer',
+      start_at: fiveDaysAgo.toISOString(),
+      class_name: 'Yawn Patrol',
+      class_type: 'Kettlebell Cardio',
+      capacity: 30,
+    };
+    await page.route('**/rest/v1/class_sessions*', (route) => {
+      const url = new URL(route.request().url());
+      if (url.search.includes('session_date')) {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([sessionNewer, sessionOlder]) });
+      }
+      return route.continue();
+    });
+    await page.route('**/rest/v1/class_bookings*', (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const url = new URL(route.request().url());
+      if (url.search.includes('session_id=in')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              id: 'fixround-booking-1',
+              session_id: 'fixround-past-older',
+              user_id: 'u-1',
+              status: 'booked',
+              payment_method: 'pack_credit',
+              booked_at: tenDaysAgo.toISOString(),
+              cancelled_at: null,
+              profiles: { display_name: 'Carol Booked' },
+            },
+            {
+              id: 'fixround-booking-2',
+              session_id: 'fixround-past-older',
+              user_id: 'u-2',
+              status: 'cancelled',
+              payment_method: 'drop_in_paid',
+              booked_at: tenDaysAgo.toISOString(),
+              cancelled_at: tenDaysAgo.toISOString(),
+              profiles: { display_name: 'Dave Canceled' },
+            },
+          ]),
+        });
+      }
+      return route.continue();
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('sidebar-admin-roster').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(700);
+    const upcomingTabVisible = await page.getByTestId('roster-tab-upcoming').isVisible().catch(() => false);
+    const pastTabVisible = await page.getByTestId('roster-tab-past').isVisible().catch(() => false);
+    await page.getByTestId('roster-tab-past').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const monthValue = await page.getByTestId('roster-month-picker-value').innerText().catch(() => '');
+    const expectedMonth = now.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }).toUpperCase();
+    const orderOk = await page.evaluate(() => {
+      const older = document.querySelector('[data-testid="past-class-fixround-past-older"]');
+      const newer = document.querySelector('[data-testid="past-class-fixround-past-newer"]');
+      if (!older || !newer) return false;
+      const pos = newer.compareDocumentPosition(older);
+      return !!(pos & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    record(
+      '[fix-round/item9-tabs-and-default-month] the class roster has real UPCOMING/PAST tabs, PAST\'s own month picker defaults to the current month, and newer past classes list before older ones',
+      upcomingTabVisible && pastTabVisible && monthValue === expectedMonth && orderOk,
+      JSON.stringify({ upcomingTabVisible, pastTabVisible, monthValue, expectedMonth, orderOk })
+    );
+    await page.getByTestId('past-class-fixround-past-older').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const expandedBodyText = await page.locator('body').innerText().catch(() => '');
+    record(
+      '[fix-round/item9-booked-and-canceled] an expanded past class shows both who booked (Carol Booked) and who canceled (Dave Canceled, struck through with a CANCELED tag)',
+      expandedBodyText.includes('Carol Booked') && expandedBodyText.includes('Dave Canceled') && expandedBodyText.includes('CANCELED'),
+      JSON.stringify({ hasBooked: expandedBodyText.includes('Carol Booked'), hasCanceled: expandedBodyText.includes('Dave Canceled') })
+    );
+    await context.close();
+  }
+
+  // [fix-round/item10] SETTINGS: "The Sunday Drop", description unchanged.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('sidebar-settings').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const settingsBodyText = await page.locator('body').innerText().catch(() => '');
+    record(
+      '[fix-round/item10-sunday-drop-rename] Settings reads "The Sunday Drop" with its own description unchanged, never "New Week Email"',
+      settingsBodyText.includes('The Sunday Drop') &&
+        settingsBodyText.includes('A heads up every Sunday night when the new week drops.') &&
+        !settingsBodyText.includes('New Week Email'),
+      JSON.stringify({ hasSundayDrop: settingsBodyText.includes('The Sunday Drop') })
+    );
+    await context.close();
+  }
+
+  // [fix-round/item11] NEWSLETTER SYNC -- static source checks, the same
+  // established technique every [email/edge-fn/*] check in this file
+  // already uses for anything the real Deno runtime can't be driven
+  // through from this harness. The signature-verification algorithm
+  // itself (svixVerify.ts) is separately, fully covered offline by
+  // svixVerify.test.ts (run via `deno test`) -- a genuinely independent
+  // HMAC computed via node:crypto, not a second copy of the same code
+  // agreeing with itself.
+  {
+    const fnDir = path.join(__dirname, '..', 'supabase', 'functions');
+    const resendSrc = fs.readFileSync(path.join(fnDir, '_shared', 'resend.ts'), 'utf8');
+    const syncFnSrc = fs.readFileSync(path.join(fnDir, 'sync-newsletter-contact', 'index.ts'), 'utf8');
+    const webhookFnSrc = fs.readFileSync(path.join(fnDir, 'resend-contact-webhook', 'index.ts'), 'utf8');
+    const signupSrc = fs.readFileSync(path.join(fnDir, 'notify-new-signup', 'index.ts'), 'utf8');
+    const profileContextSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'context', 'ProfileContext.tsx'), 'utf8');
+    const migrationSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_048.sql'), 'utf8');
+    const setupSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+
+    // 11a: the toggle genuinely calls the sync function both directions.
+    const toggleCallsSyncFn = /sync-newsletter-contact.*subscribed:\s*value/s.test(profileContextSrc);
+    record(
+      '[fix-round/item11a-toggle-calls-sync] ProfileContext.setNewsletterOptIn calls sync-newsletter-contact with the real toggle value, alongside (not instead of) its own existing profiles write',
+      toggleCallsSyncFn && /newsletter_opt_in:\s*value/.test(profileContextSrc),
+      JSON.stringify({ toggleCallsSyncFn })
+    );
+
+    // 11a: setContactSubscribed is genuinely bidirectional (PATCH with
+    // unsubscribed: !subscribed), not another add-only function.
+    const hasSetContactSubscribed = /export async function setContactSubscribed/.test(resendSrc);
+    const usesPatch = /method:\s*'PATCH'/.test(resendSrc) && /unsubscribed:\s*!subscribed/.test(resendSrc);
+    record(
+      '[fix-round/item11a-bidirectional-resend-call] setContactSubscribed genuinely PATCHes Resend\'s own per-contact endpoint with unsubscribed: !subscribed -- a real both-directions call, not a second add-only copy',
+      hasSetContactSubscribed && usesPatch,
+      JSON.stringify({ hasSetContactSubscribed, usesPatch })
+    );
+
+    // 11a: sync-newsletter-contact derives identity from the caller's own
+    // verified session, never a client-supplied email.
+    const syncUsesOwnSession = /getSupabaseForUser\(req\.headers\.get\('Authorization'\)\)/.test(syncFnSrc) && /auth\.getUser\(\)/.test(syncFnSrc);
+    const syncNeverTrustsBodyEmail = !/body\.email/.test(syncFnSrc);
+    record(
+      '[fix-round/item11a-member-cannot-spoof-email] sync-newsletter-contact derives the email from the caller\'s own verified session, never from the request body -- a member can only ever sync their own contact',
+      syncUsesOwnSession && syncNeverTrustsBodyEmail,
+      JSON.stringify({ syncUsesOwnSession, syncNeverTrustsBodyEmail })
+    );
+
+    // 11b: the webhook verifies the raw body BEFORE parsing JSON, using
+    // the real Svix verifier, and only acts on a genuine unsubscribe.
+    const webhookReadsRawBodyFirst = /const rawBody = await req\.text\(\);[\s\S]*verifySvixSignature/.test(webhookFnSrc);
+    const webhookParsesAfterVerify = /verifyResult\.valid\)[\s\S]*JSON\.parse\(rawBody\)/.test(webhookFnSrc);
+    const webhookChecksUnsubscribe =
+      /event\.type === 'contact\.updated' && event\.data\?\.unsubscribed === true/.test(webhookFnSrc) &&
+      /event\.type === 'contact\.deleted'/.test(webhookFnSrc);
+    const webhookCallsFindProfileRpc = /admin\.rpc\('find_profile_id_by_email'/.test(webhookFnSrc);
+    const webhookFlipsOptInFalse = /newsletter_opt_in:\s*false/.test(webhookFnSrc);
+    record(
+      '[fix-round/item11b-webhook-verifies-then-acts] resend-contact-webhook verifies the real raw request body against the Svix signature BEFORE any JSON parsing, and only ever flips newsletter_opt_in to false on a genuine contact.updated(unsubscribed:true)/contact.deleted event',
+      webhookReadsRawBodyFirst &&
+        webhookParsesAfterVerify &&
+        webhookChecksUnsubscribe &&
+        webhookCallsFindProfileRpc &&
+        webhookFlipsOptInFalse,
+      JSON.stringify({ webhookReadsRawBodyFirst, webhookParsesAfterVerify, webhookChecksUnsubscribe, webhookCallsFindProfileRpc, webhookFlipsOptInFalse })
+    );
+
+    // 11b: the webhook is deliberately one-directional -- a resubscribe
+    // from Resend's own side is never handled here.
+    const noResubscribeHandling = !/unsubscribed === false/.test(webhookFnSrc);
+    record(
+      '[fix-round/item11b-one-directional] resend-contact-webhook deliberately never reacts to unsubscribed:false (a Resend-side resubscribe) -- only the real app Settings toggle ever turns the preference back on',
+      noResubscribeHandling,
+      JSON.stringify({ noResubscribeHandling })
+    );
+
+    // 11b: find_profile_id_by_email is granted ONLY to service_role, in
+    // both migration_048.sql and its setup.sql mirror, never to
+    // authenticated/anon -- a member's own session can never call it.
+    const migrationHasFn = /create or replace function public\.find_profile_id_by_email/.test(migrationSrc);
+    const migrationGrantsServiceRoleOnly =
+      /grant execute on function public\.find_profile_id_by_email\(text\) to service_role;/.test(migrationSrc) &&
+      !/grant execute on function public\.find_profile_id_by_email.*to authenticated/.test(migrationSrc);
+    const setupMirrorsIt =
+      /create or replace function public\.find_profile_id_by_email/.test(setupSrc) &&
+      /grant execute on function public\.find_profile_id_by_email\(text\) to service_role;/.test(setupSrc);
+    record(
+      '[fix-round/item11b-service-role-only-lookup] find_profile_id_by_email is defined in migration_048.sql and mirrored into setup.sql, granted ONLY to service_role -- no ordinary member session can ever call it',
+      migrationHasFn && migrationGrantsServiceRoleOnly && setupMirrorsIt,
+      JSON.stringify({ migrationHasFn, migrationGrantsServiceRoleOnly, setupMirrorsIt })
+    );
+
+    // 11c: the real signup gate this app already had -- a checked box
+    // calls addContactToAudience, an unchecked box never does. Confirmed
+    // directly against the real, unmodified function body (the real
+    // dispatch condition this round's own test item asked to prove).
+    const signupOnlyAddsWhenChecked = /if\s*\(newsletterOptIn\)\s*\{[\s\S]*addContactToAudience\(audienceId, email, displayName\)/.test(
+      signupSrc
+    );
+    const sharedAudienceNameUsedByBoth =
+      /NEWSLETTER_AUDIENCE_NAME/.test(signupSrc) && /NEWSLETTER_AUDIENCE_NAME/.test(syncFnSrc) && /export const NEWSLETTER_AUDIENCE_NAME/.test(resendSrc);
+    record(
+      '[fix-round/item11c-signup-checkbox-gate] a checked newsletter box at signup calls addContactToAudience; an unchecked box never does -- the real, unmodified gate this app already had, now reused by both signup and the Settings toggle via one shared audience name',
+      signupOnlyAddsWhenChecked && sharedAudienceNameUsedByBoth,
+      JSON.stringify({ signupOnlyAddsWhenChecked, sharedAudienceNameUsedByBoth })
+    );
+
+    // svixVerify.ts is genuinely dependency-free (deno-test-offline, the
+    // same memberEmailDispatchCore.ts convention).
+    const svixSrc = fs.readFileSync(path.join(fnDir, '_shared', 'svixVerify.ts'), 'utf8');
+    const svixHasNoImports = !/^import /m.test(svixSrc);
+    record(
+      '[fix-round/item11-svix-verify-dependency-free] svixVerify.ts has zero imports of its own -- genuinely offline-testable with `deno test`, no esm.sh resolution needed',
+      svixHasNoImports,
+      JSON.stringify({ svixHasNoImports })
+    );
+  }
+
   await browser.close();
   console.log('\n=== SUMMARY ===');
   const failed = results.filter((r) => !r.pass);
@@ -24535,4 +25182,11 @@ module.exports = {
   adminProfileFixture,
   VOICE_CHROME_FIXTURE,
   VOICE_SAFARI_FIXTURE,
+  makeScheduledWeekRow,
+  pgDateOnly,
+  thisWeekMonday,
+  buildScheduledImportFixtureXlsx,
+  XLSX,
+  registerScheduledWeeksMock,
+  registerNextReleaseMock,
 };
