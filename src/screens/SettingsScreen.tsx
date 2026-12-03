@@ -9,6 +9,7 @@ import { showAlert } from '../lib/alert';
 import { openBillingPortal } from '../lib/stripeCheckout';
 import { clearAppStorage, loadJSON, saveJSON } from '../lib/storage';
 import { clearGroupChatCache } from '../lib/useGroupChat';
+import { clearDocsInboxCache } from '../lib/docsInboxCache';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -108,8 +109,9 @@ export function SettingsScreen({ visible, onClose, onOpenMemberships }: Props) {
   // tree (App.tsx's resetKey) so every context re-initializes from its own
   // default state in one move — see clearAppStorage and appReset.ts for why
   // that's more reliable than calling each context's own reset
-  // individually. clearGroupChatCache is the one exception that isn't React
-  // state at all (see useGroupChat.ts) so a remount alone can't clear it.
+  // individually. clearGroupChatCache / clearDocsInboxCache are the two
+  // exceptions that aren't React state at all (see useGroupChat.ts /
+  // docsInboxCache.ts) so a remount alone can't clear either one.
   // Lands back on the pre-signup About page since AuthContext's session is
   // now null (see MembershipContext's signedUp).
   const confirmSignOut = () => {
@@ -122,6 +124,7 @@ export function SettingsScreen({ visible, onClose, onOpenMemberships }: Props) {
           authSignOut();
           clearAppStorage();
           clearGroupChatCache();
+          clearDocsInboxCache();
           requestAppReset();
         },
       },

@@ -1,22 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, KeyboardAvoidingView, Linking, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
-import {
-  RecordingPresets,
-  requestRecordingPermissionsAsync,
-  setAudioModeAsync,
-  useAudioPlayer,
-  useAudioPlayerStatus,
-  useAudioRecorder,
-  useAudioRecorderState,
-} from 'expo-audio';
+import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BackendErrorNotice } from './BackendErrorNotice';
 import { LoadingImage } from './LoadingImage';
 import { MediaLoadingOverlay } from './MediaLoadingOverlay';
 import { MediaViewer } from './MediaViewer';
 import { SafeAreaBottomFill } from './SafeAreaBottomFill';
-import { DocMessage, SendMessageInput, VoiceNote } from '../context/DocsInboxContext';
+import { VoiceNotePlayer } from './VoiceNotePlayer';
+import { DocMessage, SendMessageInput, VoiceNote } from '../lib/docsInboxCache';
+import { formatVoiceClock } from '../lib/voiceNotePlayback';
 import { MediaAttachment } from '../lib/media';
 import { useMediaPicker } from '../lib/useMediaPicker';
 import { useFocusRing } from '../lib/useFocusRing';
@@ -37,52 +32,6 @@ const MAX_INPUT_HEIGHT = 80;
 // rather than an intended voice note.
 const MIN_VOICE_NOTE_MS = 300;
 
-function formatClock(seconds: number): string {
-  const whole = Math.max(0, Math.round(seconds));
-  const minutes = Math.floor(whole / 60);
-  const secs = whole % 60;
-  return `${minutes}:${secs.toString().padStart(2, '0')}`;
-}
-
-function VoiceMessageBubble({ uri, durationMs, mine }: { uri: string; durationMs: number; mine: boolean }) {
-  const player = useAudioPlayer(uri);
-  const status = useAudioPlayerStatus(player);
-  const toggle = () => (status.playing ? player.pause() : player.play());
-  const totalSeconds = status.duration > 0 ? status.duration : durationMs / 1000;
-  const remaining = status.currentTime > 0 ? Math.max(totalSeconds - status.currentTime, 0) : totalSeconds;
-  const progress = totalSeconds > 0 ? Math.min(status.currentTime / totalSeconds, 1) : 0;
-
-  return (
-    <AppPressable style={styles.voiceRow} onPress={toggle} testID="voice-note-play">
-      <View style={[styles.voicePlayButton, mine && styles.voicePlayButtonMe]}>
-        <Ionicons name={status.playing ? 'pause' : 'play'} size={13} color={mine ? colors.green : colors.white} />
-      </View>
-      <View style={[styles.voiceTrack, mine && styles.voiceTrackMe]}>
-        <View style={[styles.voiceTrackFill, mine && styles.voiceTrackFillMe, { width: `${progress * 100}%` }]} />
-      </View>
-      <Text style={[styles.voiceDuration, mine && styles.voiceDurationMe]}>{formatClock(remaining)}</Text>
-    </AppPressable>
-  );
-}
-
-// The PLAY control in the "review before sending" row — a recorded-but-
-// unsent voice note lives only in local state until SEND is tapped, so
-// this plays straight off the recorder's own output file.
-function VoiceReviewIndicator({ uri, durationMs }: { uri: string; durationMs: number }) {
-  const player = useAudioPlayer(uri);
-  const status = useAudioPlayerStatus(player);
-  const toggle = () => (status.playing ? player.pause() : player.play());
-  const totalSeconds = status.duration > 0 ? status.duration : durationMs / 1000;
-  const remaining = status.currentTime > 0 ? Math.max(totalSeconds - status.currentTime, 0) : totalSeconds;
-
-  return (
-    <AppPressable style={styles.recordingIndicator} onPress={toggle} testID="voice-review-play">
-      <Ionicons name={status.playing ? 'pause' : 'play'} size={16} color={colors.green} />
-      <Text style={styles.recordingTime}>{formatClock(remaining)}</Text>
-    </AppPressable>
-  );
-}
-
 type Props = {
   messages: DocMessage[];
   onSend: (input: SendMessageInput) => Promise<boolean>;
@@ -92,39 +41,81 @@ type Props = {
   // see a photo of the physical deck.
   initialDraft?: string;
   emptyStateText: string;
+  // MESSAGE DOC ROUND, JOB 1 — owned by useDocThread.ts (the caller),
+  // threaded straight through so this view can show the real state rather
+  // than assume everything's already loaded.
+  loading: boolean;
+  loadingOlder: boolean;
+  hasMoreOlder: boolean;
+  onLoadOlder: () => void;
+  error: string | null;
+  // Whether a photo/video/voice note is currently uploading — drives the
+  // shared loading overlay on whatever's being sent, same rule every other
+  // upload surface in this app already follows (no blank/white flash
+  // while real content is on its way).
+  sending: boolean;
 };
 
 // The shared thread UI for a member <-> Doc conversation — bubbles, auto-
 // grow input, voice notes, media attach/preview, unsend. Used both by
 // MessagesScreen (a member's own thread) and DocsInboxScreen's thread
 // detail (Doc replying to a specific member) — the data (which messages,
-// how to send/unsend) is entirely the caller's, via props, so this
-// component itself has no idea whether it's showing the member's or the
-// admin's side of the same conversation.
-export function DocThreadView({ messages, onSend, onUnsend, initialDraft, emptyStateText }: Props) {
+// how to send/unsend, what's currently loading) is entirely the caller's,
+// via props, so this component itself has no idea whether it's showing the
+// member's or the admin's side of the same conversation.
+//
+// MESSAGE DOC ROUND, JOB 1 — rendered as a bottom-anchored (inverted) list,
+// the exact same PERFORMANCE ROUND fix DOC'S GROUP CHAT already proved:
+// FlatList's own `inverted` prop draws the newest message at the visual
+// bottom with zero scrolling, and loadOlder (useDocThread.ts) APPENDS
+// older pages to the far (oldest) end of this same newest-first array —
+// far from wherever the member is currently reading, which never moves
+// anything already on screen. This is what makes "page older messages
+// without the view jumping" hold with no scroll-position correction of
+// any kind, exactly the same reasoning DocsGroupChatScreen's own comment
+// already documents.
+export function DocThreadView({
+  messages,
+  onSend,
+  onUnsend,
+  initialDraft,
+  emptyStateText,
+  loading,
+  loadingOlder,
+  hasMoreOlder,
+  onLoadOlder,
+  error,
+  sending,
+}: Props) {
   const [draft, setDraft] = useState('');
   const [draftHeight, setDraftHeight] = useState(MIN_INPUT_HEIGHT);
   const draftFocusRing = useFocusRing();
   const [media, setMedia] = useState<MediaAttachment | null>(null);
   // POLISH ROUND, item 3 -- this screen's own send() used to clear `media`
   // immediately, before the real upload (uploadMessageFile,
-  // DocsInboxContext.tsx) even started, so there was never anything left
-  // to show a sending state ON. `sending` now gates both when `media`
+  // docsInboxCache.ts) even started, so there was never anything left to
+  // show a sending state ON. `sendingMedia` now gates both when `media`
   // actually clears (only on a genuine success) and the dark overlay
-  // rendered over the still-visible local preview below.
-  const [sending, setSending] = useState(false);
+  // rendered over the still-visible local preview below. It's set locally
+  // here (rather than reading the shared `sending` prop directly) because
+  // `sending` also covers a voice-note upload, which has no `media`
+  // preview to gate at all.
+  const [sendingMedia, setSendingMedia] = useState(false);
   const [photoPromptVisible, setPhotoPromptVisible] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordedVoice, setRecordedVoice] = useState<VoiceNote | null>(null);
   const [viewerMedia, setViewerMedia] = useState<MediaAttachment | null>(null);
 
-  const scrollRef = useRef<ScrollView>(null);
+  const listRef = useRef<FlatList<DocMessage>>(null);
   const insets = useSafeAreaInsets();
   const keyboardVisible = useKeyboardVisible();
   const { pick } = useMediaPicker(setMedia);
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(recorder, 200);
+
+  // Newest first — see this file's own top comment for why.
+  const items = useMemo(() => [...messages].reverse(), [messages]);
 
   useEffect(() => {
     if (initialDraft) {
@@ -134,15 +125,6 @@ export function DocThreadView({ messages, onSend, onUnsend, initialDraft, emptyS
     // Only meant to run once, off the initial mount's initialDraft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // The keyboard opening doesn't change the thread's scroll content size
-  // (only the visible viewport shrinks), so onContentSizeChange below —
-  // which handles new messages — can't catch this case on its own.
-  useEffect(() => {
-    if (keyboardVisible) {
-      scrollRef.current?.scrollToEnd({ animated: true });
-    }
-  }, [keyboardVisible]);
 
   const send = async () => {
     if (!draft.trim() && !media) return;
@@ -154,9 +136,9 @@ export function DocThreadView({ messages, onSend, onUnsend, initialDraft, emptyS
     // `media` stays visible (now under the sending overlay, below) for the
     // whole real upload -- only cleared on a genuine success, so a
     // failure never has to "restore" anything it never actually lost.
-    setSending(true);
+    setSendingMedia(true);
     const ok = await onSend({ text, media: mediaToSend });
-    setSending(false);
+    setSendingMedia(false);
     if (ok) {
       setMedia(null);
     } else {
@@ -221,60 +203,109 @@ export function DocThreadView({ messages, onSend, onUnsend, initialDraft, emptyS
 
   const discardRecordedVoice = () => setRecordedVoice(null);
 
+  const [sendingVoice, setSendingVoice] = useState(false);
   const sendRecordedVoice = async () => {
     if (!recordedVoice) return;
     const voice = recordedVoice;
-    setRecordedVoice(null);
+    setSendingVoice(true);
     const ok = await onSend({ text: '', voice });
-    if (!ok) {
+    setSendingVoice(false);
+    if (ok) {
+      setRecordedVoice(null);
+    } else {
       showAlert("Couldn't Send", "That voice note didn't go through. Check your connection and try again.");
-      setRecordedVoice(voice);
     }
   };
 
   const hasDraftContent = draft.trim().length > 0 || media != null;
   const inputAreaBottomPadding = 16 + (keyboardVisible ? 0 : insets.bottom);
 
+  const renderItem = ({ item: message }: { item: DocMessage }) => (
+    <AppPressable
+      style={[styles.bubble, message.mine ? styles.bubbleMe : styles.bubbleDoc]}
+      onLongPress={() => message.mine && openMessageMenu(message.id)}
+      testID={`message-bubble-${message.id}`}
+    >
+      {message.media && (
+        <AppPressable onPress={() => setViewerMedia(message.media!)} testID={`message-media-${message.id}`}>
+          {message.media.type === 'image' ? (
+            <LoadingImage uri={message.media.uri} style={styles.bubbleImage} />
+          ) : (
+            <View style={styles.bubbleVideo}>
+              <Ionicons name="play-circle" size={40} color={colors.white} />
+            </View>
+          )}
+        </AppPressable>
+      )}
+      {message.voice && (
+        <VoiceNotePlayer
+          uri={message.voice.uri}
+          durationMs={message.voice.durationMs}
+          variant={message.mine ? 'bubbleMine' : 'bubbleDoc'}
+          testIDPrefix={`message-voice-${message.id}`}
+        />
+      )}
+      {message.text.length > 0 && <Text style={[styles.bubbleText, message.mine && styles.bubbleTextMe]}>{message.text}</Text>}
+    </AppPressable>
+  );
+
+  // JOB 1, item 3 -- this sandbox has no way to genuinely reproduce a real-
+  // device crash from inside the thread view (that's a process-level
+  // event, not a JS exception -- see ScreenErrorBoundary's own comment on
+  // this). This forces a real, ordinary render-phase throw instead, so a
+  // check can prove App.tsx's wrapping ScreenErrorBoundary (with its own
+  // BACK button) genuinely catches whatever DOES throw here, without
+  // taking down the rest of the app -- the exact same "force what the real
+  // mechanism would produce" convention DocsGroupChatScreen's own
+  // __groupChatTestForceCrash already established. Real app code never
+  // reads or writes this global.
+  if (typeof window !== 'undefined' && (window as unknown as { __docThreadTestForceCrash?: boolean }).__docThreadTestForceCrash) {
+    throw new Error('forced test crash (window.__docThreadTestForceCrash)');
+  }
+
   return (
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView
-        ref={scrollRef}
-        style={styles.thread}
-        contentContainerStyle={styles.threadContent}
-        onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
-      >
-        {messages.length === 0 && (
-          <Text style={styles.emptyState} testID="thread-empty-state">
-            {emptyStateText}
-          </Text>
-        )}
-        {messages.map((message) => (
-          <AppPressable
-            key={message.id}
-            style={[styles.bubble, message.mine ? styles.bubbleMe : styles.bubbleDoc]}
-            onLongPress={() => message.mine && openMessageMenu(message.id)}
-            testID={`message-bubble-${message.id}`}
-          >
-            {message.media && (
-              <AppPressable onPress={() => setViewerMedia(message.media!)} testID={`message-media-${message.id}`}>
-                {message.media.type === 'image' ? (
-                  <LoadingImage uri={message.media.uri} style={styles.bubbleImage} />
-                ) : (
-                  <View style={styles.bubbleVideo}>
-                    <Ionicons name="play-circle" size={40} color={colors.white} />
-                  </View>
-                )}
-              </AppPressable>
-            )}
-            {message.voice && (
-              <VoiceMessageBubble uri={message.voice.uri} durationMs={message.voice.durationMs} mine={message.mine} />
-            )}
-            {message.text.length > 0 && (
-              <Text style={[styles.bubbleText, message.mine && styles.bubbleTextMe]}>{message.text}</Text>
-            )}
-          </AppPressable>
-        ))}
-      </ScrollView>
+      {error ? (
+        <BackendErrorNotice message={error} />
+      ) : (
+        <View style={styles.listWrap}>
+          <FlatList
+            ref={listRef}
+            testID="doc-thread-list"
+            data={items}
+            renderItem={renderItem}
+            keyExtractor={(item) => item.id}
+            inverted
+            style={styles.thread}
+            contentContainerStyle={styles.threadContent}
+            onEndReached={() => {
+              if (hasMoreOlder && !loadingOlder) onLoadOlder();
+            }}
+            onEndReachedThreshold={2}
+            // In inverted mode, a ListFooterComponent renders AFTER the
+            // last data item — the OLDEST end, visually the TOP of the
+            // screen: exactly where "loading earlier messages" belongs.
+            ListFooterComponent={loadingOlder ? <Text style={styles.loadingOlderText}>Loading earlier messages…</Text> : null}
+            ListEmptyComponent={
+              !loading ? (
+                <Text style={styles.emptyState} testID="thread-empty-state">
+                  {emptyStateText}
+                </Text>
+              ) : null
+            }
+          />
+          {/* JOB 1, item 2 — the shared loading state, shown only while
+              genuinely nothing is cached yet (a first-ever open this
+              session) — a cached reopen never sees this at all, since
+              `loading` starts false the instant there's real cached
+              content to show immediately. */}
+          {loading && (
+            <View style={styles.listLoadingOverlay} pointerEvents="none" testID="doc-thread-initial-loading">
+              <MediaLoadingOverlay />
+            </View>
+          )}
+        </View>
+      )}
 
       <View nativeID="doc-thread-composer-keyboard-rise" style={[styles.bottomArea, { paddingBottom: inputAreaBottomPadding }]}>
         {photoPromptVisible && (
@@ -286,19 +317,19 @@ export function DocThreadView({ messages, onSend, onUnsend, initialDraft, emptyS
         {media && (
           <View style={styles.mediaPreviewWrap} testID="message-media-preview">
             {media.type === 'image' ? (
-              <LoadingImage uri={media.uri} style={styles.mediaPreviewThumb} uploading={sending} />
+              <LoadingImage uri={media.uri} style={styles.mediaPreviewThumb} uploading={sendingMedia} />
             ) : (
               <View style={[styles.mediaPreviewThumb, styles.mediaPreviewVideo]}>
                 <Ionicons name="videocam" size={16} color={colors.white} />
                 {/* POLISH ROUND, item 3 -- no real upload progress is
                     tracked for this send path (plain supabase.storage
-                    .upload(), DocsInboxContext.tsx), so this is the honest
+                    .upload(), docsInboxCache.ts), so this is the honest
                     indeterminate spin, same as a video send anywhere else
                     in the app that has no progress-tracked path either. */}
-                {sending && <MediaLoadingOverlay tone="dark" testID="message-media-preview-uploading" />}
+                {sendingMedia && <MediaLoadingOverlay tone="dark" testID="message-media-preview-uploading" />}
               </View>
             )}
-            {!sending && (
+            {!sendingMedia && (
               <AppPressable style={styles.mediaPreviewRemove} onPress={() => setMedia(null)} testID="message-media-remove">
                 <Ionicons name="close" size={12} color={colors.white} />
               </AppPressable>
@@ -313,7 +344,7 @@ export function DocThreadView({ messages, onSend, onUnsend, initialDraft, emptyS
             </AppPressable>
             <View style={styles.recordingIndicator}>
               <View style={styles.recordingDot} />
-              <Text style={styles.recordingTime}>{formatClock((recorderState.durationMillis ?? 0) / 1000)}</Text>
+              <Text style={styles.recordingTime}>{formatVoiceClock((recorderState.durationMillis ?? 0) / 1000)}</Text>
             </View>
             <AppPressable onPress={stopRecording} hitSlop={8} style={styles.sendButton} pressedStyle={styles.sendButtonPressed} testID="voice-stop-button">
               <Ionicons name="stop" size={18} color={colors.white} />
@@ -321,13 +352,20 @@ export function DocThreadView({ messages, onSend, onUnsend, initialDraft, emptyS
           </View>
         ) : recordedVoice ? (
           <View style={styles.recordingRow} testID="voice-review-row">
-            <AppPressable onPress={discardRecordedVoice} hitSlop={8} style={styles.recordingCancelButton} testID="voice-review-discard">
-              <Ionicons name="trash-outline" size={20} color={colors.textMuted} />
-            </AppPressable>
-            <VoiceReviewIndicator uri={recordedVoice.uri} durationMs={recordedVoice.durationMs} />
-            <AppPressable onPress={sendRecordedVoice} hitSlop={8} style={styles.sendButton} pressedStyle={styles.sendButtonPressed} testID="voice-review-send">
-              <Ionicons name="send" size={18} color={colors.white} />
-            </AppPressable>
+            {!sendingVoice && (
+              <AppPressable onPress={discardRecordedVoice} hitSlop={8} style={styles.recordingCancelButton} testID="voice-review-discard">
+                <Ionicons name="trash-outline" size={20} color={colors.textMuted} />
+              </AppPressable>
+            )}
+            <View style={styles.voiceReviewWrap}>
+              <VoiceNotePlayer uri={recordedVoice.uri} durationMs={recordedVoice.durationMs} variant="review" testIDPrefix="voice-review" />
+              {sendingVoice && <MediaLoadingOverlay testID="voice-review-sending" size={20} />}
+            </View>
+            {!sendingVoice && (
+              <AppPressable onPress={sendRecordedVoice} hitSlop={8} style={styles.sendButton} pressedStyle={styles.sendButtonPressed} testID="voice-review-send">
+                <Ionicons name="send" size={18} color={colors.white} />
+              </AppPressable>
+            )}
           </View>
         ) : (
           <View style={styles.inputRow}>
@@ -389,12 +427,37 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
+  listWrap: {
+    flex: 1,
+  },
   thread: {
     flex: 1,
     paddingHorizontal: 20,
   },
   threadContent: {
-    paddingBottom: 20,
+    // `inverted` flips this whole content container (scaleY(-1),
+    // confirmed in VirtualizedList's own source — the same DocsGroupChat
+    // Screen comment documents it) — paddingTop is what actually lands at
+    // the real, visual BOTTOM edge after that flip: the gap between the
+    // newest message and the composer above it the original ScrollView's
+    // own plain paddingBottom used to provide.
+    paddingTop: 20,
+  },
+  listLoadingOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadingOlderText: {
+    color: colors.textMuted,
+    fontFamily: fonts.label,
+    fontSize: 12,
+    textAlign: 'center',
+    paddingVertical: 10,
   },
   emptyState: {
     color: colors.textMuted,
@@ -448,49 +511,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.greenDeep,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  voiceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    minWidth: 160,
-    paddingVertical: 2,
-  },
-  voicePlayButton: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.25)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  voicePlayButtonMe: {
-    backgroundColor: colors.white,
-  },
-  voiceTrack: {
-    flex: 1,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: 'rgba(18,33,28,0.15)',
-    overflow: 'hidden',
-  },
-  voiceTrackMe: {
-    backgroundColor: 'rgba(255,255,255,0.35)',
-  },
-  voiceTrackFill: {
-    height: '100%',
-    backgroundColor: colors.green,
-  },
-  voiceTrackFillMe: {
-    backgroundColor: colors.white,
-  },
-  voiceDuration: {
-    color: colors.text,
-    fontFamily: fonts.label,
-    fontSize: 12,
-  },
-  voiceDurationMe: {
-    color: colors.white,
   },
   photoHint: {
     color: colors.textMuted,
@@ -605,6 +625,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     height: 40,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    borderRadius: 20,
+  },
+  voiceReviewWrap: {
+    flex: 1,
+    position: 'relative',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.hairline,
