@@ -303,16 +303,13 @@ const MessageRow = React.memo(function MessageRow({
   const [photoLoaded, setPhotoLoaded] = useState(false);
   const [thumbLoaded, setThumbLoaded] = useState(false);
 
-  const confirmDelete = () => {
-    showAlert('Delete This Message?', "This can't be undone.", [
-      { text: 'Keep Message', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => onDelete(message.id) },
-    ]);
-  };
-
+  // EDIT EVERYTHING ROUND, item 3/4 -- deleteMessage is now the shared
+  // undo-bar flow (useGroupChat.ts, undoToast.ts), so the old "Delete This
+  // Message? Keep Message/Delete" confirm step is gone; tapping Delete here
+  // deletes right away, with the undo bar as the only safety net.
   const openMenu = () => {
     showAlert(message.senderName, undefined, [
-      { text: 'Delete', style: 'destructive', onPress: confirmDelete },
+      { text: 'Delete', style: 'destructive', onPress: () => onDelete(message.id) },
       { text: 'Cancel', style: 'cancel' },
     ]);
   };

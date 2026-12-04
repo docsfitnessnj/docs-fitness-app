@@ -95,6 +95,11 @@ export function DocsInboxScreen({ visible, onClose }: Props) {
           onLoadOlder={thread.loadOlder}
           error={thread.error}
           sending={thread.sending}
+          // EDIT EVERYTHING ROUND, item 3 -- this screen is always Doc's own
+          // admin view of the thread, so she can unsend any message in it,
+          // not just her own (the database already allowed this; see
+          // DocThreadView's own isAdmin prop comment).
+          isAdmin
         />
       </View>
     );

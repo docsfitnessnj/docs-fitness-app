@@ -5,6 +5,7 @@ import { useScheduledContent } from './ScheduledContentContext';
 import { getChallengeCycle } from '../lib/challengeSchedule';
 import { checkPersonalBest } from '../lib/personalBest';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
+import { showUndoToast } from '../lib/undoToast';
 
 // The label next to a member's name on the leaderboard — computed live from
 // their own profile's "how do you train" answer, never stored on the entry
@@ -38,6 +39,10 @@ export type ChallengeTeam = 'DAWN' | 'YAWN' | 'ONLINE';
 export type LeaderboardEntry = {
   rank: number;
   name: string;
+  // EDIT EVERYTHING ROUND, item 2 -- the real challenge_entries row id, so
+  // a member's own row (or, for admin, any row) can be edited/deleted
+  // directly from the leaderboard without a separate lookup.
+  id: string;
   // The real auth user id this entry belongs to — not shown anywhere, used
   // only so DocsCowsScreen can highlight the signed-in member's own row.
   userId: string;
@@ -50,6 +55,11 @@ export type LeaderboardEntry = {
   tag: ChallengeTag;
   level?: ChallengeScoreLevel;
   team?: ChallengeTeam;
+  // EDIT EVERYTHING ROUND, item 2 -- true once this score has ever been
+  // edited after its own first post (never reset back to false). Shown as
+  // a small "Edited" label on the leaderboard row, the same convention
+  // every other editable content type in this round gets.
+  edited?: boolean;
 };
 
 // What the Weekly Challenge tab (and the sidebar's preview module) actually
@@ -129,15 +139,48 @@ export type ChallengeEntry = {
   // Round 44 — computed and persisted at post time (every other entry this
   // same account has ever posted for this exact challengeTitle, "same
   // workout, any path: ... COW by challenge" per the brief). Never
-  // recomputed on read.
+  // recomputed on read -- EXCEPT by an explicit updateEntry below, which
+  // recomputes it fresh against this account's own OTHER entries for the
+  // same challenge, excluding the row being edited itself.
   isPb: boolean;
+  // EDIT EVERYTHING ROUND, item 2 -- see LeaderboardEntry's own comment.
+  editedAt: string | null;
+};
+
+// EDIT EVERYTHING ROUND, item 2 -- the editable fields of a member's own
+// score: every field EntryForm itself offers at submission time (time,
+// rounds, reps, kettlebell, level, team), scoped by the Challenge's own
+// scoringType the same way the form already is. The brief's own listed
+// field set ("rounds, reps, kettlebell size, level, team") omits `time` --
+// read generously here as shorthand for "every scoreable field," since a
+// time-scored Challenge would otherwise have no editable primary field at
+// all, which can't have been the intent.
+export type EditableChallengeFields = {
+  kettlebell: string;
+  rounds: string;
+  reps?: string;
+  time: string;
+  level?: ChallengeScoreLevel;
+  team?: ChallengeTeam;
 };
 
 type ChallengeContextValue = {
   loading: boolean;
   error: string | null;
   entries: ChallengeEntry[];
-  addEntry: (entry: Omit<ChallengeEntry, 'id' | 'userId' | 'createdAt' | 'author' | 'tag' | 'isPb'>) => void;
+  addEntry: (entry: Omit<ChallengeEntry, 'id' | 'userId' | 'createdAt' | 'author' | 'tag' | 'isPb' | 'editedAt'>) => void;
+  // Server-side enforcement lives in challenge_entries' own RLS (the
+  // UPDATE/DELETE policies gate on is_admin(auth.uid()) or (user_id =
+  // auth.uid() and cow_entry_is_still_open(created_at)), migration_050.sql)
+  // -- this is a convenience wrapper, never the real gate. A failed write
+  // (e.g. the lock has already closed since the button rendered) surfaces
+  // nothing new here; the row simply stays as it was, same fire-and-forget
+  // convention every other write in this context already uses.
+  updateEntry: (id: string, fields: EditableChallengeFields) => void;
+  // Immediate, local-only removal + the shared undo bar -- the real DELETE
+  // only runs if the bar's own window expires with no undo (see
+  // undoToast.ts). Never a confirm-before-delete popup.
+  deleteEntry: (id: string) => void;
 };
 
 const ChallengeContext = createContext<ChallengeContextValue | undefined>(undefined);
@@ -172,6 +215,9 @@ type ChallengeEntryRow = {
   // Round 62, migration_034 — optional Dawn vs Yawn Christmas Classic team.
   team: string | null;
   created_at: string;
+  // EDIT EVERYTHING ROUND, migration_050 — null until the first edit, then
+  // set and never cleared again.
+  edited_at: string | null;
   profiles: ProfileRef;
 };
 
@@ -191,11 +237,12 @@ function rowToEntry(row: ChallengeEntryRow): ChallengeEntry {
     team: (row.team as ChallengeTeam | null) ?? undefined,
     createdAt: new Date(row.created_at).getTime(),
     isPb: row.is_pb,
+    editedAt: row.edited_at,
   };
 }
 
 const ENTRY_SELECT =
-  'id, user_id, challenge_title, kettlebell_kg, rounds, reps, time_taken, level, team, is_pb, created_at, profiles(display_name, how_train)';
+  'id, user_id, challenge_title, kettlebell_kg, rounds, reps, time_taken, level, team, is_pb, created_at, edited_at, profiles(display_name, how_train)';
 
 // Weekly Challenge (COWs) submissions — every member's entries, read from
 // the shared `challenge_entries` table, so the leaderboard is the same for
@@ -267,6 +314,67 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
           .then(({ data }) => {
             if (data) setEntries((prev) => [...prev, rowToEntry(data as unknown as ChallengeEntryRow)]);
           });
+      },
+      // EDIT EVERYTHING ROUND, item 2 -- a member edits their own score
+      // (rounds/reps/kettlebell/level/time/team) until scores close; Doc
+      // can always edit any score. The UI only ever offers this button
+      // under those same conditions (see DocsCowsScreen's own
+      // canEditEntry), but the real gate is server-side -- see
+      // challenge_entries' own widened UPDATE policy, migration_050.sql.
+      updateEntry: (id, fields) => {
+        if (!user) return;
+        const existing = entries.find((e) => e.id === id);
+        if (!existing) return;
+        // Recomputed fresh against this account's own OTHER entries for
+        // the same challenge -- excluding the row being edited itself, so
+        // an edit is never compared against its own prior values.
+        const history = entries
+          .filter((e) => e.userId === existing.userId && e.challengeTitle === existing.challengeTitle && e.id !== id)
+          .map((e) => ({ time: e.time, rounds: e.rounds, reps: e.reps }));
+        const { isPb } = checkPersonalBest(
+          { time: fields.time, rounds: fields.rounds, reps: fields.reps },
+          history
+        );
+        const editedAt = new Date().toISOString();
+        const patch = {
+          kettlebell_kg: fields.kettlebell,
+          rounds: fields.rounds,
+          reps: fields.reps ?? null,
+          time_taken: fields.time,
+          level: fields.level ?? null,
+          team: fields.team ?? null,
+          is_pb: isPb,
+          edited_at: editedAt,
+        };
+        setEntries((prev) =>
+          prev.map((e) =>
+            e.id === id
+              ? { ...e, kettlebell: fields.kettlebell, rounds: fields.rounds, reps: fields.reps, time: fields.time, level: fields.level, team: fields.team, isPb, editedAt }
+              : e
+          )
+        );
+        supabase.from('challenge_entries').update(patch).eq('id', id).then(({ error: updateError }) => {
+          if (updateError) {
+            // The write didn't actually land (most likely: scores closed
+            // between the button rendering and this call, or this account
+            // doesn't own the row) -- roll the local state back to exactly
+            // what it was rather than leave an edit on screen that was
+            // never really saved.
+            setEntries((prev) => prev.map((e) => (e.id === id ? existing : e)));
+          }
+        });
+      },
+      deleteEntry: (id) => {
+        const removed = entries.find((e) => e.id === id);
+        if (!removed) return;
+        setEntries((prev) => prev.filter((e) => e.id !== id));
+        showUndoToast(
+          'Score deleted.',
+          () => setEntries((prev) => (prev.some((e) => e.id === id) ? prev : [...prev, removed])),
+          async () => {
+            await supabase.from('challenge_entries').delete().eq('id', id);
+          }
+        );
       },
     }),
     [entries, loading, error, user]
@@ -425,6 +533,7 @@ export function useChallengeLeaderboard(): LeaderboardEntry[] {
   return sorted.map((e, i) => ({
     rank: i + 1,
     name: e.author,
+    id: e.id,
     userId: e.userId,
     kettlebell: e.kettlebell,
     rounds: e.rounds,
@@ -433,6 +542,7 @@ export function useChallengeLeaderboard(): LeaderboardEntry[] {
     tag: e.tag,
     level: e.level,
     team: e.team,
+    edited: !!e.editedAt,
   }));
 }
 

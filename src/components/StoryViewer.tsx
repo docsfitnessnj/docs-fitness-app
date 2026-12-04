@@ -8,7 +8,6 @@ import { MediaLoadingOverlay } from './MediaLoadingOverlay';
 import { ScreenErrorBoundary } from './ScreenErrorBoundary';
 import { StoryItem, useStories } from '../context/StoriesContext';
 import { browserCanDecodeHevc, detectVideoCodecFromUrl } from '../lib/videoCodec';
-import { showAlert } from '../lib/alert';
 import { colors, fonts } from '../theme';
 
 // Round 68 FINDING 2: a real device showed a video story mount tiny, in
@@ -313,24 +312,20 @@ export function StoryViewer({ stories, startIndex, onClose, isAdmin = false }: P
     setIndex((prev) => Math.max(0, prev - 1));
   };
 
-  // PART 4: the owner's own "posted by mistake" escape hatch. Deletes the
-  // real row (and, best-effort, the underlying Storage object) server
-  // side -- never a local-only hide, since every other open member session
-  // needs to lose it too (the existing realtime subscription in
-  // StoriesContext already handles that half for free). `remainingCount`
-  // is computed off THIS closure's own `stories` prop (which still
-  // includes the one just deleted) rather than re-reading context state
-  // right after the await, since React hasn't re-rendered this component
-  // with the parent's new, shrunk array yet at that exact point -- this
-  // avoids a stale-read race entirely rather than working around one.
-  const handleDeleteCurrent = async () => {
+  // PART 4: the owner's own "posted by mistake" escape hatch. EDIT
+  // EVERYTHING ROUND, item 4: deleteStory is now synchronous -- it removes
+  // the real row from StoriesContext's own local state the instant it's
+  // called (showing the shared undo bar, with the real network DELETE
+  // deferred to that bar's own onCommit) -- so there's nothing to await
+  // here at all, and no "did it actually work" branch to show an error
+  // for; the navigation decision below runs off THIS closure's own
+  // `stories` prop (which still includes the one just deleted, since
+  // React hasn't re-rendered this component with the parent's new,
+  // shrunk array yet at this exact point) the same way it always did.
+  const handleDeleteCurrent = () => {
     const target = stories[index];
     if (!target) return;
-    const ok = await deleteStory(target.id);
-    if (!ok) {
-      showAlert("Couldn't Delete Story", 'Something went wrong. Try again.');
-      return;
-    }
+    deleteStory(target.id);
     const remainingCount = stories.length - 1;
     if (remainingCount <= 0) {
       onClose();
@@ -341,13 +336,6 @@ export function StoryViewer({ stories, startIndex, onClose, isAdmin = false }: P
     // real, now-shorter stories array) shows what was the next segment,
     // the same "delete this one, advance to the next" shape Instagram's
     // own stories use.
-  };
-
-  const confirmDeleteCurrent = () => {
-    showAlert('Delete This Story?', "This can't be undone.", [
-      { text: 'Keep Story', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: handleDeleteCurrent },
-    ]);
   };
 
   useEffect(() => {
@@ -432,7 +420,7 @@ export function StoryViewer({ stories, startIndex, onClose, isAdmin = false }: P
               real, quiet DELETE control in this same slot instead of the
               plain spacer -- members never see it. */}
           {isAdmin ? (
-            <Pressable onPress={confirmDeleteCurrent} hitSlop={10} style={styles.closeButtonSlot} testID="story-delete">
+            <Pressable onPress={handleDeleteCurrent} hitSlop={10} style={styles.closeButtonSlot} testID="story-delete">
               <Ionicons name="trash-outline" size={20} color={colors.white} />
             </Pressable>
           ) : (

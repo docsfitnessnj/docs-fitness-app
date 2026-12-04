@@ -4,6 +4,7 @@ import { MediaAttachment } from '../lib/media';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 import { showAlert } from '../lib/alert';
+import { showUndoToast } from '../lib/undoToast';
 
 const LAST_VIEWED_STORAGE_KEY = 'docsfitness.communityLastViewed.v1';
 
@@ -51,6 +52,10 @@ export type Comment = {
   // GIPHY-powered (see lib/giphy.ts) — the only media kind a comment
   // supports. GIPHY's own CDN URL, never uploaded anywhere.
   mediaUrl?: string | null;
+  // EDIT EVERYTHING ROUND, item 3 — true once this comment has ever been
+  // edited after its own first post (never reset back to false). Shown as
+  // a small "Edited" label.
+  edited?: boolean;
 };
 
 export type WodPostMeta = {
@@ -94,6 +99,8 @@ export type Post = {
   // PostDetailModal so an ordinary member's own post text (which could in
   // principle contain a literal "|") is never run through that parser.
   isWeeklyRelease: boolean;
+  // EDIT EVERYTHING ROUND, item 3 — see Comment.edited above.
+  edited?: boolean;
 };
 
 // Was ['🤙', '🔥', '💪', '❤️'] (and before that ['👍', '🔥', '💪', '❤️']) —
@@ -121,6 +128,15 @@ type CommunityContextValue = {
   addTextPost: (author: string, title: string, text: string, category?: string, media?: MediaAttachment | null) => Promise<void>;
   addWodResultPost: (author: string, title: string, meta: WodPostMeta, media?: MediaAttachment | null, isPb?: boolean) => Promise<void>;
   updateTextPost: (postId: string, title: string, text: string, media?: MediaAttachment | null) => Promise<void>;
+  // EDIT EVERYTHING ROUND, item 3 — a logged-workout-result post's own
+  // editable fields: its title and notes (the free text a member typed),
+  // never the structured resultsLine, which is a snapshot of the real
+  // completion row, not something retyped here. Same media-upload handling
+  // as updateTextPost.
+  updateWodPostNotes: (postId: string, title: string, notes: string, media?: MediaAttachment | null) => Promise<void>;
+  // Immediate, local-only removal + the shared undo bar — the real DELETE
+  // only runs if the bar's own window expires with no undo (see
+  // undoToast.ts). Never a confirm-before-delete popup.
   deletePost: (postId: string) => void;
   // Toggles the given reaction off if this viewer already placed it, on
   // otherwise — the ❤️ pill is this feed's "like," using the exact same
@@ -128,6 +144,7 @@ type CommunityContextValue = {
   addReaction: (postId: string, emoji: string) => void;
   addComment: (postId: string, author: string, text: string, gifUrl?: string) => void;
   updateComment: (postId: string, commentId: string, text: string) => void;
+  // Same immediate-removal + shared undo bar shape as deletePost above.
   deleteComment: (postId: string, commentId: string) => void;
   // Same toggle-on/toggle-off mechanism as addReaction, scoped to one
   // comment (migration_018.sql's community_comment_reactions) — replaces
@@ -162,6 +179,9 @@ type CommentRow = {
   created_at: string;
   author_id: string;
   media_url: string | null;
+  // EDIT EVERYTHING ROUND, migration_050 — null until the first edit, then
+  // set and never cleared again.
+  edited_at: string | null;
   profiles: ProfileRef;
   community_comment_reactions: ReactionRow[];
 };
@@ -195,6 +215,8 @@ type PostRow = {
   pinned: boolean;
   is_weekly_release: boolean;
   created_at: string;
+  // EDIT EVERYTHING ROUND, migration_050 — see CommentRow's own comment.
+  edited_at: string | null;
   author_id: string;
   profiles: ProfileRef;
   community_comments: CommentRow[];
@@ -202,7 +224,7 @@ type PostRow = {
 };
 
 const POST_SELECT =
-  'id, title, body, category, kind, media_url, media_type, workout_title, workout_notes, workout_results_line, is_pb, pinned, is_weekly_release, created_at, author_id, profiles(display_name), community_comments(id, body, created_at, author_id, media_url, profiles(display_name), community_comment_reactions(emoji, author_id)), community_reactions(emoji, author_id)';
+  'id, title, body, category, kind, media_url, media_type, workout_title, workout_notes, workout_results_line, is_pb, pinned, is_weekly_release, created_at, edited_at, author_id, profiles(display_name), community_comments(id, body, created_at, author_id, media_url, edited_at, profiles(display_name), community_comment_reactions(emoji, author_id)), community_reactions(emoji, author_id)';
 
 function relativeTimeLabel(ms: number): string {
   const diffMs = Date.now() - ms;
@@ -230,6 +252,7 @@ function rowToPost(row: PostRow, userId: string | undefined, lastViewedAt: Recor
         reactions: commentReactions.reactions,
         myReactions: commentReactions.myReactions,
         mediaUrl: c.media_url ?? null,
+        edited: !!c.edited_at,
       };
     });
 
@@ -263,6 +286,7 @@ function rowToPost(row: PostRow, userId: string | undefined, lastViewedAt: Recor
         : undefined,
     unread: latestActivity > (lastViewedAt[row.id] ?? 0),
     isWeeklyRelease: !!row.is_weekly_release,
+    edited: !!row.edited_at,
   };
 }
 
@@ -383,7 +407,11 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
       },
       updateTextPost: async (postId, title, text, media) => {
         if (!user) return;
-        const patch: Record<string, unknown> = { title: title.trim() || text.trim().slice(0, 60), body: text };
+        const patch: Record<string, unknown> = {
+          title: title.trim() || text.trim().slice(0, 60),
+          body: text,
+          edited_at: new Date().toISOString(),
+        };
         if (media !== undefined) {
           const resolved = await resolveMedia(media);
           patch.media_url = resolved?.uri ?? null;
@@ -392,9 +420,40 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
         await supabase.from('community_posts').update(patch).eq('id', postId);
         refetch();
       },
-      deletePost: async (postId) => {
+      updateWodPostNotes: async (postId, title, notes, media) => {
+        if (!user) return;
+        const patch: Record<string, unknown> = {
+          title: title.trim() || notes.trim().slice(0, 60),
+          workout_title: title.trim(),
+          workout_notes: notes,
+          edited_at: new Date().toISOString(),
+        };
+        if (media !== undefined) {
+          const resolved = await resolveMedia(media);
+          patch.media_url = resolved?.uri ?? null;
+          patch.media_type = resolved?.type ?? null;
+        }
+        await supabase.from('community_posts').update(patch).eq('id', postId);
+        refetch();
+      },
+      // EDIT EVERYTHING ROUND, item 4 — removed from `rows` right away, with
+      // the shared undo bar as the only safety net: the real DELETE only
+      // runs once the bar's own window expires with no undo (showUndoToast,
+      // the identical pattern ChallengeContext's own deleteEntry already
+      // uses). Restoring on undo just drops the row back in — refetch()
+      // would also work, but this is instant and never races a slow network
+      // round trip against the bar's own 6-second window.
+      deletePost: (postId) => {
+        const removed = rows.find((r) => r.id === postId);
+        if (!removed) return;
         setRows((prev) => prev.filter((r) => r.id !== postId));
-        await supabase.from('community_posts').delete().eq('id', postId);
+        showUndoToast(
+          'Post deleted.',
+          () => setRows((prev) => (prev.some((r) => r.id === postId) ? prev : [...prev, removed])),
+          async () => {
+            await supabase.from('community_posts').delete().eq('id', postId);
+          }
+        );
       },
       // Tapping a reaction pill toggles it off if this viewer already
       // placed it — same mechanism as group chat's toggleReaction (see
@@ -423,7 +482,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
         refetch();
       },
       updateComment: async (postId, commentId, text) => {
-        await supabase.from('community_comments').update({ body: text }).eq('id', commentId);
+        await supabase.from('community_comments').update({ body: text, edited_at: new Date().toISOString() }).eq('id', commentId);
         refetch();
       },
       // Same toggle shape as addReaction above, just scoped to one comment
@@ -442,9 +501,30 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
         }
         refetch();
       },
-      deleteComment: async (postId, commentId) => {
-        await supabase.from('community_comments').delete().eq('id', commentId);
-        refetch();
+      // EDIT EVERYTHING ROUND, item 4 — same immediate-removal + shared undo
+      // bar shape as deletePost above, just reaching one level deeper into
+      // the nested community_comments array a comment actually lives in.
+      deleteComment: (postId, commentId) => {
+        const post = rows.find((r) => r.id === postId);
+        const removed = post?.community_comments.find((c) => c.id === commentId);
+        if (!post || !removed) return;
+        setRows((prev) =>
+          prev.map((r) => (r.id === postId ? { ...r, community_comments: r.community_comments.filter((c) => c.id !== commentId) } : r))
+        );
+        showUndoToast(
+          'Comment deleted.',
+          () =>
+            setRows((prev) =>
+              prev.map((r) =>
+                r.id === postId && !r.community_comments.some((c) => c.id === commentId)
+                  ? { ...r, community_comments: [...r.community_comments, removed] }
+                  : r
+              )
+            ),
+          async () => {
+            await supabase.from('community_comments').delete().eq('id', commentId);
+          }
+        );
       },
       togglePin: async (postId) => {
         const row = rows.find((r) => r.id === postId);

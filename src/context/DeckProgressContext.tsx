@@ -5,6 +5,7 @@ import { DECK_CARDS } from '../data/deckCards';
 import { checkPersonalBest } from '../lib/personalBest';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { describeChatFailure, isBackendUnavailableError, supabase } from '../lib/supabaseClient';
+import { showUndoToast } from '../lib/undoToast';
 
 const UPSELL_STORAGE_KEY = 'docsfitness.deckUpsell.v1';
 // No longer this context's own source of truth — the browse grid order now
@@ -65,6 +66,9 @@ type DeckRow = {
   media_url: string | null;
   media_type: 'image' | 'video' | null;
   is_pb: boolean;
+  // EDIT EVERYTHING ROUND, migration_050 — null until the first edit after
+  // this card's own first completion, then set and never cleared again.
+  edited_at: string | null;
   completed_at: string;
 };
 
@@ -118,6 +122,15 @@ type DeckProgressContextValue = {
   // Round 44 — whichever card(s) are complete and earned the PB tag at
   // save time (see toggleComplete/syncCompletedRow below).
   pbCardIds: Record<string, boolean>;
+  // EDIT EVERYTHING ROUND, item 3 — whichever card(s) have ever had their
+  // results edited after their own first completion.
+  editedCardIds: Record<string, boolean>;
+  // Removes this card's own completion entirely (the same real action
+  // toggleComplete's own "already complete" branch takes when the card's
+  // MARK COMPLETE control is unchecked — both now route through this one
+  // function), with the shared undo bar as the only safety net rather than
+  // a confirm popup.
+  deleteCompletion: (cardId: string) => void;
   // "Complete your first card, then at most once a month" upsell for the physical deck.
   shouldOfferUpsell: boolean;
   recordUpsellShown: () => void;
@@ -159,7 +172,7 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
     Promise.all([
       supabase
         .from('deck_completions')
-        .select('card_id, rounds, reps, time_taken, kettlebell_kg, notes, media_url, media_type, is_pb, completed_at')
+        .select('card_id, rounds, reps, time_taken, kettlebell_kg, notes, media_url, media_type, is_pb, edited_at, completed_at')
         .eq('user_id', user.id),
       supabase.from('deck_browse_order').select('card_order').eq('user_id', user.id).maybeSingle(),
     ]).then(([completionsRes, orderRes]) => {
@@ -216,6 +229,8 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
     for (const row of rows) completedAt[row.card_id] = new Date(row.completed_at).getTime();
     const pbCardIds: Record<string, boolean> = {};
     for (const row of rows) if (row.is_pb) pbCardIds[row.card_id] = true;
+    const editedCardIds: Record<string, boolean> = {};
+    for (const row of rows) if (row.edited_at) editedCardIds[row.card_id] = true;
 
     // Round 44 — same shape as WorkoutLogContext's syncCompletedRow: saves
     // an already-complete card's edited log (optimistic, rolled back on a
@@ -241,6 +256,7 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
         media_url: log.media?.uri ?? null,
         media_type: log.media?.type ?? null,
         is_pb: isPb,
+        edited_at: new Date().toISOString(),
       };
       setRows((prev) => prev.map((r) => (r.card_id === cardId ? { ...r, ...patch } : r)));
       const { error: updateError } = await supabase
@@ -252,6 +268,32 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
         setRows((prev) => prev.map((r) => (r.card_id === cardId ? existing : r)));
         setWriteError(describeChatFailure(updateError, "Couldn't save those results. Check your connection and try again."));
       }
+    };
+
+    // EDIT EVERYTHING ROUND, item 3/4 — the one real "delete this card's
+    // completion" action, reused by both toggleComplete's own "already
+    // complete" branch (unchecking MARK COMPLETE) and MyWorkoutsScreen's
+    // own dedicated delete control. Immediate, local-only removal + the
+    // shared undo bar (showUndoToast) as the only safety net.
+    const deleteCompletion = (cardId: string) => {
+      if (!user) return;
+      const removedRow = rowsByCard.get(cardId);
+      if (!removedRow) return;
+      setRows((prev) => prev.filter((r) => r.card_id !== cardId));
+      showUndoToast(
+        'Deck card completion deleted.',
+        () => setRows((prev) => (prev.some((r) => r.card_id === cardId) ? prev : [...prev, removedRow])),
+        async () => {
+          const { error: deleteError } = await supabase
+            .from('deck_completions')
+            .delete()
+            .eq('user_id', user.id)
+            .eq('card_id', cardId);
+          if (deleteError) {
+            setWriteError(describeChatFailure(deleteError, "Couldn't delete that card. Check your connection and try again."));
+          }
+        }
+      );
     };
 
     return {
@@ -276,26 +318,18 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
         syncCompletedRow(cardId, nextLog);
       },
       pbCardIds,
+      editedCardIds,
+      deleteCompletion,
       // Optimistic, but no longer fire-and-forget (the root cause this
-      // round fixed): both branches await the write and roll the local
-      // state back to exactly what it was if the write fails, instead of
-      // leaving a card marked complete that was never actually saved.
+      // round fixed): the "new completion" branch below awaits the write
+      // and rolls the local state back to exactly what it was if the write
+      // fails, instead of leaving a card marked complete that was never
+      // actually saved. The "already complete" branch (unchecking MARK
+      // COMPLETE) now just calls the shared deleteCompletion above.
       toggleComplete: (id) => {
         if (!user) return;
         if (completed[id]) {
-          const removedRow = rowsByCard.get(id)!;
-          setRows((prev) => prev.filter((r) => r.card_id !== id));
-          supabase
-            .from('deck_completions')
-            .delete()
-            .eq('user_id', user.id)
-            .eq('card_id', id)
-            .then(({ error: deleteError }) => {
-              if (deleteError) {
-                setRows((prev) => [...prev, removedRow]);
-                setWriteError(describeChatFailure(deleteError, "Couldn't undo that card. Check your connection and try again."));
-              }
-            });
+          deleteCompletion(id);
         } else {
           const now = Date.now();
           const log = drafts[id] ?? EMPTY_WORKOUT_LOG;
@@ -312,6 +346,7 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
             media_url: log.media?.uri ?? null,
             media_type: log.media?.type ?? null,
             is_pb: false,
+            edited_at: null,
             completed_at: new Date(now).toISOString(),
           };
           setRows((prev) => [...prev, newRow]);

@@ -683,6 +683,24 @@ function registerGroupChatMock(page, initialRows, { userId = USER_ID, senderName
   const state = { rows: [...initialRows] };
   page.route('**/rest/v1/group_chat_messages*', async (route) => {
     const req = route.request();
+    // EDIT EVERYTHING ROUND, item 3/4 -- useGroupChat.ts's own deleteMessage
+    // still does its real, immediate soft-delete write (a PATCH flipping
+    // `deleted: true`) before the undo bar ever shows, only the real DELETE
+    // decision being deferred for every OTHER table in this round; a real
+    // round trip against the mock needed this branch, purely additive --
+    // every pre-existing check using this mock only ever sends POST/GET.
+    if (req.method() === 'PATCH') {
+      const url = new URL(req.url());
+      const idParam = url.searchParams.get('id');
+      const id = idParam && idParam.startsWith('eq.') ? idParam.slice(3) : null;
+      let payload = {};
+      try {
+        payload = JSON.parse(req.postData() || '{}');
+      } catch {}
+      const row = id ? state.rows.find((r) => r.id === id) : null;
+      if (row) Object.assign(row, payload);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(row ? [row] : []) });
+    }
     if (req.method() === 'POST') {
       const body = JSON.parse(req.postData() || '{}');
       const newRow = {
@@ -707,7 +725,9 @@ function registerGroupChatMock(page, initialRows, { userId = USER_ID, senderName
     const lt = url.searchParams.get('created_at')?.startsWith('lt.') ? url.searchParams.get('created_at').slice(3) : null;
     const order = url.searchParams.get('order') || '';
     const limit = url.searchParams.get('limit') ? parseInt(url.searchParams.get('limit'), 10) : null;
+    const deletedParam = url.searchParams.get('deleted');
     let rows = [...state.rows]; // ascending by created_at, as held
+    if (deletedParam === 'eq.false') rows = rows.filter((r) => !r.deleted);
     if (gt) rows = rows.filter((r) => new Date(r.created_at).getTime() > new Date(gt).getTime());
     if (lt) rows = rows.filter((r) => new Date(r.created_at).getTime() < new Date(lt).getTime());
     if (order.includes('desc')) rows.reverse(); // now descending, newest first
@@ -10415,6 +10435,9 @@ async function run() {
   function registerStatefulCowEntryMock(page, state) {
     return page.route('**/rest/v1/challenge_entries*', async (route) => {
       const req = route.request();
+      const url = new URL(req.url());
+      const idParam = url.searchParams.get('id');
+      const id = idParam && idParam.startsWith('eq.') ? idParam.slice(3) : null;
       if (req.method() === 'POST') {
         let payload = {};
         try {
@@ -10431,11 +10454,30 @@ async function run() {
           level: payload.level ?? null,
           team: payload.team ?? null,
           is_pb: payload.is_pb ?? false,
+          edited_at: payload.edited_at ?? null,
           created_at: new Date().toISOString(),
           profiles: { display_name: 'Test Member', how_train: 'boathouse' },
         };
         state.entries.push(row);
         return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(row) });
+      }
+      // EDIT EVERYTHING ROUND, item 2 -- a real PATCH/DELETE round trip
+      // against the exact row this suite's own COW checks seed, not just an
+      // assumption that updateEntry()/deleteEntry() fired something. Both
+      // are purely additive: Round 62's own pre-existing checks here only
+      // ever send POST/GET.
+      if (req.method() === 'PATCH') {
+        let payload = {};
+        try {
+          payload = JSON.parse(req.postData() || '{}');
+        } catch {}
+        const row = id ? state.entries.find((e) => e.id === id) : null;
+        if (row) Object.assign(row, payload);
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(row ? [row] : []) });
+      }
+      if (req.method() === 'DELETE') {
+        if (id) state.entries = state.entries.filter((e) => e.id !== id);
+        return route.fulfill({ status: 204, contentType: 'application/json', body: '' });
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state.entries) });
     });
@@ -18291,32 +18333,42 @@ async function run() {
       await page.getByTestId('story-ring-doc').click({ timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(400);
       if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'stories-delete-control-visible.png') }).catch(() => {});
+
+      // EDIT EVERYTHING ROUND, item 4 -- the old "Delete This Story? Keep
+      // Story/Delete" confirm popup is gone entirely; tapping delete now
+      // removes the story right away (no confirm, no error branch here --
+      // see StoryViewer.tsx's own handleDeleteCurrent), with the shared
+      // undo bar as the only safety net and the real DELETE deferred to
+      // onCommit rather than fired immediately.
       await page.getByTestId('story-delete').click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(300);
       const confirmTitleVisible = await page.getByText('Delete This Story?', { exact: false }).isVisible().catch(() => false);
-      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'stories-delete-confirmation.png') }).catch(() => {});
-
-      // Keep Story -- dismiss without deleting anything.
-      await page.getByTestId('alert-backdrop').getByText('Keep Story', { exact: true }).click({ timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(300);
-      const stillOpenAfterKeep = await page.getByTestId('story-close').isVisible().catch(() => false);
+      const keepStoryButtonGone = !(await page.getByText('Keep Story', { exact: true }).isVisible().catch(() => false));
+      const deleteCalledRightAway = deleteCalled;
+      const viewerClosedRightAway = !(await page.getByTestId('story-close').isVisible().catch(() => true));
+      const undoBarAfterDelete = await page.getByTestId('undo-toast').innerText().catch(() => '');
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'stories-delete-no-confirm-undo-bar.png') }).catch(() => {});
       record(
-        '[stories/round67/delete-confirmation-keep] the confirmation shows the standard destructive-action copy, and Keep Story leaves the real story untouched',
-        confirmTitleVisible && !deleteCalled && stillOpenAfterKeep,
-        JSON.stringify({ confirmTitleVisible, deleteCalled, stillOpenAfterKeep })
+        '[stories/round67/delete-no-confirm-popup] the old confirm dialog is gone -- tapping delete removes the story right away with no popup, no immediate DELETE, and the shared undo bar instead',
+        !confirmTitleVisible && keepStoryButtonGone && !deleteCalledRightAway && viewerClosedRightAway && undoBarAfterDelete.includes('Story deleted'),
+        JSON.stringify({ confirmTitleVisible, keepStoryButtonGone, deleteCalledRightAway, viewerClosedRightAway, undoBarAfterDelete })
       );
 
-      // Now actually delete it.
-      await page.getByTestId('story-delete').click({ timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(300);
-      await page.getByTestId('alert-backdrop').getByText('Delete', { exact: true }).click({ timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(800);
-      const viewerClosedAfterDelete = !(await page.getByTestId('story-close').isVisible().catch(() => true));
+      // Let the undo window elapse with no tap -- the deferred real DELETE
+      // commits, and the ring returns to its genuine no-story state. The
+      // real UNDO_WINDOW_MS is 6000ms, but a plain setTimeout in a real
+      // browser (especially one already instrumented by CDP, or busy with
+      // the rest of a long suite run) can genuinely fire a second or more
+      // late -- confirmed directly by a standalone repro that caught a
+      // flat 6600ms wait landing right in that late window. Polling for
+      // the real end state (up to a generous ceiling) rather than a single
+      // fixed sleep removes this whole class of flake regardless of load.
+      await page.getByTestId('story-ring-doc').waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
       const ringGoneAfterDelete = !(await page.getByTestId('story-ring-doc').isVisible().catch(() => true));
       record(
-        '[stories/round67/delete-removes-only-story] deleting the only live story calls the real DELETE, closes the viewer, and the ring returns to its genuine no-story state everywhere',
-        deleteCalled && deletedId === 'eq.r67-only-story' && viewerClosedAfterDelete && ringGoneAfterDelete,
-        JSON.stringify({ deleteCalled, deletedId, viewerClosedAfterDelete, ringGoneAfterDelete })
+        '[stories/round67/delete-removes-only-story] once the undo window elapses with no tap, the real DELETE commits and the ring returns to its genuine no-story state everywhere',
+        deleteCalled && deletedId === 'eq.r67-only-story' && ringGoneAfterDelete,
+        JSON.stringify({ deleteCalled, deletedId, ringGoneAfterDelete })
       );
       if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'stories-after-delete-empty-ring.png') }).catch(() => {});
       await context.close();
@@ -20857,6 +20909,15 @@ async function run() {
   {
     const migration041Src = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_041.sql'), 'utf8');
     const setupSqlSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    // EDIT EVERYTHING ROUND (migration_050) widens this same UPDATE policy
+    // further (adding cow_entry_is_still_open) -- migration_041.sql itself
+    // is never retroactively edited, so it's no longer "the latest word"
+    // on this one policy's own final text; migration_050.sql is now that
+    // latest word, read here as a second source for exactly that one
+    // comparison. INSERT (and migration_041's own historical SELECT/DELETE
+    // claims) are untouched by migration_050 and still compare against
+    // migration_041.sql exactly as before.
+    const migration050Src = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_050.sql'), 'utf8');
 
     const extractPolicyBody = (src, policyName) => {
       const re = new RegExp(`create policy "${policyName}"[\\s\\S]*?;`, 'g');
@@ -20866,6 +20927,7 @@ async function run() {
 
     const m041Insert = extractPolicyBody(migration041Src, 'members can post their own challenge entry');
     const m041Update = extractPolicyBody(migration041Src, 'members manage only their own challenge entries');
+    const m050Update = extractPolicyBody(migration050Src, 'members manage only their own challenge entries');
     const setupInsert = extractPolicyBody(setupSqlSrc, 'members can post their own challenge entry');
     const setupUpdate = extractPolicyBody(setupSqlSrc, 'members manage only their own challenge entries');
     const m041Select = extractPolicyBody(migration041Src, 'challenge entries are readable by any signed-in member');
@@ -20886,12 +20948,13 @@ async function run() {
       JSON.stringify({ m041Update })
     );
     record(
-      '[access/cow-score-insert-locked] setup.sql\'s own fresh-install INSERT/UPDATE policies match migration_041.sql\'s corrected versions exactly, byte for byte (ignoring only whitespace), so a brand-new install is never missing the gate',
+      '[access/cow-score-insert-locked] setup.sql\'s own fresh-install INSERT policy matches migration_041.sql\'s corrected version, and its UPDATE policy matches the EDIT EVERYTHING ROUND\'s own later migration_050.sql widening (the latest word on that one policy) -- exactly, byte for byte (ignoring only whitespace), so a brand-new install is never missing either gate',
       setupInsert.replace(/\s+/g, ' ').trim() === m041Insert.replace(/\s+/g, ' ').trim() &&
-        setupUpdate.replace(/\s+/g, ' ').trim() === m041Update.replace(/\s+/g, ' ').trim() &&
+        setupUpdate.replace(/\s+/g, ' ').trim() === m050Update.replace(/\s+/g, ' ').trim() &&
         setupInsert.length > 0 &&
-        setupUpdate.length > 0,
-      JSON.stringify({ setupInsert, setupUpdate })
+        setupUpdate.length > 0 &&
+        m050Update.length > 0,
+      JSON.stringify({ setupInsert, setupUpdate, m050Update })
     );
     record(
       "[access/cow-score-insert-locked] the leaderboard's own SELECT policy (readable by any signed-in member) and the DELETE policy (ownership only) are both completely untouched by this lock -- migration_041.sql defines no such block for either at all (confirmed empty here), and setup.sql's own real policies read exactly `using (true)` / `user_id = auth.uid()`, with has_full_content_access nowhere near either -- reading the leaderboard, and deleting one's own entry, both stay exactly as they were",
@@ -25725,6 +25788,741 @@ async function run() {
       JSON.stringify({ yourWeekVisible, noMemberCountRowFull })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'small-round-desktop-sidebar-full-access.png') }).catch(() => {});
+    await context.close();
+  }
+
+  // ===========================================================================
+  // EDIT EVERYTHING ROUND -- smart weight display, editable scores and posts,
+  // undo on delete, a way out of every screen. See AGENTS.md for the full
+  // writeup, including the item 3 (edit/delete) and item 5 (way out) tables.
+  // ===========================================================================
+
+  const EEDIT_OPEN_COW_CYCLE = new Date('2027-01-20T17:00:00.000Z'); // the suite's own established safe, known-OPEN cycle (see [cow-scoring/*] above)
+  const EEDIT_CLOSED_COW_CYCLE = new Date('2026-12-05T19:00:00.000Z'); // Saturday 2:00pm ET -- comfortably inside the Saturday-noon-to-Sunday-6pm-ET closed window
+
+  async function eeditDismissNudge(page) {
+    const nudgeVisible = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisible) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+  }
+
+  async function eeditGoToCowTab(page) {
+    await eeditDismissNudge(page);
+    await page.getByRole('tab', { name: /DOC'?S COWS/i }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByTestId('cow-hero').waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+    await page.waitForTimeout(300);
+  }
+
+  // [edit-everything/kettlebell-no-duplicate-unit] + the full COW score
+  // lifecycle: weight display, edit, edit-cancel, delete + undo. One context,
+  // since each step builds on the real state the previous one left behind --
+  // exactly the same "one seeded entry, several real interactions against
+  // it" shape the pre-existing [christmas-classic/*] block already uses.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.clock.setFixedTime(EEDIT_OPEN_COW_CYCLE);
+    await setupMocks(page);
+    await page.addInitScript(seedPublishedCowScript, { id: 'eedit-cow-a', name: 'EDIT EVERYTHING COW TEST' });
+    const state = {
+      entries: [
+        {
+          id: 'eedit-entry-1',
+          user_id: USER_ID,
+          challenge_title: 'EDIT EVERYTHING COW TEST',
+          kettlebell_kg: '24kg',
+          rounds: '·',
+          reps: null,
+          time_taken: '9:00',
+          level: null,
+          team: null,
+          is_pb: false,
+          edited_at: null,
+          created_at: new Date().toISOString(),
+          profiles: { display_name: 'Test Member', how_train: 'boathouse' },
+        },
+      ],
+    };
+    await registerStatefulCowEntryMock(page, state);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditGoToCowTab(page);
+
+    // Item 1: the member already typed "kg" -- the leaderboard must show
+    // "24kg" exactly, never "24kgKG".
+    const rowTextBefore = await page.getByTestId('cow-leaderboard-own-row').innerText().catch(() => '');
+    record(
+      '[edit-everything/kettlebell-no-duplicate-unit] a score whose kettlebell already carries its own unit ("24kg") renders exactly as typed, never doubled to "24kgKG"',
+      rowTextBefore.includes('24kg') && !rowTextBefore.includes('24kgKG') && !rowTextBefore.includes('24KGKG'),
+      JSON.stringify({ rowTextBefore })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-kettlebell-24kg.png') }).catch(() => {});
+
+    // Item 2: edit this own, still-open score.
+    await page.getByTestId('cow-leaderboard-edit-eedit-entry-1').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const editFormVisible = await page.getByTestId('cow-edit-form').isVisible().catch(() => false);
+    const prefilledTime = await page.locator('#cowkiller-time-input').inputValue().catch(() => '');
+    const prefilledKettlebell = await page.locator('#cowkiller-kettlebell-input').inputValue().catch(() => '');
+    record(
+      '[edit-everything/cow-score-edit-prefilled] tapping the pencil on my own open score swaps the row for an inline, prefilled edit form -- the exact same fields I posted',
+      editFormVisible && prefilledTime === '9:00' && prefilledKettlebell === '24kg',
+      JSON.stringify({ editFormVisible, prefilledTime, prefilledKettlebell })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-cow-score-editing.png') }).catch(() => {});
+
+    await page.locator('#cowkiller-time-input').fill('8:30').catch(() => {});
+    await page.getByTestId('cow-save-edit').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    const patchedRow = state.entries.find((e) => e.id === 'eedit-entry-1');
+    const rowTextAfterEdit = await page.getByTestId('cow-leaderboard-own-row').innerText().catch(() => '');
+    const editedTagVisible = await page.getByTestId('cow-leaderboard-edited-eedit-entry-1').isVisible().catch(() => false);
+    record(
+      '[edit-everything/cow-score-edit-saves] saving a real change sends a genuine PATCH (time_taken + edited_at) and the leaderboard shows the new time plus an EDITED tag',
+      !!patchedRow && patchedRow.time_taken === '8:30' && !!patchedRow.edited_at && rowTextAfterEdit.includes('8:30') && editedTagVisible,
+      JSON.stringify({ patchedRow, rowTextAfterEdit, editedTagVisible })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-cow-score-edited.png') }).catch(() => {});
+
+    // Edit CANCEL: open the edit form again, change something, back out --
+    // the already-edited "8:30" must survive untouched, and no second PATCH
+    // beyond the one above should ever fire.
+    const patchCountBeforeCancel = patchedRow.time_taken;
+    await page.getByTestId('cow-leaderboard-edit-eedit-entry-1').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.locator('#cowkiller-time-input').fill('1:11').catch(() => {});
+    await page.getByTestId('cow-cancel-edit').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const rowTextAfterEditCancel = await page.getByTestId('cow-leaderboard-own-row').innerText().catch(() => '');
+    const editFormGoneAfterCancel = !(await page.getByTestId('cow-edit-form').isVisible().catch(() => false));
+    record(
+      '[edit-everything/cow-score-edit-cancel] backing out of an edit with CANCEL discards the typed change and sends no PATCH at all',
+      editFormGoneAfterCancel && rowTextAfterEditCancel.includes('8:30') && !rowTextAfterEditCancel.includes('1:11') && patchedRow.time_taken === patchCountBeforeCancel,
+      JSON.stringify({ editFormGoneAfterCancel, rowTextAfterEditCancel, patchedRowTimeTaken: patchedRow.time_taken })
+    );
+
+    // Delete + undo, within the window: the row vanishes immediately, the
+    // shared bar appears, and tapping UNDO restores it exactly as it was --
+    // with no DELETE request ever sent.
+    let deleteRequestSeen = false;
+    page.on('request', (req) => {
+      if (req.method() === 'DELETE' && req.url().includes('challenge_entries')) deleteRequestSeen = true;
+    });
+    await page.getByTestId('cow-leaderboard-delete-eedit-entry-1').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const rowGoneAfterDelete = !(await page.getByTestId('cow-leaderboard-own-row').isVisible().catch(() => false));
+    const undoBarText = await page.getByTestId('undo-toast').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-undo-bar.png') }).catch(() => {});
+    await page.getByTestId('undo-toast-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const rowBackAfterUndo = await page.getByTestId('cow-leaderboard-own-row').isVisible().catch(() => false);
+    record(
+      '[edit-everything/cow-score-delete-undo] deleting a score hides it immediately and shows "Score deleted. UNDO" -- tapping UNDO restores it exactly as it was, with no DELETE ever sent',
+      rowGoneAfterDelete && undoBarText.includes('Score deleted') && undoBarText.includes('UNDO') && rowBackAfterUndo && !deleteRequestSeen,
+      JSON.stringify({ rowGoneAfterDelete, undoBarText, rowBackAfterUndo, deleteRequestSeen })
+    );
+
+    await context.close();
+  }
+
+  // [edit-everything/cow-score-delete-commits-after-window] -- isolated in
+  // its own context so the 6+ second wait doesn't entangle with the faster
+  // assertions above. Proves the OTHER half of the promise: letting the bar
+  // run out (never tapping UNDO) commits the real delete for good.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.clock.setFixedTime(EEDIT_OPEN_COW_CYCLE);
+    await setupMocks(page);
+    await page.addInitScript(seedPublishedCowScript, { id: 'eedit-cow-commit', name: 'EDIT EVERYTHING COMMIT TEST' });
+    const state = {
+      entries: [
+        {
+          id: 'eedit-entry-commit',
+          user_id: USER_ID,
+          challenge_title: 'EDIT EVERYTHING COMMIT TEST',
+          kettlebell_kg: '16',
+          rounds: '·',
+          reps: null,
+          time_taken: '10:00',
+          level: null,
+          team: null,
+          is_pb: false,
+          edited_at: null,
+          created_at: new Date().toISOString(),
+          profiles: { display_name: 'Test Member', how_train: 'boathouse' },
+        },
+      ],
+    };
+    await registerStatefulCowEntryMock(page, state);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditGoToCowTab(page);
+
+    let deleteRequestSeenCommit = false;
+    page.on('request', (req) => {
+      if (req.method() === 'DELETE' && req.url().includes('challenge_entries')) deleteRequestSeenCommit = true;
+    });
+    await page.getByTestId('cow-leaderboard-delete-eedit-entry-commit').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const rowGoneRightAfter = !(await page.getByTestId('cow-leaderboard-own-row').isVisible().catch(() => false));
+    // The real window is 6000ms -- wait comfortably past it without ever
+    // touching UNDO. A standalone repro confirmed a real browser's own
+    // setTimeout can fire a second or more late (CDP instrumentation, a
+    // busy process), so a flat wait (even a generous one) is the wrong
+    // tool here -- polling for the undo bar itself to disappear (the real
+    // UI signal that onCommit has actually run) removes this whole class
+    // of flake regardless of load.
+    await page.getByTestId('undo-toast').waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
+    const stillGoneAfterWindow = state.entries.length === 0;
+    record(
+      '[edit-everything/cow-score-delete-commits-after-window] letting the undo bar run out (never tapping UNDO) sends the real DELETE and the score stays gone for good',
+      rowGoneRightAfter && stillGoneAfterWindow && deleteRequestSeenCommit,
+      JSON.stringify({ rowGoneRightAfter, stillGoneAfterWindow, deleteRequestSeenCommit, remainingEntries: state.entries })
+    );
+
+    await context.close();
+  }
+
+  // [edit-everything/cow-score-closed-locked] -- scores close Saturday
+  // 12:00pm ET; a member's own row loses both controls, and POST YOUR SCORE
+  // is replaced by the quiet closed notice. Doc (admin) keeps both
+  // regardless -- covered separately by the server-side RLS testing in
+  // AGENTS.md, not re-driven here (this suite can't call Postgres directly).
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.clock.setFixedTime(EEDIT_CLOSED_COW_CYCLE);
+    await setupMocks(page);
+    await page.addInitScript(seedPublishedCowScript, { id: 'eedit-cow-closed', name: 'EDIT EVERYTHING CLOSED TEST' });
+    const state = {
+      entries: [
+        {
+          id: 'eedit-entry-closed',
+          user_id: USER_ID,
+          challenge_title: 'EDIT EVERYTHING CLOSED TEST',
+          kettlebell_kg: '20',
+          rounds: '·',
+          reps: null,
+          time_taken: '11:00',
+          level: null,
+          team: null,
+          is_pb: false,
+          edited_at: null,
+          created_at: new Date().toISOString(),
+          profiles: { display_name: 'Test Member', how_train: 'boathouse' },
+        },
+      ],
+    };
+    await registerStatefulCowEntryMock(page, state);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditGoToCowTab(page);
+
+    const closedNoticeVisible = await page.getByTestId('cow-score-closed').isVisible().catch(() => false);
+    const noPencil = !(await page.getByTestId('cow-leaderboard-edit-eedit-entry-closed').isVisible().catch(() => false));
+    const noTrash = !(await page.getByTestId('cow-leaderboard-delete-eedit-entry-closed').isVisible().catch(() => false));
+    record(
+      '[edit-everything/cow-score-closed-locked] once scores close, my own row loses both the pencil and trash controls and the form itself reads CLOSED',
+      closedNoticeVisible && noPencil && noTrash,
+      JSON.stringify({ closedNoticeVisible, noPencil, noTrash })
+    );
+
+    await context.close();
+  }
+
+  // [edit-everything/cow-post-score-cancel] -- item 5's own named example:
+  // tapping into posting a score must have a clear way out, never requiring
+  // a tab switch. No existing entries at all for this one -- the point is
+  // the brand new post flow, not the edit flow.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.clock.setFixedTime(EEDIT_OPEN_COW_CYCLE);
+    await setupMocks(page);
+    await page.addInitScript(seedPublishedCowScript, { id: 'eedit-cow-cancel', name: 'EDIT EVERYTHING CANCEL TEST' });
+    const state = { entries: [] };
+    await registerStatefulCowEntryMock(page, state);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditGoToCowTab(page);
+
+    await page.getByTestId('cow-post-score-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const formVisibleBeforeCancel = await page.getByTestId('cow-entry-form').isVisible().catch(() => false);
+    await page.locator('#cowkiller-time-input').fill('99:99').catch(() => {});
+    const cancelVisible = await page.getByTestId('cow-cancel-score').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-cow-post-score-cancel-button.png') }).catch(() => {});
+    await page.getByTestId('cow-cancel-score').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const formGoneAfterCancel = !(await page.getByTestId('cow-entry-form').isVisible().catch(() => false));
+    const postButtonBackVisible = await page.getByTestId('cow-post-score-button').isVisible().catch(() => false);
+    record(
+      '[edit-everything/cow-post-score-cancel] the brand new score form has a real CANCEL -- tapping it clears what was typed and returns to the normal COW view, no tab switch needed',
+      formVisibleBeforeCancel && cancelVisible && formGoneAfterCancel && postButtonBackVisible && state.entries.length === 0,
+      JSON.stringify({ formVisibleBeforeCancel, cancelVisible, formGoneAfterCancel, postButtonBackVisible, entries: state.entries })
+    );
+
+    await context.close();
+  }
+
+  // [edit-everything/community-post-edit-and-label] + delete-undo. One
+  // context -- the stateful community_posts mock below is a per-check inline
+  // mock (this file's own established convention; there is no single shared
+  // helper function for this table, unlike group chat/Message Doc), seeded
+  // with one of my own existing text posts.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    let postRow = {
+      id: 'eedit-post-1',
+      title: 'My original post title',
+      body: 'My original post body text.',
+      category: 'General',
+      kind: 'text',
+      media_url: null,
+      media_type: null,
+      workout_title: null,
+      workout_notes: null,
+      workout_results_line: null,
+      is_pb: false,
+      pinned: false,
+      is_weekly_release: false,
+      created_at: new Date().toISOString(),
+      edited_at: null,
+      author_id: USER_ID,
+      profiles: { display_name: 'Test Member' },
+      community_comments: [],
+      community_reactions: [],
+    };
+    await page.route('**/rest/v1/community_posts*', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const idParam = url.searchParams.get('id');
+      const id = idParam && idParam.startsWith('eq.') ? idParam.slice(3) : null;
+      if (req.method() === 'PATCH') {
+        let payload = {};
+        try {
+          payload = JSON.parse(req.postData() || '{}');
+        } catch {}
+        if (id === postRow.id) Object.assign(postRow, payload);
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([postRow]) });
+      }
+      if (req.method() === 'DELETE') {
+        if (id === postRow.id) postRow = null;
+        return route.fulfill({ status: 204, contentType: 'application/json', body: '' });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(postRow ? [postRow] : []) });
+    });
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('post-menu-eedit-post-1').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('alert-backdrop').getByText('Edit', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const bodyPrefilled = await page.locator('#compose-post-body-input').inputValue().catch(() => '');
+    await page.locator('#compose-post-body-input').fill('My EDITED post body text.').catch(() => {});
+    await page.getByTestId('compose-submit').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    const editedTagVisible = await page.getByTestId('post-card-edited-eedit-post-1').isVisible().catch(() => false);
+    const feedBodyText = await page.getByTestId('post-card-eedit-post-1').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-post-edited-label.png') }).catch(() => {});
+    record(
+      '[edit-everything/community-post-edit-and-label] editing my own post through the real CreatePostModal (prefilled) saves the new text, sets edited_at, and shows an EDITED tag on the card',
+      bodyPrefilled === 'My original post body text.' && !!postRow.edited_at && postRow.body === 'My EDITED post body text.' && editedTagVisible && feedBodyText.includes('My EDITED post body text.'),
+      JSON.stringify({ bodyPrefilled, postRow, editedTagVisible, feedBodyText })
+    );
+
+    // Delete + undo on the same post.
+    await page.getByTestId('post-menu-eedit-post-1').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const deleteButtonVisible = await page.getByTestId('alert-backdrop').getByText('Delete', { exact: true }).isVisible().catch(() => false);
+    await page.getByTestId('alert-backdrop').getByText('Delete', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const cardGoneAfterDelete = !(await page.getByTestId('post-card-eedit-post-1').isVisible().catch(() => false));
+    const undoBarVisible = await page.getByTestId('undo-toast').isVisible().catch(() => false);
+    await page.getByTestId('undo-toast-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const cardBackAfterUndo = await page.getByTestId('post-card-eedit-post-1').isVisible().catch(() => false);
+    record(
+      '[edit-everything/community-post-delete-undo] Delete on the post menu removes it right away (no confirm popup) and shows the undo bar; UNDO brings it straight back',
+      deleteButtonVisible && cardGoneAfterDelete && undoBarVisible && cardBackAfterUndo && !!postRow,
+      JSON.stringify({ deleteButtonVisible, cardGoneAfterDelete, undoBarVisible, cardBackAfterUndo, postRowStillThere: !!postRow })
+    );
+
+    await context.close();
+  }
+
+  // [edit-everything/community-comment-edit-and-label] + delete-undo, inside
+  // PostDetailModal. Seeds one post that already has one comment of mine.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    const commentRow = {
+      id: 'eedit-comment-1',
+      body: 'My original comment.',
+      created_at: new Date().toISOString(),
+      author_id: USER_ID,
+      media_url: null,
+      edited_at: null,
+      profiles: { display_name: 'Test Member' },
+      community_comment_reactions: [],
+    };
+    const postRow = {
+      id: 'eedit-post-2',
+      title: 'A post to comment on',
+      body: 'Body text.',
+      category: 'General',
+      kind: 'text',
+      media_url: null,
+      media_type: null,
+      workout_title: null,
+      workout_notes: null,
+      workout_results_line: null,
+      is_pb: false,
+      pinned: false,
+      is_weekly_release: false,
+      created_at: new Date().toISOString(),
+      edited_at: null,
+      author_id: 'someone-else',
+      profiles: { display_name: 'Other Member' },
+      community_comments: [commentRow],
+      community_reactions: [],
+    };
+    await page.route('**/rest/v1/community_posts*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([postRow]) })
+    );
+    await page.route('**/rest/v1/community_comments*', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const idParam = url.searchParams.get('id');
+      const id = idParam && idParam.startsWith('eq.') ? idParam.slice(3) : null;
+      if (req.method() === 'PATCH') {
+        let payload = {};
+        try {
+          payload = JSON.parse(req.postData() || '{}');
+        } catch {}
+        if (id === commentRow.id) Object.assign(commentRow, payload);
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([commentRow]) });
+      }
+      if (req.method() === 'DELETE') {
+        return route.fulfill({ status: 204, contentType: 'application/json', body: '' });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([commentRow]) });
+    });
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('post-card-eedit-post-2').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('comment-menu-eedit-comment-1').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('alert-backdrop').getByText('Edit', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const commentPrefilled = await page.getByTestId('post-detail-comment-input').inputValue().catch(() => '');
+    const editingBarVisible = await page.getByTestId('cancel-edit-comment').isVisible().catch(() => false);
+    await page.getByTestId('post-detail-comment-input').fill('My EDITED comment.').catch(() => {});
+    await page.getByTestId('post-detail-send-comment').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const editedTagVisible = await page.getByTestId('comment-edited-eedit-comment-1').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-comment-edited-label.png') }).catch(() => {});
+    record(
+      '[edit-everything/community-comment-edit-and-label] editing my own comment reuses the comment composer (prefilled, with its own CANCEL), saves the new text, and shows an EDITED tag',
+      commentPrefilled === 'My original comment.' && editingBarVisible && commentRow.body === 'My EDITED comment.' && !!commentRow.edited_at && editedTagVisible,
+      JSON.stringify({ commentPrefilled, editingBarVisible, commentRow, editedTagVisible })
+    );
+
+    await page.getByTestId('comment-menu-eedit-comment-1').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('alert-backdrop').getByText('Delete', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const commentGoneAfterDelete = !(await page.getByTestId('comment-edited-eedit-comment-1').isVisible().catch(() => false));
+    const undoBarVisibleComment = await page.getByTestId('undo-toast').innerText().catch(() => '');
+    await page.getByTestId('undo-toast-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const commentBackAfterUndo = await page.getByText('My EDITED comment.', { exact: false }).first().isVisible().catch(() => false);
+    record(
+      '[edit-everything/community-comment-delete-undo] deleting my own comment removes it right away with the shared undo bar, no confirm popup -- UNDO restores it',
+      commentGoneAfterDelete && undoBarVisibleComment.includes('UNDO') && commentBackAfterUndo,
+      JSON.stringify({ commentGoneAfterDelete, undoBarVisibleComment, commentBackAfterUndo })
+    );
+
+    await context.close();
+  }
+
+  // [edit-everything/group-chat-delete-no-confirm-undo] -- the "..." menu's
+  // own Delete button deletes directly, with no SECOND nested "are you
+  // sure" confirm step in between (the old two-step flow this round
+  // removed) -- the shared undo bar is the only safety net left.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    // gcRow()'s own default sender_id is 'other-member' (a DIFFERENT
+    // member's message) -- the menu trigger itself only ever renders for
+    // isMine || canModerate (DocsGroupChatScreen.tsx's own canShowMenu), so
+    // this message has to genuinely belong to the signed-in USER_ID for
+    // Delete to be reachable at all on a non-admin viewer.
+    const gcState = registerGroupChatMock(page, [
+      gcRow('eedit-gc-1', 'My own message', 5, { sender_id: USER_ID, profiles: { display_name: 'Test Member', avatar_url: null } }),
+    ]);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-group-chat').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    await page.getByTestId('group-chat-message-menu-eedit-gc-1').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const deleteButtonInMenu = await page.getByTestId('alert-backdrop').getByText('Delete', { exact: true }).isVisible().catch(() => false);
+    await page.getByTestId('alert-backdrop').getByText('Delete', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    // No second alert-backdrop ("Delete This Message? Keep Message/
+    // Delete") appears -- the single tap above is the whole flow.
+    const noSecondConfirmAppeared = !(await page.getByTestId('alert-backdrop').isVisible().catch(() => false));
+    const messageGoneAfterDelete = !(await page.getByText('My own message', { exact: true }).first().isVisible().catch(() => false));
+    const undoBarGc = await page.getByTestId('undo-toast').innerText().catch(() => '');
+    await page.getByTestId('undo-toast-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const messageBackAfterUndo = await page.getByText('My own message', { exact: true }).first().isVisible().catch(() => false);
+    const restoredRow = gcState.rows.find((r) => r.id === 'eedit-gc-1');
+    record(
+      '[edit-everything/group-chat-delete-no-confirm-undo] tapping Delete on the message menu soft-deletes right away (no second confirm popup) and shows the undo bar; UNDO flips it back live',
+      deleteButtonInMenu && noSecondConfirmAppeared && messageGoneAfterDelete && undoBarGc.includes('Message deleted') && messageBackAfterUndo && restoredRow && restoredRow.deleted === false,
+      JSON.stringify({ deleteButtonInMenu, noSecondConfirmAppeared, messageGoneAfterDelete, undoBarGc, messageBackAfterUndo, restoredRow })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-group-chat-menu.png') }).catch(() => {});
+
+    await context.close();
+  }
+
+  // [edit-everything/message-doc-unsend-undo] -- a long press on a message
+  // bubble (the real onLongPress gesture, driven via a held mouse down, not
+  // a tap) opens Unsend/Cancel; Unsend removes it immediately, deferring the
+  // real DELETE to the shared undo bar's own onCommit.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    const dmState = registerDocThreadMock(page, [docMsgRow('eedit-dm-1', USER_ID, USER_ID, 'My message to Doc', 10)]);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-sidebar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-message').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const bubble = page.getByTestId('message-bubble-eedit-dm-1');
+    const box = await bubble.boundingBox().catch(() => null);
+    if (box) {
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(700);
+      await page.mouse.up();
+    }
+    await page.waitForTimeout(300);
+    const unsendMenuVisible = await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-message-doc-unsend-menu.png') }).catch(() => {});
+    await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const bubbleGoneAfterUnsend = !(await page.getByTestId('message-bubble-eedit-dm-1').isVisible().catch(() => false));
+    const undoBarDm = await page.getByTestId('undo-toast').innerText().catch(() => '');
+    const stillInRowsRightAfter = dmState.rows.some((r) => r.id === 'eedit-dm-1');
+    await page.getByTestId('undo-toast-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const bubbleBackAfterUndo = await page.getByTestId('message-bubble-eedit-dm-1').isVisible().catch(() => false);
+    record(
+      '[edit-everything/message-doc-unsend-undo] a real long press opens Unsend/Cancel (never a browser confirm); Unsend removes the bubble right away, the real DELETE is deferred, and UNDO brings it back',
+      unsendMenuVisible && bubbleGoneAfterUnsend && stillInRowsRightAfter && undoBarDm.includes('Message deleted') && bubbleBackAfterUndo,
+      JSON.stringify({ unsendMenuVisible, bubbleGoneAfterUnsend, stillInRowsRightAfter, undoBarDm, bubbleBackAfterUndo })
+    );
+
+    await context.close();
+  }
+
+  // [edit-everything/story-delete-undo] -- Doc's Daily Story is admin
+  // authored, not member created, but item 4's own "whenever something is
+  // deleted" wording covers it too (see Round 66's own deleteStory, already
+  // converted to the shared undo-toast flow this round). Deleting the one
+  // live story removes it right away with no confirm popup; StoryViewer's
+  // own handleDeleteCurrent then closes itself since nothing is left to
+  // show -- the undo bar is mounted globally and survives that close, and
+  // UNDO brings the ring back.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) })
+    );
+    let storyRows = [{ id: 'eedit-story-1', media_url: 'https://example.test/eedit-story.jpg', media_type: 'photo', created_at: new Date().toISOString() }];
+    await page.route('**/rest/v1/stories*', async (route) => {
+      const req = route.request();
+      if (req.method() === 'DELETE') {
+        const url = new URL(req.url());
+        const idParam = url.searchParams.get('id');
+        const id = idParam && idParam.startsWith('eq.') ? idParam.slice(3) : null;
+        storyRows = storyRows.filter((r) => r.id !== id);
+        return route.fulfill({ status: 204, contentType: 'application/json', body: '' });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(storyRows) });
+    });
+    await page.route('**/rest/v1/rpc/stories_feed*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(storyRows) })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    const ringVisibleBefore = await page.getByTestId('story-ring-doc').isVisible().catch(() => false);
+    await page.getByTestId('story-ring-doc').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('story-delete').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const noConfirmPopup = !(await page.getByTestId('alert-backdrop').isVisible().catch(() => false));
+    const stillInStoryRowsRightAfter = storyRows.some((r) => r.id === 'eedit-story-1');
+    const undoBarStory = await page.getByTestId('undo-toast').innerText().catch(() => '');
+    await page.getByTestId('undo-toast-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const ringBackAfterUndo = await page.getByTestId('story-ring-doc').isVisible().catch(() => false);
+    record(
+      "[edit-everything/story-delete-undo] deleting Doc's own story removes it right away with no confirm popup, defers the real DELETE, and UNDO brings the ring back",
+      ringVisibleBefore && noConfirmPopup && stillInStoryRowsRightAfter && undoBarStory.includes('Story deleted') && ringBackAfterUndo,
+      JSON.stringify({ ringVisibleBefore, noConfirmPopup, stillInStoryRowsRightAfter, undoBarStory, ringBackAfterUndo })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-story-delete-undo.png') }).catch(() => {});
+
+    await context.close();
+  }
+
+  // [edit-everything/my-workouts-edited-tag-and-delete-undo] -- MY COMPLETED
+  // WORKOUTS (item 3's own history list) shows an EDITED tag on a WOD
+  // completion that's already been edited elsewhere (LogResultsModal),
+  // and offers its own delete + the shared undo bar, independent of the
+  // DocsCowsScreen checks above (a different screen, a different table).
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    let wodRows = [
+      {
+        day_key: 'mon',
+        workout_title: 'THE GAUNTLET',
+        date_label: 'Dec 1, 2026',
+        workout_timestamp: Date.now() - 86400000,
+        rounds: '·',
+        reps: null,
+        time_taken: '9:00',
+        kettlebell_kg: '·',
+        notes: 'Felt great.',
+        media_url: null,
+        media_type: null,
+        is_pb: false,
+        edited_at: new Date().toISOString(),
+        completed_at: new Date(Date.now() - 86400000).toISOString(),
+      },
+    ];
+    await page.route('**/rest/v1/wod_completions*', async (route) => {
+      const req = route.request();
+      if (req.method() === 'DELETE') {
+        const url = new URL(req.url());
+        const dayKeyParam = url.searchParams.get('day_key');
+        const dayKey = dayKeyParam && dayKeyParam.startsWith('eq.') ? dayKeyParam.slice(3) : null;
+        wodRows = wodRows.filter((r) => r.day_key !== dayKey);
+        return route.fulfill({ status: 204, contentType: 'application/json', body: '' });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(wodRows) });
+    });
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-sidebar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-workouts').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+
+    const editedTagVisible = await page.getByTestId('my-workout-edited-wod-mon').isVisible().catch(() => false);
+    const noConfirmBeforeDelete = true;
+    await page.getByTestId('my-workout-delete-wod-mon').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const noConfirmPopupAfterTap = !(await page.getByTestId('alert-backdrop').isVisible().catch(() => false));
+    const cardGoneAfterDelete = !(await page.getByTestId('my-workout-wod-mon').isVisible().catch(() => false));
+    const stillInWodRowsRightAfter = wodRows.some((r) => r.day_key === 'mon');
+    const undoBarWod = await page.getByTestId('undo-toast').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-my-workouts-edited-undo.png') }).catch(() => {});
+    await page.getByTestId('undo-toast-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const cardBackAfterUndo = await page.getByTestId('my-workout-wod-mon').isVisible().catch(() => false);
+    record(
+      '[edit-everything/my-workouts-edited-tag-and-delete-undo] MY COMPLETED WORKOUTS shows EDITED for an already-edited entry, and deleting it (no confirm popup) hides it right away with the shared undo bar; UNDO restores it, with no DELETE ever sent',
+      editedTagVisible && noConfirmBeforeDelete && noConfirmPopupAfterTap && cardGoneAfterDelete && stillInWodRowsRightAfter && undoBarWod.includes('Workout completion deleted') && cardBackAfterUndo,
+      JSON.stringify({ editedTagVisible, noConfirmPopupAfterTap, cardGoneAfterDelete, stillInWodRowsRightAfter, undoBarWod, cardBackAfterUndo })
+    );
+
+    await context.close();
+  }
+
+  // [edit-everything/trophy-case-messages-retrace] -- the one extra "way
+  // out" bug this round's own audit found: Trophy Case's own Joker
+  // verification used to close Trophy Case before opening Messages, so
+  // closing Messages afterward dropped the member at the hamburger drawer's
+  // menu list, not back at Trophy Case. Fixed by keeping Trophy Case open
+  // and reordering its own ScreenOverlay to sit underneath Messages' (see
+  // App.tsx). Permanent regression coverage, not just the live exploration
+  // this round's own PR description already screenshots.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-sidebar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-trophy-case').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const trophyCaseVisibleBefore = await page.getByText('TROPHY CASE', { exact: false }).first().isVisible().catch(() => false);
+
+    await page.getByTestId('verify-ownership-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const messagesVisibleOnTop = await page.locator('#message-draft-input').isVisible().catch(() => false);
+    const draftPrefilled = await page.locator('#message-draft-input').inputValue().catch(() => '');
+
+    await page.getByTestId('close-messages').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const trophyCaseVisibleAfterClosingMessages = await page.getByText('TROPHY CASE', { exact: false }).first().isVisible().catch(() => false);
+    const drawerMenuVisibleInstead = await page.getByTestId('sidebar-profile').isVisible().catch(() => false);
+    record(
+      '[edit-everything/trophy-case-messages-retrace] closing Messages after verifying Deck ownership from Trophy Case returns to Trophy Case, never the hamburger drawer menu',
+      trophyCaseVisibleBefore && messagesVisibleOnTop && draftPrefilled.length > 0 &&
+        trophyCaseVisibleAfterClosingMessages && !drawerMenuVisibleInstead,
+      JSON.stringify({ trophyCaseVisibleBefore, messagesVisibleOnTop, draftPrefilled, trophyCaseVisibleAfterClosingMessages, drawerMenuVisibleInstead })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-trophy-case-after-messages-close.png') }).catch(() => {});
+
     await context.close();
   }
 

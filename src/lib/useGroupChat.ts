@@ -17,6 +17,7 @@ import {
 } from './groupChatCache';
 import { ViewableMedia } from './media';
 import { describeChatFailure, isBackendUnavailableError, supabase, uploadFileWithProgress } from './supabaseClient';
+import { showUndoToast } from './undoToast';
 import { captureVideoThumbnail } from './videoThumbnail';
 
 export type { GroupChatMessage } from './groupChatCache';
@@ -733,19 +734,55 @@ export function useGroupChat(active: boolean) {
     }
   };
 
-  const deleteMessage = async (id: string) => {
-    // Optimistic — gone from the list immediately. Restored (with a quiet
-    // note, same pattern as a failed send) if the soft-delete write fails;
-    // the common case (it succeeds) never shows anything, same as the
-    // Realtime UPDATE handler's own "deleted => filter it out" already did
-    // before this fix, just without the wait.
+  // EDIT EVERYTHING ROUND, item 3/4 — optimistic, gone from the list
+  // immediately, the same soft-delete write (`deleted: true`, never a real
+  // DELETE) this function already made. The shared undo bar (showUndoToast)
+  // is the only safety net: tapping UNDO within its own window restores the
+  // message locally and flips `deleted` back to false, undoing the write
+  // for real rather than leaving it soft-deleted with a stale local copy.
+  // On a failed write, restored immediately with a quiet note, same
+  // pattern as a failed send.
+  const deleteMessage = (id: string) => {
     const removed = messages.find((m) => m.id === id);
-    setMessages((prev) => prev.filter((m) => m.id !== id));
-    const { error: deleteError } = await supabase.from('group_chat_messages').update({ deleted: true }).eq('id', id);
-    if (deleteError && removed) {
+    if (!removed) return;
+    const restoreLocally = () =>
       setMessages((prev) => (prev.some((m) => m.id === id) ? prev : [...prev, removed].sort((a, b) => a.createdAt - b.createdAt)));
-      showSendError(describeChatFailure(deleteError, "Couldn't delete that message. Check your connection and try again."));
-    }
+    setMessages((prev) => prev.filter((m) => m.id !== id));
+    supabase
+      .from('group_chat_messages')
+      .update({ deleted: true })
+      .eq('id', id)
+      .then(({ error: deleteError }) => {
+        if (deleteError) {
+          restoreLocally();
+          showSendError(describeChatFailure(deleteError, "Couldn't delete that message. Check your connection and try again."));
+        }
+      });
+    showUndoToast(
+      'Message deleted.',
+      () => {
+        restoreLocally();
+        // A supabase-js query builder is a thenable, not an eagerly-firing
+        // promise -- the request is only actually sent once something
+        // calls .then()/.catch() on it (or awaits it). A bare, uncalled
+        // statement here would construct the request and silently never
+        // send it, leaving the row `deleted: true` on the server forever
+        // even though the member sees it restored locally -- caught
+        // directly via a real network-request listener while building
+        // this round's own regression check, not assumed from reading the
+        // code alone.
+        supabase
+          .from('group_chat_messages')
+          .update({ deleted: false })
+          .eq('id', id)
+          .then(({ error: restoreError }) => {
+            if (restoreError) {
+              showSendError(describeChatFailure(restoreError, "Couldn't undo that delete. Check your connection and try again."));
+            }
+          });
+      },
+      () => {} // the real soft-delete write already ran above; nothing further to commit.
+    );
   };
 
   // Same reaction mechanism as the Community feed (see CommunityContext's
