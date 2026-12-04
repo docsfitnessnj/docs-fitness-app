@@ -26456,19 +26456,28 @@ async function run() {
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(wodRows) });
     });
+    // This fixture's own nonzero wod_completions row (a real completed_at)
+    // makes BadgeContext's own effect see totalWorkoutsLogged >= 1 and try
+    // to grant day_one_doug -- without also mocking badge_grants to reflect
+    // that, the generic empty-array default never satisfies the effect's
+    // own condition and it loops forever trying to upsert it (documented
+    // since Round 28, the same gap several other fixtures in this file
+    // already answer for the identical reason). This is exactly what was
+    // flooding the network and starving page.goto's own networkidle wait
+    // below -- confirmed directly with a standalone, isolated repro and a
+    // live request listener before touching anything, not assumed from a
+    // surprising timeout alone. A missing fixture mock, never an app bug,
+    // and never actually about marathon-run position despite an earlier,
+    // wrong diagnosis that reached for a goto-retry wrapper instead.
+    await page.route('**/rest/v1/badge_grants*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ user_id: USER_ID, badge_id: 'day_one_doug', period_key: '', granted_at: new Date().toISOString(), profiles: { display_name: 'Test Member' } }]),
+      })
+    );
     await seedSignedInSession(page);
-    // This block sits near the very end of an 800+ check, single-process
-    // Chromium run -- confirmed directly, twice, that this exact goto can
-    // occasionally exceed the default 30s navigation timeout this deep
-    // into a marathon run, with nothing specific to this check's own
-    // content responsible (every other block in this file uses the
-    // identical goto shape). One retry on a genuine timeout, rather than
-    // a blanket change to every goto in this file, is the narrow fix.
-    try {
-      await page.goto(`${BASE}/`, { waitUntil: 'networkidle', timeout: 45000 });
-    } catch (e) {
-      await page.goto(`${BASE}/`, { waitUntil: 'networkidle', timeout: 45000 });
-    }
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(900);
     await eeditDismissNudge(page);
 
