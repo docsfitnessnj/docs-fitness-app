@@ -34,7 +34,20 @@ type Entry = LeaderboardEntry;
 
 const LEVEL_OPTIONS: ChallengeScoreLevel[] = ['Rx', 'Scaled', 'Modified'];
 
-const TEAM_OPTIONS: ChallengeTeam[] = ['DAWN', 'YAWN'];
+const TEAM_OPTIONS: ChallengeTeam[] = ['DAWN', 'YAWN', 'ONLINE'];
+
+// Display labels only — the stored value (and this screen's own testIDs,
+// built from it) stay exactly DAWN/YAWN/ONLINE, so existing scores keep
+// their team and nothing downstream (the database, the admin's own export)
+// ever sees anything but the plain stored word. DAWN/YAWN reuse this gym's
+// own real class names (Dawn Patrol, Yawn Patrol — see schedule.ts) on
+// purpose, matching the Christmas Classic's own Dawn vs Yawn framing; ONLINE
+// has no separate display text at all, since it's a label, not a side.
+const TEAM_DISPLAY_LABELS: Record<ChallengeTeam, string> = {
+  DAWN: 'DAWN PATROL',
+  YAWN: 'YAWN PATROL',
+  ONLINE: 'ONLINE',
+};
 
 // "SATURDAY 12 PM ET" (formatEtTime's own output) -> "SCORES CLOSE
 // SATURDAY · 12 PM ET" — reuses the one shared, real-data-derived
@@ -349,8 +362,9 @@ function LevelPicker({ value, onChange }: { value: ChallengeScoreLevel | null; o
 }
 
 // Round 62: the Dawn vs Yawn Christmas Classic team pick, directly modeled
-// on LevelPicker above — same optional, deselectable pill pair, just DAWN
-// and YAWN instead of Rx/Scaled/Modified.
+// on LevelPicker above — same optional, deselectable pill pair, now DAWN
+// PATROL / YAWN PATROL / ONLINE (display only — see TEAM_DISPLAY_LABELS)
+// instead of Rx/Scaled/Modified.
 function TeamPicker({ value, onChange }: { value: ChallengeTeam | null; onChange: (v: ChallengeTeam | null) => void }) {
   return (
     <>
@@ -365,7 +379,9 @@ function TeamPicker({ value, onChange }: { value: ChallengeTeam | null; onChange
               onPress={() => onChange(active ? null : team)}
               testID={`cowkiller-team-${team.toLowerCase()}`}
             >
-              <Text style={[styles.levelPillText, active && styles.levelPillTextActive]}>{team}</Text>
+              <Text style={[styles.levelPillText, styles.teamPillText, active && styles.levelPillTextActive]}>
+                {TEAM_DISPLAY_LABELS[team]}
+              </Text>
             </Pressable>
           );
         })}
@@ -580,11 +596,12 @@ function LeaderboardAvatar({ name, isMine }: { name: string; isMine: boolean }) 
 // time-scored and rounds-scored rows even by accident.
 function LeaderboardRow({ entry, isTimeScoring, isMine }: { entry: Entry; isTimeScoring: boolean; isMine: boolean }) {
   const primaryScore = isTimeScoring ? entry.time : `${entry.rounds}${entry.reps ? ` +${entry.reps}` : ''}`;
-  // "DAWN · RX · 24KG" — team (Round 62) and level each omitted entirely
+  // "DAWN PATROL · RX · 24KG" — team (Round 62, display label only — the
+  // stored value stays the plain word) and level each omitted entirely
   // when not picked, never a blank/dangling "· 24KG". The join itself
   // generalizes cleanly to any number of optional leading tokens, so a
   // future third one would need no new logic here either.
-  const metaParts = [entry.team, entry.level?.toUpperCase()].filter(Boolean) as string[];
+  const metaParts = [entry.team ? TEAM_DISPLAY_LABELS[entry.team] : undefined, entry.level?.toUpperCase()].filter(Boolean) as string[];
   const metaLine = [...metaParts, `${entry.kettlebell}KG`].join(' · ');
   return (
     <View style={[styles.row, isMine && styles.rowMine]} testID={isMine ? 'cow-leaderboard-own-row' : undefined}>
@@ -1113,6 +1130,17 @@ const styles = StyleSheet.create({
   },
   levelPillTextActive: {
     color: colors.goldBright,
+  },
+  // TeamPicker's own pills carry real text ("DAWN PATROL"/"YAWN PATROL"),
+  // genuinely longer than LevelPicker's "Rx"/"Scaled"/"Modified" at the
+  // same flex:1/no-horizontal-padding width — measured directly against
+  // the real rendered app rather than guessed at, both the two-pill (Round
+  // 62) and the new three-pill width comfortably fit this size with real
+  // margin on both sides, so no further shrink was needed.
+  teamPillText: {
+    fontSize: 11,
+    letterSpacing: 0.4,
+    textAlign: 'center',
   },
   submitButton: {
     backgroundColor: colors.gold,

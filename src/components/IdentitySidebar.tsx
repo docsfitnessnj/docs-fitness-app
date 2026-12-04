@@ -19,8 +19,6 @@ import { navigateToTab } from '../lib/navigationRef';
 import { openMemberships } from '../lib/membershipsModal';
 import { colors, fonts, TAGLINE, LOCATION } from '../theme';
 
-const MEMBER_COUNT = 128;
-
 type Props = {
   onOpenMessages: () => void;
 };
@@ -161,7 +159,7 @@ function YourWeekModule() {
       )}
 
       <Text style={styles.closestBadgeText}>
-        {closest ? closest.label : 'All 3 weekly badges earned this week. Nice.'}
+        {closest ? closest.label : 'All 4 weekly badges earned this week. Nice.'}
       </Text>
     </View>
   );
@@ -172,7 +170,7 @@ function JoinPromptModule() {
     <View style={styles.card} testID="sidebar-join-prompt">
       <Text style={styles.cardHeading}>JOIN THE BOATHOUSE</Text>
       <Text style={styles.joinPromptText}>
-        Unlock every WOD, the full Deck of WODs, the Weekly Challenge, and the Trophy Case.
+        Unlock every WOD, the full Deck of WODs, Doc's COWs, and the leaderboard.
       </Text>
       <AppPressable style={styles.joinButton} onPress={() => openMemberships('unlock')} testID="sidebar-join-button">
         <Text style={styles.joinButtonText}>SEE MEMBERSHIPS</Text>
@@ -190,11 +188,11 @@ function FooterModule({ onOpenMessages }: { onOpenMessages: () => void }) {
       <Text style={styles.name}>DOC'S FITNESS</Text>
       <Text style={styles.tagline}>{TAGLINE}</Text>
 
-      <View style={styles.memberRow}>
-        <Ionicons name="people-outline" size={14} color={colors.green} />
-        <Text style={styles.memberCount}>{MEMBER_COUNT} MEMBERS</Text>
-      </View>
-
+      {/* Small round: the hardcoded "128 MEMBERS" row (and MEMBER_COUNT)
+          is removed outright, by owner decision — member count stays
+          private, shown only in Member Manager (admin-only). This divider
+          now sits directly below the tagline instead of below the
+          member row it used to separate from the links beneath it. */}
       <View style={styles.divider} />
 
       {/* STABILITY ROUND, owner decision, final: this own standing
@@ -420,18 +418,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 6,
     lineHeight: 15,
-  },
-  memberRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 12,
-  },
-  memberCount: {
-    color: colors.green,
-    fontFamily: fonts.labelSemiBold,
-    fontSize: 12,
-    letterSpacing: 0.5,
   },
   divider: {
     height: 1,

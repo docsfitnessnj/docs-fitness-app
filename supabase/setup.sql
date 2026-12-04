@@ -699,7 +699,12 @@ create table if not exists public.challenge_entries (
   -- non-competitor, and every entry from before this round or outside the
   -- Classic's own window; the leaderboard then simply omits it. Plumbing
   -- only — team scoring itself is computed by the owner outside the app.
-  team text check (team in ('DAWN', 'YAWN')),
+  -- Small round / migration_049 — widened to also allow 'ONLINE', a third,
+  -- label-only option that never counts toward any team scoring or totals
+  -- (that math has never lived in this schema at all). The app's own
+  -- DAWN/YAWN display labels ("DAWN PATROL"/"YAWN PATROL") are client-side
+  -- only; this column always stores the plain word.
+  team text check (team in ('DAWN', 'YAWN', 'ONLINE')),
   created_at timestamptz not null default now()
 );
 
