@@ -8,6 +8,7 @@ import { visibleBadgeDefs } from '../data/badges';
 import { useBadges } from '../context/BadgeContext';
 import { useFoundingFifty } from '../context/FoundingFiftyContext';
 import { AdminMember, AdminMemberStatusKind, MEMBER_GROUPS, useAdminMembers } from '../lib/useAdminMembers';
+import { useLeadMagnetCounts } from '../lib/useLeadMagnetCounts';
 import { useSaveConfirmation } from '../lib/useSaveConfirmation';
 import { colors, fonts } from '../theme';
 
@@ -50,6 +51,7 @@ export function MemberManagerScreen({ visible, onClose }: Props) {
   const [selected, setSelected] = useState<AdminMember | null>(null);
   const { grouped, counts, loading, error, setMemberMuted, setLegacyStartingCount, setPackCredits } =
     useAdminMembers(visible);
+  const { counts: leadMagnetCounts } = useLeadMagnetCounts(visible);
   const badges = useBadges();
   const founding50 = useFoundingFifty();
   const jokerSaveConfirm = useSaveConfirmation();
@@ -316,6 +318,20 @@ export function MemberManagerScreen({ visible, onClose }: Props) {
           </Text>
         </View>
       </View>
+      <View style={styles.leadMagnetCard} testID="lead-magnet-counts">
+        <Text style={styles.leadMagnetLabel}>LEAD MAGNET</Text>
+        <View style={styles.countsSplitRow}>
+          <Text style={styles.countsSplitItem} testID="lead-magnet-today-count">
+            TODAY: {leadMagnetCounts.today}
+          </Text>
+          <Text style={styles.countsSplitItem} testID="lead-magnet-week-count">
+            THIS WEEK: {leadMagnetCounts.thisWeek}
+          </Text>
+          <Text style={styles.countsSplitItem} testID="lead-magnet-all-time-count">
+            ALL TIME: {leadMagnetCounts.allTime}
+          </Text>
+        </View>
+      </View>
       <View style={styles.searchWrap}>
         <TextInput
           style={styles.searchInput}
@@ -424,13 +440,29 @@ const styles = StyleSheet.create({
   },
   countsSplitRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 18,
+    rowGap: 4,
     marginTop: 4,
   },
   countsSplitItem: {
     color: colors.textMuted,
     fontFamily: fonts.labelSemiBold,
     fontSize: 13,
+    letterSpacing: 0.5,
+  },
+  // LEAD MAGNET ROUND -- the KB Size Guide landing page's own signup
+  // counts, read live from lead_magnet_signup_counts() (migration_051).
+  // Same card shape as countsCard just above, so the two read as one
+  // family of admin stats rather than two different visual languages.
+  leadMagnetCard: {
+    paddingHorizontal: 20,
+    marginBottom: 14,
+  },
+  leadMagnetLabel: {
+    color: colors.text,
+    fontFamily: fonts.headline,
+    fontSize: 20,
     letterSpacing: 0.5,
   },
   searchWrap: {

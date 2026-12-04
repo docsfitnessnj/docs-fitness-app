@@ -224,6 +224,31 @@ in the browser.
   with no external imports — see `svixVerify.test.ts`) are the real gate,
   checked against the raw, unparsed request body before anything touches
   it as JSON.
+- `lead-magnet-signup` (migration_051, LEAD MAGNET ROUND) — the real
+  backend for the standalone KB Size Guide landing page at
+  `docsfitnessnj.github.io/docs-fitness-app/kb`. Called directly from that
+  page's own JS with no Supabase session or apikey at all (the page has no
+  login of any kind) — `verify_jwt` is `false` for exactly that reason,
+  and every real protection (a hidden honeypot field, basic per-IP and
+  per-email rate limiting, never sending the guide to the same email more
+  than once per 10 minutes) lives inside the function itself. On a genuine
+  new signup: records the visitor in `lead_magnet_signups`
+  (`lead_magnet_signup_counts()`, admin-gated, is how Member Manager's own
+  LEAD MAGNET count reads it — the raw table has no policy granting
+  anon/authenticated access of any kind, including a signed-in member's
+  own), adds or updates them in the real Resend Audience "The Weekly
+  Kettlebell" without ever silently resubscribing someone who already
+  unsubscribed (`_shared/resend.ts`'s `addOrUpdateLeadContact`), then sends
+  the real guide delivery email (`_shared/kbGuideEmail.ts`) through a
+  direct `sendEmail()` call — deliberately never `dispatchToMembers()`,
+  since a lead-magnet visitor is never an app member and EMAIL TEST MODE
+  has nothing to protect here; this flow needs to be live from the moment
+  it ships. **Doc uploads the real PDF once, by hand, after merging:**
+  Supabase dashboard -> Storage -> the `public-files` bucket
+  (migration_051 creates it empty) -> upload the real guide, named exactly
+  `kb-size-guide.pdf`. The landing page and the delivery email both already
+  point at that exact fixed URL, so the guide goes live the instant that
+  one upload happens, with no further code change needed on either side.
 
 ## Deploying
 

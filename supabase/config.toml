@@ -88,3 +88,11 @@ verify_jwt = true
 # function itself — see supabase/functions/_shared/svixVerify.ts.
 [functions.resend-contact-webhook]
 verify_jwt = false
+
+# LEAD MAGNET ROUND: called directly from the standalone KB Size Guide
+# landing page (docsfitnessnj.github.io/docs-fitness-app/kb) — a page with
+# no login at all, so there is no Supabase JWT or apikey to check. Every
+# real protection (the honeypot, the per-IP/per-email rate limits) lives
+# inside the function itself, not in this gate.
+[functions.lead-magnet-signup]
+verify_jwt = false
