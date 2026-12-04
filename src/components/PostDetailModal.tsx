@@ -76,6 +76,10 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
     setCommentContentHeight(MIN_COMMENT_HEIGHT);
   };
 
+  // EDIT EVERYTHING ROUND, item 4 -- deleteComment is now the shared
+  // undo-bar flow (CommunityContext.tsx), so the old "Delete This Comment?
+  // Keep Comment/Delete" confirm step is gone; tapping Delete here deletes
+  // right away, with the undo bar as the only safety net.
   const openCommentMenu = (comment: Comment) => {
     showAlert(comment.author, undefined, [
       {
@@ -85,16 +89,7 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
           setCommentText(comment.text);
         },
       },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          showAlert('Delete This Comment?', "This can't be undone.", [
-            { text: 'Keep Comment', style: 'cancel' },
-            { text: 'Delete', style: 'destructive', onPress: () => deleteComment(post.id, comment.id) },
-          ]);
-        },
-      },
+      { text: 'Delete', style: 'destructive', onPress: () => deleteComment(post.id, comment.id) },
       { text: 'Cancel', style: 'cancel' },
     ]);
   };
@@ -123,6 +118,14 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
                 <Text style={styles.postTime}>{post.timeLabel}</Text>
                 <Text style={styles.postMetaDot}>·</Text>
                 <CategoryTag category={post.category} />
+                {post.edited && (
+                  <>
+                    <Text style={styles.postMetaDot}>·</Text>
+                    <Text style={styles.editedTag} testID="post-detail-edited">
+                      EDITED
+                    </Text>
+                  </>
+                )}
               </View>
             </View>
           </View>
@@ -235,6 +238,14 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
                     </View>
                     <View style={styles.commentMetaRow}>
                       <Text style={styles.commentMeta}>{comment.timeLabel}</Text>
+                      {comment.edited && (
+                        <>
+                          <Text style={styles.commentMeta}>·</Text>
+                          <Text style={styles.editedTagSmall} testID={`comment-edited-${comment.id}`}>
+                            EDITED
+                          </Text>
+                        </>
+                      )}
                     </View>
                   </View>
                 </View>
@@ -394,6 +405,20 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 7,
     paddingVertical: 2,
+  },
+  // EDIT EVERYTHING ROUND, item 3 -- a small "Edited" label, same muted
+  // treatment the COW leaderboard's own editedTag already uses.
+  editedTag: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 10,
+    letterSpacing: 0.5,
+  },
+  editedTagSmall: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 10,
+    letterSpacing: 0.3,
   },
   categoryTagText: {
     color: colors.textMuted,

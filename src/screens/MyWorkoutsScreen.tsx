@@ -1,6 +1,7 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { AppPressable } from '../components/AppPressable';
 import { ModalHeader } from '../components/ModalHeader';
 import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { useChallenge } from '../context/ChallengeContext';
@@ -8,6 +9,7 @@ import { useDeckProgress } from '../context/DeckProgressContext';
 import { useDisplayName } from '../context/ProfileContext';
 import { formatLogSummary, useWorkoutLog } from '../context/WorkoutLogContext';
 import { DECK_CARDS, deckCardLabel } from '../data/deckCards';
+import { formatKettlebellLabel } from '../lib/kettlebellDisplay';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -26,6 +28,15 @@ type Entry = {
   // (see WorkoutLogContext/DeckProgressContext/ChallengeContext's own
   // is_pb writes). No popup, no card — the tag itself is the celebration.
   isPb: boolean;
+  // EDIT EVERYTHING ROUND, item 3 — set once this entry's own results have
+  // ever been re-saved after their first completion/post. A small "Edited"
+  // label, the same muted treatment every other editable content type in
+  // this round gets.
+  edited: boolean;
+  // Item 3/4 — deletes this exact entry, immediate + the shared undo bar
+  // (never a confirm popup) — bound to whichever of the three contexts'
+  // own deleteCompletion/deleteEntry this entry actually came from.
+  onDelete: () => void;
 };
 
 function formatEntryDate(ts: number): string {
@@ -33,9 +44,16 @@ function formatEntryDate(ts: number): string {
 }
 
 export function MyWorkoutsScreen({ visible, onClose }: Props) {
-  const { completedWorkouts, error: wodError } = useWorkoutLog();
-  const { completedAt: deckCompletedAt, pbCardIds, getLog: getDeckLog, error: deckError } = useDeckProgress();
-  const { entries: challengeEntries, error: challengeError } = useChallenge();
+  const { completedWorkouts, deleteCompletion: deleteWodCompletion, error: wodError } = useWorkoutLog();
+  const {
+    completedAt: deckCompletedAt,
+    pbCardIds,
+    editedCardIds,
+    getLog: getDeckLog,
+    deleteCompletion: deleteDeckCompletion,
+    error: deckError,
+  } = useDeckProgress();
+  const { entries: challengeEntries, deleteEntry: deleteChallengeEntry, error: challengeError } = useChallenge();
   const displayName = useDisplayName();
 
   if (!visible) return null;
@@ -58,6 +76,8 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
     title: w.workoutTitle,
     results: formatLogSummary(w.log) || 'No results logged.',
     isPb: w.isPb,
+    edited: w.editedAt != null,
+    onDelete: () => deleteWodCompletion(w.dayKey),
   }));
 
   const deckEntries: Entry[] = Object.entries(deckCompletedAt).map(([cardId, ts]) => {
@@ -76,6 +96,8 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
       title: card ? `${deckCardLabel(card)} · ${card.title}` : cardId,
       results: summary || (card?.format ?? ''),
       isPb: !!pbCardIds[cardId],
+      edited: !!editedCardIds[cardId],
+      onDelete: () => deleteDeckCompletion(cardId),
     };
   });
 
@@ -87,8 +109,14 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
       date: formatEntryDate(e.createdAt),
       timestamp: e.createdAt,
       title: e.challengeTitle,
-      results: `${e.time} · ${e.rounds} rounds · ${e.kettlebell} KB`,
+      // EDIT EVERYTHING ROUND, item 1 -- formatKettlebellLabel never
+      // appends " KB" a second time when the member already typed their
+      // own unit ("24kg" stays "24kg", not "24kg KB") -- see
+      // kettlebellDisplay.ts.
+      results: `${e.time} · ${e.rounds} rounds · ${formatKettlebellLabel(e.kettlebell)}`,
       isPb: e.isPb,
+      edited: e.editedAt != null,
+      onDelete: () => deleteChallengeEntry(e.id),
     }));
 
   const allEntries = [...wodEntries, ...deckEntries, ...challengeEntriesForMe].sort(
@@ -121,9 +149,26 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
                         <Text style={styles.pbTagText}>PB</Text>
                       </View>
                     )}
+                    {/* EDIT EVERYTHING ROUND, item 3 */}
+                    {entry.edited && (
+                      <Text style={styles.editedTag} testID={`my-workout-edited-${entry.key}`}>
+                        EDITED
+                      </Text>
+                    )}
                     <View style={styles.kindTag}>
                       <Text style={styles.kindTagText}>{entry.kind}</Text>
                     </View>
+                    {/* EDIT EVERYTHING ROUND, item 3/4 -- deletes right
+                        away, with the shared undo bar as the only safety
+                        net, never a confirm popup. */}
+                    <AppPressable
+                      onPress={entry.onDelete}
+                      hitSlop={8}
+                      testID={`my-workout-delete-${entry.key}`}
+                      aria-label="Delete this entry"
+                    >
+                      <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
+                    </AppPressable>
                   </View>
                 </View>
                 <Text style={styles.title}>{entry.title}</Text>
@@ -199,6 +244,14 @@ const styles = StyleSheet.create({
     fontFamily: fonts.labelBold,
     fontSize: 10,
     letterSpacing: 0.8,
+  },
+  // EDIT EVERYTHING ROUND, item 3 -- a small "Edited" label, same muted
+  // treatment the COW leaderboard's own editedTag already uses.
+  editedTag: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 10,
+    letterSpacing: 0.5,
   },
   kindTag: {
     backgroundColor: colors.background,

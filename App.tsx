@@ -53,6 +53,7 @@ import { SafeAreaBottomFill } from './src/components/SafeAreaBottomFill';
 import { SearchModal } from './src/components/SearchModal';
 import { TrialExpiryModal } from './src/components/TrialExpiryModal';
 import { AlertHost } from './src/components/AlertHost';
+import { UndoToastHost } from './src/components/UndoToastHost';
 import { ModalRootProvider } from './src/components/ModalRootContext';
 import { ScreenOverlay } from './src/components/ScreenOverlay';
 import { SidebarDrawer } from './src/components/SidebarDrawer';
@@ -658,9 +659,27 @@ function MainApp({
   // celebrates) after Stripe Checkout / the billing portal redirects back.
   useCheckoutRedirect(() => setMembershipsOpen(true));
 
+  // EDIT EVERYTHING ROUND, item 5 -- this used to close Trophy Case
+  // outright (setTrophyCaseOpen(false)) before opening Messages on top of
+  // it, so a member who tapped VERIFY OWNERSHIP, sent the photo, and then
+  // closed Messages landed back at the hamburger drawer's own menu list,
+  // not back at Trophy Case -- a real "didn't retrace your path" gap,
+  // confirmed by reading sidebarOpen's own handling (Trophy Case is always
+  // opened via openNested, which leaves sidebarOpen true the whole time
+  // it's open) rather than assumed. Trophy Case is now left open; Messages
+  // stacks on top of it instead, the identical "a door opens on top, never
+  // closing what's underneath" shape Search's own DECK CARDS/COMMUNITY/
+  // MEMBERS/MOVEMENTS results already use. Messages' own ScreenOverlay was
+  // moved to render AFTER Trophy Case's below specifically so it paints on
+  // top here -- the one JSX reorder needed, since both share the same
+  // fixed zIndex and otherwise stack by declaration order. Safe everywhere
+  // else: trophyCaseOpen is only ever set true from the drawer's own THE
+  // TROPHY CASE row, and every other nested drawer screen is mutually
+  // exclusive with it by construction (reaching a different row means
+  // backing out of whatever's currently covering the drawer's menu list
+  // first), so this is the one real combination that ever coexists.
   const openMessagesForJokerVerification = () => {
-    setTrophyCaseOpen(false);
-    setMessagesDraft("Here's proof I own the physical Deck of WODs — photo attached.");
+    setMessagesDraft("Here's proof I own the physical Deck of WODs, photo attached.");
     onOpenMessages();
   };
 
@@ -825,6 +844,23 @@ function MainApp({
           onOpenInvite={() => setInviteOpen(true)}
         />
       </ScreenOverlay>
+      {/* Rendered directly above (before) Messages' own ScreenOverlay
+          below -- EDIT EVERYTHING ROUND, item 5: the one case these two
+          screens are ever BOTH open at once is the Joker VERIFY OWNERSHIP
+          flow (openMessagesForJokerVerification, above), which leaves
+          Trophy Case open and opens Messages on top of it rather than
+          closing it first. ScreenOverlay gives every instance the same
+          fixed zIndex, so sibling stacking order is what decides which one
+          paints on top -- this has to render first (underneath) for
+          Messages to correctly cover it, with nothing else in the app ever
+          depending on the reverse. */}
+      <ScreenOverlay visible={trophyCaseOpen} fullBleed={sidebarOpen} topBasePadding={60}>
+        <TrophyCaseScreen
+          visible={trophyCaseOpen}
+          onClose={() => setTrophyCaseOpen(false)}
+          onVerifyJoker={openMessagesForJokerVerification}
+        />
+      </ScreenOverlay>
       {/* Rows nested under the drawer: fullBleed only while the drawer itself
           is still open (opened from the hamburger), so backing out reveals
           the menu list, not the tab bar underneath. Their other entry points
@@ -920,13 +956,6 @@ function MainApp({
             setSettingsOpen(false);
             openMemberships('all');
           }}
-        />
-      </ScreenOverlay>
-      <ScreenOverlay visible={trophyCaseOpen} fullBleed={sidebarOpen} topBasePadding={60}>
-        <TrophyCaseScreen
-          visible={trophyCaseOpen}
-          onClose={() => setTrophyCaseOpen(false)}
-          onVerifyJoker={openMessagesForJokerVerification}
         />
       </ScreenOverlay>
       <ScreenOverlay visible={memberManagerOpen} fullBleed={sidebarOpen} topBasePadding={60}>
@@ -1234,6 +1263,15 @@ function ResponsiveShell({ onLayoutRootView }: ResponsiveShellProps) {
               call site -- confirmed directly against the real,
               unmodified pilates-deep-link flow after this reorder. */}
           {!(!signedUp && onboardingStep === 'about') && <AlertHost />}
+          {/* EDIT EVERYTHING ROUND, item 4 -- the one shared "Deleted.
+              UNDO" bar every delete in the app now goes through (see
+              undoToast.ts/UndoToastHost.tsx). Always mounted, right next
+              to AlertHost, for the identical reason that one is -- nothing
+              here ever calls showUndoToast() from a signed-out screen, so
+              there's no real gate to apply, but mounting it in the exact
+              same spot keeps both of this app's "small floating thing
+              anyone anywhere can summon" mechanisms sitting together. */}
+          <UndoToastHost />
           {signedUp ? (
             memberStateError ? (
               <MemberStateErrorScreen

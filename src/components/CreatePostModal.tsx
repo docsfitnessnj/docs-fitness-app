@@ -40,10 +40,22 @@ type Props = {
 // members are coming from. Title/body are each their own bounded card
 // (same treatment as Log Results' fields) rather than borderless text --
 // see composeTitleInput/composeBodyInput below.
+//
+// EDIT EVERYTHING ROUND, item 3 -- this modal is now kind-aware. A brand
+// new post, and editing an existing 'text' post, both work exactly as
+// before (body seeded from editingPost.text, written through
+// updateTextPost). Editing an existing 'wod' post (a logged-workout-result
+// post -- its own `text` column is always empty, see addWodResultPost)
+// instead seeds the body from the post's own `meta.notes`, writes through
+// the new updateWodPostNotes, and never requires body text at all --
+// notes were always optional at POST TO COMMUNITY time, so an edit can't
+// suddenly require one. The structured resultsLine itself (rounds/time,
+// a snapshot of the real completion row) is never retyped here.
 export function CreatePostModal({ visible, onClose, editingPost }: Props) {
-  const { addTextPost, updateTextPost } = useCommunity();
+  const { addTextPost, updateTextPost, updateWodPostNotes } = useCommunity();
   const displayName = useDisplayName();
   const { photoUri } = useProfile();
+  const isWodEdit = editingPost?.kind === 'wod';
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [media, setMedia] = useState<MediaAttachment | null>(null);
@@ -52,7 +64,7 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
   React.useEffect(() => {
     if (visible) {
       setTitle(editingPost?.title ?? '');
-      setBody(editingPost?.text ?? '');
+      setBody(editingPost?.kind === 'wod' ? editingPost.meta?.notes ?? '' : editingPost?.text ?? '');
       setMedia(editingPost?.media ?? null);
       setBodyHeight(MIN_BODY_HEIGHT);
     }
@@ -71,7 +83,7 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
     onClose();
   };
 
-  const canSubmit = title.trim().length > 0 && body.trim().length > 0;
+  const canSubmit = title.trim().length > 0 && (isWodEdit || body.trim().length > 0);
   const { status: submitStatus, run: runSubmit } = useActionCompletion();
 
   const handleSubmit = () => {
@@ -81,6 +93,9 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
       // acknowledgment (and the modal closing behind it) now genuinely
       // waits for the real upload + database write to finish, not just
       // for this function to return.
+      if (editingPost && isWodEdit) {
+        return updateWodPostNotes(editingPost.id, title, body, media);
+      }
       if (editingPost) {
         return updateTextPost(editingPost.id, title, body.trim(), media);
       }
@@ -162,7 +177,7 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
             style={[styles.composeBodyInput, { height: Math.max(MIN_BODY_HEIGHT, bodyHeight) }, NO_OUTLINE, CURSOR_GREEN]}
             value={body}
             onChangeText={setBody}
-            placeholder="Write something"
+            placeholder={isWodEdit ? 'Notes' : 'Write something'}
             placeholderTextColor={colors.textMuted}
             multiline
             onContentSizeChange={(e) => setBodyHeight(e.nativeEvent.contentSize.height)}

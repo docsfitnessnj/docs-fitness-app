@@ -54,6 +54,14 @@ type Props = {
   // upload surface in this app already follows (no blank/white flash
   // while real content is on its way).
   sending: boolean;
+  // EDIT EVERYTHING ROUND, item 3 — the database's own DELETE policy on
+  // doc_messages has always let the sender OR an admin unsend a message
+  // (see setup.sql's "the sender or admin can unsend a message" policy) —
+  // this UI simply never offered that reach to admin before. Threaded
+  // through from DocsInboxScreen (useCanModerate()); MessagesScreen's own
+  // member-side usage never passes it, so a member's own long-press still
+  // only ever reaches their own messages, exactly as before.
+  isAdmin?: boolean;
 };
 
 // The shared thread UI for a member <-> Doc conversation — bubbles, auto-
@@ -86,6 +94,7 @@ export function DocThreadView({
   onLoadOlder,
   error,
   sending,
+  isAdmin = false,
 }: Props) {
   const [draft, setDraft] = useState('');
   const [draftHeight, setDraftHeight] = useState(MIN_INPUT_HEIGHT);
@@ -147,18 +156,13 @@ export function DocThreadView({
     }
   };
 
+  // EDIT EVERYTHING ROUND, item 3/4 -- onUnsend is now the shared undo-bar
+  // flow (useDocThread.ts, undoToast.ts), so the old nested "Unsend this
+  // message? Cancel/Unsend" confirm step is gone; picking Unsend here
+  // unsends right away, with the undo bar as the only safety net.
   const openMessageMenu = (id: string) => {
     showAlert('Message', undefined, [
-      {
-        text: 'Unsend',
-        style: 'destructive',
-        onPress: () => {
-          showAlert('Unsend this message?', undefined, [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Unsend', style: 'destructive', onPress: () => onUnsend(id) },
-          ]);
-        },
-      },
+      { text: 'Unsend', style: 'destructive', onPress: () => onUnsend(id) },
       { text: 'Cancel', style: 'cancel' },
     ]);
   };
@@ -223,7 +227,7 @@ export function DocThreadView({
   const renderItem = ({ item: message }: { item: DocMessage }) => (
     <AppPressable
       style={[styles.bubble, message.mine ? styles.bubbleMe : styles.bubbleDoc]}
-      onLongPress={() => message.mine && openMessageMenu(message.id)}
+      onLongPress={() => (message.mine || isAdmin) && openMessageMenu(message.id)}
       testID={`message-bubble-${message.id}`}
     >
       {message.media && (

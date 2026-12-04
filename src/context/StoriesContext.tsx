@@ -5,6 +5,7 @@ import { isBackendUnavailableError, supabase, uploadFileWithProgress } from '../
 import { fastRemoveChannel } from '../lib/deferredRealtimeChannel';
 import { getVideoDuration } from '../lib/videoDuration';
 import { showAlert } from '../lib/alert';
+import { showUndoToast } from '../lib/undoToast';
 
 // Round 66: Doc's Stories go real -- server-backed (migration_036.sql),
 // replacing the device-local seed array this context ran on since it was
@@ -108,10 +109,14 @@ type StoriesContextValue = {
   uploadProgress: number | 'indeterminate' | null;
   postStory: (media: MediaAttachment) => Promise<void>;
   // Round 67: admin-only, enforced server-side by migration_036.sql's own
-  // RLS delete policy -- this is purely the client call. Returns whether
-  // it actually succeeded so the caller (StoryViewer) can decide what to
-  // show/advance to without guessing from a later refetch.
-  deleteStory: (id: string) => Promise<boolean>;
+  // RLS delete policy -- this is purely the client call.
+  // EDIT EVERYTHING ROUND, item 4: now synchronous -- removes the story
+  // from the local list immediately (so StoryViewer's own navigation --
+  // advance to the next story, or close if none remain -- can react right
+  // away, with nothing to await) and shows the shared undo bar; the real
+  // DELETE is deferred to that bar's own onCommit. See deleteStory's own
+  // comment below for why.
+  deleteStory: (id: string) => void;
   // Round 69: the existing internal fetchStories(), already called after
   // every write/realtime update below -- exposed on the public API so
   // Community's own pull-to-refresh gesture can trigger a real refresh of
@@ -277,33 +282,59 @@ export function StoriesProvider({ children }: { children: React.ReactNode }) {
   // control on isAdmin); the real enforcement is migration_036.sql's own
   // RLS delete policy on both the `stories` row and the storage object,
   // which this function relies on rather than duplicating client-side.
+  // EDIT EVERYTHING ROUND, item 4: this used to be an immediate, awaited
+  // hard delete behind a browser style confirm() alert -- the brief rules
+  // that out ("do not use browser alert or confirm popups" for a delete)
+  // and asks for the same shared undo bar every other delete in the app
+  // now uses. The real complication, worked through directly rather than
+  // skipped: StoryViewer's own navigation (advance to the next story, or
+  // close if none remain) used to run only AFTER awaiting this function's
+  // own success/failure -- with a deferred real delete, that result isn't
+  // known until the undo window has already passed, by which point the
+  // viewer may be showing something else entirely. The fix is to make the
+  // navigation decision off the OPTIMISTIC removal instead, synchronously,
+  // the instant this is called -- exactly the same shape every other
+  // hard-delete site in this round already uses (ChallengeContext,
+  // CommunityContext, WorkoutLogContext, DeckProgressContext): the real
+  // row is removed from `stories` immediately, nothing is awaited, and the
+  // real network DELETE only actually runs inside the undo bar's own
+  // onCommit, never at all if the admin taps UNDO first.
   const deleteStory = useCallback(
-    async (id: string): Promise<boolean> => {
-      const target = stories.find((s) => s.id === id);
-      try {
+    (id: string) => {
+      const removed = stories.find((s) => s.id === id);
+      if (!removed) return;
+      const restoreLocally = () =>
+        setStories((prev) =>
+          prev.some((s) => s.id === id) ? prev : [...prev, removed].sort((a, b) => a.createdAt - b.createdAt)
+        );
+      setStories((prev) => prev.filter((s) => s.id !== id));
+      showUndoToast('Story deleted.', restoreLocally, async () => {
         const { error } = await supabase.from('stories').delete().eq('id', id);
-        if (error) throw error;
-        // Best-effort: also remove the underlying Storage object. A failed
-        // object delete never blocks the real, already-successful row
-        // delete -- the row being gone is what makes the story invisible
-        // everywhere (RLS, the realtime subscription above); an orphaned
-        // object left behind costs nothing a member can ever see.
-        if (target) {
-          const objectPath = target.mediaUri.split(`/${STORY_MEDIA_BUCKET}/`)[1];
-          if (objectPath) {
-            await supabase.storage
-              .from(STORY_MEDIA_BUCKET)
-              .remove([objectPath])
-              .catch(() => {});
-          }
+        if (error) {
+          // The real delete failed after the undo window already closed --
+          // restore it locally so the ring/viewer don't silently disagree
+          // with what the database actually has. The realtime subscription
+          // above would eventually correct this too, but there's no reason
+          // to wait on that round trip when the right answer is already
+          // known here.
+          restoreLocally();
+          return;
         }
-        await fetchStories();
-        return true;
-      } catch {
-        return false;
-      }
+        // Best-effort: also remove the underlying Storage object. A failed
+        // object delete never blocks anything -- the row being gone is
+        // what makes the story invisible everywhere (RLS, the realtime
+        // subscription above); an orphaned object left behind costs
+        // nothing a member can ever see.
+        const objectPath = removed.mediaUri.split(`/${STORY_MEDIA_BUCKET}/`)[1];
+        if (objectPath) {
+          await supabase.storage
+            .from(STORY_MEDIA_BUCKET)
+            .remove([objectPath])
+            .catch(() => {});
+        }
+      });
     },
-    [stories, fetchStories]
+    [stories]
   );
 
   const value = useMemo<StoriesContextValue>(() => {

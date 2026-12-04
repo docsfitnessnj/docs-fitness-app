@@ -736,6 +736,12 @@ create policy "members manage only their own challenge entries"
   using (user_id = auth.uid())
   with check (user_id = auth.uid());
 
+-- Base ownership-only here too -- the EDIT EVERYTHING ROUND's own
+-- cow_entry_is_still_open()/is_admin() gate is layered on top of this same
+-- policy further down this file (see the EDIT EVERYTHING ROUND block, right
+-- after that function is defined), for the identical "the function doesn't
+-- exist yet at this point in the script" reason the UPDATE policy's own
+-- comment above already explains.
 drop policy if exists "members can delete their own challenge entry" on public.challenge_entries;
 create policy "members can delete their own challenge entry"
   on public.challenge_entries for delete
@@ -3762,6 +3768,76 @@ create policy "members manage only their own challenge entries"
   to authenticated
   using (user_id = auth.uid() and public.has_full_content_access(auth.uid()))
   with check (user_id = auth.uid() and public.has_full_content_access(auth.uid()));
+
+-- ============================================================================
+-- EDIT EVERYTHING ROUND (migration_050.sql) -- a member edits or deletes
+-- their own COW score until scores close (Saturday 12:00pm ET), Doc can
+-- always edit or delete any score. cow_entry_is_still_open() mirrors
+-- getChallengeCycle()'s own Sunday-6pm/Saturday-noon ET cycle math,
+-- anchored on the SPECIFIC entry's own created_at (never "is right now
+-- globally closed") -- see migration_050.sql's own header comment for the
+-- full reasoning, including why DELETE deliberately does not also require
+-- has_full_content_access (the ACCESS ROUND follow-up left that one alone
+-- on purpose, and this preserves it).
+-- ============================================================================
+create or replace function public.cow_entry_is_still_open(p_created_at timestamptz)
+returns boolean
+language plpgsql
+stable
+as $$
+declare
+  et_ts timestamp := p_created_at at time zone 'America/New_York';
+  sunday_date date := (et_ts::date) - (extract(dow from et_ts)::int);
+  cycle_start timestamp;
+  close_at timestamptz;
+begin
+  cycle_start := sunday_date + time '18:00';
+  if et_ts < cycle_start then
+    -- Earlier than 6pm ET on that Sunday itself -- the entry actually
+    -- belongs to the PRIOR week's cycle (mirrors getChallengeCycle()'s own
+    -- identical "hasn't happened yet" branch).
+    sunday_date := sunday_date - 7;
+  end if;
+  close_at := (sunday_date + 6 + time '12:00') at time zone 'America/New_York';
+  return now() < close_at;
+end;
+$$;
+
+drop policy if exists "members manage only their own challenge entries" on public.challenge_entries;
+create policy "members manage only their own challenge entries"
+  on public.challenge_entries for update
+  to authenticated
+  using (
+    public.is_admin(auth.uid())
+    or (
+      user_id = auth.uid()
+      and public.has_full_content_access(auth.uid())
+      and public.cow_entry_is_still_open(created_at)
+    )
+  )
+  with check (
+    public.is_admin(auth.uid())
+    or (
+      user_id = auth.uid()
+      and public.has_full_content_access(auth.uid())
+      and public.cow_entry_is_still_open(created_at)
+    )
+  );
+
+drop policy if exists "members can delete their own challenge entry" on public.challenge_entries;
+create policy "members can delete their own challenge entry"
+  on public.challenge_entries for delete
+  to authenticated
+  using (
+    public.is_admin(auth.uid())
+    or (user_id = auth.uid() and public.cow_entry_is_still_open(created_at))
+  );
+
+alter table public.challenge_entries add column if not exists edited_at timestamptz;
+alter table public.community_posts add column if not exists edited_at timestamptz;
+alter table public.community_comments add column if not exists edited_at timestamptz;
+alter table public.wod_completions add column if not exists edited_at timestamptz;
+alter table public.deck_completions add column if not exists edited_at timestamptz;
 
 -- ============================================================================
 -- Everything above this line is the full backend. Run it once, in full.

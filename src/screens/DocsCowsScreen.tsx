@@ -14,6 +14,7 @@ import {
   ChallengeScoreLevel,
   ChallengeTeam,
   CurrentChallenge,
+  EditableChallengeFields,
   LeaderboardEntry,
   useChallenge,
   useChallengeLeaderboard,
@@ -21,8 +22,9 @@ import {
   useMostRecentTeamPick,
 } from '../context/ChallengeContext';
 import { useMembership } from '../context/MembershipContext';
-import { useDisplayName } from '../context/ProfileContext';
+import { useCanModerate, useDisplayName } from '../context/ProfileContext';
 import { formatEtTime, isChristmasClassicLive } from '../lib/challengeSchedule';
+import { formatKettlebellKg } from '../lib/kettlebellDisplay';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { colors, fonts } from '../theme';
 
@@ -390,32 +392,60 @@ function TeamPicker({ value, onChange }: { value: ChallengeTeam | null; onChange
   );
 }
 
+// EDIT EVERYTHING ROUND, item 2 -- the COW score form stored "nothing was
+// typed here" placeholder (DocsCowsScreen's own "·" convention, matching
+// the leaderboard's own meta-line join separator). Seeding that literal
+// character back into an editable TextInput would show a lone middle dot
+// where blank used to be -- converts it back to a genuinely empty string
+// for display, the exact inverse of what `submit` below does on the way
+// out.
+function deplaceholder(value: string | undefined): string {
+  return value === '·' || value === undefined ? '' : value;
+}
+
 function EntryForm({
   scoringType,
   onSubmit,
+  initial,
+  submitLabel = 'POST SCORE',
+  onCancel,
 }: {
   scoringType: ContentCowScoringType | null;
-  onSubmit: (entry: Omit<Entry, 'rank' | 'tag' | 'userId'>) => void;
+  onSubmit: (entry: EditableChallengeFields) => void;
+  // Present only when editing an EXISTING score -- seeds every field from
+  // it instead of starting blank, and skips the "most recent team pick"
+  // prefill guess (an edit shows the entry's OWN real team, never a
+  // different guess).
+  initial?: EditableChallengeFields;
+  submitLabel?: string;
+  // Shown as a CANCEL control alongside the submit button whenever
+  // provided -- the score form's own "way out" (EDIT EVERYTHING ROUND,
+  // item 5) for both the brand-new post flow and the brand-new edit flow.
+  onCancel?: () => void;
 }) {
-  const displayName = useDisplayName();
   const { recordCowKillerScore } = useBadges();
-  const [time, setTime] = useState('');
-  const [rounds, setRounds] = useState('');
-  const [reps, setReps] = useState('');
-  const [kettlebell, setKettlebell] = useState('');
-  const [level, setLevel] = useState<ChallengeScoreLevel | null>(null);
+  const isEditing = !!initial;
+  const [time, setTime] = useState(deplaceholder(initial?.time));
+  const [rounds, setRounds] = useState(deplaceholder(initial?.rounds));
+  const [reps, setReps] = useState(deplaceholder(initial?.reps));
+  const [kettlebell, setKettlebell] = useState(deplaceholder(initial?.kettlebell));
+  const [level, setLevel] = useState<ChallengeScoreLevel | null>(initial?.level ?? null);
 
   // Round 62 — the Dawn vs Yawn Christmas Classic. The picker only ever
   // renders while the Classic's own window is live (re-checked live, every
-  // render — this form never caches "was it live a moment ago"). Prefilled
-  // once, from this member's own most recent prior entry (any challenge)
-  // that carries a team, so a member picks their team once, not three
-  // times — they can still change or deselect it on any entry. Deliberately
-  // never reset on submit, unlike every other field above: the team choice
-  // is sticky for the whole Classic, not a fresh pick per score.
+  // render — this form never caches "was it live a moment ago"). A brand
+  // new score prefills once from this member's own most recent prior
+  // entry (any challenge) that carries a team, so a member picks their
+  // team once, not three times — they can still change or deselect it on
+  // any entry. Editing an EXISTING score instead shows that entry's own
+  // real team (never a different guess) -- the hook is still called
+  // either way (hooks can't be called conditionally), its result is just
+  // ignored while editing. Deliberately never reset on a successful ADD
+  // submit, unlike every other field above: the team choice is sticky for
+  // the whole Classic, not a fresh pick per score.
   const classicLive = isChristmasClassicLive();
   const mostRecentTeam = useMostRecentTeamPick();
-  const [team, setTeam] = useState<ChallengeTeam | null>(mostRecentTeam ?? null);
+  const [team, setTeam] = useState<ChallengeTeam | null>(isEditing ? initial?.team ?? null : mostRecentTeam ?? null);
 
   // null (the built-in fallback challenge) shows both TIME and ROUNDS, same
   // as this screen always has — a real Content Library Challenge narrows
@@ -436,7 +466,6 @@ function EntryForm({
   const submit = () => {
     if (!canSubmit) return;
     onSubmit({
-      name: displayName,
       kettlebell: kettlebell.trim() || '·',
       rounds: rounds.trim() || '·',
       reps: showReps ? reps.trim() || '·' : undefined,
@@ -444,18 +473,20 @@ function EntryForm({
       level: level ?? undefined,
       team: classicLive ? team ?? undefined : undefined,
     });
-    recordCowKillerScore();
-    setTime('');
-    setRounds('');
-    setReps('');
-    setKettlebell('');
-    setLevel(null);
-    // `team` is deliberately not reset here — see the comment above its
-    // own state declaration.
+    if (!isEditing) {
+      recordCowKillerScore();
+      setTime('');
+      setRounds('');
+      setReps('');
+      setKettlebell('');
+      setLevel(null);
+      // `team` is deliberately not reset here — see the comment above its
+      // own state declaration.
+    }
   };
 
   return (
-    <View testID="cow-entry-form">
+    <View testID={isEditing ? 'cow-edit-form' : 'cow-entry-form'}>
       <View style={styles.formRow}>
         {showTime && (
           <View style={styles.formField}>
@@ -531,9 +562,33 @@ function EntryForm({
 
       {classicLive && <TeamPicker value={team} onChange={setTeam} />}
 
-      <Pressable style={[styles.submitButton, !canSubmit && styles.submitButtonDisabled]} disabled={!canSubmit} onPress={submit} testID="cow-submit-score">
-        <Text style={styles.submitButtonText}>POST SCORE</Text>
-      </Pressable>
+      {/* EDIT EVERYTHING ROUND, item 5 -- a clear CANCEL, always rendered
+          alongside the submit button whenever this form can be backed out
+          of: the brand new "tap into posting a score" flow (fixes the
+          exact bug the brief names -- there used to be no way out of this
+          form short of switching tabs) and the brand new "edit an existing
+          score" flow (built with this from the very first line, since
+          that's exactly the shape of thing a round like this one exists
+          to catch before it ships). Clears whatever was typed -- EntryForm
+          only ever mounts while its own parent has it expanded (see
+          PostScoreCard/the edit row below), so collapsing back out
+          unmounts this component entirely, discarding its local state by
+          construction; nothing extra needs resetting here. */}
+      <View style={styles.formActionRow}>
+        {onCancel && (
+          <Pressable style={styles.cancelButton} onPress={onCancel} testID={isEditing ? 'cow-cancel-edit' : 'cow-cancel-score'}>
+            <Text style={styles.cancelButtonText}>CANCEL</Text>
+          </Pressable>
+        )}
+        <Pressable
+          style={[styles.submitButton, !canSubmit && styles.submitButtonDisabled]}
+          disabled={!canSubmit}
+          onPress={submit}
+          testID={isEditing ? 'cow-save-edit' : 'cow-submit-score'}
+        >
+          <Text style={styles.submitButtonText}>{submitLabel}</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -549,7 +604,7 @@ function PostScoreCard({
   onSubmit,
 }: {
   scoringType: ContentCowScoringType | null;
-  onSubmit: (entry: Omit<Entry, 'rank' | 'tag' | 'userId'>) => void;
+  onSubmit: (entry: EditableChallengeFields) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   return (
@@ -564,7 +619,7 @@ function PostScoreCard({
           </Text>
         </>
       ) : (
-        <EntryForm scoringType={scoringType} onSubmit={onSubmit} />
+        <EntryForm scoringType={scoringType} onSubmit={onSubmit} onCancel={() => setExpanded(false)} />
       )}
     </View>
   );
@@ -594,31 +649,149 @@ function LeaderboardAvatar({ name, isMine }: { name: string; isMine: boolean }) 
 // A Challenge's leaderboard shows exactly one of these two displays, driven
 // by its own scoring type — never a per-row guess, so it can never mix
 // time-scored and rounds-scored rows even by accident.
-function LeaderboardRow({ entry, isTimeScoring, isMine }: { entry: Entry; isTimeScoring: boolean; isMine: boolean }) {
+//
+// EDIT EVERYTHING ROUND, item 2 -- `canEdit`/`canDelete` (own row, scores
+// still open, OR admin, always) are this screen's own answer to "may this
+// viewer touch this row at all"; the real, enforced gate lives server side
+// in challenge_entries' own widened UPDATE/DELETE policies
+// (migration_050.sql, cow_entry_is_still_open), these are only ever a
+// convenience for which controls to even show. They're deliberately two
+// separate booleans, not one shared `canManage` -- the server's own UPDATE
+// policy additionally requires has_full_content_access(), while its DELETE
+// policy never has, matching the ACCESS ROUND follow-up's own explicit
+// decision to leave "a member can always delete their own score" untouched.
+// Without this split, a member who posted a score while on a full-access
+// plan and later downgraded to Dockside would still see a working pencil
+// icon on their own old score, tap it, fill in a change, and have the save
+// silently reverted by the server's own RLS -- confirmed, not assumed, by
+// reading both policies directly. Tapping the pencil swaps this row's own
+// content for an inline EntryForm, prefilled -- the exact same component
+// the POST YOUR SCORE flow uses, just in edit mode (see EntryForm's own
+// `initial` prop). Tapping the trash can deletes immediately, with the
+// shared undo bar as the only safety net (item 4) -- never a confirm
+// popup.
+function LeaderboardRow({
+  entry,
+  isTimeScoring,
+  isMine,
+  canEdit,
+  canDelete,
+  scoringType,
+  onUpdateEntry,
+  onDeleteEntry,
+}: {
+  entry: Entry;
+  isTimeScoring: boolean;
+  isMine: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  scoringType: ContentCowScoringType | null;
+  onUpdateEntry: (id: string, fields: EditableChallengeFields) => void;
+  onDeleteEntry: (id: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+
+  if (editing) {
+    return (
+      <View style={[styles.row, styles.rowEditing]} testID={`cow-leaderboard-editing-${entry.id}`}>
+        <EntryForm
+          scoringType={scoringType}
+          initial={{
+            kettlebell: entry.kettlebell,
+            rounds: entry.rounds,
+            reps: entry.reps,
+            time: entry.time,
+            level: entry.level,
+            team: entry.team,
+          }}
+          submitLabel="SAVE"
+          onCancel={() => setEditing(false)}
+          onSubmit={(fields) => {
+            onUpdateEntry(entry.id, fields);
+            setEditing(false);
+          }}
+        />
+      </View>
+    );
+  }
+
   const primaryScore = isTimeScoring ? entry.time : `${entry.rounds}${entry.reps ? ` +${entry.reps}` : ''}`;
-  // "DAWN PATROL · RX · 24KG" — team (Round 62, display label only — the
+  // "DAWN PATROL · RX · 24kg" — team (Round 62, display label only — the
   // stored value stays the plain word) and level each omitted entirely
-  // when not picked, never a blank/dangling "· 24KG". The join itself
+  // when not picked, never a blank/dangling "· 24kg". The join itself
   // generalizes cleanly to any number of optional leading tokens, so a
-  // future third one would need no new logic here either.
+  // future third one would need no new logic here either. EDIT EVERYTHING
+  // ROUND, item 1: formatKettlebellKg never appends KG a second time when
+  // the member already typed their own unit ("24kg" stays "24kg", not
+  // "24kgKG") — see kettlebellDisplay.ts.
   const metaParts = [entry.team ? TEAM_DISPLAY_LABELS[entry.team] : undefined, entry.level?.toUpperCase()].filter(Boolean) as string[];
-  const metaLine = [...metaParts, `${entry.kettlebell}KG`].join(' · ');
+  const metaLine = [...metaParts, formatKettlebellKg(entry.kettlebell)].join(' · ');
   return (
     <View style={[styles.row, isMine && styles.rowMine]} testID={isMine ? 'cow-leaderboard-own-row' : undefined}>
       <Text style={styles.rank}>{entry.rank}</Text>
       <LeaderboardAvatar name={entry.name} isMine={isMine} />
       <View style={styles.rowMain}>
-        <Text style={styles.name}>{entry.name}</Text>
+        <View style={styles.rowNameLine}>
+          <Text style={styles.name}>{entry.name}</Text>
+          {entry.edited && (
+            <Text style={styles.editedTag} testID={`cow-leaderboard-edited-${entry.id}`}>
+              EDITED
+            </Text>
+          )}
+        </View>
         <Text style={styles.rowMeta}>{metaLine}</Text>
       </View>
       <View style={styles.scoreBadge}>
         <Text style={styles.scoreBadgeText}>{primaryScore}</Text>
       </View>
+      {(canEdit || canDelete) && (
+        <View style={styles.rowActions}>
+          {canEdit && (
+            <Pressable onPress={() => setEditing(true)} hitSlop={8} testID={`cow-leaderboard-edit-${entry.id}`}>
+              <Ionicons name="pencil" size={15} color={colors.textMuted} />
+            </Pressable>
+          )}
+          {canDelete && (
+            <Pressable onPress={() => onDeleteEntry(entry.id)} hitSlop={8} testID={`cow-leaderboard-delete-${entry.id}`}>
+              <Ionicons name="trash-outline" size={15} color={colors.textMuted} />
+            </Pressable>
+          )}
+        </View>
+      )}
     </View>
   );
 }
 
-function Leaderboard({ entries, isTimeScoring, closed, myUserId }: { entries: Entry[]; isTimeScoring: boolean; closed: boolean; myUserId?: string }) {
+function Leaderboard({
+  entries,
+  isTimeScoring,
+  closed,
+  myUserId,
+  scoringType,
+  isAdmin,
+  // EDIT EVERYTHING ROUND, item 2 -- whether the SIGNED-IN VIEWER (not the
+  // row's own author) currently has full content access. Both call sites
+  // below hardcode this rather than threading cowsAccess generically: the
+  // Dockside/locked call site only ever renders once this screen's own
+  // early `!cowsAccess` return has already confirmed the viewer lacks it,
+  // and the normal call site only ever renders once that same check has
+  // confirmed they have it -- so each call site already knows the answer
+  // for itself. Default true so every OTHER Leaderboard-rendering context
+  // in this file (there is only this one) never has to think about it.
+  viewerHasFullAccess = true,
+  onUpdateEntry,
+  onDeleteEntry,
+}: {
+  entries: Entry[];
+  isTimeScoring: boolean;
+  closed: boolean;
+  myUserId?: string;
+  scoringType?: ContentCowScoringType | null;
+  isAdmin?: boolean;
+  viewerHasFullAccess?: boolean;
+  onUpdateEntry?: (id: string, fields: EditableChallengeFields) => void;
+  onDeleteEntry?: (id: string) => void;
+}) {
   const count = entries.length;
   return (
     <View>
@@ -632,9 +805,36 @@ function Leaderboard({ entries, isTimeScoring, closed, myUserId }: { entries: En
         {entries.length === 0 ? (
           <Text style={styles.emptyText}>{closed ? 'No scores posted this week.' : 'No scores posted yet. Be the first.'}</Text>
         ) : (
-          entries.map((entry) => (
-            <LeaderboardRow key={`${entry.rank}-${entry.name}`} entry={entry} isTimeScoring={isTimeScoring} isMine={!!myUserId && entry.userId === myUserId} />
-          ))
+          entries.map((entry) => {
+            const isMine = !!myUserId && entry.userId === myUserId;
+            // EDIT EVERYTHING ROUND, item 2 — a member may touch only their
+            // own row, and only while scores are still open; Doc may touch
+            // any row, anytime. canDelete additionally requires neither
+            // onUpdateEntry nor onDeleteEntry be missing (both are always
+            // passed together in this file, but this keeps the two props
+            // genuinely optional for any future caller that doesn't want
+            // management controls at all). canEdit further requires
+            // viewerHasFullAccess -- the server's own UPDATE policy does
+            // too, so a Dockside viewer looking at their own pre-downgrade
+            // score never sees a pencil that would just silently fail on
+            // save (see LeaderboardRow's own comment for the full case).
+            const hasHandlers = !!onUpdateEntry && !!onDeleteEntry;
+            const canDelete = hasHandlers && (isAdmin || (isMine && !closed));
+            const canEdit = hasHandlers && (isAdmin || (isMine && !closed && viewerHasFullAccess));
+            return (
+              <LeaderboardRow
+                key={entry.id}
+                entry={entry}
+                isTimeScoring={isTimeScoring}
+                isMine={isMine}
+                canEdit={canEdit}
+                canDelete={canDelete}
+                scoringType={scoringType ?? null}
+                onUpdateEntry={onUpdateEntry ?? (() => {})}
+                onDeleteEntry={onDeleteEntry ?? (() => {})}
+              />
+            );
+          })
         )}
       </View>
     </View>
@@ -683,17 +883,18 @@ function ClosedNoChallengeNotice({ current }: { current: CurrentChallenge }) {
 }
 
 function DocsCowsContent() {
-  const { addEntry: addChallengeEntry, error } = useChallenge();
+  const { addEntry: addChallengeEntry, updateEntry, deleteEntry, error } = useChallenge();
   const current = useCurrentChallenge();
   const entries = useChallengeLeaderboard();
   const { user } = useAuth();
   const { cowsAccess } = useMembership();
+  const isAdmin = useCanModerate();
 
   // Round 36: the completion share card no longer opens from a COW entry
   // at all, by owner decision -- the card is reserved exclusively for a
   // real MARK COMPLETE button press (a Doc's WOD or a deck card), and the
   // COW has no such button. See AGENTS.md's "Round 36" section.
-  const addEntry = (entry: Omit<Entry, 'rank' | 'tag' | 'userId'>) => {
+  const addEntry = (entry: EditableChallengeFields) => {
     addChallengeEntry({
       challengeTitle: current.title,
       kettlebell: entry.kettlebell,
@@ -731,6 +932,11 @@ function DocsCowsContent() {
           isTimeScoring={current.scoringType === 'time' || current.scoringType === null}
           closed={current.isClosed}
           myUserId={user?.id}
+          scoringType={current.scoringType}
+          isAdmin={isAdmin}
+          viewerHasFullAccess={false}
+          onUpdateEntry={updateEntry}
+          onDeleteEntry={deleteEntry}
         />
       </View>
     );
@@ -764,6 +970,11 @@ function DocsCowsContent() {
             isTimeScoring={current.scoringType === 'time' || current.scoringType === null}
             closed={current.isClosed}
             myUserId={user?.id}
+            scoringType={current.scoringType}
+            isAdmin={isAdmin}
+            viewerHasFullAccess
+            onUpdateEntry={updateEntry}
+            onDeleteEntry={deleteEntry}
           />
         </>
       )}
@@ -1142,7 +1353,31 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
     textAlign: 'center',
   },
+  // EDIT EVERYTHING ROUND, item 5 -- the CANCEL/submit pair sits in one
+  // row whenever a CANCEL is present (the post flow and the edit flow
+  // both always pass onCancel) -- both cancelButton and submitButton
+  // already carry their own flex: 1, so they split the row evenly with
+  // no extra style needed to make that happen.
+  formActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  cancelButton: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    borderRadius: 10,
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  cancelButtonText: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelBold,
+    fontSize: 14,
+    letterSpacing: 1,
+  },
   submitButton: {
+    flex: 1,
     backgroundColor: colors.gold,
     borderRadius: 10,
     paddingVertical: 13,
@@ -1212,6 +1447,22 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: colors.gold,
   },
+  // EDIT EVERYTHING ROUND, item 2 -- a row that's switched into its own
+  // inline edit form drops the normal row's flex-row layout (the form needs
+  // the full width to itself, stacked top to bottom) while keeping the same
+  // card chrome (background/border/radius) every other row already has.
+  rowEditing: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    paddingVertical: 14,
+  },
+  // The pencil/trash icon pair on a row this member (or admin) can manage --
+  // sits at the row's own trailing edge, same gap as everything else in the
+  // row.
+  rowActions: {
+    flexDirection: 'row',
+    gap: 14,
+  },
   rank: {
     width: 20,
     color: colors.textMuted,
@@ -1248,10 +1499,24 @@ const styles = StyleSheet.create({
   rowMain: {
     flex: 1,
   },
+  // EDIT EVERYTHING ROUND, item 2 -- the name and its own "EDITED" tag
+  // share one row, so the tag never pushes the kettlebell/level meta line
+  // below it out of place.
+  rowNameLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   name: {
     color: colors.text,
     fontFamily: fonts.bodySemiBold,
     fontSize: 16,
+  },
+  editedTag: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 10,
+    letterSpacing: 0.8,
   },
   rowMeta: {
     color: colors.textMuted,

@@ -4,6 +4,7 @@ import { MediaAttachment } from '../lib/media';
 import { checkPersonalBest } from '../lib/personalBest';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { describeChatFailure, isBackendUnavailableError, supabase } from '../lib/supabaseClient';
+import { showUndoToast } from '../lib/undoToast';
 
 // Draft log text (rounds/time/kettlebell/notes/media) while a WOD is still
 // in progress stays local-only — nobody else needs to see a result you
@@ -35,6 +36,10 @@ export type CompletedWorkout = {
   // toggleCompleted below); never recomputed here on read, so this is
   // exactly what was true the moment this entry was last saved.
   isPb: boolean;
+  // EDIT EVERYTHING ROUND, item 3 — set the first time this completion's
+  // results are re-saved after its own first completion, never cleared
+  // again. Shown as a small "Edited" label in MY COMPLETED WORKOUTS.
+  editedAt: string | null;
 };
 
 export const EMPTY_WORKOUT_LOG: WorkoutLog = {
@@ -84,6 +89,12 @@ type WorkoutLogContextValue = {
   setLogMedia: (dayKey: string, media: MediaAttachment | null) => void;
   isCompleted: (dayKey: string) => boolean;
   toggleCompleted: (dayKey: string, workoutTitle: string, dateLabel: string, timestamp: number) => void;
+  // EDIT EVERYTHING ROUND, item 3/4 — removes this day's own completion
+  // entirely (the same real action toggleCompleted's own "already
+  // complete" branch takes when the MARK COMPLETE checkbox is unchecked —
+  // both now route through this one function), with the shared undo bar
+  // as the only safety net rather than a confirm popup.
+  deleteCompletion: (dayKey: string) => void;
   completedWorkouts: CompletedWorkout[];
   // A completion write that didn't actually land in the database — surfaced
   // so the screen can show a quiet, honest note instead of leaving the
@@ -114,6 +125,9 @@ type Row = {
   media_url: string | null;
   media_type: 'image' | 'video' | null;
   is_pb: boolean;
+  // EDIT EVERYTHING ROUND, migration_050 — null until the first edit after
+  // this row's own first completion, then set and never cleared again.
+  edited_at: string | null;
   completed_at: string;
 };
 
@@ -133,6 +147,7 @@ function rowToCompletedWorkout(row: Row): CompletedWorkout {
       media: row.media_url ? { uri: row.media_url, type: row.media_type ?? 'image' } : null,
     },
     isPb: row.is_pb,
+    editedAt: row.edited_at,
   };
 }
 
@@ -182,7 +197,7 @@ export function WorkoutLogProvider({ children }: { children: React.ReactNode }) 
     setLoading(true);
     supabase
       .from('wod_completions')
-      .select('day_key, workout_title, date_label, workout_timestamp, rounds, reps, time_taken, kettlebell_kg, notes, media_url, media_type, is_pb, completed_at')
+      .select('day_key, workout_title, date_label, workout_timestamp, rounds, reps, time_taken, kettlebell_kg, notes, media_url, media_type, is_pb, edited_at, completed_at')
       .eq('user_id', user.id)
       .then(({ data, error: fetchError }) => {
         if (cancelled) return;
@@ -239,6 +254,7 @@ export function WorkoutLogProvider({ children }: { children: React.ReactNode }) 
         media_url: log.media?.uri ?? null,
         media_type: log.media?.type ?? null,
         is_pb: isPb,
+        edited_at: new Date().toISOString(),
       };
       setCompletedRows((prev) => prev.map((r) => (r.day_key === dayKey ? { ...r, ...patch } : r)));
       const { error: updateError } = await supabase
@@ -250,6 +266,34 @@ export function WorkoutLogProvider({ children }: { children: React.ReactNode }) 
         setCompletedRows((prev) => prev.map((r) => (r.day_key === dayKey ? existing : r)));
         setWriteError(describeChatFailure(updateError, "Couldn't save those results. Check your connection and try again."));
       }
+    };
+
+    // EDIT EVERYTHING ROUND, item 3/4 — the one real "delete this
+    // completion" action, reused by both toggleCompleted's own "already
+    // complete" branch (unchecking MARK COMPLETE) and MyWorkoutsScreen's
+    // own dedicated delete control (deleteCompletion on the returned
+    // value below). Immediate, local-only removal + the shared undo bar
+    // (showUndoToast) as the only safety net — the real DELETE only runs
+    // once the bar's own window expires with no undo.
+    const deleteCompletion = (dayKey: string) => {
+      if (!user) return;
+      const removedRow = completedByDay.get(dayKey);
+      if (!removedRow) return;
+      setCompletedRows((prev) => prev.filter((r) => r.day_key !== dayKey));
+      showUndoToast(
+        'Workout completion deleted.',
+        () => setCompletedRows((prev) => (prev.some((r) => r.day_key === dayKey) ? prev : [...prev, removedRow])),
+        async () => {
+          const { error: deleteError } = await supabase
+            .from('wod_completions')
+            .delete()
+            .eq('user_id', user.id)
+            .eq('day_key', dayKey);
+          if (deleteError) {
+            setWriteError(describeChatFailure(deleteError, "Couldn't delete that completion. Check your connection and try again."));
+          }
+        }
+      );
     };
 
     return {
@@ -277,28 +321,19 @@ export function WorkoutLogProvider({ children }: { children: React.ReactNode }) 
         syncCompletedRow(dayKey, nextLog);
       },
       isCompleted: (dayKey) => completedByDay.has(dayKey),
-      // Optimistic, but no longer fire-and-forget (the root cause this round
-      // fixed): both branches await the write and roll the local state back
-      // to exactly what it was if the write fails, instead of leaving a
-      // checkmark on screen that was never actually saved — that gap is
-      // what let a completion "disappear" on the next sign-in, because
-      // there was never a real row behind it to re-fetch.
+      deleteCompletion,
+      // The "new completion" branch below is optimistic, but no longer
+      // fire-and-forget (the root cause an earlier round fixed): it awaits
+      // the write and rolls the local state back to exactly what it was if
+      // the write fails, instead of leaving a checkmark on screen that was
+      // never actually saved — that gap is what let a completion "disappear"
+      // on the next sign-in, because there was never a real row behind it
+      // to re-fetch. The "already complete" branch (unchecking MARK
+      // COMPLETE) now just calls the shared deleteCompletion above.
       toggleCompleted: (dayKey, workoutTitle, dateLabel, timestamp) => {
         if (!user) return;
         if (completedByDay.has(dayKey)) {
-          const removedRow = completedByDay.get(dayKey)!;
-          setCompletedRows((prev) => prev.filter((r) => r.day_key !== dayKey));
-          supabase
-            .from('wod_completions')
-            .delete()
-            .eq('user_id', user.id)
-            .eq('day_key', dayKey)
-            .then(({ error: deleteError }) => {
-              if (deleteError) {
-                setCompletedRows((prev) => [...prev, removedRow]);
-                setWriteError(describeChatFailure(deleteError, "Couldn't undo that completion. Check your connection and try again."));
-              }
-            });
+          deleteCompletion(dayKey);
           return;
         }
         const log = drafts[dayKey] ?? EMPTY_WORKOUT_LOG;
@@ -322,6 +357,7 @@ export function WorkoutLogProvider({ children }: { children: React.ReactNode }) 
           media_url: log.media?.uri ?? null,
           media_type: log.media?.type ?? null,
           is_pb: isPb,
+          edited_at: null,
           completed_at: nowIso,
         };
         setCompletedRows((prev) => [...prev, newRow]);

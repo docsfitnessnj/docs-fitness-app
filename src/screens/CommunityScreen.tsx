@@ -185,13 +185,13 @@ function PostCard({
     onOpenDetail(post);
   };
 
-  const confirmDelete = () => {
-    showAlert('Delete This Post?', "This can't be undone.", [
-      { text: 'Keep Post', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => deletePost(post.id) },
-    ]);
-  };
-
+  // EDIT EVERYTHING ROUND, item 4 -- deletePost itself is now the shared
+  // undo-bar flow (ChallengeContext's own deleteEntry, undoToast.ts), so the
+  // old "Delete This Post? Keep Post/Delete" confirm step is gone entirely;
+  // tapping Delete here deletes right away, with the undo bar as the only
+  // safety net. Item 3 -- Edit is now offered for a 'wod' post too, not just
+  // 'text' (CreatePostModal's own kind-aware edit mode handles both, see
+  // its own top comment).
   const openMenu = () => {
     if (isAdmin) {
       showAlert(post.title || post.author, undefined, [
@@ -202,14 +202,14 @@ function PostCard({
             if (!ok) showAlert('Pin Limit Reached', 'Unpin another post before pinning a new one (max 3).');
           },
         },
-        ...(post.kind === 'text' ? [{ text: 'Edit', onPress: () => onEdit(post) }] : []),
-        { text: 'Delete', style: 'destructive' as const, onPress: confirmDelete },
+        { text: 'Edit', onPress: () => onEdit(post) },
+        { text: 'Delete', style: 'destructive' as const, onPress: () => deletePost(post.id) },
         { text: 'Cancel', style: 'cancel' as const },
       ]);
     } else if (isOwn) {
       showAlert(post.title || post.author, undefined, [
-        ...(post.kind === 'text' ? [{ text: 'Edit', onPress: () => onEdit(post) }] : []),
-        { text: 'Delete', style: 'destructive' as const, onPress: confirmDelete },
+        { text: 'Edit', onPress: () => onEdit(post) },
+        { text: 'Delete', style: 'destructive' as const, onPress: () => deletePost(post.id) },
         { text: 'Cancel', style: 'cancel' as const },
       ]);
     }
@@ -249,6 +249,14 @@ function PostCard({
             <Text style={styles.postTime}>{post.timeLabel}</Text>
             <Text style={styles.postMetaDot}>·</Text>
             <CategoryTag category={post.category} />
+            {post.edited && (
+              <>
+                <Text style={styles.postMetaDot}>·</Text>
+                <Text style={styles.editedTag} testID={`post-card-edited-${post.id}`}>
+                  EDITED
+                </Text>
+              </>
+            )}
           </View>
         </View>
         {(isAdmin || isOwn) && (
@@ -815,6 +823,14 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontSize: 12,
     marginHorizontal: 5,
+  },
+  // EDIT EVERYTHING ROUND, item 3 -- a small "Edited" label, same muted
+  // treatment the COW leaderboard's own editedTag already uses.
+  editedTag: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 10,
+    letterSpacing: 0.5,
   },
   categoryTag: {
     backgroundColor: colors.background,

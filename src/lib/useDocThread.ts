@@ -17,6 +17,7 @@ import {
 } from './docsInboxCache';
 import { fastRemoveChannel } from './deferredRealtimeChannel';
 import { isBackendUnavailableError, supabase } from './supabaseClient';
+import { showUndoToast } from './undoToast';
 
 // MESSAGE DOC ROUND, JOB 1 — the one thread-conversation hook, shared by
 // the member's own thread (MessagesScreen) and whichever thread Doc has
@@ -262,22 +263,42 @@ export function useDocThread(memberId: string | null, active: boolean) {
     }
   };
 
-  const unsendMessage = async (id: string) => {
+  // EDIT EVERYTHING ROUND, item 3/4 — this is a real, hard DELETE (unlike
+  // group chat's own soft-delete), so the real write is deferred to the
+  // shared undo bar's own onCommit instead: gone from the list right away,
+  // but the actual DELETE only runs once the bar's own window expires with
+  // no undo (showUndoToast's own "delete only after the bar disappears"
+  // shape — the other option this round's brief explicitly allows,
+  // alongside ChallengeContext/CommunityContext's immediate-write-plus-
+  // undo-reverses-it shape).
+  const unsendMessage = (id: string) => {
     const removed = messages.find((m) => m.id === id);
-    setMessages((prev) => {
-      const next = prev.filter((m) => m.id !== id);
-      persist({ messages: next, hasMoreOlder });
-      return next;
-    });
-    const { error: deleteError } = await supabase.from('doc_messages').delete().eq('id', id);
-    if (deleteError && removed) {
+    if (!removed) return;
+    const restoreLocally = () => {
       setMessages((prev) => {
         if (prev.some((m) => m.id === id)) return prev;
         const next = [...prev, removed].sort((a, b) => a.createdAt - b.createdAt);
         persist({ messages: next, hasMoreOlder });
         return next;
       });
-    }
+    };
+    setMessages((prev) => {
+      const next = prev.filter((m) => m.id !== id);
+      persist({ messages: next, hasMoreOlder });
+      return next;
+    });
+    showUndoToast(
+      'Message deleted.',
+      restoreLocally,
+      async () => {
+        const { error: deleteError } = await supabase.from('doc_messages').delete().eq('id', id);
+        // Same silent-restore-on-failure behavior this function always
+        // had — the write genuinely failed, so the message is still
+        // really there; nothing was ever surfaced to the member for this
+        // specific case before this round either.
+        if (deleteError) restoreLocally();
+      }
+    );
   };
 
   return useMemo(
