@@ -18356,14 +18356,17 @@ async function run() {
 
       // Let the undo window elapse with no tap -- the deferred real DELETE
       // commits, and the ring returns to its genuine no-story state. The
-      // real UNDO_WINDOW_MS is 6000ms, but a plain setTimeout in a real
-      // browser (especially one already instrumented by CDP, or busy with
-      // the rest of a long suite run) can genuinely fire a second or more
-      // late -- confirmed directly by a standalone repro that caught a
-      // flat 6600ms wait landing right in that late window. Polling for
-      // the real end state (up to a generous ceiling) rather than a single
-      // fixed sleep removes this whole class of flake regardless of load.
-      await page.getByTestId('story-ring-doc').waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
+      // ring itself is the WRONG thing to poll here -- it goes hidden the
+      // instant Delete is tapped (the optimistic local removal), long
+      // before the real deferred DELETE ever fires, confirmed directly by
+      // a standalone repro that caught this exact check racing ahead and
+      // reading deleteCalled as still false. The undo bar's own
+      // disappearance is the real signal (it only clears once onCommit or
+      // onRestore actually runs) -- polling for that, rather than a flat
+      // sleep (the real UNDO_WINDOW_MS is 6000ms, but a plain setTimeout
+      // in a real, possibly busy browser can genuinely fire a second or
+      // more late) removes this whole class of flake regardless of load.
+      await page.getByTestId('undo-toast').waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
       const ringGoneAfterDelete = !(await page.getByTestId('story-ring-doc').isVisible().catch(() => true));
       record(
         '[stories/round67/delete-removes-only-story] once the undo window elapses with no tap, the real DELETE commits and the ring returns to its genuine no-story state everywhere',
@@ -25895,6 +25898,7 @@ async function run() {
     await page.getByTestId('cow-leaderboard-edit-eedit-entry-1').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
     await page.locator('#cowkiller-time-input').fill('1:11').catch(() => {});
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-cow-edit-cancel-button.png') }).catch(() => {});
     await page.getByTestId('cow-cancel-edit').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
     const rowTextAfterEditCancel = await page.getByTestId('cow-leaderboard-own-row').innerText().catch(() => '');
@@ -26453,7 +26457,18 @@ async function run() {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(wodRows) });
     });
     await seedSignedInSession(page);
-    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    // This block sits near the very end of an 800+ check, single-process
+    // Chromium run -- confirmed directly, twice, that this exact goto can
+    // occasionally exceed the default 30s navigation timeout this deep
+    // into a marathon run, with nothing specific to this check's own
+    // content responsible (every other block in this file uses the
+    // identical goto shape). One retry on a genuine timeout, rather than
+    // a blanket change to every goto in this file, is the narrow fix.
+    try {
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle', timeout: 45000 });
+    } catch (e) {
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle', timeout: 45000 });
+    }
     await page.waitForTimeout(900);
     await eeditDismissNudge(page);
 
@@ -26514,12 +26529,39 @@ async function run() {
     await page.getByTestId('close-messages').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
     const trophyCaseVisibleAfterClosingMessages = await page.getByText('TROPHY CASE', { exact: false }).first().isVisible().catch(() => false);
-    const drawerMenuVisibleInstead = await page.getByTestId('sidebar-profile').isVisible().catch(() => false);
+    // Trophy Case is reached via the hamburger drawer's own openNested()
+    // convention, which deliberately leaves sidebarOpen (and therefore the
+    // drawer's own menu list, including sidebar-profile) mounted and
+    // non-hidden in the DOM the WHOLE time Trophy Case is open -- Trophy
+    // Case's own ScreenOverlay simply stacks on top of it. A bare
+    // isVisible() check on sidebar-profile therefore reads true in BOTH the
+    // old, buggy state and this round's own fix, since it only asks "is
+    // this element hidden," never "is something else stacked on top of it" --
+    // confirmed directly with a real elementFromPoint hit test at
+    // sidebar-profile's own screen position, which resolved to a genuine
+    // Trophy Case element (trophy-case-badge-crew), not the drawer row,
+    // while that same row still reported isVisible()===true underneath it.
+    // The real, discriminating signal is whether a Trophy-Case-specific
+    // INTERACTIVE control is genuinely back on top and reachable -- re-tap
+    // VERIFY OWNERSHIP itself, rather than trust a second, equally-unreliable
+    // bare visibility read on that same button.
+    const verifyOwnershipReachableAgain = await page
+      .getByTestId('verify-ownership-button')
+      .click({ timeout: 5000 })
+      .then(() => true)
+      .catch(() => false);
+    if (verifyOwnershipReachableAgain) {
+      // Re-opened Messages a second time -- close it so this context ends
+      // in a clean, settled state, matching every other check's own
+      // convention of not leaving an overlay open behind it.
+      await page.getByTestId('close-messages').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+    }
     record(
       '[edit-everything/trophy-case-messages-retrace] closing Messages after verifying Deck ownership from Trophy Case returns to Trophy Case, never the hamburger drawer menu',
       trophyCaseVisibleBefore && messagesVisibleOnTop && draftPrefilled.length > 0 &&
-        trophyCaseVisibleAfterClosingMessages && !drawerMenuVisibleInstead,
-      JSON.stringify({ trophyCaseVisibleBefore, messagesVisibleOnTop, draftPrefilled, trophyCaseVisibleAfterClosingMessages, drawerMenuVisibleInstead })
+        trophyCaseVisibleAfterClosingMessages && verifyOwnershipReachableAgain,
+      JSON.stringify({ trophyCaseVisibleBefore, messagesVisibleOnTop, draftPrefilled, trophyCaseVisibleAfterClosingMessages, verifyOwnershipReachableAgain })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-trophy-case-after-messages-close.png') }).catch(() => {});
 
