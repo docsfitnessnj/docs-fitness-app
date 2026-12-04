@@ -10473,6 +10473,7 @@ async function run() {
     const labelVisible = await page.locator('#cowkiller-team-label').isVisible().catch(() => false);
     const dawnVisible = await page.getByTestId('cowkiller-team-dawn').isVisible().catch(() => false);
     const yawnVisible = await page.getByTestId('cowkiller-team-yawn').isVisible().catch(() => false);
+    const onlineVisible = await page.getByTestId('cowkiller-team-online').isVisible().catch(() => false);
     const dawnActiveBefore = await page
       .getByTestId('cowkiller-team-dawn')
       .evaluate((el) => getComputedStyle(el).backgroundColor)
@@ -10481,10 +10482,22 @@ async function run() {
       .getByTestId('cowkiller-team-yawn')
       .evaluate((el) => getComputedStyle(el).backgroundColor)
       .catch(() => '');
+    // Small round: the display label, not the stored word -- "DAWN
+    // PATROL"/"YAWN PATROL"/"ONLINE" -- reads on the real pills.
+    const dawnPillText = await page.getByTestId('cowkiller-team-dawn').innerText().catch(() => '');
+    const yawnPillText = await page.getByTestId('cowkiller-team-yawn').innerText().catch(() => '');
+    const onlinePillText = await page.getByTestId('cowkiller-team-online').innerText().catch(() => '');
     record(
-      '[christmas-classic/picker-renders-inside-window] inside the Classic window, the team picker renders with both pills, neither active with no history',
-      labelVisible && dawnVisible && yawnVisible && dawnActiveBefore === yawnActiveBefore,
-      JSON.stringify({ labelVisible, dawnVisible, yawnVisible, dawnActiveBefore, yawnActiveBefore })
+      '[christmas-classic/picker-renders-inside-window] inside the Classic window, the team picker renders all three pills -- DAWN PATROL, YAWN PATROL, ONLINE -- neither of the first two active with no history',
+      labelVisible &&
+        dawnVisible &&
+        yawnVisible &&
+        onlineVisible &&
+        dawnActiveBefore === yawnActiveBefore &&
+        dawnPillText === 'DAWN PATROL' &&
+        yawnPillText === 'YAWN PATROL' &&
+        onlinePillText === 'ONLINE',
+      JSON.stringify({ labelVisible, dawnVisible, yawnVisible, onlineVisible, dawnActiveBefore, yawnActiveBefore, dawnPillText, yawnPillText, onlinePillText })
     );
 
     await page.getByTestId('cowkiller-team-dawn').click({ timeout: 5000 }).catch(() => {});
@@ -10497,15 +10510,15 @@ async function run() {
     await page.waitForTimeout(600);
 
     record(
-      '[christmas-classic/posts-picked-team] picking DAWN and submitting posts team=DAWN onto the real inserted row',
+      '[christmas-classic/posts-picked-team] picking DAWN and submitting posts the stored value team=DAWN (not the display label) onto the real inserted row',
       state.entries.length === 1 && state.entries[0].team === 'DAWN' && state.entries[0].level === 'Rx',
       JSON.stringify(state.entries)
     );
 
     const ownRowText = await page.getByTestId('cow-leaderboard-own-row').innerText().catch(() => '');
     record(
-      '[christmas-classic/leaderboard-teamed] the leaderboard renders the DAWN-prefixed meta line, team leading, exactly "DAWN · RX · 24KG"',
-      ownRowText.includes('DAWN · RX · 24KG'),
+      '[christmas-classic/leaderboard-teamed] the leaderboard renders the display label, team leading, exactly "DAWN PATROL · RX · 24KG" -- never the bare stored word',
+      ownRowText.includes('DAWN PATROL · RX · 24KG') && !ownRowText.includes('DAWN ·'),
       JSON.stringify({ ownRowText })
     );
 
@@ -10530,6 +10543,44 @@ async function run() {
       '[christmas-classic/deselect-posts-null] tapping the active DAWN pill deselects it, and the next submit posts team=null',
       state.entries.length === 2 && state.entries[1].team === null,
       JSON.stringify({ dawnActiveAfterFirstSubmit, entries: state.entries })
+    );
+    await context.close();
+  }
+
+  // Block A2: the third option, ONLINE -- a label-only pick, stores and
+  // displays as the identical literal word (no separate mapping the way
+  // DAWN/YAWN each get one). A fresh, single-entry context (rather than a
+  // third submit inside Block A's own, now two-entries-deep one) keeps the
+  // signed-in member's own leaderboard row unambiguous -- Block A's own
+  // context already has two prior entries from this same user, and a
+  // third would leave three rows all carrying the own-row testID at once.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.clock.setFixedTime(CLASSIC_INSIDE_WINDOW);
+    await setupMocks(page, USER_ID);
+    await page.addInitScript(seedPublishedCowScript, { id: 'r62-classic-online', name: 'ROUND 62 CLASSIC ONLINE TEST' });
+    const state = { entries: [] };
+    await registerStatefulCowEntryMock(page, state);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await openClassicEntryForm(page);
+
+    await page.getByTestId('cowkiller-team-online').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(150);
+    await page.locator('#cowkiller-time-input').fill('26:30').catch(() => {});
+    await page.locator('#cowkiller-kettlebell-input').fill('16').catch(() => {});
+    await page.getByTestId('cow-submit-score').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const ownRowText = await page.getByTestId('cow-leaderboard-own-row').innerText().catch(() => '');
+    record(
+      '[christmas-classic/posts-and-displays-online] picking ONLINE posts the stored value team=ONLINE, and the leaderboard renders it as the plain word "ONLINE" -- no separate display label, never DAWN PATROL/YAWN PATROL',
+      state.entries.length === 1 &&
+        state.entries[0].team === 'ONLINE' &&
+        ownRowText.includes('ONLINE · 16KG') &&
+        !ownRowText.includes('PATROL'),
+      JSON.stringify({ entries: state.entries, ownRowText })
     );
     await context.close();
   }
@@ -10721,9 +10772,9 @@ async function run() {
     // anywhere on the page is sufficient proof of which row produced it.
     const bodyText = await page.evaluate(() => document.body.innerText).catch(() => '');
     record(
-      '[christmas-classic/leaderboard-teamed-mixed] a teamed entry renders "DAWN · RX · 20KG" alongside a teamless/pre-existing one on the same leaderboard',
-      bodyText.includes('DAWN · RX · 20KG') && bodyText.includes('Teamed Member'),
-      JSON.stringify({ hasTeamedLine: bodyText.includes('DAWN · RX · 20KG'), hasTeamedName: bodyText.includes('Teamed Member') })
+      '[christmas-classic/leaderboard-teamed-mixed] a teamed entry renders the display label "DAWN PATROL · RX · 20KG" alongside a teamless/pre-existing one on the same leaderboard',
+      bodyText.includes('DAWN PATROL · RX · 20KG') && bodyText.includes('Teamed Member'),
+      JSON.stringify({ hasTeamedLine: bodyText.includes('DAWN PATROL · RX · 20KG'), hasTeamedName: bodyText.includes('Teamed Member') })
     );
     record(
       '[christmas-classic/leaderboard-preexisting-unaffected] a pre-existing row with no team key at all renders exactly "SCALED · 24KG", never a dangling separator or a literal null/undefined',
@@ -10731,8 +10782,8 @@ async function run() {
         bodyText.includes('Pre-Existing Member') &&
         !bodyText.includes('null · SCALED') &&
         !bodyText.includes('undefined · SCALED') &&
-        !bodyText.includes('DAWN · SCALED') &&
-        !bodyText.includes('YAWN · SCALED'),
+        !bodyText.includes('DAWN PATROL · SCALED') &&
+        !bodyText.includes('YAWN PATROL · SCALED'),
       JSON.stringify({ hasPreExistingLine: bodyText.includes('SCALED · 24KG'), hasPreExistingName: bodyText.includes('Pre-Existing Member') })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'christmas-classic-leaderboard-mix.png') }).catch(() => {});
@@ -25575,6 +25626,106 @@ async function run() {
       svixHasNoImports,
       JSON.stringify({ svixHasNoImports })
     );
+  }
+
+  // SMALL ROUND -- item 1: the desktop sidebar (IdentitySidebar.tsx, wide
+  // viewport only) sweep. The hardcoded "128 MEMBERS" row (and
+  // MEMBER_COUNT) is removed outright -- member count is private, shown
+  // only in Member Manager (admin-only). The JOIN THE BOATHOUSE box's own
+  // copy changes to the brief's own exact wording. DOC'S FITNESS's own
+  // name/tagline are untouched. A genuine, unrelated stale number found
+  // during the sweep -- YourWeekModule's "All 3 weekly badges earned this
+  // week. Nice." fallback -- predates Round 45's UPSTAIRS badge (the
+  // fourth entry in WEEKLY_DISPLAY_ORDER/the candidates array this
+  // fallback itself falls through from, confirmed by reading both
+  // directly), so it was fixed to "All 4" alongside the brief's own named
+  // items, not silently left as a confirmed bug. A static bundle check is
+  // the simplest real proof this shipped -- constructing a live "all 4
+  // weekly badges earned at once" fixture would need its own deep,
+  // unrelated mocking of ON FIRE/THE REGULAR/COW KILLER/UPSTAIRS all at
+  // once, well beyond what this one-line fix needs to prove.
+  {
+    const staleBundleText = (() => {
+      let text = '';
+      function walkSmall(dir) {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            walkSmall(full);
+            continue;
+          }
+          if (!/\.js$/.test(entry.name)) continue;
+          text += fs.readFileSync(full, 'utf8');
+        }
+      }
+      if (fs.existsSync(DIST_DIR)) walkSmall(DIST_DIR);
+      return text;
+    })();
+    record(
+      '[small-round/all-four-weekly-badges-fallback] the built output carries the corrected "All 4 weekly badges earned this week" fallback, never the stale pre-UPSTAIRS "All 3" wording',
+      staleBundleText.includes('All 4 weekly badges earned this week') && !staleBundleText.includes('All 3 weekly badges earned this week'),
+      JSON.stringify({
+        hasFour: staleBundleText.includes('All 4 weekly badges earned this week'),
+        hasStaleThree: staleBundleText.includes('All 3 weekly badges earned this week'),
+      })
+    );
+  }
+
+  {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    // Free/Dockside tier -- JOIN THE BOATHOUSE's own new exact copy.
+    await page.route('**/rest/v1/subscriptions*', async (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await page.route('**/rest/v1/class_packs*', async (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(1000);
+    const nudgeSmallSidebar = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeSmallSidebar) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    const joinPromptText = await page.getByTestId('sidebar-join-prompt').innerText().catch(() => '');
+    // "SEE MEMBERSHIPS" genuinely contains the substring "MEMBERS" (as a
+    // prefix of "MEMBERSHIPS") -- a plain substring search would false-
+    // positive on the still-present button, so this anchors to text that
+    // actually ENDS in "MEMBERS" (what "128 MEMBERS" looked like), which
+    // "...MEMBERSHIPS" never does.
+    const noMemberCountRow = (await page.getByText(/MEMBERS$/).count().catch(() => -1)) === 0;
+    const nameVisible = await page.getByText("DOC'S FITNESS").first().isVisible().catch(() => false);
+    record(
+      '[small-round/desktop-sidebar-join-prompt-copy] the JOIN THE BOATHOUSE box reads the brief\'s own exact new copy, with no member count row anywhere and the DOC\'S FITNESS name/tagline untouched',
+      joinPromptText.includes("Unlock every WOD, the full Deck of WODs, Doc's COWs, and the leaderboard.") &&
+        noMemberCountRow &&
+        nameVisible,
+      JSON.stringify({ joinPromptText, noMemberCountRow, nameVisible })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'small-round-desktop-sidebar-free.png') }).catch(() => {});
+    await context.close();
+  }
+
+  {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(1000);
+    const nudgeSmallSidebarFull = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeSmallSidebarFull) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    const yourWeekVisible = await page.getByTestId('sidebar-your-week-module').isVisible().catch(() => false);
+    const noMemberCountRowFull = (await page.getByText(/MEMBERS$/).count().catch(() => -1)) === 0;
+    record(
+      '[small-round/desktop-sidebar-full-access-no-member-count] full-access tier shows YOUR WEEK instead of JOIN THE BOATHOUSE, with no member count row either way',
+      yourWeekVisible && noMemberCountRowFull,
+      JSON.stringify({ yourWeekVisible, noMemberCountRowFull })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'small-round-desktop-sidebar-full-access.png') }).catch(() => {});
+    await context.close();
   }
 
   await browser.close();

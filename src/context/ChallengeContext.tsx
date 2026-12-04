@@ -23,7 +23,17 @@ export type ChallengeScoreLevel = 'Rx' | 'Scaled' | 'Modified';
 // non-competitor, and any entry from before this round or outside the
 // Classic's own window). Plumbing only — no team-scoring math lives here;
 // see lib/challengeSchedule.ts's CHRISTMAS_CLASSIC_START/END.
-export type ChallengeTeam = 'DAWN' | 'YAWN';
+//
+// Small round, migration_049: added 'ONLINE' as a third, label-only option
+// — it stores and displays exactly as 'ONLINE' (no separate display label
+// the way DAWN/YAWN each get one, see DocsCowsScreen.tsx's own
+// TEAM_DISPLAY_LABELS), and it never counts toward any Dawn vs Yawn team
+// scoring or totals. Confirmed directly, not assumed: a full sweep of this
+// app found no team-scoring/team-totals computation anywhere in the
+// client at all — that math has always lived entirely outside the app
+// (see migration_034's own comment above), so there was nothing here to
+// exclude ONLINE from in code; this type widening is the whole change.
+export type ChallengeTeam = 'DAWN' | 'YAWN' | 'ONLINE';
 
 export type LeaderboardEntry = {
   rank: number;
