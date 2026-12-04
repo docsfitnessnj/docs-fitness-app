@@ -68,6 +68,34 @@ function KettlebellLine({ label, levels }: { label: string; levels: KettlebellLe
   );
 }
 
+// COW THUMBNAIL ROUND, item 3: a scheduled-system COW's own prescribed
+// kettlebells are stored as ONE flat free-text field (migration_030's own
+// deliberately flatter shape -- see ChallengeContext's own comment), which
+// Doc often types as a single sentence joining both halves with a period,
+// e.g. "Dudes: 24kg Rx / 20kg Scaled / 16kg Modified. Girls: 16kg Rx / 14kg
+// Scaled / 12kg Modified" -- rendering that as one paragraph is the real
+// bug this splits. Only ever splits when BOTH a "Dudes" label and a
+// "Girls"/"Females" label are genuinely present, in that order -- any other
+// text (no labels at all, a label typo, girls-before-dudes) renders
+// completely unchanged, exactly as Doc entered it, per the brief's own
+// explicit "if the text has no Dudes/Girls labels, show it as is" rule.
+// The one piece of punctuation this ever removes is the trailing period
+// (plus any whitespace before the next label) that was only ever joining
+// the two halves into one sentence -- every other character on both sides,
+// including any OTHER punctuation, stays exactly as typed.
+function splitKettlebellsText(text: string): string[] {
+  const trimmed = text.trim();
+  const dudesMatch = /\bdudes\b/i.exec(trimmed);
+  const otherMatch = /\b(girls|females)\b/i.exec(trimmed);
+  if (!dudesMatch || !otherMatch || otherMatch.index <= dudesMatch.index) {
+    return [trimmed];
+  }
+  const firstPart = trimmed.slice(0, otherMatch.index).replace(/\.\s*$/, '').trimEnd();
+  const secondPart = trimmed.slice(otherMatch.index).trim();
+  if (!firstPart || !secondPart) return [trimmed];
+  return [firstPart, secondPart];
+}
+
 // THE WORK's own first line bold, every following line (if any) regular —
 // a plain structural rule, not markup embedded in the stored copy.
 function FirstLineBoldText({ text, style, boldStyle }: { text: string; style: object; boldStyle: object }) {
@@ -170,12 +198,21 @@ function ChallengeHero({ current }: { current: CurrentChallenge }) {
           )}
 
           {/* Round 46: a scheduled-system COW's own flat kettlebells text --
-              one plain-text box, since there's no dudes/females split to
-              render separately for this shape. */}
+              one plain-text box, since there's no dudes/females split
+              stored separately for this shape. COW THUMBNAIL ROUND, item 3:
+              splitKettlebellsText() above now breaks a "Dudes: ... . Girls:
+              ..."-shaped string onto two lines (DocCards gave the WOD
+              screens a matching prescribed-kettlebells box to check too --
+              confirmed directly neither DayPanel.tsx nor DocsWodsScreen.tsx
+              has one at all, so there's nothing there to apply this to). */}
           {!!current.kettlebells && (
             <View style={styles.kettlebellBox} testID="cow-kettlebells-box">
               <Text style={styles.sectionHeading}>DOC'S PRESCRIBED KETTLEBELLS</Text>
-              <Text style={styles.bodyText}>{current.kettlebells}</Text>
+              {splitKettlebellsText(current.kettlebells).map((line, i) => (
+                <Text key={i} style={[styles.bodyText, i > 0 && styles.kettlebellRow]}>
+                  {line}
+                </Text>
+              ))}
             </View>
           )}
 
