@@ -25349,11 +25349,30 @@ async function run() {
 
   // Part 1a: the WOD thumbnail's own real geometry -- the reference every
   // COW measurement below is checked against.
+  //
+  // FIX ROUND follow-up: a real suite run on a genuine Saturday found this
+  // block never navigates the Community date strip off "today" at all --
+  // findPublishedFor() (weekendContent.ts) matches a local Content
+  // Library 'wod' override by EXACT CALENDAR DATE, so seeding releaseAt =
+  // today only ever worked on a real weekday; on a real Saturday/Sunday,
+  // "today"'s own DayPanel bar renders the Steady State/Sunday Setup
+  // branch instead, which has no video cover at all -- cover/nameEl/etc.
+  // all come back null, and this check's own later assertion (reading
+  // wodGeomShort.nameRect.x) threw an uncaught TypeError that aborted the
+  // entire suite, including every check after it. Fixed the same way
+  // every other weekday-dependent check in this file already is: force a
+  // real, deterministic weekday (offsetToWeekday(1), the next real
+  // Monday, regardless of what day this suite happens to run on), seed
+  // the fixture's own releaseAt to land on THAT exact date, and navigate
+  // the date strip to that same cell before expanding the bar -- the
+  // identical date-strip-cell-${offsetToWeekday(1)} -> wod-bar-toggle
+  // pattern already used throughout this suite.
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     await setupMocks(page, USER_ID);
-    const releaseAt = dateAtOffsetDays(0, 6, 0).getTime();
+    const mondayOffset = offsetToWeekday(1);
+    const releaseAt = dateAtOffsetDays(mondayOffset, 6, 0).getTime();
     await page.addInitScript((releaseAt) => {
       try {
         window.localStorage.setItem(
@@ -25387,6 +25406,8 @@ async function run() {
       await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(400);
     }
+    await page.getByTestId(`date-strip-cell-${mondayOffset}`).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
     await page.getByTestId('wod-bar-toggle').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
     await page.getByTestId('watch-video-breakdown').scrollIntoViewIfNeeded().catch(() => {});
