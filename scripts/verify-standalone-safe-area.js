@@ -1787,13 +1787,29 @@ function auditLeadMagnetStatic(record) {
       "Don't waste time guessing. Train with the right kettlebell from day one!",
       'Grab your <span class="gold">FREE</span> guide now and start swinging smarter.',
       'Get Your Free Guide Now!',
-      'Check your inbox. Your guide is on the way.',
-      'DOWNLOAD THE GUIDE',
+      'Check your inbox.',
+      'Your guide is on its way to ',
+      "see it in a minute? Check your Promotions or spam folder.",
+      'Send it again',
       "Follow Doc's Fitness and stay up to date",
       'https://instagram.com/docsfitness_nj',
       'https://www.youtube.com/@docsfitness_nj',
     ].every((s) => kbPage.includes(s)),
     'every literal string from the brief is present verbatim'
+  );
+
+  record(
+    '[lead-magnet/static] the DOWNLOAD THE GUIDE button is gone entirely -- email only delivery, per the fix round\'s own item 4',
+    !kbPage.includes('download-btn') && !kbPage.includes('DOWNLOAD THE GUIDE'),
+    'the page no longer offers an instant download path at all; the guide email itself is the only real delivery'
+  );
+
+  record(
+    '[lead-magnet/static-fix] the "Send it again" link reveals itself after exactly 60 seconds (RESEND_LINK_DELAY_MS), and re-submits through the same signup endpoint',
+    /var RESEND_LINK_DELAY_MS = 60000;/.test(kbPage) &&
+      /resendLink\.addEventListener\('click'/.test(kbPage) &&
+      /submitSignup\(lastEmail, lastFirstName, ''\)/.test(kbPage),
+    'item 4 of the fix round brief -- a real resend, respecting the server\'s own cooldown, never a client-side bypass'
   );
 
   record(
@@ -1862,15 +1878,32 @@ function auditLeadMagnetStatic(record) {
   );
 
   record(
-    '[lead-magnet/static] the function adds/updates the lead via addOrUpdateLeadContact, never the plain subscribe-only addContactToAudience',
-    signupSrc.includes('addOrUpdateLeadContact(') && !signupSrc.includes('addContactToAudience('),
+    '[lead-magnet/static] the function adds/updates the lead via addOrUpdateLeadContact, never the explicit-subscribe setContactSubscribed',
+    signupSrc.includes('addOrUpdateLeadContact(') && !signupSrc.includes('setContactSubscribed('),
     'item 2b -- a previously unsubscribed lead is never silently resubscribed just for filling out this form again'
   );
 
   record(
     '[lead-magnet/static] addOrUpdateLeadContact never writes unsubscribed for an EXISTING contact, only first_name',
-    /if \(getRes\.ok\) \{[\s\S]*?PATCH[\s\S]*?body: JSON\.stringify\(\{ first_name: firstName \}\)/.test(resendSrc),
-    'the real guard behind item 2b'
+    /if \(lookup\.exists\) \{[\s\S]*?patchGlobalContact\(email, \{ first_name: firstName \}\)/.test(resendSrc),
+    'the real guard behind item 2b, now against the global Contacts endpoint rather than the retired audience-scoped one'
+  );
+
+  record(
+    '[lead-magnet/static-fix] the function now tracks the real outcome of each step (contact_synced, email_sent, error) on the row it just inserted, instead of swallowing a failure silently',
+    signupSrc.includes("select('id')") &&
+      signupSrc.includes('.single()') &&
+      /contact_synced:\s*contactSynced/.test(signupSrc) &&
+      /email_sent:\s*emailSent/.test(signupSrc),
+    'the real fix behind this round\'s own item 3 -- a real failure is now visible to Doc, not silently swallowed'
+  );
+
+  record(
+    '[lead-magnet/static-fix] resend.ts calls the real Resend Segments/global Contacts API (/segments, /contacts), never the retired /audiences/{id}/contacts endpoints',
+    resendSrc.includes('${RESEND_API}/segments') &&
+      resendSrc.includes('${RESEND_API}/contacts') &&
+      !/\/audiences\/\$\{/.test(resendSrc),
+    'the real root cause fix -- Resend\'s own November 2025 Audiences-to-Segments change removed the old endpoint entirely'
   );
 
   record(
@@ -1921,19 +1954,17 @@ function auditLeadMagnetStatic(record) {
     'rule 1 of the brief, checked against the real source with its own code comments stripped'
   );
 
-  // The one literal kept in sync by hand across two different runtimes (a
-  // static HTML page's own inline script, a Deno Edge Function) -- the
-  // identical convention emailLayout.ts's own APP_URL already established
-  // for the same reason (a Deno function can't import a browser page's
-  // script, or vice versa).
-  const pageUrlMatch = kbPage.match(/var GUIDE_PDF_URL = '([^']+)'/);
-  const emailUrlMatch = guideEmailSrc.match(/export const GUIDE_PDF_URL =\s*\n?\s*'([^']+)'/);
+  // FIX ROUND, item 4: email only delivery -- the page itself no longer
+  // declares or links to the PDF URL at all (that one literal now lives
+  // only in supabase/functions/_shared/kbGuideEmail.ts, the one real place
+  // it's still used); the one way to get the guide is the real email.
   record(
-    '[lead-magnet/static] the PDF URL is identical between the landing page\'s own inline script and the guide email\'s own GUIDE_PDF_URL constant',
-    !!pageUrlMatch && !!emailUrlMatch && pageUrlMatch[1] === emailUrlMatch[1],
-    JSON.stringify({ pageUrl: pageUrlMatch && pageUrlMatch[1], emailUrl: emailUrlMatch && emailUrlMatch[1] })
+    '[lead-magnet/static-fix] the page no longer declares its own GUIDE_PDF_URL at all -- the guide is only ever delivered by the real email',
+    !/var GUIDE_PDF_URL/.test(kbPage),
+    'item 4 of the brief -- no instant download path exists on the page itself anymore'
   );
 
+  const emailUrlMatch = guideEmailSrc.match(/export const GUIDE_PDF_URL =\s*\n?\s*'([^']+)'/);
   record(
     '[lead-magnet/static] the PDF URL points at the real public-files Storage bucket, at a fixed, predictable kb-size-guide.pdf path',
     !!emailUrlMatch && /\/storage\/v1\/object\/public\/public-files\/kb-size-guide\.pdf$/.test(emailUrlMatch[1] || ''),
@@ -1976,6 +2007,36 @@ function auditLeadMagnetStatic(record) {
         /create or replace function public\.lead_magnet_signup_counts/.test(setupSrc),
       'a true fresh install needs this schema too, not just an incremental migration'
     );
+
+    // FIX ROUND: migration_052.sql, the real schema piece behind item 3 --
+    // never swallowing a real failure silently again.
+    const migration052Path = path.join(__dirname, '..', 'supabase', 'migration_052.sql');
+    if (fs.existsSync(migration052Path)) {
+      const migration052Src = fs.readFileSync(migration052Path, 'utf8');
+      record(
+        '[lead-magnet/static-fix] migration_052.sql adds contact_synced, email_sent, and error to lead_magnet_signups, idempotently',
+        /add column if not exists contact_synced boolean not null default false/.test(migration052Src) &&
+          /add column if not exists email_sent boolean not null default false/.test(migration052Src) &&
+          /add column if not exists error text/.test(migration052Src),
+        'item 3 of the fix round brief -- a real failure is now recorded on the row, never silently swallowed'
+      );
+      record(
+        '[lead-magnet/static-fix] migration_052.sql widens lead_magnet_signup_counts() to return a real failed count, via drop-then-create (its own return shape changed)',
+        /drop function if exists public\.lead_magnet_signup_counts\(\);/.test(migration052Src) &&
+          /returns table \(today bigint, this_week bigint, all_time bigint, failed bigint\)/.test(migration052Src) &&
+          /where not \(contact_synced and email_sent\)/.test(migration052Src),
+        'Doc sees a real failed count in Member Manager, the whole point of this round\'s own observability fix'
+      );
+      record(
+        '[lead-magnet/static-fix] setup.sql mirrors the final, post-migration_052 shape -- the 3 new columns and the 4 column lead_magnet_signup_counts() return, not migration_051\'s original 3 column one',
+        /contact_synced boolean not null default false/.test(setupSrc) &&
+          /email_sent boolean not null default false/.test(setupSrc) &&
+          /returns table \(today bigint, this_week bigint, all_time bigint, failed bigint\)/.test(setupSrc),
+        'a true fresh install needs the real, current shape, not migration_051\'s own retired one'
+      );
+    } else {
+      record('[lead-magnet/static-fix] migration_052.sql exists', false, migration052Path);
+    }
   } else {
     record('[lead-magnet/static] migration_051.sql exists', false, migrationPath);
   }
@@ -1992,9 +2053,45 @@ function auditLeadMagnetStatic(record) {
       /supabase\.rpc\(['"]lead_magnet_signup_counts['"]\)/.test(hookSrc),
       'item 5 of the brief'
     );
+    record(
+      '[lead-magnet/static-fix] the count hook reads a real failed count off the RPC row, and exposes a refetch so the RESYNC button can refresh the numbers it just changed',
+      /failed:\s*Number\(row\.failed\)/.test(hookSrc) && /refetch/.test(hookSrc),
+      'item 3 of the fix round brief'
+    );
   } else {
     record('[lead-magnet/static] src/lib/useLeadMagnetCounts.ts exists', false, hookPath);
   }
+
+  // The RESYNC FAILED SIGNUPS Edge Function -- Member Manager's own
+  // repeatable fix-it button, and this round's own one-time backfill
+  // mechanism in one (see that function's own top comment).
+  const resyncFnPath = path.join(fnDir, 'resync-lead-magnet-signups', 'index.ts');
+  if (fs.existsSync(resyncFnPath)) {
+    const resyncSrc = fs.readFileSync(resyncFnPath, 'utf8');
+    record(
+      '[lead-magnet/static-fix] resync-lead-magnet-signups is admin-gated (a real signed-in session, plus an explicit is_admin check), the same shape every other admin-only Edge Function in this app uses',
+      /getSupabaseForUser\(req\.headers\.get\('Authorization'\)\)/.test(resyncSrc) &&
+        /if \(!profile\?\.is_admin\) return json\(\{ error: 'Admin only\.' \}, 403\);/.test(resyncSrc),
+      'the identical gate admin-send-test-welcome-emails/index.ts already established'
+    );
+    record(
+      '[lead-magnet/static-fix] resync-lead-magnet-signups reuses the exact same addOrUpdateLeadContact/sendEmail code path the real signup endpoint uses, never a second, parallel one',
+      resyncSrc.includes('addOrUpdateLeadContact(') && resyncSrc.includes('buildKbGuideEmail(') && resyncSrc.includes('sendEmail('),
+      'one real fix-it mechanism, reused by both the backfill and every future retry, not duplicated'
+    );
+    record(
+      '[lead-magnet/static-fix] resync-lead-magnet-signups only ever targets rows that have not already fully succeeded',
+      resyncSrc.includes(".or('contact_synced.eq.false,email_sent.eq.false')"),
+      'a row that already synced and sent is never touched again'
+    );
+  } else {
+    record('[lead-magnet/static-fix] supabase/functions/resync-lead-magnet-signups/index.ts exists', false, resyncFnPath);
+  }
+  record(
+    '[lead-magnet/static-fix] config.toml gates resync-lead-magnet-signups behind a real signed-in session (verify_jwt = true)',
+    /\[functions\.resync-lead-magnet-signups\][^[]*verify_jwt\s*=\s*true/.test(configToml),
+    'admin-only, the same convention as every other admin-triggered Edge Function in this app'
+  );
 }
 
 // Round 11's own audit: the viewport lock. Static, like the env() audit
@@ -16039,7 +16136,8 @@ async function run() {
       signupAlertSrc
     );
     const welcomeFiresAfterNewsletterBlock =
-      signupAlertSrc.indexOf('await addContactToAudience(') < signupAlertSrc.indexOf('const version = pickWelcomeVersion(signupPath);') &&
+      signupAlertSrc.indexOf('setContactSubscribed(segmentId, email, true, displayName)') <
+        signupAlertSrc.indexOf('const version = pickWelcomeVersion(signupPath);') &&
       signupAlertSrc.indexOf('const version = pickWelcomeVersion(signupPath);') < signupAlertSrc.indexOf('return json({ received: true });');
     record(
       "[email/edge-fn/welcome-email-dispatches-to-members] notify-new-signup only sends the new member's own welcome when book_class's own atomic claim already happened (version && welcomeClaimed) -- every other door is a no-op here -- through dispatchToMembers, after the owner alert and newsletter add, wrapped in its own try/catch",
@@ -25251,11 +25349,30 @@ async function run() {
 
   // Part 1a: the WOD thumbnail's own real geometry -- the reference every
   // COW measurement below is checked against.
+  //
+  // FIX ROUND follow-up: a real suite run on a genuine Saturday found this
+  // block never navigates the Community date strip off "today" at all --
+  // findPublishedFor() (weekendContent.ts) matches a local Content
+  // Library 'wod' override by EXACT CALENDAR DATE, so seeding releaseAt =
+  // today only ever worked on a real weekday; on a real Saturday/Sunday,
+  // "today"'s own DayPanel bar renders the Steady State/Sunday Setup
+  // branch instead, which has no video cover at all -- cover/nameEl/etc.
+  // all come back null, and this check's own later assertion (reading
+  // wodGeomShort.nameRect.x) threw an uncaught TypeError that aborted the
+  // entire suite, including every check after it. Fixed the same way
+  // every other weekday-dependent check in this file already is: force a
+  // real, deterministic weekday (offsetToWeekday(1), the next real
+  // Monday, regardless of what day this suite happens to run on), seed
+  // the fixture's own releaseAt to land on THAT exact date, and navigate
+  // the date strip to that same cell before expanding the bar -- the
+  // identical date-strip-cell-${offsetToWeekday(1)} -> wod-bar-toggle
+  // pattern already used throughout this suite.
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     await setupMocks(page, USER_ID);
-    const releaseAt = dateAtOffsetDays(0, 6, 0).getTime();
+    const mondayOffset = offsetToWeekday(1);
+    const releaseAt = dateAtOffsetDays(mondayOffset, 6, 0).getTime();
     await page.addInitScript((releaseAt) => {
       try {
         window.localStorage.setItem(
@@ -25289,6 +25406,8 @@ async function run() {
       await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(400);
     }
+    await page.getByTestId(`date-strip-cell-${mondayOffset}`).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
     await page.getByTestId('wod-bar-toggle').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
     await page.getByTestId('watch-video-breakdown').scrollIntoViewIfNeeded().catch(() => {});
@@ -25924,18 +26043,20 @@ async function run() {
     );
 
     // 11c: the real signup gate this app already had -- a checked box
-    // calls addContactToAudience, an unchecked box never does. Confirmed
-    // directly against the real, unmodified function body (the real
-    // dispatch condition this round's own test item asked to prove).
-    const signupOnlyAddsWhenChecked = /if\s*\(newsletterOptIn\)\s*\{[\s\S]*addContactToAudience\(audienceId, email, displayName\)/.test(
+    // calls setContactSubscribed(..., true, ...) (the LEAD MAGNET FIX
+    // ROUND's own explicit-subscribe function -- see resend.ts), an
+    // unchecked box never does. Confirmed directly against the real,
+    // unmodified function body (the real dispatch condition this round's
+    // own test item asked to prove).
+    const signupOnlyAddsWhenChecked = /if\s*\(newsletterOptIn\)\s*\{[\s\S]*setContactSubscribed\(segmentId, email, true, displayName\)/.test(
       signupSrc
     );
-    const sharedAudienceNameUsedByBoth =
-      /NEWSLETTER_AUDIENCE_NAME/.test(signupSrc) && /NEWSLETTER_AUDIENCE_NAME/.test(syncFnSrc) && /export const NEWSLETTER_AUDIENCE_NAME/.test(resendSrc);
+    const sharedSegmentNameUsedByBoth =
+      /NEWSLETTER_SEGMENT_NAME/.test(signupSrc) && /NEWSLETTER_SEGMENT_NAME/.test(syncFnSrc) && /export const NEWSLETTER_SEGMENT_NAME/.test(resendSrc);
     record(
-      '[fix-round/item11c-signup-checkbox-gate] a checked newsletter box at signup calls addContactToAudience; an unchecked box never does -- the real, unmodified gate this app already had, now reused by both signup and the Settings toggle via one shared audience name',
-      signupOnlyAddsWhenChecked && sharedAudienceNameUsedByBoth,
-      JSON.stringify({ signupOnlyAddsWhenChecked, sharedAudienceNameUsedByBoth })
+      '[fix-round/item11c-signup-checkbox-gate] a checked newsletter box at signup calls setContactSubscribed(true); an unchecked box never does -- the real, unmodified gate this app already had, now reused by both signup and the Settings toggle via one shared segment name',
+      signupOnlyAddsWhenChecked && sharedSegmentNameUsedByBoth,
+      JSON.stringify({ signupOnlyAddsWhenChecked, sharedSegmentNameUsedByBoth })
     );
 
     // svixVerify.ts is genuinely dependency-free (deno-test-offline, the
@@ -26947,17 +27068,18 @@ async function run() {
     const formHidden = await page.locator('#kb-form').evaluate((el) => getComputedStyle(el).display === 'none');
     const successVisible = await page.locator('#success-state').isVisible().catch(() => false);
     const successHeadline = await page.locator('.success-headline').innerText().catch(() => '');
-    const downloadHref = await page.locator('#download-btn').getAttribute('href').catch(() => null);
-    const downloadText = await page.locator('#download-btn').innerText().catch(() => '');
+    const successLine = await page.locator('#success-line').innerText().catch(() => '');
+    const downloadBtnCount = await page.locator('#download-btn').count();
+    const resendRowVisibleImmediately = await page.locator('#resend-row').isVisible().catch(() => false);
     record(
-      '[lead-magnet/success-state] a real successful submission hides the form and shows the exact success copy with a working download button, right there on the same page',
+      '[lead-magnet/success-state] a real successful submission hides the form and shows the exact "email only" success copy -- no download button anywhere on the page, and the resend link is not shown yet',
       formHidden &&
         successVisible &&
-        successHeadline === 'Check your inbox. Your guide is on the way.' &&
-        downloadText === 'DOWNLOAD THE GUIDE' &&
-        !!downloadHref &&
-        downloadHref.includes('/storage/v1/object/public/public-files/kb-size-guide.pdf'),
-      JSON.stringify({ formHidden, successVisible, successHeadline, downloadText, downloadHref })
+        successHeadline === 'Check your inbox.' &&
+        successLine === "Your guide is on its way to alex@example.com. Don't see it in a minute? Check your Promotions or spam folder." &&
+        downloadBtnCount === 0 &&
+        !resendRowVisibleImmediately,
+      JSON.stringify({ formHidden, successVisible, successHeadline, successLine, downloadBtnCount, resendRowVisibleImmediately })
     );
     record(
       '[lead-magnet/request-body-shape] the real request sent to the signup endpoint carries the honeypot empty, and the real name/email -- exactly what the server-side check reads',
@@ -26965,6 +27087,39 @@ async function run() {
       JSON.stringify(capturedBody)
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'lead-magnet-success-state.png'), fullPage: true }).catch(() => {});
+
+    // The real "Send it again" link, per the fix round's own item 4 --
+    // simulating the 60 second reveal timer having elapsed (the real
+    // literal delay, RESEND_LINK_DELAY_MS, is confirmed separately as a
+    // static check; genuinely waiting 60 real seconds here would make
+    // this one check alone dominate the whole suite's own runtime) by
+    // directly adding the same CSS class the real setTimeout callback
+    // adds -- the real, unmodified click handler is what's actually
+    // exercised from here on.
+    await page.evaluate(() => document.getElementById('resend-row').classList.add('visible'));
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'lead-magnet-resend-link.png'), fullPage: true }).catch(() => {});
+
+    let resendBody = null;
+    await page.route('**/functions/v1/lead-magnet-signup', (route) => {
+      resendBody = route.request().postDataJSON();
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+    });
+    await page.locator('#resend-link').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const resendNoteText = await page.locator('#resend-note').innerText().catch(() => '');
+    const resendLinkRecovered = await page.locator('#resend-link').innerText().catch(() => '');
+    const resendLinkEnabled = await page.locator('#resend-link').isEnabled().catch(() => false);
+    record(
+      '[lead-magnet/resend-link] clicking "Send it again" re-submits the same email/name, shows a real confirmation, and recovers back to a clickable link',
+      !!resendBody &&
+        resendBody.email === 'alex@example.com' &&
+        resendBody.first_name === 'Alex' &&
+        resendBody.website === '' &&
+        resendNoteText === 'Sent. Check your inbox again in a few minutes.' &&
+        resendLinkRecovered === 'Send it again' &&
+        resendLinkEnabled,
+      JSON.stringify({ resendBody, resendNoteText, resendLinkRecovered, resendLinkEnabled })
+    );
     await context.close();
   }
 
@@ -27017,8 +27172,12 @@ async function run() {
   {
     // Member Manager's own LEAD MAGNET count section -- a real admin
     // session, the real lead_magnet_signup_counts RPC mocked with known
-    // numbers, confirming the three testIDs read exactly what the RPC
-    // returned.
+    // numbers (FAILED nonzero, so the RESYNC FAILED SIGNUPS button is
+    // genuinely present), confirming the four testIDs read exactly what
+    // the RPC returned, then the real RESYNC button, mocking
+    // resync-lead-magnet-signups and confirming the FAILED count really
+    // refetches down to zero afterward -- the real refetch mechanism, not
+    // assumed from the button's own result text alone.
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
     await setupMocks(page, USER_ID);
@@ -27028,9 +27187,24 @@ async function run() {
     await page.route('**/rest/v1/rpc/admin_list_members*', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
     );
+    let currentFailed = 2;
     await page.route('**/rest/v1/rpc/lead_magnet_signup_counts*', (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ today: 5, this_week: 23, all_time: 148 }]) })
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ today: 5, this_week: 23, all_time: 148, failed: currentFailed }]),
+      })
     );
+    let resyncCalled = false;
+    await page.route('**/functions/v1/resync-lead-magnet-signups*', (route) => {
+      resyncCalled = true;
+      currentFailed = 0;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ sent: true, attempted: 2, fixed: 2, stillFailing: 0 }),
+      });
+    });
     await seedSignedInSession(page, USER_ID);
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(900);
@@ -27047,12 +27221,35 @@ async function run() {
     const todayText = await page.getByTestId('lead-magnet-today-count').innerText().catch(() => '');
     const weekText = await page.getByTestId('lead-magnet-week-count').innerText().catch(() => '');
     const allTimeText = await page.getByTestId('lead-magnet-all-time-count').innerText().catch(() => '');
+    const failedText = await page.getByTestId('lead-magnet-failed-count').innerText().catch(() => '');
+    const failedColor = await page
+      .getByTestId('lead-magnet-failed-count')
+      .evaluate((el) => getComputedStyle(el).color)
+      .catch(() => '');
     record(
-      '[lead-magnet/member-manager-counts] admin sees the exact TODAY/THIS WEEK/ALL TIME numbers the real lead_magnet_signup_counts RPC returns',
-      todayText === 'TODAY: 5' && weekText === 'THIS WEEK: 23' && allTimeText === 'ALL TIME: 148',
-      JSON.stringify({ todayText, weekText, allTimeText })
+      '[lead-magnet/member-manager-counts] admin sees the exact TODAY/THIS WEEK/ALL TIME/FAILED numbers the real lead_magnet_signup_counts RPC returns, FAILED in a real distinct color since it is nonzero',
+      todayText === 'TODAY: 5' &&
+        weekText === 'THIS WEEK: 23' &&
+        allTimeText === 'ALL TIME: 148' &&
+        failedText === 'FAILED: 2' &&
+        failedColor === 'rgb(158, 27, 50)',
+      JSON.stringify({ todayText, weekText, allTimeText, failedText, failedColor })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'lead-magnet-member-manager-counts.png') }).catch(() => {});
+
+    await page.getByTestId('lead-magnet-resync-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const resyncSuccessText = await page.getByTestId('lead-magnet-resync-success').innerText().catch(() => '');
+    const failedTextAfterResync = await page.getByTestId('lead-magnet-failed-count').innerText().catch(() => '');
+    const resyncButtonStillVisibleAfterFix = await page.getByTestId('lead-magnet-resync-button').isVisible().catch(() => false);
+    record(
+      '[lead-magnet/resync-button] RESYNC FAILED SIGNUPS calls the real Edge Function and the FAILED count genuinely refetches down to zero afterward, hiding the button again',
+      resyncCalled &&
+        resyncSuccessText === 'Fixed 2 of 2.' &&
+        failedTextAfterResync === 'FAILED: 0' &&
+        !resyncButtonStillVisibleAfterFix,
+      JSON.stringify({ resyncCalled, resyncSuccessText, failedTextAfterResync, resyncButtonStillVisibleAfterFix })
+    );
     await context.close();
   }
 

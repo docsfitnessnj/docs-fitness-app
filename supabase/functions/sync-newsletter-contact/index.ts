@@ -1,6 +1,6 @@
 import { corsHeaders } from '../_shared/cors.ts';
 import { getSupabaseAdmin, getSupabaseForUser } from '../_shared/supabaseAdmin.ts';
-import { findOrCreateAudience, setContactSubscribed, NEWSLETTER_AUDIENCE_NAME } from '../_shared/resend.ts';
+import { findOrCreateSegment, setContactSubscribed, NEWSLETTER_SEGMENT_NAME } from '../_shared/resend.ts';
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
@@ -10,7 +10,7 @@ function json(body: unknown, status = 200) {
 // Called from ProfileContext.tsx's setNewsletterOptIn, alongside (not
 // instead of) its own existing profiles.newsletter_opt_in write -- that
 // write is what the rest of this app reads for "is this member opted in,"
-// this call is what actually keeps the real Resend Audience in sync with
+// this call is what actually keeps the real Resend Segment in sync with
 // it. Member-authenticated (verify_jwt stays the Supabase default) -- the
 // email/display name come from the CALLER's own verified session
 // (supabaseForUser.auth.getUser(), which already carries the signed-in
@@ -42,12 +42,12 @@ Deno.serve(async (req) => {
       .eq('id', userData.user.id)
       .maybeSingle();
 
-    const audienceId = await findOrCreateAudience(NEWSLETTER_AUDIENCE_NAME);
-    if (!audienceId) {
-      return json({ error: "Couldn't reach the newsletter audience right now." }, 500);
+    const segmentId = await findOrCreateSegment(NEWSLETTER_SEGMENT_NAME);
+    if (!segmentId) {
+      return json({ error: "Couldn't reach the newsletter segment right now." }, 500);
     }
 
-    const result = await setContactSubscribed(audienceId, userData.user.email, subscribed, profileRow?.display_name ?? undefined);
+    const result = await setContactSubscribed(segmentId, userData.user.email, subscribed, profileRow?.display_name ?? undefined);
     if (!result.ok) {
       console.error('sync-newsletter-contact: Resend sync failed', result.error);
       return json({ error: result.error ?? "Couldn't sync with the newsletter right now." }, 502);

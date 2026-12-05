@@ -10,7 +10,10 @@ import { useFoundingFifty } from '../context/FoundingFiftyContext';
 import { AdminMember, AdminMemberStatusKind, MEMBER_GROUPS, useAdminMembers } from '../lib/useAdminMembers';
 import { useLeadMagnetCounts } from '../lib/useLeadMagnetCounts';
 import { useSaveConfirmation } from '../lib/useSaveConfirmation';
+import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 import { colors, fonts } from '../theme';
+
+type ResyncState = 'idle' | 'running' | 'done' | 'error';
 
 type Props = {
   visible: boolean;
@@ -51,7 +54,9 @@ export function MemberManagerScreen({ visible, onClose }: Props) {
   const [selected, setSelected] = useState<AdminMember | null>(null);
   const { grouped, counts, loading, error, setMemberMuted, setLegacyStartingCount, setPackCredits } =
     useAdminMembers(visible);
-  const { counts: leadMagnetCounts } = useLeadMagnetCounts(visible);
+  const { counts: leadMagnetCounts, refetch: refetchLeadMagnetCounts } = useLeadMagnetCounts(visible);
+  const [resyncState, setResyncState] = useState<ResyncState>('idle');
+  const [resyncResult, setResyncResult] = useState('');
   const badges = useBadges();
   const founding50 = useFoundingFifty();
   const jokerSaveConfirm = useSaveConfirmation();
@@ -74,6 +79,40 @@ export function MemberManagerScreen({ visible, onClose }: Props) {
     setPackDraft(selected ? String(selected.packCreditsRemaining) : '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id]);
+
+  // FIX ROUND -- RESYNC FAILED SIGNUPS, a permanent admin feature (not a
+  // one-time step): re-attempts whichever half of the real two-step
+  // delivery (Resend segment sync, the guide email) any failed
+  // lead_magnet_signups row hasn't yet confirmed, the exact same code
+  // path the signup endpoint itself uses. This is also this round's own
+  // one-time backfill mechanism -- Doc runs it once right after this
+  // round's fix deploys to deliver the guide to whatever failed under the
+  // old, broken Resend calls.
+  const runResync = async () => {
+    setResyncState('running');
+    setResyncResult('');
+    const { data, error } = await supabase.functions.invoke('resync-lead-magnet-signups', { body: {} });
+    if (error) {
+      setResyncState('error');
+      setResyncResult(isBackendUnavailableError(error) ? "Can't reach the backend right now." : error.message);
+      return;
+    }
+    const payload = data as { sent?: boolean; attempted?: number; fixed?: number; stillFailing?: number; error?: string } | null;
+    if (!payload?.sent) {
+      setResyncState('error');
+      setResyncResult(payload?.error ?? 'Resync failed.');
+      return;
+    }
+    setResyncState('done');
+    const attempted = payload.attempted ?? 0;
+    const fixed = payload.fixed ?? 0;
+    setResyncResult(
+      attempted === 0
+        ? 'Nothing to resync. Every signup is already synced and delivered.'
+        : `Fixed ${fixed} of ${attempted}.${payload.stillFailing ? ` ${payload.stillFailing} still failing, check again later.` : ''}`
+    );
+    refetchLeadMagnetCounts();
+  };
 
   const trimmedQuery = query.trim().toLowerCase();
   const matchesQuery = (m: AdminMember) =>
@@ -330,7 +369,33 @@ export function MemberManagerScreen({ visible, onClose }: Props) {
           <Text style={styles.countsSplitItem} testID="lead-magnet-all-time-count">
             ALL TIME: {leadMagnetCounts.allTime}
           </Text>
+          <Text
+            style={[styles.countsSplitItem, leadMagnetCounts.failed > 0 && styles.leadMagnetFailedCount]}
+            testID="lead-magnet-failed-count"
+          >
+            FAILED: {leadMagnetCounts.failed}
+          </Text>
         </View>
+        {leadMagnetCounts.failed > 0 && (
+          <Pressable
+            style={[styles.resyncButton, resyncState === 'running' && styles.disabled]}
+            disabled={resyncState === 'running'}
+            onPress={runResync}
+            testID="lead-magnet-resync-button"
+          >
+            <Text style={styles.resyncButtonText}>{resyncState === 'running' ? 'RESYNCING...' : 'RESYNC FAILED SIGNUPS'}</Text>
+          </Pressable>
+        )}
+        {resyncState === 'done' && (
+          <Text style={styles.resyncResultSuccess} testID="lead-magnet-resync-success">
+            {resyncResult}
+          </Text>
+        )}
+        {resyncState === 'error' && (
+          <Text style={styles.resyncResultError} testID="lead-magnet-resync-error">
+            {resyncResult}
+          </Text>
+        )}
       </View>
       <View style={styles.searchWrap}>
         <TextInput
@@ -464,6 +529,42 @@ const styles = StyleSheet.create({
     fontFamily: fonts.headline,
     fontSize: 20,
     letterSpacing: 0.5,
+  },
+  // FIX ROUND -- real failures must be visible, per the brief's own item
+  // 3, so FAILED gets a distinct color the moment it's nonzero, rather
+  // than reading as just another neutral stat alongside TODAY/THIS WEEK/
+  // ALL TIME.
+  leadMagnetFailedCount: {
+    color: colors.scoreboardRed,
+    fontFamily: fonts.labelBold,
+  },
+  resyncButton: {
+    backgroundColor: colors.green,
+    borderRadius: 10,
+    paddingVertical: 11,
+    alignItems: 'center',
+    marginTop: 10,
+  },
+  resyncButtonText: {
+    color: colors.white,
+    fontFamily: fonts.labelBold,
+    fontSize: 13,
+    letterSpacing: 1,
+  },
+  resyncResultSuccess: {
+    color: colors.green,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    marginTop: 8,
+  },
+  resyncResultError: {
+    color: colors.playingCardRed,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    marginTop: 8,
+  },
+  disabled: {
+    opacity: 0.6,
   },
   searchWrap: {
     paddingHorizontal: 20,
