@@ -3885,7 +3885,14 @@ create table if not exists public.lead_magnet_signups (
   email text not null,
   first_name text,
   ip_address text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  -- FIX ROUND (migration_052): real per-signup outcome, never silently
+  -- swallowed -- see that migration's own top comment for why this
+  -- became necessary (the Audiences-to-Segments API change this round
+  -- fixes was failing silently with nothing recording it anywhere).
+  contact_synced boolean not null default false,
+  email_sent boolean not null default false,
+  error text
 );
 
 alter table public.lead_magnet_signups enable row level security;
@@ -3897,7 +3904,7 @@ create index if not exists lead_magnet_signups_ip_created_at_idx
   on public.lead_magnet_signups (ip_address, created_at desc);
 
 create or replace function public.lead_magnet_signup_counts()
-returns table (today bigint, this_week bigint, all_time bigint)
+returns table (today bigint, this_week bigint, all_time bigint, failed bigint)
 language plpgsql
 security definer
 set search_path = public
@@ -3917,7 +3924,8 @@ begin
     select
       (select count(*) from public.lead_magnet_signups where created_at >= v_today_start),
       (select count(*) from public.lead_magnet_signups where created_at >= v_week_start),
-      (select count(*) from public.lead_magnet_signups);
+      (select count(*) from public.lead_magnet_signups),
+      (select count(*) from public.lead_magnet_signups where not (contact_synced and email_sent));
 end;
 $$;
 

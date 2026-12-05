@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { supabase } from './supabaseClient';
 
 // LEAD MAGNET ROUND: Member Manager's own small LEAD MAGNET count, reading
@@ -11,13 +11,21 @@ import { supabase } from './supabaseClient';
 // which this hook reads the same as "nothing to show yet" rather than an
 // error -- this screen is admin-only to begin with, so that branch should
 // never actually be reached in practice.
-export type LeadMagnetCounts = { today: number; thisWeek: number; allTime: number };
+//
+// FIX ROUND: a fourth number, `failed` -- a real signup that never fully
+// landed in the Resend segment and/or never actually got the guide email
+// (migration_052's own contact_synced/email_sent columns). `refetch` lets
+// the RESYNC FAILED SIGNUPS button pull the real, just-updated numbers
+// right after it runs, instead of Doc having to close and reopen this
+// screen to see FAILED drop back to zero.
+export type LeadMagnetCounts = { today: number; thisWeek: number; allTime: number; failed: number };
 
-const ZERO_COUNTS: LeadMagnetCounts = { today: 0, thisWeek: 0, allTime: 0 };
+const ZERO_COUNTS: LeadMagnetCounts = { today: 0, thisWeek: 0, allTime: 0, failed: 0 };
 
 export function useLeadMagnetCounts(active: boolean) {
   const [counts, setCounts] = useState<LeadMagnetCounts>(ZERO_COUNTS);
   const [loading, setLoading] = useState(true);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     if (!active) return;
@@ -30,7 +38,12 @@ export function useLeadMagnetCounts(active: boolean) {
         const row = Array.isArray(data) ? data[0] : null;
         setCounts(
           row
-            ? { today: Number(row.today) || 0, thisWeek: Number(row.this_week) || 0, allTime: Number(row.all_time) || 0 }
+            ? {
+                today: Number(row.today) || 0,
+                thisWeek: Number(row.this_week) || 0,
+                allTime: Number(row.all_time) || 0,
+                failed: Number(row.failed) || 0,
+              }
             : ZERO_COUNTS
         );
       } catch {
@@ -42,7 +55,9 @@ export function useLeadMagnetCounts(active: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [active]);
+  }, [active, refreshKey]);
 
-  return { counts, loading };
+  const refetch = useCallback(() => setRefreshKey((k) => k + 1), []);
+
+  return { counts, loading, refetch };
 }

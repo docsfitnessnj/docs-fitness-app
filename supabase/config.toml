@@ -96,3 +96,8 @@ verify_jwt = false
 # inside the function itself, not in this gate.
 [functions.lead-magnet-signup]
 verify_jwt = false
+
+# FIX ROUND: Member Manager's own RESYNC FAILED SIGNUPS button — same
+# admin-only gate as admin-send-test-email above.
+[functions.resync-lead-magnet-signups]
+verify_jwt = true

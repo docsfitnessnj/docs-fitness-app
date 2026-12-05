@@ -1,6 +1,6 @@
 import { corsHeaders } from '../_shared/cors.ts';
 import { verifyWebhookSecret } from '../_shared/webhookAuth.ts';
-import { sendEmail, findOrCreateAudience, addContactToAudience, NEWSLETTER_AUDIENCE_NAME } from '../_shared/resend.ts';
+import { sendEmail, findOrCreateSegment, setContactSubscribed, NEWSLETTER_SEGMENT_NAME } from '../_shared/resend.ts';
 import { dispatchToMembers } from '../_shared/memberEmailDispatch.ts';
 import { buildWelcomeEmail, pickWelcomeVersion } from '../_shared/welcomeEmail.ts';
 
@@ -49,7 +49,7 @@ function labelForSignupPath(path: string | null): string {
 // Three independent jobs, all best-effort: the plain operational ping to
 // the owner, the new member's own IN PERSON welcome (when claimed), and —
 // only if the signup checkbox was checked — adding the new member to the
-// Resend Audience. A failure in any of these is logged, never thrown back
+// Resend Segment. A failure in any of these is logged, never thrown back
 // at the trigger that called this (which already completed the real
 // work, the profile row, before this ever ran) -- same try/catch
 // isolation convention as every other email side effect in this
@@ -80,14 +80,20 @@ Deno.serve(async (req) => {
 
   if (newsletterOptIn) {
     try {
-      const audienceId = await findOrCreateAudience(NEWSLETTER_AUDIENCE_NAME);
-      if (audienceId) {
-        await addContactToAudience(audienceId, email, displayName);
+      const segmentId = await findOrCreateSegment(NEWSLETTER_SEGMENT_NAME);
+      if (segmentId) {
+        // Checking the box at signup is an explicit "subscribe me"
+        // action, exactly like flipping the Settings toggle ON later --
+        // setContactSubscribed(..., true, ...) is the one function that
+        // already means that, so this reuses it directly rather than a
+        // second, parallel "add" helper that would mean the same thing.
+        const result = await setContactSubscribed(segmentId, email, true, displayName);
+        if (!result.ok) console.error('notify-new-signup: newsletter segment add failed', result.error);
       } else {
-        console.error('notify-new-signup: could not resolve the newsletter audience id');
+        console.error('notify-new-signup: could not resolve the newsletter segment id');
       }
     } catch (err) {
-      console.error('notify-new-signup: newsletter audience add failed', err);
+      console.error('notify-new-signup: newsletter segment add failed', err);
     }
   }
 

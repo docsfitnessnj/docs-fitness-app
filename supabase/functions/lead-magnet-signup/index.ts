@@ -9,14 +9,24 @@
 // limits, email validation) lives in this function's own code, not in
 // Supabase's JWT gate.
 //
-// Three real side effects, every one best-effort except the one that
-// genuinely has to succeed first (recording the signup, so the rate-limit
-// checks below are honest the very next time this same visitor submits):
-// add-or-update the lead in The Weekly Kettlebell Resend audience (never
-// silently resubscribing someone who already unsubscribed — see
-// addOrUpdateLeadContact's own comment), then send the real guide delivery
-// email. The guide email is sent directly via sendEmail() — Resend's own
-// transactional /emails endpoint — completely independent of
+// Two real side effects, each independently tracked now (FIX ROUND --
+// migration_052's own contact_synced/email_sent/error columns), after the
+// one thing that genuinely has to succeed first (recording the signup, so
+// the rate-limit checks below are honest the very next time this same
+// visitor submits): add-or-update the lead in The Weekly Kettlebell Resend
+// segment (never silently resubscribing someone who already unsubscribed
+// — see addOrUpdateLeadContact's own comment), then send the real guide
+// delivery email. Neither step can ever block or fail the other — each
+// runs in its own try/catch, and the real outcome of each (true/false,
+// plus any real error text) is written back onto this same row once both
+// have run, so a failure is finally VISIBLE to Doc (Member Manager's own
+// LEAD MAGNET card) instead of silently swallowed the way it was before
+// this round -- the real root cause of the original bug report: Resend's
+// own November 2025 Audiences-to-Segments API change meant every call
+// this function made to a contact was 404ing, with nothing anywhere
+// recording that it had. The guide email is sent directly via sendEmail()
+// — Resend's own transactional /emails endpoint, an endpoint this round's
+// Segments switch never touched at all — completely independent of
 // dispatchToMembers()/EMAIL TEST MODE: that switch exists to protect real
 // APP MEMBERS during development, and a lead-magnet visitor is never a
 // member at all (no profiles row, no membership tier) — there is nothing
@@ -25,7 +35,7 @@
 // value from it at all.
 import { corsHeaders } from '../_shared/cors.ts';
 import { getSupabaseAdmin } from '../_shared/supabaseAdmin.ts';
-import { sendEmail, findOrCreateAudience, addOrUpdateLeadContact, NEWSLETTER_AUDIENCE_NAME } from '../_shared/resend.ts';
+import { sendEmail, findOrCreateSegment, addOrUpdateLeadContact, NEWSLETTER_SEGMENT_NAME } from '../_shared/resend.ts';
 import { buildKbGuideEmail } from '../_shared/kbGuideEmail.ts';
 import { FROM_MEMBER, MEMBER_REPLY_TO } from '../_shared/memberEmailDispatchCore.ts';
 
@@ -129,25 +139,44 @@ Deno.serve(async (req) => {
   // Record the signup first — so even if the Resend calls below fail, the
   // rate-limit checks above stay honest for this address/IP on the very
   // next attempt, and a real admin count (lead_magnet_signup_counts())
-  // reflects every real attempt that got this far.
-  const { error: insertError } = await admin
+  // reflects every real attempt that got this far. .select('id').single()
+  // hands back the real row id so its own contact_synced/email_sent/error
+  // columns can be updated in place below, once the real outcome of both
+  // steps is known — never a second row.
+  const { data: insertedRow, error: insertError } = await admin
     .from('lead_magnet_signups')
-    .insert({ email, first_name: firstName || null, ip_address: ip });
+    .insert({ email, first_name: firstName || null, ip_address: ip })
+    .select('id')
+    .single();
   if (insertError) {
     console.error('lead-magnet-signup: failed to record signup', insertError);
     // Still try to deliver the guide — a logging failure here should never
-    // cost a real visitor their own free guide.
+    // cost a real visitor their own free guide. There's no row id to
+    // track an outcome against in this case, so the two steps below still
+    // run, just with nothing recorded afterward.
   }
 
+  let contactSynced = false;
+  let emailSent = false;
+  const errors: string[] = [];
+
   try {
-    const audienceId = await findOrCreateAudience(NEWSLETTER_AUDIENCE_NAME);
-    if (audienceId) {
-      await addOrUpdateLeadContact(audienceId, email, firstName || undefined);
+    const segmentId = await findOrCreateSegment(NEWSLETTER_SEGMENT_NAME);
+    if (segmentId) {
+      const result = await addOrUpdateLeadContact(segmentId, email, firstName || undefined);
+      contactSynced = result.ok;
+      if (!result.ok && result.error) {
+        console.error('lead-magnet-signup: segment sync failed', result.error);
+        errors.push(`contact: ${result.error}`);
+      }
     } else {
-      console.error('lead-magnet-signup: could not resolve the newsletter audience id');
+      console.error('lead-magnet-signup: could not resolve the newsletter segment id');
+      errors.push('contact: could not resolve the newsletter segment id');
     }
   } catch (err) {
-    console.error('lead-magnet-signup: audience sync failed', err);
+    const message = err instanceof Error ? err.message : 'Unknown error syncing the contact.';
+    console.error('lead-magnet-signup: segment sync threw', err);
+    errors.push(`contact: ${message}`);
   }
 
   try {
@@ -159,11 +188,30 @@ Deno.serve(async (req) => {
       html: guideEmail.html,
       reply_to: MEMBER_REPLY_TO,
     });
+    emailSent = sendResult.ok;
     if (!sendResult.ok) {
       console.error('lead-magnet-signup: guide email send failed', sendResult.error);
+      if (sendResult.error) errors.push(`email: ${sendResult.error}`);
     }
   } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error sending the guide email.';
     console.error('lead-magnet-signup: guide email send threw', err);
+    errors.push(`email: ${message}`);
+  }
+
+  // The real outcome, visible to Doc from here on (Member Manager's own
+  // LEAD MAGNET card reads this through lead_magnet_signup_counts()'s own
+  // "failed" count) — never shown to the visitor, who still always gets
+  // the same generic {ok:true} success response below regardless of what
+  // actually happened server-side.
+  if (insertedRow?.id) {
+    const { error: updateError } = await admin
+      .from('lead_magnet_signups')
+      .update({ contact_synced: contactSynced, email_sent: emailSent, error: errors.length > 0 ? errors.join(' | ') : null })
+      .eq('id', insertedRow.id);
+    if (updateError) {
+      console.error('lead-magnet-signup: failed to record the real outcome', updateError);
+    }
   }
 
   return json({ ok: true });

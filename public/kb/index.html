@@ -187,20 +187,34 @@
     line-height: 1.3;
     margin: 0 0 20px 0;
   }
-  .download-btn {
-    display: inline-block;
-    width: 100%;
-    background: var(--green);
-    color: #FFFFFF;
+  .success-line {
+    font-size: 16px;
+    line-height: 1.5;
+    color: var(--text);
+    margin: 0;
+  }
+  .resend-row {
+    display: none;
+    margin-top: 20px;
+  }
+  .resend-row.visible { display: block; }
+  .resend-link {
+    background: none;
     border: none;
-    border-radius: 10px;
-    padding: 16px 20px;
+    padding: 0;
+    color: var(--green);
     font-family: 'Barlow Condensed', 'Arial Narrow', Helvetica, Arial, sans-serif;
-    font-weight: 700;
-    font-size: 18px;
-    letter-spacing: 0.5px;
-    text-decoration: none;
-    text-align: center;
+    font-weight: 600;
+    font-size: 15px;
+    letter-spacing: 0.3px;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .resend-link:disabled { opacity: 0.6; cursor: default; }
+  .resend-note {
+    font-size: 13px;
+    color: var(--text-muted);
+    margin: 8px 0 0 0;
   }
 
   footer {
@@ -275,8 +289,12 @@
       <div class="success-check">
         <svg viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </div>
-      <p class="success-headline">Check your inbox. Your guide is on the way.</p>
-      <a class="download-btn" id="download-btn" href="#" target="_blank" rel="noopener">DOWNLOAD THE GUIDE</a>
+      <p class="success-headline">Check your inbox.</p>
+      <p class="success-line" id="success-line"></p>
+      <div class="resend-row" id="resend-row">
+        <button type="button" class="resend-link" id="resend-link">Send it again</button>
+        <p class="resend-note" id="resend-note"></p>
+      </div>
     </div>
   </div>
 </div>
@@ -295,23 +313,28 @@
 
 <script>
 (function () {
-  // The real, fixed PDF URL -- hosted in the public-files Storage bucket
-  // (migration_051.sql), kept in sync by hand with the identical constant
-  // in supabase/functions/_shared/kbGuideEmail.ts (a different runtime
-  // boundary, same reason emailLayout.ts's own APP_URL is a hand-kept
-  // literal rather than a shared import). Doc uploads the real PDF to
-  // this exact bucket/path himself after merging -- see the PR's own
-  // one-step instruction -- so this URL is correct and live the moment
-  // that upload happens, with no code change needed either side.
-  var GUIDE_PDF_URL = 'https://qooezwnskaqvmquydijg.supabase.co/storage/v1/object/public/public-files/kb-size-guide.pdf';
+  // FIX ROUND: email only delivery. The page no longer links to the real
+  // PDF URL at all (that constant now lives only in
+  // supabase/functions/_shared/kbGuideEmail.ts, the one real place it's
+  // actually used) -- the guide is only ever delivered by the real email,
+  // and the one way to get it again from here is the "Send it again" link
+  // below, which just re-submits the exact same form, respecting the real
+  // server-side cooldown (lead-magnet-signup/index.ts's own
+  // EMAIL_COOLDOWN_MS).
   var SIGNUP_URL = 'https://qooezwnskaqvmquydijg.supabase.co/functions/v1/lead-magnet-signup';
+  var RESEND_LINK_DELAY_MS = 60000;
 
   var form = document.getElementById('kb-form');
   var submitBtn = document.getElementById('submit-btn');
   var errorEl = document.getElementById('form-error');
   var successEl = document.getElementById('success-state');
-  var downloadBtn = document.getElementById('download-btn');
-  downloadBtn.setAttribute('href', GUIDE_PDF_URL);
+  var successLineEl = document.getElementById('success-line');
+  var resendRow = document.getElementById('resend-row');
+  var resendLink = document.getElementById('resend-link');
+  var resendNote = document.getElementById('resend-note');
+
+  var lastEmail = '';
+  var lastFirstName = '';
 
   function showError(message) {
     errorEl.textContent = message;
@@ -320,6 +343,14 @@
   function clearError() {
     errorEl.textContent = '';
     errorEl.classList.remove('visible');
+  }
+
+  function submitSignup(email, firstName, honeypot) {
+    return fetch(SIGNUP_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email, first_name: firstName, website: honeypot }),
+    }).then(function (res) { return res.json().then(function (data) { return { status: res.status, data: data }; }); });
   }
 
   form.addEventListener('submit', function (e) {
@@ -338,16 +369,17 @@
     submitBtn.disabled = true;
     submitBtn.textContent = 'Sending...';
 
-    fetch(SIGNUP_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: email, first_name: firstName, website: honeypot }),
-    })
-      .then(function (res) { return res.json().then(function (data) { return { status: res.status, data: data }; }); })
+    submitSignup(email, firstName, honeypot)
       .then(function (result) {
         if (result.status >= 200 && result.status < 300 && result.data && result.data.ok) {
+          lastEmail = email;
+          lastFirstName = firstName;
+          successLineEl.textContent = 'Your guide is on its way to ' + email + '. Don\'t see it in a minute? Check your Promotions or spam folder.';
           form.style.display = 'none';
           successEl.classList.add('visible');
+          setTimeout(function () {
+            resendRow.classList.add('visible');
+          }, RESEND_LINK_DELAY_MS);
         } else {
           submitBtn.disabled = false;
           submitBtn.textContent = 'Get Your Free Guide Now!';
@@ -358,6 +390,28 @@
         submitBtn.disabled = false;
         submitBtn.textContent = 'Get Your Free Guide Now!';
         showError('Something went wrong. Please check your connection and try again.');
+      });
+  });
+
+  resendLink.addEventListener('click', function () {
+    resendLink.disabled = true;
+    resendLink.textContent = 'Sending...';
+    resendNote.textContent = '';
+
+    submitSignup(lastEmail, lastFirstName, '')
+      .then(function (result) {
+        if (result.status >= 200 && result.status < 300 && result.data && result.data.ok) {
+          resendNote.textContent = 'Sent. Check your inbox again in a few minutes.';
+        } else {
+          resendNote.textContent = (result.data && result.data.error) || 'Something went wrong. Please try again.';
+        }
+      })
+      .catch(function () {
+        resendNote.textContent = 'Something went wrong. Please check your connection and try again.';
+      })
+      .then(function () {
+        resendLink.disabled = false;
+        resendLink.textContent = 'Send it again';
       });
   });
 })();
