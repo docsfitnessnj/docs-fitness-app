@@ -163,6 +163,41 @@ export async function addContactToAudience(audienceId: string, email: string, fi
 // {ok, error?} result (unlike addContactToAudience's own best-effort
 // void) since this is the one newsletter-sync call site a caller actually
 // needs to react to the outcome of.
+// LEAD MAGNET ROUND: adds a brand-new lead the same way addContactToAudience
+// always has (unsubscribed: false, since there's nothing to preserve for a
+// contact that doesn't exist yet) — but if this email is ALREADY a known
+// contact, this never touches their own unsubscribed state at all, only
+// their first_name, so a lead who previously unsubscribed from The Weekly
+// Kettlebell is never silently resubscribed by filling out this form again
+// — the one explicit rule the brief sets for this flow. Deliberately
+// separate from addContactToAudience/setContactSubscribed (which the
+// Settings toggle and notify-new-signup's own checkbox both still use
+// unmodified, and both of which genuinely mean "subscribe me"); this
+// function's whole point is "sync their name, never change whether they get
+// marketing broadcasts."
+export async function addOrUpdateLeadContact(audienceId: string, email: string, firstName?: string): Promise<void> {
+  try {
+    const getRes = await fetch(`${RESEND_API}/audiences/${audienceId}/contacts/${encodeURIComponent(email)}`, {
+      headers: { Authorization: `Bearer ${getResendKey()}` },
+    });
+    if (getRes.ok) {
+      await fetch(`${RESEND_API}/audiences/${audienceId}/contacts/${encodeURIComponent(email)}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${getResendKey()}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ first_name: firstName }),
+      });
+      return;
+    }
+    // A GET for a contact that doesn't exist yet 404s — genuinely new,
+    // safe to add un-unsubscribed, the same end state addContactToAudience
+    // already produces for a fresh signup.
+    await addContactToAudience(audienceId, email, firstName);
+  } catch {
+    // Best-effort, same convention as addContactToAudience — never worth
+    // failing the signup/email send over.
+  }
+}
+
 export async function setContactSubscribed(
   audienceId: string,
   email: string,

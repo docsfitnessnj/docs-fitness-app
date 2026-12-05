@@ -3840,6 +3840,90 @@ alter table public.wod_completions add column if not exists edited_at timestampt
 alter table public.deck_completions add column if not exists edited_at timestamptz;
 
 -- ============================================================================
+-- LEAD MAGNET ROUND (migration_051) -- see that file's own top comment for
+-- the full reasoning behind every piece here: the public-files Storage
+-- bucket (Doc's own static downloads, uploaded by hand through the
+-- dashboard, not a member-content bucket like community-media/
+-- group-chat-media/story-media), lead_magnet_signups (written only by the
+-- lead-magnet-signup Edge Function's own service-role client, RLS enabled
+-- with zero policies for anon/authenticated), and
+-- lead_magnet_signup_counts() (the one admin-gated way anything else ever
+-- reads this table, Member Manager's own LEAD MAGNET count).
+-- ============================================================================
+
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('public-files', 'public-files', true, 52428800)
+on conflict (id) do nothing;
+
+drop policy if exists "public files are publicly viewable" on storage.objects;
+create policy "public files are publicly viewable"
+  on storage.objects for select
+  to public
+  using (bucket_id = 'public-files');
+
+drop policy if exists "only admin can upload a public file" on storage.objects;
+create policy "only admin can upload a public file"
+  on storage.objects for insert
+  to authenticated
+  with check (bucket_id = 'public-files' and public.is_admin(auth.uid()));
+
+drop policy if exists "only admin can replace a public file" on storage.objects;
+create policy "only admin can replace a public file"
+  on storage.objects for update
+  to authenticated
+  using (bucket_id = 'public-files' and public.is_admin(auth.uid()))
+  with check (bucket_id = 'public-files' and public.is_admin(auth.uid()));
+
+drop policy if exists "only admin can delete a public file" on storage.objects;
+create policy "only admin can delete a public file"
+  on storage.objects for delete
+  to authenticated
+  using (bucket_id = 'public-files' and public.is_admin(auth.uid()));
+
+create table if not exists public.lead_magnet_signups (
+  id uuid primary key default gen_random_uuid(),
+  email text not null,
+  first_name text,
+  ip_address text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.lead_magnet_signups enable row level security;
+-- Deliberately zero policies -- see migration_051.sql's own top comment.
+
+create index if not exists lead_magnet_signups_email_created_at_idx
+  on public.lead_magnet_signups (email, created_at desc);
+create index if not exists lead_magnet_signups_ip_created_at_idx
+  on public.lead_magnet_signups (ip_address, created_at desc);
+
+create or replace function public.lead_magnet_signup_counts()
+returns table (today bigint, this_week bigint, all_time bigint)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_today_start timestamptz;
+  v_week_start timestamptz;
+begin
+  if not public.is_admin(auth.uid()) then
+    return;
+  end if;
+
+  v_today_start := date_trunc('day', now() at time zone 'America/New_York') at time zone 'America/New_York';
+  v_week_start := v_today_start - (extract(isodow from (now() at time zone 'America/New_York'))::int - 1) * interval '1 day';
+
+  return query
+    select
+      (select count(*) from public.lead_magnet_signups where created_at >= v_today_start),
+      (select count(*) from public.lead_magnet_signups where created_at >= v_week_start),
+      (select count(*) from public.lead_magnet_signups);
+end;
+$$;
+
+grant execute on function public.lead_magnet_signup_counts() to authenticated;
+
+-- ============================================================================
 -- Everything above this line is the full backend. Run it once, in full.
 -- ============================================================================
 

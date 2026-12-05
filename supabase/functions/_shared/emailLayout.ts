@@ -56,6 +56,7 @@ export const HEADER_IMAGE_URL_BOOKED = `${APP_URL}/email-header-booked.png`; // 
 export const HEADER_IMAGE_URL_SPOT_CANCELED = `${APP_URL}/email-header-spot-canceled.png`; // Member cancellation confirmation — "YOUR SPOT IS CANCELED"
 export const HEADER_IMAGE_URL_IN = `${APP_URL}/email-header-in.png`; // Welcome emails, all three versions — "YOU'RE IN."
 export const HEADER_IMAGE_URL_3_DAYS_LEFT = `${APP_URL}/email-header-3-days-left.png`; // Trial ending reminder — "3 DAYS LEFT"
+export const HEADER_IMAGE_URL_GUIDE = `${APP_URL}/email-header-guide.png`; // KB Size Guide delivery email — "YOUR GUIDE IS HERE"
 
 // public/email-cta-open-the-app.png (480x104, a 2x render for the real
 // 240x52 display slot) — the owner's own approved gold-rounded-rect/

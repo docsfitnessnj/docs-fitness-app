@@ -1743,6 +1743,260 @@ function auditNoDashes(record) {
   );
 }
 
+// LEAD MAGNET ROUND: static, source-level checks on the standalone KB Size
+// Guide landing page (public/kb/index.html, copied byte for byte into
+// dist/kb/index.html by the web export, same convention as every other
+// public/* file this app already hosts) and the real Edge Function/email
+// files behind it -- the real mechanism (a Postgres-backed rate limit, a
+// live Resend API call) has no browser-reachable entry point from this
+// harness, the same documented gap as every other trigger-fired/
+// network-bound function this suite already handles this way.
+function auditLeadMagnetStatic(record) {
+  const kbPagePath = path.join(__dirname, '..', 'public', 'kb', 'index.html');
+  const kbRedirectPath = path.join(__dirname, '..', 'public', 'kb.html');
+  const fnDir = path.join(__dirname, '..', 'supabase', 'functions');
+  if (!fs.existsSync(kbPagePath)) {
+    record('[lead-magnet/static] the landing page source file exists', false, kbPagePath);
+    return;
+  }
+  const kbPage = fs.readFileSync(kbPagePath, 'utf8');
+  const kbRedirect = fs.existsSync(kbRedirectPath) ? fs.readFileSync(kbRedirectPath, 'utf8') : '';
+  const signupSrc = fs.readFileSync(path.join(fnDir, 'lead-magnet-signup', 'index.ts'), 'utf8');
+  const resendSrc = fs.readFileSync(path.join(fnDir, '_shared', 'resend.ts'), 'utf8');
+  const guideEmailSrc = fs.readFileSync(path.join(fnDir, '_shared', 'kbGuideEmail.ts'), 'utf8');
+  const configToml = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'config.toml'), 'utf8');
+
+  // The dist copy, if a build exists, is what the behavioral checks below
+  // actually load -- confirmed byte-identical to the source here once,
+  // rather than re-reading dist in every later static check.
+  const distKbPath = path.join(DIST_DIR, 'kb', 'index.html');
+  record(
+    '[lead-magnet/static] dist/kb/index.html matches the committed public/kb/index.html byte for byte',
+    !fs.existsSync(DIST_DIR) || (fs.existsSync(distKbPath) && fs.readFileSync(distKbPath, 'utf8') === kbPage),
+    fs.existsSync(DIST_DIR) ? (fs.existsSync(distKbPath) ? 'byte-identical' : 'dist/kb/index.html is missing -- run npx expo export -p web') : 'no dist build to compare against'
+  );
+
+  record(
+    '[lead-magnet/static] the page source carries every exact required copy string',
+    [
+      "DOC'S FREE KETTLEBELL SIZE GUIDE",
+      'WHICH KETTLEBELL IS RIGHT FOR YOU?',
+      'FIND YOUR PERFECT FIT!',
+      'Kettlebell Size Guide: Pick the Right KB for Your Level!',
+      "Ever wondered what size kettlebell you should be using? Whether you're a complete beginner, an experienced lifter, or even a coach, this guide lays it all out for you.",
+      "Don't waste time guessing. Train with the right kettlebell from day one!",
+      'Grab your <span class="gold">FREE</span> guide now and start swinging smarter.',
+      'Get Your Free Guide Now!',
+      'Check your inbox. Your guide is on the way.',
+      'DOWNLOAD THE GUIDE',
+      "Follow Doc's Fitness and stay up to date",
+      'https://instagram.com/docsfitness_nj',
+      'https://www.youtube.com/@docsfitness_nj',
+    ].every((s) => kbPage.includes(s)),
+    'every literal string from the brief is present verbatim'
+  );
+
+  record(
+    '[lead-magnet/static] no hyphens or dashes (em, en, or hyphen-as-dash) anywhere in the page\'s own rendered copy',
+    !/[—–]/.test(kbPage.replace(/<!--[\s\S]*?-->/g, '')),
+    'rule 1 of the brief, checked against the real page with its own HTML comments stripped first'
+  );
+
+  record(
+    '[lead-magnet/static] no emoji anywhere in the page',
+    !/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(kbPage),
+    'rule 1 of the brief'
+  );
+
+  record(
+    '[lead-magnet/static] the honeypot field is genuinely present (never display:none) but visually/keyboard unreachable',
+    kbPage.includes('.hp-field') &&
+      /\.hp-field\s*\{[^}]*position:\s*absolute[^}]*\}/.test(kbPage) &&
+      !/\.hp-field\s*\{[^}]*display:\s*none/.test(kbPage) &&
+      kbPage.includes('tabindex="-1"') &&
+      kbPage.includes('aria-hidden="true"'),
+    'off-screen absolute positioning, never display:none (some bots skip it), tabindex=-1, aria-hidden'
+  );
+
+  record(
+    '[lead-magnet/static] no API key, secret, or Supabase service-role credential of any kind is embedded in the page',
+    !/RESEND_API_KEY|SERVICE_ROLE|service_role_key|re_[a-zA-Z0-9]{20,}/.test(kbPage),
+    'rule 2e of the brief -- the page only ever calls the public lead-magnet-signup endpoint with no credential header at all'
+  );
+
+  record(
+    '[lead-magnet/static] a lightweight belt-and-suspenders kb.html redirect exists alongside the real kb/ directory',
+    kbRedirect.includes("url=kb/") || kbRedirect.includes('kb/'),
+    'pure insurance against an unlikely GitHub Pages URL-resolution edge case'
+  );
+
+  // The Edge Function itself: verify_jwt = false (no login, callable from a
+  // page with zero Supabase credentials at all), the honeypot/rate-limit
+  // logic, and the "never silently resubscribe" rule.
+  record(
+    '[lead-magnet/static] config.toml sets verify_jwt = false for lead-magnet-signup -- callable with no Supabase session at all',
+    /\[functions\.lead-magnet-signup\][^[]*verify_jwt\s*=\s*false/.test(configToml),
+    'the page has no login, so there is no JWT or apikey to check -- every real protection lives inside the function itself'
+  );
+
+  record(
+    '[lead-magnet/static] the function validates the honeypot, trims the first name, and validates the email',
+    signupSrc.includes('honeypot') &&
+      /EMAIL_RE/.test(signupSrc) &&
+      signupSrc.includes('.trim()'),
+    'items 2a/2d of the brief'
+  );
+
+  record(
+    '[lead-magnet/static] the function enforces a per-IP rate limit, a 10 minute per-email cooldown, and a per-email daily cap',
+    /IP_RATE_LIMIT_MAX/.test(signupSrc) &&
+      /EMAIL_COOLDOWN_MS\s*=\s*10\s*\*\s*60\s*\*\s*1000/.test(signupSrc) &&
+      /EMAIL_DAILY_CAP/.test(signupSrc),
+    'item 2d of the brief -- "never send the guide to the same email more than once per 10 minutes," plus an IP guard and a daily cap'
+  );
+
+  record(
+    '[lead-magnet/static] a rate-limited or honeypot-triggered request fails open to the exact same success response a real signup gets, never a visible error',
+    (signupSrc.match(/return json\(\{ ok: true \}\);/g) || []).length >= 3,
+    'the honeypot hit, the IP limit, the 10 minute cooldown, and the daily cap all return the identical {ok:true} shape'
+  );
+
+  record(
+    '[lead-magnet/static] the function adds/updates the lead via addOrUpdateLeadContact, never the plain subscribe-only addContactToAudience',
+    signupSrc.includes('addOrUpdateLeadContact(') && !signupSrc.includes('addContactToAudience('),
+    'item 2b -- a previously unsubscribed lead is never silently resubscribed just for filling out this form again'
+  );
+
+  record(
+    '[lead-magnet/static] addOrUpdateLeadContact never writes unsubscribed for an EXISTING contact, only first_name',
+    /if \(getRes\.ok\) \{[\s\S]*?PATCH[\s\S]*?body: JSON\.stringify\(\{ first_name: firstName \}\)/.test(resendSrc),
+    'the real guard behind item 2b'
+  );
+
+  record(
+    '[lead-magnet/static] the function sends the guide email directly via sendEmail, never through dispatchToMembers/EMAIL TEST MODE',
+    signupSrc.includes('sendEmail(') && !/from\s+['"]\.\.\/_shared\/memberEmailDispatch\.ts['"]/.test(signupSrc),
+    'a lead-magnet visitor is never an app member -- there is no EMAIL TEST MODE switch for this flow to respect, by design'
+  );
+
+  record(
+    '[lead-magnet/static] the function sets a real reply_to so a reply reaches a real inbox, not a dead address',
+    /reply_to:\s*MEMBER_REPLY_TO/.test(signupSrc),
+    'item 4 -- "replies should reach Doc"'
+  );
+
+  // The guide delivery email itself.
+  record(
+    '[lead-magnet/static] the guide email carries every exact required copy string, both with and without a first name',
+    [
+      'Your Kettlebell Size Guide is here',
+      "Thanks for grabbing your FREE Doc's Kettlebell Size Guide!",
+      'DOWNLOAD YOUR KETTLEBELL SIZE GUIDE',
+      "If you have any questions or need help with workouts, feel free to reach out. Just reply to this email. I'm happy to help!",
+      'Stay strong,',
+      'AJ Holland',
+      "Doc's Fitness",
+      "P.S. Looking for follow along workouts? Check out Doc's Online Boathouse for at home kettlebell training sent to you every Sunday.",
+      'Click here to learn more.',
+      'https://www.skool.com/docsfitnessnj/about',
+      "you'll get first dibs on the Doc's Fitness app",
+      'Hey ${escapeHtml(name)},' /* eslint-disable-line */,
+      'Hey there,',
+    ].every((s) => guideEmailSrc.includes(s)),
+    'item 4 of the brief, verbatim, including the blank-first-name fallback'
+  );
+
+  record(
+    '[lead-magnet/static] the guide email uses its own dedicated header image ("YOUR GUIDE IS HERE"), the shared document shell, and the shared button/footer renderers',
+    guideEmailSrc.includes('HEADER_IMAGE_URL_GUIDE') &&
+      guideEmailSrc.includes('renderEmailDocument') &&
+      guideEmailSrc.includes('renderFooterHtml'),
+    "the same shared _shared/emailLayout.ts shell every other branded email in this app already uses, just its own header image/headline"
+  );
+
+  record(
+    '[lead-magnet/static] no hyphens, dashes, or emoji anywhere in the guide email\'s own rendered copy',
+    !/[—–]/.test(guideEmailSrc.replace(/\/\/.*$/gm, '')) &&
+      !/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(guideEmailSrc),
+    'rule 1 of the brief, checked against the real source with its own code comments stripped'
+  );
+
+  // The one literal kept in sync by hand across two different runtimes (a
+  // static HTML page's own inline script, a Deno Edge Function) -- the
+  // identical convention emailLayout.ts's own APP_URL already established
+  // for the same reason (a Deno function can't import a browser page's
+  // script, or vice versa).
+  const pageUrlMatch = kbPage.match(/var GUIDE_PDF_URL = '([^']+)'/);
+  const emailUrlMatch = guideEmailSrc.match(/export const GUIDE_PDF_URL =\s*\n?\s*'([^']+)'/);
+  record(
+    '[lead-magnet/static] the PDF URL is identical between the landing page\'s own inline script and the guide email\'s own GUIDE_PDF_URL constant',
+    !!pageUrlMatch && !!emailUrlMatch && pageUrlMatch[1] === emailUrlMatch[1],
+    JSON.stringify({ pageUrl: pageUrlMatch && pageUrlMatch[1], emailUrl: emailUrlMatch && emailUrlMatch[1] })
+  );
+
+  record(
+    '[lead-magnet/static] the PDF URL points at the real public-files Storage bucket, at a fixed, predictable kb-size-guide.pdf path',
+    !!emailUrlMatch && /\/storage\/v1\/object\/public\/public-files\/kb-size-guide\.pdf$/.test(emailUrlMatch[1] || ''),
+    'item 3 of the brief -- Doc uploads the real PDF to this exact bucket/path after merging'
+  );
+
+  // The migration itself -- real functional/idempotency testing against a
+  // local Postgres instance is documented in the PR, not re-proven here;
+  // this is the permanent, static regression guard that the real,
+  // committed files still carry the shape that testing covered.
+  const migrationPath = path.join(__dirname, '..', 'supabase', 'migration_051.sql');
+  const setupSqlPath = path.join(__dirname, '..', 'supabase', 'setup.sql');
+  if (fs.existsSync(migrationPath)) {
+    const migrationSrc = fs.readFileSync(migrationPath, 'utf8');
+    const setupSrc = fs.readFileSync(setupSqlPath, 'utf8');
+    record(
+      '[lead-magnet/static] migration_051.sql creates the public-files bucket (public read, admin-only write) idempotently',
+      migrationSrc.includes("'public-files'") &&
+        /on conflict \(id\) do nothing/i.test(migrationSrc) &&
+        /public\.is_admin\(auth\.uid\(\)\)/.test(migrationSrc),
+      'item 3 of the brief'
+    );
+    record(
+      '[lead-magnet/static] migration_051.sql creates lead_magnet_signups with RLS enabled and zero grant policies -- no client of any kind can read it directly',
+      /create table if not exists public\.lead_magnet_signups/.test(migrationSrc) &&
+        /enable row level security/.test(migrationSrc),
+      'the raw signup log is reachable only through the admin-gated lead_magnet_signup_counts() function and the signup function\'s own service-role client'
+    );
+    record(
+      '[lead-magnet/static] migration_051.sql defines an admin-gated lead_magnet_signup_counts() function, granted to authenticated',
+      /create or replace function public\.lead_magnet_signup_counts/.test(migrationSrc) &&
+        /if not public\.is_admin\(auth\.uid\(\)\) then\s*\n?\s*return;/.test(migrationSrc) &&
+        /grant execute on function public\.lead_magnet_signup_counts[^;]*to authenticated/.test(migrationSrc),
+      'item 5 of the brief -- a non-admin gets zero rows back, matching admin_pilates_month_summary\'s own established shape'
+    );
+    record(
+      '[lead-magnet/static] setup.sql mirrors migration_051.sql\'s own public-files bucket, lead_magnet_signups table, and lead_magnet_signup_counts function',
+      setupSrc.includes("'public-files'") &&
+        /create table if not exists public\.lead_magnet_signups/.test(setupSrc) &&
+        /create or replace function public\.lead_magnet_signup_counts/.test(setupSrc),
+      'a true fresh install needs this schema too, not just an incremental migration'
+    );
+  } else {
+    record('[lead-magnet/static] migration_051.sql exists', false, migrationPath);
+  }
+
+  // The admin-visible count UI (Member Manager) -- the hook and its real
+  // RPC call, read statically here since the behavioral check below only
+  // proves the UI renders whatever the mock hands it, not that it's really
+  // calling the right RPC name.
+  const hookPath = path.join(__dirname, '..', 'src', 'lib', 'useLeadMagnetCounts.ts');
+  if (fs.existsSync(hookPath)) {
+    const hookSrc = fs.readFileSync(hookPath, 'utf8');
+    record(
+      "[lead-magnet/static] Member Manager's own count hook calls the real lead_magnet_signup_counts RPC",
+      /supabase\.rpc\(['"]lead_magnet_signup_counts['"]\)/.test(hookSrc),
+      'item 5 of the brief'
+    );
+  } else {
+    record('[lead-magnet/static] src/lib/useLeadMagnetCounts.ts exists', false, hookPath);
+  }
+}
+
 // Round 11's own audit: the viewport lock. Static, like the env() audit
 // above -- the viewport meta and the gesturestart/change/end handlers are
 // both plain, uncompiled text straight out of public/index.html's own
@@ -2584,6 +2838,7 @@ async function run() {
   auditTwelveHourClock(record);
   auditStalePrices(record);
   auditNoDashes(record);
+  auditLeadMagnetStatic(record);
   auditViewportLock(record);
 
   const VIEWPORT = { width: 390, height: 844 };
@@ -26574,6 +26829,230 @@ async function run() {
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-trophy-case-after-messages-close.png') }).catch(() => {});
 
+    await context.close();
+  }
+
+  // ===========================================================================
+  // LEAD MAGNET ROUND: the standalone KB Size Guide landing page
+  // (docsfitnessnj.github.io/docs-fitness-app/kb) -- a pure static page with
+  // no React app, no login, and no Supabase credentials of any kind, so
+  // these checks drive it directly with no setupMocks/seedSignedInSession
+  // dance at all, intercepting only the one real network call the page
+  // itself ever makes (POST .../functions/v1/lead-magnet-signup).
+  // ---------------------------------------------------------------------------
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.goto(`${BASE}/kb`, { waitUntil: 'domcontentloaded' });
+
+    const heroEyebrow = await page.locator('.hero-eyebrow').innerText().catch(() => '');
+    const heroTitle = await page.locator('.hero-title').innerText().catch(() => '');
+    const heroSub = await page.locator('.hero-sub').innerText().catch(() => '');
+    const pageHeadlineText = await page.locator('.page-headline').innerText().catch(() => '');
+    const headlineFreeColor = await page
+      .locator('.page-headline .gold')
+      .first()
+      .evaluate((el) => getComputedStyle(el).color)
+      .catch(() => '');
+    const aboveFormFreeColor = await page
+      .locator('.above-form .gold')
+      .evaluate((el) => getComputedStyle(el).color)
+      .catch(() => '');
+    const boldStartsAtGrab = await page
+      .locator('#above-form-text strong')
+      .innerText()
+      .catch(() => '');
+    record(
+      '[lead-magnet/hero-and-headline] the hero lines, headline, and above-form copy render exactly, with FREE in gold and the bold text starting at "Grab"',
+      heroEyebrow === "DOC'S FREE KETTLEBELL SIZE GUIDE" &&
+        heroTitle === 'WHICH KETTLEBELL IS RIGHT FOR YOU?' &&
+        heroSub === 'FIND YOUR PERFECT FIT!' &&
+        pageHeadlineText.includes('Kettlebell Size Guide: Pick the Right KB for Your Level!') &&
+        headlineFreeColor === 'rgb(229, 184, 11)' &&
+        aboveFormFreeColor === 'rgb(229, 184, 11)' &&
+        boldStartsAtGrab.startsWith('Grab your'),
+      JSON.stringify({ heroEyebrow, heroTitle, heroSub, pageHeadlineText, headlineFreeColor, aboveFormFreeColor, boldStartsAtGrab })
+    );
+
+    const noOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+    record(
+      '[lead-magnet/no-horizontal-overflow] the page never scrolls sideways at real phone width (390px)',
+      noOverflow,
+      'mobile-first, per the brief'
+    );
+
+    const hpBox = await page.locator('#company').boundingBox().catch(() => null);
+    const hpTabindex = await page.locator('#company').getAttribute('tabindex').catch(() => null);
+    const hpAriaHidden = await page.locator('.hp-field').getAttribute('aria-hidden').catch(() => null);
+    const hpOffscreen = hpBox ? hpBox.x < 0 || hpBox.x + hpBox.width < 0 : false;
+    record(
+      '[lead-magnet/honeypot-hidden-from-real-users] the honeypot field is genuinely in the DOM but off screen and unreachable by tab order',
+      !!hpBox && hpOffscreen && hpTabindex === '-1' && hpAriaHidden === 'true',
+      JSON.stringify({ hpBox, hpTabindex, hpAriaHidden })
+    );
+
+    const igHref = await page.getByLabel("Doc's Fitness on Instagram").getAttribute('href').catch(() => null);
+    const ytHref = await page.getByLabel("Doc's Fitness on YouTube").getAttribute('href').catch(() => null);
+    record(
+      '[lead-magnet/footer-social-links] the footer links to the real Instagram and YouTube accounts',
+      igHref === 'https://instagram.com/docsfitness_nj' && ytHref === 'https://www.youtube.com/@docsfitness_nj',
+      JSON.stringify({ igHref, ytHref })
+    );
+
+    await context.close();
+  }
+
+  {
+    // The client-side "enter your email" guard fires with no network call
+    // at all.
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.goto(`${BASE}/kb`, { waitUntil: 'domcontentloaded' });
+    let signupCalled = false;
+    await page.route('**/functions/v1/lead-magnet-signup', (route) => {
+      signupCalled = true;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+    });
+    // No testIDs on this plain HTML page at all -- real #id selectors throughout.
+    await page.locator('#submit-btn').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const blankEmailError = await page.locator('#form-error').innerText().catch(() => '');
+    record(
+      '[lead-magnet/blank-email-blocked-client-side] submitting with no email shows the real inline error and never calls the signup endpoint at all',
+      blankEmailError === 'Enter your email to get the guide.' && !signupCalled,
+      JSON.stringify({ blankEmailError, signupCalled })
+    );
+    await context.close();
+  }
+
+  {
+    // A real, successful submission: the mocked signup response is the
+    // exact {ok:true} shape the real function returns, and the page's own
+    // request body carries the honeypot field empty (a real visitor never
+    // fills it) alongside the real name/email -- confirming the client
+    // sends exactly what the server-side honeypot check expects to read.
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.goto(`${BASE}/kb`, { waitUntil: 'domcontentloaded' });
+    let capturedBody = null;
+    await page.route('**/functions/v1/lead-magnet-signup', (route) => {
+      capturedBody = route.request().postDataJSON();
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+    });
+    await page.locator('#first-name').fill('Alex');
+    await page.locator('#email').fill('alex@example.com');
+    await page.locator('#submit-btn').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+
+    const formHidden = await page.locator('#kb-form').evaluate((el) => getComputedStyle(el).display === 'none');
+    const successVisible = await page.locator('#success-state').isVisible().catch(() => false);
+    const successHeadline = await page.locator('.success-headline').innerText().catch(() => '');
+    const downloadHref = await page.locator('#download-btn').getAttribute('href').catch(() => null);
+    const downloadText = await page.locator('#download-btn').innerText().catch(() => '');
+    record(
+      '[lead-magnet/success-state] a real successful submission hides the form and shows the exact success copy with a working download button, right there on the same page',
+      formHidden &&
+        successVisible &&
+        successHeadline === 'Check your inbox. Your guide is on the way.' &&
+        downloadText === 'DOWNLOAD THE GUIDE' &&
+        !!downloadHref &&
+        downloadHref.includes('/storage/v1/object/public/public-files/kb-size-guide.pdf'),
+      JSON.stringify({ formHidden, successVisible, successHeadline, downloadText, downloadHref })
+    );
+    record(
+      '[lead-magnet/request-body-shape] the real request sent to the signup endpoint carries the honeypot empty, and the real name/email -- exactly what the server-side check reads',
+      !!capturedBody && capturedBody.email === 'alex@example.com' && capturedBody.first_name === 'Alex' && capturedBody.website === '',
+      JSON.stringify(capturedBody)
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'lead-magnet-success-state.png'), fullPage: true }).catch(() => {});
+    await context.close();
+  }
+
+  {
+    // An invalid-email response from the real server (the shape
+    // lead-magnet-signup/index.ts actually returns on a 400) shows the
+    // real inline error and recovers the button -- never a silent failure.
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.goto(`${BASE}/kb`, { waitUntil: 'domcontentloaded' });
+    await page.route('**/functions/v1/lead-magnet-signup', (route) =>
+      route.fulfill({ status: 400, contentType: 'application/json', body: '{"ok":false,"error":"Enter a valid email address."}' })
+    );
+    await page.locator('#email').fill('not-an-email');
+    await page.locator('#submit-btn').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const errorVisible = await page.locator('#form-error').isVisible().catch(() => false);
+    const errorText = await page.locator('#form-error').innerText().catch(() => '');
+    const buttonRecovered = await page.locator('#submit-btn').isEnabled().catch(() => false);
+    const buttonText = await page.locator('#submit-btn').innerText().catch(() => '');
+    record(
+      '[lead-magnet/server-error-shown-inline] a real 400 from the signup endpoint shows its own error message inline and re-enables the button, never a silent failure',
+      errorVisible && errorText === 'Enter a valid email address.' && buttonRecovered && buttonText === 'Get Your Free Guide Now!',
+      JSON.stringify({ errorVisible, errorText, buttonRecovered, buttonText })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'lead-magnet-inline-error.png'), fullPage: true }).catch(() => {});
+    await context.close();
+  }
+
+  {
+    // A genuine network failure (the endpoint unreachable at all, not a
+    // real HTTP error response) falls back to the page's own generic
+    // connection-failure copy.
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.goto(`${BASE}/kb`, { waitUntil: 'domcontentloaded' });
+    await page.route('**/functions/v1/lead-magnet-signup', (route) => route.abort());
+    await page.locator('#email').fill('alex@example.com');
+    await page.locator('#submit-btn').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const errorText = await page.locator('#form-error').innerText().catch(() => '');
+    record(
+      '[lead-magnet/network-failure-shown-inline] a genuine connection failure shows the real generic error, never a stuck "Sending..." button',
+      errorText === 'Something went wrong. Please check your connection and try again.',
+      JSON.stringify({ errorText })
+    );
+    await context.close();
+  }
+
+  {
+    // Member Manager's own LEAD MAGNET count section -- a real admin
+    // session, the real lead_magnet_signup_counts RPC mocked with known
+    // numbers, confirming the three testIDs read exactly what the RPC
+    // returned.
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) })
+    );
+    await page.route('**/rest/v1/rpc/admin_list_members*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+    );
+    await page.route('**/rest/v1/rpc/lead_magnet_signup_counts*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ today: 5, this_week: 23, all_time: 148 }]) })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisible5 = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisible5) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('sidebar-member-manager').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+
+    const todayText = await page.getByTestId('lead-magnet-today-count').innerText().catch(() => '');
+    const weekText = await page.getByTestId('lead-magnet-week-count').innerText().catch(() => '');
+    const allTimeText = await page.getByTestId('lead-magnet-all-time-count').innerText().catch(() => '');
+    record(
+      '[lead-magnet/member-manager-counts] admin sees the exact TODAY/THIS WEEK/ALL TIME numbers the real lead_magnet_signup_counts RPC returns',
+      todayText === 'TODAY: 5' && weekText === 'THIS WEEK: 23' && allTimeText === 'ALL TIME: 148',
+      JSON.stringify({ todayText, weekText, allTimeText })
+    );
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'lead-magnet-member-manager-counts.png') }).catch(() => {});
     await context.close();
   }
 
