@@ -27278,7 +27278,21 @@ async function run() {
   // such filter, and would have genuinely gotten every booking back, the
   // same way real Postgres RLS would legitimately hand an admin session).
   {
-    const sharedOffset = offsetToWeekday(1);
+    // offsetToWeekday(1) || 7 -- the exact SATURDAY_OFFSET-style fallback
+    // this file already established elsewhere: a plain offsetToWeekday(1)
+    // can resolve to 0 (today) if the suite happens to run ON a real
+    // Monday, and this fixture's own fixed 5:30am clock time then falls
+    // outside AdminRosterScreen's own "upcoming" window the moment "now"
+    // (whatever time of day the suite actually runs) is past 6:30am --
+    // confirmed directly: a real Monday-afternoon run of this exact block
+    // put the session roughly 12 hours in the past, which the roster's
+    // own `startAt >= now - 1hr` filter correctly excludes, and
+    // roster-class-sess-admin-view was never rendered at all. Pushing a
+    // full week out whenever today already IS the target weekday removes
+    // the whole class of flakiness -- DayPanel's own date-strip half of
+    // this check has no such "not in the past" requirement and is
+    // unaffected either way.
+    const sharedOffset = offsetToWeekday(1) || 7;
     const sharedSession = makeSessionFixture({
       id: 'sess-admin-view',
       classKey: 'mwf-530a',
