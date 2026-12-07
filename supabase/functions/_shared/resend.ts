@@ -180,8 +180,25 @@ async function fetchGlobalContact(email: string): Promise<{ exists: true; unsubs
 
 // POST /contacts — creates a brand-new GLOBAL contact. CreateContactOptions
 // directly accepts a `segments` array, so a fresh contact can be created
-// and added to the segment in the one call (confirmed in Resend's own
-// current OpenAPI schema).
+// and added to the segment in the one call.
+//
+// FIX ROUND follow-up: each entry in that array has to be an OBJECT
+// carrying the segment's own id — `[{ id: segmentId }]`, never a bare
+// string. Resend's machine-readable openapi.json spec says
+// `segments.items.type === "string"`, which is simply wrong for this one
+// field — confirmed directly against Resend's own live, human-rendered
+// docs page for this exact endpoint (resend.com/docs/api-reference/
+// contacts/create-contact), whose own embedded example payload reads
+// `"segments":[{"id":"<string>"}]` and whose own field description reads
+// "Array of objects. Each object must contain the ID of the segment that
+// you'd like to add the contact to." This is the real root cause of the
+// two production 422s a bare string array produced
+// (`{"statusCode":422,"message":"Invalid input: expected object, received
+// string"}`) for every genuinely NEW contact this app ever tried to
+// create — an existing contact never hit this path at all, since it goes
+// through patchGlobalContact + addContactToSegment instead, which is
+// exactly why Doc's own (already-existing) contact synced fine while two
+// brand-new lead-magnet signups did not.
 async function createGlobalContact(
   email: string,
   firstName: string | undefined,
@@ -192,7 +209,7 @@ async function createGlobalContact(
     const res = await fetch(`${RESEND_API}/contacts`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${getResendKey()}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, first_name: firstName, unsubscribed, segments: [segmentId] }),
+      body: JSON.stringify({ email, first_name: firstName, unsubscribed, segments: [{ id: segmentId }] }),
     });
     if (res.ok) return { ok: true };
     const body = await res.text().catch(() => '');
