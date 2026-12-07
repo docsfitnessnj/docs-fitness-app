@@ -152,7 +152,20 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
       supabase
         .from('class_bookings')
         .select('id, session_id, payment_method, class_sessions(start_at)')
-        .eq('status', 'booked'),
+        .eq('status', 'booked')
+        // FIX ROUND: this is MY bookings, for EVERY account including
+        // admin — without a user_id filter, RLS still scopes a plain
+        // member correctly ("a member reads their own bookings, admin
+        // reads all," migration_023.sql), but that same policy's own
+        // admin-reads-all clause meant an admin session got every OTHER
+        // member's booking rows back too, making the schedule show
+        // "YOU'RE IN" on classes the admin never booked, and CANCEL on one
+        // of those rows correctly 404'd server-side (cancel_class_booking
+        // requires user_id = auth.uid()). AdminRosterScreen's own PAST tab
+        // deliberately reads every booking for a set of sessions the same
+        // unfiltered way — that's a genuinely different job (an admin
+        // roster view, not "my bookings") and stays untouched.
+        .eq('user_id', user.id),
       supabase.from('class_bookings').select('id', { count: 'exact', head: true }),
       supabase.from('in_person_purchases').select('id', { count: 'exact', head: true }).eq('plan', 'drop_in'),
     ]);

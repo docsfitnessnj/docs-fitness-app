@@ -27253,6 +27253,155 @@ async function run() {
     await context.close();
   }
 
+  // ---------------------------------------------------------------------
+  // ADMIN BOOKING DISPLAY FIX: ClassBookingContext.tsx's own refetch()
+  // read class_bookings with `.eq('status', 'booked')` and NO user_id
+  // filter at all. A plain member's query is still correctly scoped by
+  // RLS ("a member reads their own bookings, admin reads all",
+  // migration_023.sql) -- but that same policy's own admin-reads-all
+  // clause meant an admin session's unfiltered query got EVERY member's
+  // booking rows back, not just the admin's own, so the schedule showed
+  // YOU'RE IN on classes the admin never booked, and tapping CANCEL on one
+  // 404'd server-side (cancel_class_booking requires user_id = auth.uid()).
+  //
+  // registerClassBookingMocks' own shared class_bookings GET route
+  // (used by every other [booking/*] check in this file) deliberately
+  // can't catch this: it hardcodes its own filter to whichever userId was
+  // passed to it at setup time, regardless of what the real request's own
+  // query string actually says -- so it would mask this exact bug whether
+  // the real app sent a user_id filter or not. This block registers its
+  // OWN class_bookings route instead, reading the real request's own
+  // user_id query param the same "honor what the real request actually
+  // asked for" way makeUpstairsBookingsRoute already established --
+  // exactly the one thing that can tell the fixed code (which now sends
+  // `user_id=eq.<adminId>`) apart from the reverted code (which sent no
+  // such filter, and would have genuinely gotten every booking back, the
+  // same way real Postgres RLS would legitimately hand an admin session).
+  {
+    const sharedOffset = offsetToWeekday(1);
+    const sharedSession = makeSessionFixture({
+      id: 'sess-admin-view',
+      classKey: 'mwf-530a',
+      className: 'Dawn Patrol',
+      classType: 'Kettlebell Strength',
+      capacity: 50,
+      date: dateAtOffsetDays(sharedOffset, 5, 30),
+    });
+    const state = createClassBookingState([sharedSession]);
+    // A real booking belonging to a DIFFERENT member -- never the admin
+    // signed in below.
+    state.bookings.push({
+      id: 'other-member-booking',
+      session_id: sharedSession.id,
+      user_id: OTHER_MEMBER_A,
+      status: 'booked',
+      payment_method: 'unlimited',
+      booked_at: new Date().toISOString(),
+    });
+
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) })
+    );
+    await page.route('**/rest/v1/rpc/ensure_class_sessions*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: 'null' }));
+    await page.route('**/rest/v1/rpc/class_sessions_with_availability*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state.sessions.map((s) => sessionAvailabilityRow(state, s))) })
+    );
+    let lastBookingsRequestUrl = null;
+    await page.route('**/rest/v1/class_bookings*', (route) => {
+      if (route.request().method() === 'HEAD') {
+        return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'content-range': '*/0' }, body: '' });
+      }
+      const url = new URL(route.request().url());
+      lastBookingsRequestUrl = url.toString();
+      const userIdFilter = url.searchParams.get('user_id'); // e.g. "eq.<id>", or null if the query sent no filter at all
+      const rows = state.bookings.filter((b) => {
+        if (b.status !== 'booked') return false;
+        // No filter sent at all is exactly the pre-fix shape -- real
+        // Postgres RLS would legitimately hand an admin session every
+        // booking in that case, which is what this mock reproduces.
+        if (!userIdFilter) return true;
+        return `eq.${b.user_id}` === userIdFilter;
+      });
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(
+          rows.map((b) => ({ id: b.id, session_id: b.session_id, payment_method: b.payment_method, class_sessions: { start_at: sharedSession.start_at } }))
+        ),
+      });
+    });
+    await page.route('**/rest/v1/in_person_purchases*', (route) => {
+      if (route.request().method() === 'HEAD') return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'content-range': '*/0' }, body: '' });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
+    });
+    await page.route('**/rest/v1/rpc/cancel_class_booking*', (route) => {
+      const reqBody = route.request().postDataJSON() || {};
+      const booking = state.bookings.find((b) => b.id === reqBody.p_booking_id);
+      if (!booking || booking.user_id !== USER_ID || booking.status !== 'booked') {
+        return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'NOT_FOUND: booking not found' }) });
+      }
+      booking.status = 'cancelled';
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ payment_method: booking.payment_method, needs_stripe_refund: false, stripe_checkout_session_id: null }]),
+      });
+    });
+    // admin_class_roster -- the real roster RPC the admin's CLASS ROSTER
+    // screen actually reads, untouched by this round's own fix, so the
+    // other member's booking must still show up there regardless.
+    await page.route('**/rest/v1/rpc/admin_class_roster*', (route) => {
+      const reqBody = route.request().postDataJSON() || {};
+      const rows = state.bookings
+        .filter((b) => b.session_id === reqBody.p_session_id && b.status === 'booked')
+        .map((b) => ({
+          booking_id: b.id,
+          user_id: b.user_id,
+          display_name: DISPLAY_NAMES[b.user_id] ?? 'Member',
+          payment_method: b.payment_method,
+          booked_at: b.booked_at,
+          is_first_class: false,
+        }));
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
+    });
+
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.getByTestId(`date-strip-cell-${sharedOffset}`).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    const signUpVisible = await page.getByTestId('sign-up-mwf-530a').isVisible().catch(() => false);
+    const signUpText = await page.getByTestId('sign-up-mwf-530a').innerText().catch(() => null);
+    const cancelVisible = await page.getByTestId('cancel-class-mwf-530a').isVisible().catch(() => false);
+    const requestFilteredToAdminOwnId = !!lastBookingsRequestUrl && lastBookingsRequestUrl.includes(`user_id=eq.${USER_ID}`);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'admin-booking-fix-sign-up.png') }).catch(() => {});
+    record(
+      "[admin-booking-fix/schedule] an admin whose own session has another member's booking sees SIGN UP, never YOU'RE IN -- the real class_bookings request genuinely filters to the admin's own user_id now",
+      signUpVisible && signUpText === 'SIGN UP' && !cancelVisible && requestFilteredToAdminOwnId,
+      JSON.stringify({ signUpVisible, signUpText, cancelVisible, requestFilteredToAdminOwnId, lastBookingsRequestUrl })
+    );
+
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByText('CLASS ROSTER', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('roster-class-sess-admin-view').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const rosterText = await page.getByTestId('roster-class-sess-admin-view').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'admin-booking-fix-roster.png') }).catch(() => {});
+    record(
+      "[admin-booking-fix/roster] the admin roster, reading its own unrelated admin_class_roster RPC, still lists the other member's booking on that same session",
+      rosterText.includes(DISPLAY_NAMES[OTHER_MEMBER_A]),
+      JSON.stringify({ rosterText })
+    );
+
+    await context.close();
+  }
+
   await browser.close();
   console.log('\n=== SUMMARY ===');
   const failed = results.filter((r) => !r.pass);
