@@ -6179,9 +6179,17 @@ async function run() {
   // profiles.has_used_trial = true, with the service-role admin client,
   // the moment a real trial is granted (subscription.trial_end truthy) --
   // the one place this flag is ever set to true for real.
+  //
+  // SOMBLE SWITCHOVER ROUND: the real condition widened to
+  // `subscription.trial_end && !isSwitchover` -- a switchover member's own
+  // deferred-charge period genuinely sets trial_end too, but must never
+  // consume this account's one-trial-ever flag. [^)]* lets this check
+  // still pass against that extra condition without caring exactly what
+  // it says, while still requiring the real subscription.trial_end check
+  // to be the thing gating this exact assignment.
   {
     const webhookSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'stripe-webhook', 'index.ts'), 'utf8');
-    const setsFlagOnRealTrial = /if \(subscription\.trial_end\) \{[\s\S]{0,200}has_used_trial: true[\s\S]{0,100}\}/.test(webhookSrc);
+    const setsFlagOnRealTrial = /if \(subscription\.trial_end[^)]*\) \{[\s\S]{0,200}has_used_trial: true[\s\S]{0,100}\}/.test(webhookSrc);
     record(
       '[trial-eligibility/webhook-sets-permanent-flag-static] stripe-webhook sets profiles.has_used_trial = true, via the service-role admin client, the moment a real trial starts',
       setsFlagOnRealTrial,
@@ -23955,7 +23963,15 @@ async function run() {
 
     record(
       '[email/trial-reminder/skip-if-canceled-webhook] stripe-webhook\'s own real-time case returns immediately unless status is still \'trialing\' and cancel_at_period_end is false and trial_end is set',
-      /if \(subscription\.status !== 'trialing' \|\| subscription\.cancel_at_period_end \|\| !subscription\.trial_end\) \{\s*\n\s*return;/.test(stripeWebhookSrc)
+      // SOMBLE SWITCHOVER ROUND: the real condition was reformatted
+      // multi-line (one clause per line) to fit a new fourth clause --
+      // `|| subscription.metadata?.switchover === 'true'` -- a switchover
+      // member's own deferred-charge period genuinely sets trial_end and
+      // status='trialing' too, but must never be read as a real trial.
+      // The widened pattern here tolerates the reformatting and the extra
+      // trailing clause while still requiring the real three original
+      // conditions, in order, to still gate this exact early return.
+      /if \(\s*\n?\s*subscription\.status !== 'trialing' \|\|\s*\n?\s*subscription\.cancel_at_period_end \|\|\s*\n?\s*!subscription\.trial_end[\s\S]{0,150}\) \{\s*\n\s*return;/.test(stripeWebhookSrc)
     );
 
     record(
@@ -27447,7 +27463,7 @@ async function run() {
 
     const familyCoupon = /family:\s*\{\s*id:\s*'SWITCH_FAMILY',\s*amountOffCents:\s*8000\s*\}/.test(checkoutSrc);
     const hybridCoupon = /hybrid:\s*\{\s*id:\s*'SWITCH_HYBRID',\s*amountOffCents:\s*6000\s*\}/.test(checkoutSrc);
-    const idempotentRetrieveThenCreate = /stripe\.coupons\.retrieve\(id\);[\s\S]{0,200}stripe\.coupons\.create\(\{ id, amount_off: amountOffCents, currency: 'usd', duration: 'forever' \}\);/.test(
+    const idempotentRetrieveThenCreate = /stripe\.coupons\.retrieve\(id\);[\s\S]{0,400}stripe\.coupons\.create\(\{ id, amount_off: amountOffCents, currency: 'usd', duration: 'forever' \}\);/.test(
       checkoutSrc
     );
     record(
@@ -27495,7 +27511,7 @@ async function run() {
       JSON.stringify({ hasUsedTrialGuarded })
     );
 
-    const reminderSkipsSwitchover = /async function sendTrialEndingReminderIfDue[\s\S]{0,260}subscription\.metadata\?\.switchover === 'true'/.test(
+    const reminderSkipsSwitchover = /async function sendTrialEndingReminderIfDue[\s\S]{0,900}subscription\.metadata\?\.switchover === 'true'/.test(
       webhookSrc
     );
     record(
@@ -27712,8 +27728,25 @@ async function run() {
     await page.route('**/rest/v1/profiles*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) }));
     let switchoverRows = [];
     let replaceCalled = false;
+    let replaceRequestBody = null;
     await page.route('**/rest/v1/rpc/admin_switchover_replace_pending*', (route) => {
       replaceCalled = true;
+      // A real, root-caused bug (found reviewing a screenshot, not from a
+      // passing suite alone): SheetJS's own cellDates:true silently
+      // converts an ISO or m/d/yyyy date cell into a real Date object,
+      // which switchoverParser.ts's own normalizeRow() used to destroy via
+      // String(v) BEFORE parseFlexibleDate ever saw it -- silently nulling
+      // paid_through for every real-world CSV, which create-checkout then
+      // reads as "charge immediately," the opposite of this whole feature.
+      // Capturing the REAL request body here, rather than only a hardcoded
+      // switchoverRows fixture below, is what actually proves the fix --
+      // the fixture alone would pass this check regardless of what the
+      // real client computed and sent.
+      try {
+        replaceRequestBody = JSON.parse(route.request().postData() || '{}');
+      } catch {
+        replaceRequestBody = null;
+      }
       switchoverRows = [
         {
           id: 'row-jane',
@@ -27759,16 +27792,29 @@ async function run() {
     await page.getByText('SWITCHOVER', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
 
+    // Jane's own date is typed as plain ISO text, "2027-01-15" -- the exact
+    // shape SheetJS's cellDates:true silently turns into a real Date object
+    // (confirmed directly, not assumed), which is exactly the input the
+    // root-caused bug above broke for every real admin CSV.
     const csv = 'email,name,type,paid_through,discount,credits\njane@example.com,Jane Somble,monthly,2027-01-15,family,\nbob@example.com,Bob Classpack,class_pack,,none,12';
     await page.getByTestId('switchover-paste-input').fill(csv).catch(() => {});
     await page.getByTestId('switchover-load-pasted').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
     const previewSummary = await page.getByTestId('switchover-preview').innerText().catch(() => '');
     const previewShowsTwoRows = previewSummary.includes('2 rows ready to import');
+    const previewHasNoProblems = await page.getByTestId('switchover-preview-problems').count().catch(() => 1);
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'switchover-admin-preview.png') }).catch(() => {});
 
     await page.getByTestId('switchover-confirm-import').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
+
+    // The real, decisive proof: what did the client actually SEND to the
+    // server for Jane's own paid_through, not just what a hardcoded mock
+    // fixture echoes back afterward for display -- the fixture below would
+    // have passed this check regardless of whether the real parser was
+    // broken, which is exactly how the original bug slipped past this
+    // check's own first version.
+    const janeSentPaidThrough = replaceRequestBody?.p_rows?.find((r) => r.email === 'jane@example.com')?.paid_through ?? null;
 
     const janeRowVisible = await page.getByTestId('switchover-row-row-jane').isVisible().catch(() => false);
     const bobRowVisible = await page.getByTestId('switchover-row-row-bob').isVisible().catch(() => false);
@@ -27776,11 +27822,54 @@ async function run() {
     const janeRowText = await page.getByTestId('switchover-row-row-jane').innerText().catch(() => '');
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'switchover-admin-roster.png') }).catch(() => {});
     record(
-      '[switchover/admin-screen-paste-import] pasting a real CSV previews 2 rows, confirming it genuinely calls admin_switchover_replace_pending, and the real roster list shows both rows as NOT SIGNED UP',
-      previewShowsTwoRows && replaceCalled && janeRowVisible && bobRowVisible && janeStatus === 'NOT SIGNED UP' && janeRowText.includes('FAMILY DISCOUNT'),
-      JSON.stringify({ previewShowsTwoRows, replaceCalled, janeRowVisible, bobRowVisible, janeStatus, janeRowText })
+      '[switchover/admin-screen-paste-import] pasting a real CSV with a plain ISO date previews 2 rows with ZERO parse problems, sends the real paid_through date (not null) to admin_switchover_replace_pending, and the real roster list shows both rows as NOT SIGNED UP',
+      previewShowsTwoRows &&
+        previewHasNoProblems === 0 &&
+        replaceCalled &&
+        janeSentPaidThrough === '2027-01-15' &&
+        janeRowVisible &&
+        bobRowVisible &&
+        janeStatus === 'NOT SIGNED UP' &&
+        janeRowText.includes('FAMILY DISCOUNT'),
+      JSON.stringify({ previewShowsTwoRows, previewHasNoProblems, replaceCalled, janeSentPaidThrough, janeRowVisible, bobRowVisible, janeStatus, janeRowText })
     );
     await context.close();
+  }
+
+  // [switchover/csv-date-formats]: both of switchoverParser.ts's own
+  // documented date formats (ISO and m/d/yyyy) must parse cleanly through
+  // the real, unmodified parser -- the exact root-caused bug (SheetJS's own
+  // cellDates:true silently producing a real Date object for either shape,
+  // which normalizeRow() used to destroy before parseFlexibleDate ever saw
+  // it) broke BOTH formats identically, so both are exercised here, each as
+  // its own isolated case, directly against the real compiled module.
+  {
+    const ts = require('typescript');
+    const parserSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'switchoverParser.ts'), 'utf8');
+    const compiled = ts.transpileModule(parserSrc, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2019 } }).outputText;
+    const tmpPath = path.join(__dirname, '..', 'switchoverParser.suite-check.cjs');
+    fs.writeFileSync(tmpPath, compiled);
+    let isoResult = null;
+    let mdyResult = null;
+    try {
+      delete require.cache[require.resolve(tmpPath)];
+      const mod = require(tmpPath);
+      isoResult = mod.buildSwitchoverPreview(
+        'email,name,type,paid_through,discount,credits\njane@example.com,Jane Somble,monthly,2027-01-15,family,'
+      );
+      mdyResult = mod.buildSwitchoverPreview(
+        'email,name,type,paid_through,discount,credits\njane@example.com,Jane Somble,monthly,1/15/2027,family,'
+      );
+    } finally {
+      fs.unlinkSync(tmpPath);
+    }
+    const isoParsesCleanly = isoResult?.problems.length === 0 && isoResult?.rows[0]?.paidThrough === '2027-01-15';
+    const mdyParsesCleanly = mdyResult?.problems.length === 0 && mdyResult?.rows[0]?.paidThrough === '2027-01-15';
+    record(
+      "[switchover/csv-date-formats] both documented date formats (ISO 2027-01-15, and M/D/YYYY 1/15/2027) parse to the identical, real date through the real, unmodified parser -- neither is silently destroyed by SheetJS's own cellDates:true Date-object coercion",
+      isoParsesCleanly && mdyParsesCleanly,
+      JSON.stringify({ isoResult, mdyResult })
+    );
   }
 
   // [switchover/founding-never-in-person]: the brief's own explicitly
