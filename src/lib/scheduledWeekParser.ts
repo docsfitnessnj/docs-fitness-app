@@ -8,6 +8,60 @@ import { getWeekStart } from '../data/content';
 // already expects — a preview is built first (this module's own job),
 // shown to the admin, and only THEIR explicit confirm actually writes
 // anything (ScheduledWeekImportScreen.tsx's job).
+//
+// Round 95: Round 94's own AGENTS.md entry reported, but deliberately
+// left untouched, a real bug here, identical in shape to one it had just
+// fixed in switchoverParser.ts -- normalizeRow()'s eager String(v) call
+// ran on EVERY cell, including a
+// real Excel date-typed cell, before parseMDY() ever got a chance to see
+// it; String(aRealDate) produces a garbled "Fri Jan 15 2027 00:00:00
+// GMT+0000 ..." string that matches neither parseMDY's own regex nor its
+// `instanceof Date` branch, so the row was unreadable and the whole
+// import blocked -- not a wrong date, but an import that can't be done at
+// all the moment a real spreadsheet app (which auto-formats a typed date
+// as a real Date cell, exactly what Doc's own January import will do)
+// is used. Fixed the same way, by reading the RAW cell value for a date
+// column specifically (see rawColumnValue()), bypassing normalizeRow().
+//
+// A second, genuinely different bug was found and fixed in the same pass,
+// confirmed directly with XLSX.write/XLSX.read round-trips across four
+// real timezones (UTC, America/New_York, Asia/Tokyo, Pacific/Kiritimati --
+// the last specifically chosen to be as far from UTC as a real timezone
+// gets, in both directions): simply reading a SheetJS-produced JS Date
+// object back out with `cellDates: true` is NOT reliably safe, because
+// SheetJS's own CSV TEXT date-sniffing constructs that Date two genuinely
+// different ways depending on which of the two documented formats the
+// text matches -- an ISO string ("2027-01-15") is parsed UTC-anchored (JS
+// itself defines a bare ISO date string that way), while an m/d/yyyy
+// string ("1/15/2027") is parsed local-midnight-anchored (SheetJS's own
+// internal date-code-to-Date conversion, confirmed by reading its source
+// directly) -- and there is no single getter strategy (local or UTC) that
+// recovers the right calendar date from BOTH shapes correctly in every
+// timezone. Concretely: a real xlsx/csv .read() with cellDates:true, fed
+// "2027-01-15" and read back with LOCAL getters, gives 2027-01-14 in any
+// timezone behind UTC -- America/New_York included, this gym's own real
+// timezone -- the exact "off by one day from timezone conversion" the
+// brief warns against.
+//
+// The fix sidesteps the whole getter question: XLSX.read() below is
+// called with `raw: true`, never `cellDates: true` -- "plaintext parsing
+// will not parse values" is SheetJS's own documented meaning for that
+// flag, confirmed directly to make EVERY CSV cell (date-shaped or not)
+// come back as its exact original, untouched string, with zero sniffing
+// of any kind, and confirmed to have NO effect on a real binary .xlsx
+// file's own cells (those already carry an explicit, file-format-declared
+// type, never "plaintext-sniffed" in the first place) -- a real xlsx date
+// cell instead comes back as its bare Excel serial number (a pure day
+// count since Excel's own epoch, with no timezone concept at all),
+// decoded via XLSX.SSF.parse_date_code() -- confirmed, again across all
+// four timezones, to give the exact right y/m/d every time, since it's
+// pure arithmetic on numbers SheetJS itself already decoded, never a
+// round trip through a JS Date object or any getter at all. A plain text
+// date (the documented m/d/yyyy shape) is still read exactly as before --
+// regex-matched straight off the string, never touching any Date/serial
+// machinery either. See parseReleaseDateCell()'s own comment for the
+// full y/m/d extraction, and rawColumnValue()'s for why it has to read
+// the cell before normalizeRow() gets to it.
 
 const DAY_MAP: Record<string, ScheduledDayOfWeek> = {
   MONDAY: 'mon',
@@ -48,12 +102,39 @@ function normalizeRow(row: Record<string, unknown>): Record<string, string> {
   return out;
 }
 
-// "11/10/2026" (the brief's own specified format) or a real Excel date
-// cell (already converted to a JS Date by `cellDates: true` at read time,
-// so `value` can arrive here as either a string or a Date).
-function parseMDY(value: unknown): number | null {
-  if (value instanceof Date) {
-    return new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+// Finds a column's RAW, un-stringified, un-sniffed value by case-
+// insensitive key match -- needed specifically for a date column (release
+// date / week of), never any other column. Every other column here (day,
+// workout name, format, movements, video url, notes, challenge name,
+// scoring type, prescribed kettlebells, workout, how to score, finish
+// note) is always genuinely plain text already, so normalizeRow()'s own
+// eager String(v) is correct and harmless for them -- but for a date
+// column it can run BEFORE this file's own date-decoding logic ever sees
+// the real value, which is exactly the bug this round fixed (see this
+// file's own top comment).
+function rawColumnValue(row: Record<string, unknown>, key: string): unknown {
+  for (const [k, v] of Object.entries(row)) {
+    if (k.trim().toLowerCase() === key) return v;
+  }
+  return undefined;
+}
+
+// "11/10/2026" (the brief's own specified format, read directly off the
+// raw string -- never touching any Date/serial machinery at all) or a
+// real Excel date cell's own bare serial number (XLSX.read is called
+// below with `raw: true`, never `cellDates: true`, specifically so a
+// real date-typed cell always arrives here as this plain number, never a
+// JS Date object -- see this file's own top comment for why a Date
+// object is never trustworthy for this). XLSX.SSF.parse_date_code() is
+// pure day-count arithmetic with no timezone concept involved at all,
+// confirmed directly to give the exact right y/m/d in every real
+// timezone tested, including ones many hours ahead of and behind UTC.
+function parseReleaseDateCell(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const dc = XLSX.SSF.parse_date_code(value);
+    if (!dc) return null;
+    const date = new Date(dc.y, dc.m - 1, dc.d);
+    return Number.isNaN(date.getTime()) ? null : date.getTime();
   }
   const text = String(value ?? '').trim();
   const m = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
@@ -105,7 +186,10 @@ function parseWodSheet(sheet: XLSX.WorkSheet, weeks: Map<number, ParsedWeekPrevi
     // as a problem, since a genuinely blank trailing row is expected.
     if (!row['workout name']) return;
 
-    const releaseDateMs = parseMDY(row['release date']);
+    // The RAW value, read before normalizeRow()'s own String(v) call --
+    // see this file's own top comment and rawColumnValue()'s own comment
+    // for why that distinction matters for a date column specifically.
+    const releaseDateMs = parseReleaseDateCell(rawColumnValue(raw, 'release date'));
     if (releaseDateMs == null) {
       globalProblems.push(`${rowLabel}: "${row['release date']}" isn't a valid m/d/yyyy date.`);
       return;
@@ -163,7 +247,9 @@ function parseCowSheet(sheet: XLSX.WorkSheet, weeks: Map<number, ParsedWeekPrevi
 
     if (!row['challenge name']) return;
 
-    const weekOfMs = parseMDY(row['week of']);
+    // Same raw-value read as the WODs sheet above, and for the identical
+    // reason.
+    const weekOfMs = parseReleaseDateCell(rawColumnValue(raw, 'week of'));
     if (weekOfMs == null) {
       globalProblems.push(`${rowLabel}: "${row['week of']}" isn't a valid m/d/yyyy date.`);
       return;
@@ -206,7 +292,12 @@ export function buildImportPreview(fileBytes: ArrayBuffer): ImportPreview {
 
   let workbook: XLSX.WorkBook;
   try {
-    workbook = XLSX.read(fileBytes, { type: 'array', cellDates: true });
+    // `raw: true`, never `cellDates: true` -- see this file's own top
+    // comment for the real, confirmed reason: a real binary .xlsx date
+    // cell is unaffected either way (it comes through as its own bare
+    // Excel serial number, decoded TZ-safely by parseReleaseDateCell()),
+    // but a CSV text date cell is only ever TZ-safe this way.
+    workbook = XLSX.read(fileBytes, { type: 'array', raw: true });
   } catch {
     return { weeks: [], globalProblems: ["Couldn't read this file — is it a real .xlsx or .csv?"] };
   }

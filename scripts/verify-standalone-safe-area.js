@@ -1037,6 +1037,164 @@ function buildScheduledImportFixtureXlsxThreeWeeks(weekStartDatesMs) {
   return outPath;
 }
 
+// Round 95: a plain Excel serial number for a given calendar date, used
+// below to build a GENUINE date-typed cell -- `{t:'n', v:<serial>,
+// z:'m/d/yy'}` -- exactly how a real spreadsheet app (Excel/Numbers/
+// Google Sheets) stores a date someone typed into a cell it auto-
+// formatted as one. Deliberately NOT built by piping a JS Date object
+// through aoa_to_sheet/XLSX.write -- confirmed directly during this
+// round's own investigation that path bakes in a write-time-ambient-TZ
+// artifact no real spreadsheet file would ever have (a real file's own
+// serial is written directly, with no JS Date/TZ conversion involved at
+// authoring time at all). Verified against three independently-known-
+// correct real serials before being trusted anywhere in this file.
+function excelSerialForDate(y, m, d) {
+  const epoch = Date.UTC(1899, 11, 30);
+  const target = Date.UTC(y, m - 1, d);
+  return Math.round((target - epoch) / 86400000);
+}
+if (excelSerialForDate(2027, 1, 15) !== 46402 || excelSerialForDate(2027, 3, 8) !== 46454 || excelSerialForDate(2026, 12, 31) !== 46387) {
+  throw new Error('excelSerialForDate() self-check failed -- do not trust any fixture built from it');
+}
+
+// Builds a worksheet from a header row + row objects, where a value
+// tagged {__dateCell: [y,m,d]} becomes the genuine date-typed cell above
+// and every other value becomes a plain text cell -- full control over
+// exactly which columns are "real" date cells, with no aoa_to_sheet-style
+// Date-object handling anywhere in the construction.
+function dateCellFixture(y, m, d) {
+  return { __dateCell: [y, m, d] };
+}
+function buildSheetWithGenuineDateCells(headers, rows) {
+  const ws = {};
+  headers.forEach((h, c) => {
+    ws[XLSX.utils.encode_cell({ r: 0, c })] = { t: 's', v: h };
+  });
+  rows.forEach((row, rIdx) => {
+    const r = rIdx + 1;
+    headers.forEach((h, c) => {
+      const raw = row[h];
+      let cell;
+      if (raw && typeof raw === 'object' && raw.__dateCell) {
+        cell = { t: 'n', v: excelSerialForDate(...raw.__dateCell), z: 'm/d/yy' };
+      } else if (typeof raw === 'number') {
+        cell = { t: 'n', v: raw };
+      } else {
+        cell = { t: 's', v: raw == null ? '' : String(raw) };
+      }
+      ws[XLSX.utils.encode_cell({ r, c })] = cell;
+    });
+  });
+  ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length, c: headers.length - 1 } });
+  return ws;
+}
+
+// Round 95: the exact real-world shape Round 94's own AGENTS.md entry
+// reported but left untouched -- a real .xlsx with GENUINE date-typed
+// cells for the WODs/COWs sheets, never a plain string date the way every
+// PRIOR fixture in this file (buildScheduledImportFixtureXlsx and its
+// three-week sibling above) builds them. Doc's own real spreadsheet app
+// auto-formats a typed date as exactly this shape, which is precisely
+// what the pre-fix parser could never read at all -- every prior fixture
+// in this file, built from a plain string, could never have caught that.
+function buildGenuineDateCellWeekFixture(weekStartY, weekStartM, weekStartD) {
+  const wodHeaders = ['Release date', 'Day', 'Workout name', 'Format', 'Format description', 'Movements', 'Video URL', 'Notes'];
+  const addDays = (y, m, d, n) => {
+    const dt = new Date(y, m - 1, d + n);
+    return [dt.getFullYear(), dt.getMonth() + 1, dt.getDate()];
+  };
+  const days = [
+    { offset: 0, day: 'MONDAY', name: 'Genuine Cell Monday', format: '21-15-9' },
+    { offset: 1, day: 'TUESDAY', name: 'Genuine Cell Tuesday', format: 'AMRAP 20' },
+    { offset: 3, day: 'THURSDAY', name: 'Genuine Cell Thursday', format: 'EMOM 15' },
+    { offset: 4, day: 'FRIDAY', name: 'Genuine Cell Friday', format: 'For Time' },
+  ];
+  const wodRows = days.map((d) => {
+    const [y, m, dd] = addDays(weekStartY, weekStartM, weekStartD, d.offset);
+    return {
+      'Release date': dateCellFixture(y, m, dd),
+      Day: d.day,
+      'Workout name': d.name,
+      Format: d.format,
+      'Format description': '',
+      Movements: 'Swings',
+      'Video URL': '',
+      Notes: '',
+    };
+  });
+  const cowHeaders = ['Week of', 'Challenge name', 'Video URL', 'Scoring type', 'Prescribed kettlebells', 'Workout', 'How to score', 'Finish note'];
+  const cowRows = [
+    {
+      'Week of': dateCellFixture(weekStartY, weekStartM, weekStartD),
+      'Challenge name': 'Genuine Cell COW',
+      'Video URL': '',
+      'Scoring type': 'FOR TIME',
+      'Prescribed kettlebells': '24kg',
+      Workout: 'Do the real work',
+      'How to score': 'Score it',
+      'Finish note': 'Finish strong.',
+    },
+  ];
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, buildSheetWithGenuineDateCells(wodHeaders, wodRows), 'WODs');
+  XLSX.utils.book_append_sheet(workbook, buildSheetWithGenuineDateCells(cowHeaders, cowRows), 'COWs');
+  const outPath = path.join(require('os').tmpdir(), `r95-genuine-date-cells-${Date.now()}.xlsx`);
+  XLSX.writeFile(workbook, outPath);
+  return outPath;
+}
+
+// A single-sheet COW-only fixture (no weekday constraint on "Week of", so
+// this isolates the date decode itself from the WODs sheet's own weekday-
+// match validation) carrying one genuine date-typed cell per row, each
+// row's own calendar date chosen to land in its own distinct week (a real
+// bug in an early draft of this exact check collided two edge dates into
+// the SAME week, which the COW-sheet's own "only one COW per week" dedupe
+// then silently dropped one of -- confirmed directly before trusting any
+// of these four dates, via the same getWeekStart() formula this file's
+// own real app code uses).
+function buildGenuineDateCellEdgeCasesFixture(cases) {
+  const cowHeaders = ['Week of', 'Challenge name', 'Video URL', 'Scoring type', 'Prescribed kettlebells', 'Workout', 'How to score', 'Finish note'];
+  const cowRows = cases.map((c) => ({
+    'Week of': dateCellFixture(c.y, c.m, c.d),
+    'Challenge name': `Edge ${c.label}`,
+    'Video URL': '',
+    'Scoring type': 'FOR TIME',
+    'Prescribed kettlebells': '',
+    Workout: '',
+    'How to score': '',
+    'Finish note': '',
+  }));
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, buildSheetWithGenuineDateCells(cowHeaders, cowRows), 'COWs');
+  const outPath = path.join(require('os').tmpdir(), `r95-genuine-date-cells-edge-${Date.now()}.xlsx`);
+  XLSX.writeFile(workbook, outPath);
+  return outPath;
+}
+
+// A WODs-sheet fixture with exactly one row whose own "Release date" cell
+// is genuinely unreadable -- plain garbage text that matches neither the
+// m/d/yyyy regex nor any real date shape -- alongside otherwise-valid
+// rows, for [date-fix/scheduled-import-blocks-on-bad-date] to confirm the
+// whole import stays blocked, not just that one row.
+function buildMixedGoodAndBadDateFixture(weekStartY, weekStartM, weekStartD) {
+  const wodHeaders = ['Release date', 'Day', 'Workout name', 'Format', 'Format description', 'Movements', 'Video URL', 'Notes'];
+  const addDays = (y, m, d, n) => {
+    const dt = new Date(y, m - 1, d + n);
+    return [dt.getFullYear(), dt.getMonth() + 1, dt.getDate()];
+  };
+  const [y1, m1, d1] = addDays(weekStartY, weekStartM, weekStartD, 0);
+  const [y2, m2, d2] = addDays(weekStartY, weekStartM, weekStartD, 1);
+  const wodRows = [
+    { 'Release date': dateCellFixture(y1, m1, d1), Day: 'MONDAY', 'Workout name': 'Good Date Monday', Format: '21-15-9', 'Format description': '', Movements: 'Swings', 'Video URL': '', Notes: '' },
+    { 'Release date': 'not a real date at all', Day: 'TUESDAY', 'Workout name': 'Bad Date Tuesday', Format: 'AMRAP 20', 'Format description': '', Movements: 'Lunges', 'Video URL': '', Notes: '' },
+  ];
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, buildSheetWithGenuineDateCells(wodHeaders, wodRows), 'WODs');
+  const outPath = path.join(require('os').tmpdir(), `r95-mixed-good-bad-date-${Date.now()}.xlsx`);
+  XLSX.writeFile(workbook, outPath);
+  return outPath;
+}
+
 // Round 71: a genuinely stateful mock for the import's own write sequence
 // -- the established convention (see registerClassBookingMocks above) --
 // so [scheduled/import-replace] can assert the real scheduled_cows rows a
@@ -27976,6 +28134,347 @@ async function run() {
     await context.close();
   }
 
+  // ROUND 95 -- the weekly releases import's own identical SheetJS-
+  // stringification bug Round 94 found but left untouched, plus the real
+  // timezone off-by-one bug found in switchoverParser.ts while fixing it.
+  // Every check below forces a real, non-UTC browser timezoneId
+  // (America/New_York -- this gym's own real one, and the exact one the
+  // switchover bug only ever manifested in) via a real Playwright browser
+  // context, confirmed directly (not assumed) to genuinely change the
+  // in-page JS engine's own Date/Intl behavior -- never a Node-process
+  // env var, which only affects this script's own process, not the
+  // browser tab the real app actually runs in.
+
+  // [date-fix/scheduled-xlsx-genuine-date-cells]: the PRIMARY regression
+  // guard -- a real .xlsx with GENUINE date-typed cells (never a plain
+  // string the way every prior fixture in this file builds a date) for
+  // both the WODs and COWs sheets. Before this round's fix, every one of
+  // these rows failed to parse at all (globalProblems full of garbled
+  // "Fri Jan 15 2027 00:00:00 GMT..." text), confirmed directly against
+  // the pre-fix code during this round's own investigation -- this is
+  // exactly the shape Doc's real January import will use, since a real
+  // spreadsheet app auto-formats a typed date this way.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT, timezoneId: 'America/New_York' });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) }));
+
+    const state = { weeks: [], nextId: 1 };
+    await registerScheduledImportStatefulMock(page, state);
+
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('sidebar-content-library').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('content-tab-weekly-releases').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('scheduled-weeks-open-import').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+
+    const fixturePath = buildGenuineDateCellWeekFixture(2027, 1, 11);
+    const [fileChooser] = await Promise.all([
+      page.waitForEvent('filechooser', { timeout: 5000 }),
+      page.getByTestId('scheduled-import-choose-file').click(),
+    ]);
+    await fileChooser.setFiles(fixturePath);
+    await page.waitForTimeout(700);
+
+    const noGlobalProblems = !(await page.getByTestId('scheduled-import-global-problems').isVisible().catch(() => true));
+    const allFourWodsVisible =
+      (await page.getByText('Genuine Cell Monday', { exact: false }).isVisible().catch(() => false)) &&
+      (await page.getByText('Genuine Cell Tuesday', { exact: false }).isVisible().catch(() => false)) &&
+      (await page.getByText('Genuine Cell Thursday', { exact: false }).isVisible().catch(() => false)) &&
+      (await page.getByText('Genuine Cell Friday', { exact: false }).isVisible().catch(() => false));
+    const cowVisible = await page.getByText('Genuine Cell COW', { exact: false }).isVisible().catch(() => false);
+    // "No COW given for this week" would show instead of the real COW
+    // name if the COW sheet's own date cell failed to decode -- its
+    // absence here is itself a meaningful, direct assertion.
+    const noCowMissingNotice = (await page.getByText('No COW given for this week', { exact: false }).count().catch(() => -1)) === 0;
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'date-fix-scheduled-genuine-cells-preview.png') }).catch(() => {});
+
+    await page.getByTestId('scheduled-import-confirm').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    const importedCleanly = state.weeks.length === 1 && state.weeks[0].wods.length === 4 && !!state.weeks[0].cow;
+
+    record(
+      '[date-fix/scheduled-xlsx-genuine-date-cells] a real .xlsx with genuine date-typed cells (not plain strings) previews all 4 WODs + the COW with ZERO parse problems, in a real forced America/New_York browser timezone, and confirming actually writes the week',
+      noGlobalProblems && allFourWodsVisible && cowVisible && noCowMissingNotice && importedCleanly,
+      JSON.stringify({ noGlobalProblems, allFourWodsVisible, cowVisible, noCowMissingNotice, importedCleanly, weeksWritten: state.weeks.length })
+    );
+    await context.close();
+  }
+
+  // [date-fix/scheduled-xlsx-edge-dates-tz-safe]: four genuine date-typed
+  // cells at edge-case dates (a year boundary, a plain control date, the
+  // real 2026 US DST spring-forward date, and the real 2026 US DST fall-
+  // back date), each landing in its own distinct week (confirmed directly
+  // via getWeekStart() before trusting this fixture -- see this file's
+  // own comment on buildGenuineDateCellEdgeCasesFixture), forced into a
+  // real America/New_York browser context.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT, timezoneId: 'America/New_York' });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) }));
+
+    const state = { weeks: [], nextId: 1 };
+    await registerScheduledImportStatefulMock(page, state);
+
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('sidebar-content-library').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('content-tab-weekly-releases').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('scheduled-weeks-open-import').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+
+    const edgeCases = [
+      { label: 'newYearsEve2026', y: 2026, m: 12, d: 31 },
+      { label: 'midJune2026', y: 2026, m: 6, d: 15 },
+      { label: 'dstSpringForward2026', y: 2026, m: 3, d: 8 },
+      { label: 'dstFallBack2026', y: 2026, m: 11, d: 1 },
+    ];
+    const fixturePath = buildGenuineDateCellEdgeCasesFixture(edgeCases);
+    const [fileChooser] = await Promise.all([
+      page.waitForEvent('filechooser', { timeout: 5000 }),
+      page.getByTestId('scheduled-import-choose-file').click(),
+    ]);
+    await fileChooser.setFiles(fixturePath);
+    await page.waitForTimeout(700);
+
+    const noGlobalProblems = !(await page.getByTestId('scheduled-import-global-problems').isVisible().catch(() => true));
+    const allFourEdgeCowsVisible = {};
+    for (const e of edgeCases) {
+      allFourEdgeCowsVisible[e.label] = await page.getByText(`Edge ${e.label}`, { exact: false }).isVisible().catch(() => false);
+    }
+    const allVisible = Object.values(allFourEdgeCowsVisible).every(Boolean);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'date-fix-scheduled-edge-dates-preview.png') }).catch(() => {});
+
+    record(
+      '[date-fix/scheduled-xlsx-edge-dates-tz-safe] four genuine date-typed cells at a year boundary, a plain control date, and both real 2026 US DST transition dates all decode to their own distinct, correct week in a real forced America/New_York browser timezone',
+      noGlobalProblems && allVisible,
+      JSON.stringify({ noGlobalProblems, allFourEdgeCowsVisible })
+    );
+    await context.close();
+  }
+
+  // [date-fix/scheduled-csv-text-dates-still-work]: a genuine .csv file
+  // (never an .xlsx) with plain m/d/yyyy TEXT dates -- the brief's own
+  // "keep supporting plain text dates exactly as before" requirement,
+  // confirmed unaffected by this round's own raw:true fix.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT, timezoneId: 'America/New_York' });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) }));
+
+    const state = { weeks: [], nextId: 1 };
+    await registerScheduledImportStatefulMock(page, state);
+
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('sidebar-content-library').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('content-tab-weekly-releases').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('scheduled-weeks-open-import').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+
+    const csvPath = path.join(require('os').tmpdir(), `r95-csv-text-dates-${Date.now()}.csv`);
+    fs.writeFileSync(
+      csvPath,
+      'Release date,Day,Workout name,Format,Format description,Movements,Video URL,Notes\n' +
+        '1/11/2027,MONDAY,Text Date Monday,21-15-9,,Swings,,\n' +
+        '1/12/2027,TUESDAY,Text Date Tuesday,AMRAP 20,,Lunges,,\n'
+    );
+    const [fileChooser] = await Promise.all([
+      page.waitForEvent('filechooser', { timeout: 5000 }),
+      page.getByTestId('scheduled-import-choose-file').click(),
+    ]);
+    await fileChooser.setFiles(csvPath);
+    await page.waitForTimeout(700);
+
+    const noGlobalProblems = !(await page.getByTestId('scheduled-import-global-problems').isVisible().catch(() => true));
+    const bothVisible =
+      (await page.getByText('Text Date Monday', { exact: false }).isVisible().catch(() => false)) &&
+      (await page.getByText('Text Date Tuesday', { exact: false }).isVisible().catch(() => false));
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'date-fix-scheduled-csv-text-preview.png') }).catch(() => {});
+
+    record(
+      '[date-fix/scheduled-csv-text-dates-still-work] a genuine .csv with plain m/d/yyyy text dates still previews cleanly, with zero problems, exactly as before this round',
+      noGlobalProblems && bothVisible,
+      JSON.stringify({ noGlobalProblems, bothVisible })
+    );
+    await context.close();
+  }
+
+  // [date-fix/scheduled-import-blocks-on-bad-date]: one row's own date is
+  // genuinely unreadable (plain garbage text) alongside an otherwise-
+  // valid row -- the brief's own item 3: the preview must flag it in
+  // plain words AND the whole import must stay blocked, not just that
+  // one row silently dropped while the rest of the file still imports.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT, timezoneId: 'America/New_York' });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) }));
+
+    const state = { weeks: [], nextId: 1 };
+    await registerScheduledImportStatefulMock(page, state);
+
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('sidebar-content-library').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('content-tab-weekly-releases').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('scheduled-weeks-open-import').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+
+    const fixturePath = buildMixedGoodAndBadDateFixture(2027, 1, 11);
+    const [fileChooser] = await Promise.all([
+      page.waitForEvent('filechooser', { timeout: 5000 }),
+      page.getByTestId('scheduled-import-choose-file').click(),
+    ]);
+    await fileChooser.setFiles(fixturePath);
+    await page.waitForTimeout(700);
+
+    const problemsBox = page.getByTestId('scheduled-import-global-problems');
+    const problemShown = await problemsBox.isVisible().catch(() => false);
+    const problemText = problemShown ? await problemsBox.innerText().catch(() => '') : '';
+    const problemIsPlainWords = /isn.?t a valid m\/d\/yyyy date/i.test(problemText) && !/GMT|Invalid Date/i.test(problemText);
+    const blockedNoteVisible = await page.getByTestId('scheduled-import-blocked-note').isVisible().catch(() => false);
+    // react-native-web's own Pressable renders `disabled` as a plain
+    // `<div aria-disabled="true">`, never a native HTML disabled
+    // attribute -- Playwright's own isDisabled() only recognizes the
+    // latter, so the real signal is read directly off the attribute
+    // (confirmed by inspecting the real rendered DOM before trusting
+    // this, the same convention Round 25's own AGENTS.md entry already
+    // documented for this exact component).
+    const confirmDisabled = (await page.getByTestId('scheduled-import-confirm').getAttribute('aria-disabled').catch(() => null)) === 'true';
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'date-fix-scheduled-bad-date-blocked.png') }).catch(() => {});
+
+    // A forced click on a genuinely disabled Pressable should never reach
+    // its own onPress -- confirmed here directly rather than assumed,
+    // by checking nothing was ever written, not just that the button
+    // visually looks disabled.
+    await page.getByTestId('scheduled-import-confirm').click({ timeout: 2000, force: true }).catch(() => {});
+    await page.waitForTimeout(500);
+    const nothingWasWritten = state.weeks.length === 0;
+
+    record(
+      "[date-fix/scheduled-import-blocks-on-bad-date] a row with a genuinely unreadable date is flagged in plain words (never a garbled Date/GMT string), the confirm button is disabled, and even a forced click writes nothing",
+      problemShown && problemIsPlainWords && blockedNoteVisible && confirmDisabled && nothingWasWritten,
+      JSON.stringify({ problemShown, problemText, blockedNoteVisible, confirmDisabled, nothingWasWritten })
+    );
+    await context.close();
+  }
+
+  // [date-fix/switchover-iso-date-tz-safe]: the real, confirmed TZ off-
+  // by-one bug found in switchoverParser.ts while fixing the identical
+  // bug class in scheduledWeekParser.ts -- a plain ISO paid_through date
+  // ("2027-01-15"), pasted through the real SWITCHOVER admin screen, in a
+  // real forced America/New_York browser context (this gym's own real
+  // timezone, and the exact one the old code got wrong), must send and
+  // display 2027-01-15, never 2027-01-14.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT, timezoneId: 'America/New_York' });
+    const page = await context.newPage();
+    await setupMocks(page);
+    await page.route('**/rest/v1/profiles*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) }));
+    let switchoverRows = [];
+    let replaceRequestBody = null;
+    await page.route('**/rest/v1/rpc/admin_switchover_replace_pending*', (route) => {
+      try {
+        replaceRequestBody = JSON.parse(route.request().postData() || '{}');
+      } catch {
+        replaceRequestBody = null;
+      }
+      const sentPaidThrough = replaceRequestBody?.p_rows?.find((r) => r.email === 'jane@example.com')?.paid_through ?? null;
+      switchoverRows = [
+        {
+          id: 'row-jane-tz',
+          email: 'jane@example.com',
+          name: 'Jane Somble',
+          type: 'monthly',
+          paid_through: sentPaidThrough,
+          discount: 'family',
+          credits: null,
+          linked_user_id: null,
+          linked_display_name: null,
+          done: false,
+          done_at: null,
+          created_at: new Date().toISOString(),
+          signup_status: 'not_signed_up',
+        },
+      ];
+      return route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
+    });
+    await page.route('**/rest/v1/rpc/admin_switchover_status*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(switchoverRows) })
+    );
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('SWITCHOVER', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    const csv = 'email,name,type,paid_through,discount,credits\njane@example.com,Jane Somble,monthly,2027-01-15,family,';
+    await page.getByTestId('switchover-paste-input').fill(csv).catch(() => {});
+    await page.getByTestId('switchover-load-pasted').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('switchover-confirm-import').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    const janeSentPaidThrough = replaceRequestBody?.p_rows?.find((r) => r.email === 'jane@example.com')?.paid_through ?? null;
+    const janeRowText = await page.getByTestId('switchover-row-row-jane-tz').innerText().catch(() => '');
+    // The exact wrong value the pre-fix code produced in this exact
+    // timezone, confirmed directly during this round's own investigation
+    // -- asserted absent here too, not just that the right value showed.
+    const wrongDateAbsent = !janeRowText.includes('Jan 14, 2027');
+    const rightDateVisible = janeRowText.includes('Jan 15, 2027');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'date-fix-switchover-tz-safe.png') }).catch(() => {});
+
+    record(
+      '[date-fix/switchover-iso-date-tz-safe] an ISO paid_through date pasted in a real forced America/New_York browser timezone sends and displays Jan 15, 2027, never the old off-by-one Jan 14',
+      janeSentPaidThrough === '2027-01-15' && rightDateVisible && wrongDateAbsent,
+      JSON.stringify({ janeSentPaidThrough, janeRowText, rightDateVisible, wrongDateAbsent })
+    );
+    await context.close();
+  }
+
   await browser.close();
   console.log('\n=== SUMMARY ===');
   const failed = results.filter((r) => !r.pass);
@@ -28015,4 +28514,8 @@ module.exports = {
   XLSX,
   registerScheduledWeeksMock,
   registerNextReleaseMock,
+  excelSerialForDate,
+  buildGenuineDateCellWeekFixture,
+  buildGenuineDateCellEdgeCasesFixture,
+  buildMixedGoodAndBadDateFixture,
 };
