@@ -6,6 +6,7 @@ import { PlanSectionHeader } from '../components/PlanSectionHeader';
 import { WebScrollScreen } from '../components/WebScrollScreen';
 import { IN_PERSON_PLANS, IN_PERSON_SECTION_HEADER, InPersonPlanCard } from '../data/plans';
 import { showAlert } from '../lib/alert';
+import { checkSwitchoverMatch, switchoverWelcomeLine } from '../lib/switchoverCheck';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -22,7 +23,7 @@ type Props = {
 export default function InPersonPlansScreen({ onBack, onSelectPlan }: Props) {
   const [pendingKey, setPendingKey] = useState<InPersonPlan | null>(null);
 
-  const confirmPlan = (plan: InPersonPlanCard) => {
+  const confirmPlan = async (plan: InPersonPlanCard) => {
     if (plan.key === 'drop_in') {
       showAlert(
         'Drop In Is Paid Per Class',
@@ -34,9 +35,23 @@ export default function InPersonPlansScreen({ onBack, onSelectPlan }: Props) {
       );
       return;
     }
+
+    // SOMBLE SWITCHOVER ROUND: by the time this screen is reachable
+    // (during onboarding), the member is already signed in -- signUp()
+    // runs at the earlier 'email' step in App.tsx -- so this auth.uid()-
+    // scoped check is safe to call here. A matched monthly row names the
+    // real, deferred first-charge date instead of the generic "today"
+    // wording; create-checkout re-checks this exact same match itself,
+    // server side, as the real source of truth for what Stripe actually
+    // does at checkout.
+    const switchoverMatch = plan.key === 'monthly_unlimited' ? await checkSwitchoverMatch('monthly') : null;
+    const switchoverLine = switchoverMatch ? switchoverWelcomeLine(switchoverMatch.paidThroughNoonEt) : null;
+
     showAlert(
-      `Start Checkout For ${plan.name}?`,
-      `You'll go to Stripe to ${plan.key === 'monthly_unlimited' ? 'start' : 'buy'} ${plan.name}: ${plan.price}${plan.cadence}.`,
+      switchoverLine ? 'Welcome Over From Somble?' : `Start Checkout For ${plan.name}?`,
+      switchoverLine
+        ? `${switchoverLine} You can cancel anytime.`
+        : `You'll go to Stripe to ${plan.key === 'monthly_unlimited' ? 'start' : 'buy'} ${plan.name}: ${plan.price}${plan.cadence}.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {

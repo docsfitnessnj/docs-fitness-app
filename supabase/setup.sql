@@ -1975,6 +1975,18 @@ create table if not exists public.subscriptions (
   -- See that migration's own top comment for why one column here is
   -- enough (has_used_trial already makes a second real trial impossible).
   trial_reminder_sent_at timestamptz,
+  -- SOMBLE SWITCHOVER ROUND (migration_053): true whenever this
+  -- subscription's own Stripe metadata carried switchover: 'true' at
+  -- create-checkout time -- a Somble member moving over, whose "trial" is
+  -- never a real trial, just a deferred first charge to their real Somble
+  -- paid-through date. Set once, by upsertSubscription(), the moment the
+  -- real Stripe subscription object's own metadata confirms it; every
+  -- trial code path in the app (has_used_trial, the trial reminder email,
+  -- every trial banner/countdown) is written to check this first and skip
+  -- a switchover subscription entirely. Read-only to any client (the same
+  -- "no insert/update policy for authenticated" rule as every other column
+  -- on this table) -- never something a member could set for themselves.
+  is_switchover boolean not null default false,
   updated_at timestamptz not null default now()
 );
 
@@ -2163,6 +2175,267 @@ end;
 $$;
 
 grant execute on function public.admin_grant_class_pack_credits(uuid, integer) to authenticated;
+
+-- ----------------------------------------------------------------------------
+-- SWITCHOVER_LIST (migration_053) — the SOMBLE SWITCHOVER ROUND's own
+-- admin-maintained roster of Doc's 39 in-person Monthly Unlimited members
+-- and 21 class-pack holders moving over from Somble. See migration_053.sql
+-- for the full design rationale (why email is always stored lowercased,
+-- the matching precedence every function below shares, and why signup
+-- status is computed live rather than stored).
+-- ----------------------------------------------------------------------------
+create table if not exists public.switchover_list (
+  id uuid primary key default gen_random_uuid(),
+  email text not null,
+  name text not null,
+  type text not null check (type in ('monthly', 'class_pack')),
+  paid_through date,
+  discount text not null default 'none' check (discount in ('none', 'family', 'hybrid')),
+  credits integer,
+  linked_user_id uuid references public.profiles (id) on delete set null,
+  done boolean not null default false,
+  done_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create unique index if not exists switchover_list_email_type_idx
+  on public.switchover_list (email, type);
+
+alter table public.switchover_list enable row level security;
+
+drop policy if exists "admin manages switchover list" on public.switchover_list;
+create policy "admin manages switchover list"
+  on public.switchover_list for all
+  to authenticated
+  using (public.is_admin(auth.uid()))
+  with check (public.is_admin(auth.uid()));
+
+create or replace function public.admin_switchover_status()
+returns table (
+  id uuid,
+  email text,
+  name text,
+  type text,
+  paid_through date,
+  discount text,
+  credits integer,
+  linked_user_id uuid,
+  linked_display_name text,
+  done boolean,
+  done_at timestamptz,
+  created_at timestamptz,
+  signup_status text
+)
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select
+    sl.id,
+    sl.email,
+    sl.name,
+    sl.type,
+    sl.paid_through,
+    sl.discount,
+    sl.credits,
+    sl.linked_user_id,
+    lp.display_name as linked_display_name,
+    sl.done,
+    sl.done_at,
+    sl.created_at,
+    case
+      when sl.done then 'done'
+      when sl.linked_user_id is not null then 'signed_up'
+      when exists (select 1 from auth.users u where lower(u.email) = sl.email) then 'signed_up'
+      else 'not_signed_up'
+    end as signup_status
+  from public.switchover_list sl
+  left join public.profiles lp on lp.id = sl.linked_user_id
+  where public.is_admin(auth.uid())
+  order by sl.created_at asc;
+$$;
+
+grant execute on function public.admin_switchover_status() to authenticated;
+
+create or replace function public.admin_switchover_replace_pending(p_rows jsonb)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_count integer;
+begin
+  if not public.is_admin(auth.uid()) then
+    raise exception 'FORBIDDEN';
+  end if;
+
+  delete from public.switchover_list where done = false;
+
+  insert into public.switchover_list (email, name, type, paid_through, discount, credits)
+  select
+    lower(trim(r ->> 'email')),
+    trim(r ->> 'name'),
+    r ->> 'type',
+    case when coalesce(r ->> 'paid_through', '') <> '' then (r ->> 'paid_through')::date else null end,
+    coalesce(r ->> 'discount', 'none'),
+    case when coalesce(r ->> 'credits', '') <> '' then (r ->> 'credits')::integer else null end
+  from jsonb_array_elements(p_rows) as r
+  on conflict (email, type) do update set
+    name = excluded.name,
+    paid_through = excluded.paid_through,
+    discount = excluded.discount,
+    credits = excluded.credits,
+    updated_at = now()
+  where switchover_list.done = false;
+
+  select count(*) into v_count from public.switchover_list where done = false;
+  return v_count;
+end;
+$$;
+
+grant execute on function public.admin_switchover_replace_pending(jsonb) to authenticated;
+
+-- Shared grant logic for a class_pack row -- not granted to
+-- authenticated/anon at all, reachable only via a function-to-function
+-- call from inside another SECURITY DEFINER function (same
+-- not-exposed-over-PostgREST shape as _promote_waitlist_spend_pack_credit,
+-- migration_023).
+create or replace function public._switchover_grant_class_pack(p_row_id uuid, p_target_user_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_credits integer;
+  v_active_pack_id uuid;
+  v_new_expires_at timestamptz := now() + interval '1 year';
+begin
+  select credits into v_credits
+  from public.switchover_list
+  where id = p_row_id and type = 'class_pack' and done = false;
+
+  if v_credits is null then
+    return;
+  end if;
+
+  select cp.id into v_active_pack_id
+  from public.class_packs cp
+  where cp.user_id = p_target_user_id
+    and cp.credits_remaining > 0
+    and cp.expires_at > now()
+  order by cp.expires_at asc
+  limit 1;
+
+  if v_active_pack_id is not null then
+    update public.class_packs
+    set credits_remaining = credits_remaining + v_credits,
+        total_credits = total_credits + v_credits
+    where id = v_active_pack_id;
+  else
+    insert into public.class_packs (user_id, total_credits, credits_remaining, purchased_at, expires_at, stripe_checkout_session_id)
+    values (p_target_user_id, v_credits, v_credits, now(), v_new_expires_at, null);
+  end if;
+
+  update public.switchover_list
+  set done = true, done_at = now(), linked_user_id = p_target_user_id, updated_at = now()
+  where id = p_row_id and done = false;
+end;
+$$;
+
+create or replace function public.switchover_claim_class_pack_for_me()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_email text;
+  v_row_id uuid;
+begin
+  if auth.uid() is null then
+    return;
+  end if;
+
+  select lower(email) into v_email from auth.users where id = auth.uid();
+  if v_email is null then
+    return;
+  end if;
+
+  select id into v_row_id
+  from public.switchover_list
+  where type = 'class_pack'
+    and done = false
+    and (linked_user_id = auth.uid() or (linked_user_id is null and email = v_email))
+  limit 1;
+
+  if v_row_id is not null then
+    perform public._switchover_grant_class_pack(v_row_id, auth.uid());
+  end if;
+end;
+$$;
+
+grant execute on function public.switchover_claim_class_pack_for_me() to authenticated;
+
+create or replace function public.admin_switchover_link(p_row_id uuid, p_user_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_type text;
+  v_done boolean;
+begin
+  if not public.is_admin(auth.uid()) then
+    raise exception 'FORBIDDEN';
+  end if;
+
+  select type, done into v_type, v_done from public.switchover_list where id = p_row_id;
+  if v_type is null then
+    raise exception 'NOT_FOUND';
+  end if;
+  if v_done then
+    raise exception 'ALREADY_DONE';
+  end if;
+
+  update public.switchover_list set linked_user_id = p_user_id, updated_at = now() where id = p_row_id;
+
+  if v_type = 'class_pack' then
+    perform public._switchover_grant_class_pack(p_row_id, p_user_id);
+  end if;
+end;
+$$;
+
+grant execute on function public.admin_switchover_link(uuid, uuid) to authenticated;
+
+create or replace function public.switchover_find_match_for_me(p_type text)
+returns table (id uuid, paid_through_noon_et timestamptz, discount text, credits integer)
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select
+    sl.id,
+    case when sl.paid_through is not null
+      then (sl.paid_through + time '12:00') at time zone 'America/New_York'
+      else null
+    end as paid_through_noon_et,
+    sl.discount,
+    sl.credits
+  from public.switchover_list sl
+  join auth.users u on u.id = auth.uid()
+  where sl.type = p_type
+    and sl.done = false
+    and (sl.linked_user_id = auth.uid() or (sl.linked_user_id is null and sl.email = lower(u.email)))
+  limit 1;
+$$;
+
+grant execute on function public.switchover_find_match_for_me(text) to authenticated;
 
 -- ----------------------------------------------------------------------------
 -- IN_PERSON_PURCHASES (migration_019) — the webhook's confirmation record

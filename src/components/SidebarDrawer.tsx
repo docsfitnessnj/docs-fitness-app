@@ -33,6 +33,7 @@ type Props = {
   onOpenMemberManager: () => void;
   onOpenFoundingFiftyAdmin: () => void;
   onOpenEmailAdmin: () => void;
+  onOpenSwitchoverAdmin: () => void;
   onOpenContentLibrary: () => void;
   onOpenDocsInbox: () => void;
   onOpenInvite: () => void;
@@ -73,6 +74,7 @@ export function SidebarDrawer({
   onOpenMemberManager,
   onOpenFoundingFiftyAdmin,
   onOpenEmailAdmin,
+  onOpenSwitchoverAdmin,
   onOpenContentLibrary,
   onOpenDocsInbox,
   onOpenInvite,
@@ -236,6 +238,12 @@ export function SidebarDrawer({
             label: 'EMAIL',
             icon: 'paper-plane-outline' as const,
             onPress: () => openNested(onOpenEmailAdmin),
+          },
+          {
+            key: 'switchover-admin',
+            label: 'SWITCHOVER',
+            icon: 'swap-horizontal-outline' as const,
+            onPress: () => openNested(onOpenSwitchoverAdmin),
           },
         ]
       : []),

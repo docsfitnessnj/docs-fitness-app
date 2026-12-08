@@ -79,7 +79,13 @@ type Row = {
   created_at: string;
   founding_member: boolean;
   sub_status: string | null;
-  sub_plan: 'monthly' | 'annual' | 'founding' | null;
+  // SOMBLE SWITCHOVER ROUND: widened to include 'in_person_monthly' -- the
+  // real admin_list_members() SQL has always returned s.plan with no
+  // filter at all, so a real in-person Monthly Unlimited subscription
+  // (switchover or not) was already reaching this type, just previously
+  // narrowed away from it and silently miscategorized by mapRow() below
+  // (now fixed).
+  sub_plan: 'monthly' | 'annual' | 'founding' | 'in_person_monthly' | null;
   sub_current_period_end: string | null;
   sub_trial_end: string | null;
   sub_cancel_at_period_end: boolean | null;
@@ -113,7 +119,23 @@ function mapRow(row: Row): AdminMember {
   let statusKind: AdminMemberStatusKind;
   let statusLabel: string | null = null;
 
-  if (onlineActive) {
+  // SOMBLE SWITCHOVER ROUND: in-person Monthly Unlimited is checked FIRST,
+  // regardless of its own real Stripe status -- before this fix, ANY
+  // in-person Monthly Unlimited subscription (switchover or not) with a
+  // real `sub_status` of 'trialing'/'active' fell into the generic
+  // onlineActive branch below, since it never checked the plan at all --
+  // landing every in-person member under MONTHLY (ONLINE) instead of
+  // MONTHLY UNLIMITED (IN PERSON), and, for a switchover member whose
+  // deferred-charge period genuinely reports 'trialing', showing a
+  // "TRIAL · ENDS ..." label that's flatly wrong for an app rule that says
+  // these members must never be shown as on a trial anywhere. Both bugs
+  // are the same shape, fixed the same way: always group an in-person
+  // Monthly Unlimited subscription correctly, with a plain ACTIVE status,
+  // never a trial label.
+  if (row.sub_plan === 'in_person_monthly' && onlineActive) {
+    group = 'monthly_unlimited';
+    statusKind = 'active';
+  } else if (onlineActive) {
     group = row.sub_plan === 'founding' ? 'founding' : row.sub_plan === 'annual' ? 'annual_online' : 'monthly_online';
     if (status === 'trialing') {
       statusKind = 'trial';

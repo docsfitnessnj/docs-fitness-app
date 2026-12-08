@@ -53,6 +53,15 @@ type SubscriptionContextValue = {
   trialEnd: Date | null;
   cancelAtPeriodEnd: boolean;
   stripeCustomerId: string | null;
+  // SOMBLE SWITCHOVER ROUND: true whenever this real subscription row's own
+  // is_switchover column (migration_053) is set — a Somble member whose
+  // `trial_end` above is a deferred-first-charge date, never a real free
+  // trial. Every trial-shaped decision anywhere in the app (MembershipContext's
+  // own tier derivation, the trial banner/countdown, the confirmation copy
+  // before checkout, the success-screen copy after it) must check this
+  // first and treat a true value as "not a trial," regardless of what
+  // `status`/`trialEnd` otherwise look like.
+  isSwitchover: boolean;
   // Re-reads this member's own row — used right after a Stripe Checkout
   // redirect-back, to poll until the webhook has actually landed.
   refetch: () => Promise<void>;
@@ -71,6 +80,7 @@ type Row = {
   trial_end: string | null;
   cancel_at_period_end: boolean;
   stripe_customer_id: string | null;
+  is_switchover: boolean | null;
 };
 
 const LOG_TAG = '[memberState:subscription]';
@@ -120,7 +130,7 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
     }
     const { data, error: fetchError } = await supabase
       .from('subscriptions')
-      .select('status, plan, current_period_end, trial_end, cancel_at_period_end, stripe_customer_id')
+      .select('status, plan, current_period_end, trial_end, cancel_at_period_end, stripe_customer_id, is_switchover')
       .eq('user_id', user.id)
       .maybeSingle();
     if (fetchError) {
@@ -219,6 +229,7 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       trialEnd: row?.trial_end ? new Date(row.trial_end) : null,
       cancelAtPeriodEnd: row?.cancel_at_period_end ?? false,
       stripeCustomerId: row?.stripe_customer_id ?? null,
+      isSwitchover: row?.is_switchover ?? false,
       refetch,
       retry: () => setRetryTick((t) => t + 1),
     }),

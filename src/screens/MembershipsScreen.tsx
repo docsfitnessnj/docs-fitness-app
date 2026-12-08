@@ -24,6 +24,7 @@ import {
 } from '../data/plans';
 import { showAlert } from '../lib/alert';
 import { openBillingPortal, startInPersonCheckout, startOnlineCheckout } from '../lib/stripeCheckout';
+import { checkSwitchoverMatch, switchoverWelcomeLine } from '../lib/switchoverCheck';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -92,7 +93,16 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
   // is kept in the OR purely as extra margin (it can only make this MORE
   // restrictive, never less, since both reads before this checkout could
   // overwrite anything), exactly mirroring create-checkout's own gate.
-  const hasEverTrialed = profile.hasUsedTrial || subscription.trialEnd !== null;
+  //
+  // SOMBLE SWITCHOVER ROUND: `&& !subscription.isSwitchover` on the second
+  // half -- a switchover member's own CURRENT subscription row (in-person
+  // Monthly Unlimited) genuinely carries a real trial_end (the deferred-
+  // charge mechanism itself), but this check exists purely for the ONLINE
+  // Monthly plan card's own trial eligibility right below. Without this
+  // exclusion, a switchover member looking at this screen would wrongly
+  // read as "already trialed" for a completely unrelated online trial
+  // they've never actually had.
+  const hasEverTrialed = profile.hasUsedTrial || (subscription.trialEnd !== null && !subscription.isSwitchover);
 
   // Real Supabase subscription state only — not the admin dev-preview
   // simulated tier — so this tag can never show something that isn't
@@ -159,7 +169,7 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
     );
   };
 
-  const chooseInPerson = (plan: InPersonPlanCard) => {
+  const chooseInPerson = async (plan: InPersonPlanCard) => {
     if (plan.key === 'drop_in') {
       chooseDropIn();
       return;
@@ -172,9 +182,20 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
     // price to "your current plan" is simply the wrong question — no
     // comparison line for it at all.
     const comparisonLine = plan.key === 'monthly_unlimited' ? priceDifferenceLine(tier, priceNumber(plan.price)) : '';
+
+    // SOMBLE SWITCHOVER ROUND: a matched monthly row names the real,
+    // deferred first-charge date instead of the generic "today" wording --
+    // checked here purely to decide which copy to show; create-checkout
+    // re-checks this exact same match itself, server side, as the real
+    // source of truth for what Stripe actually does at checkout.
+    const switchoverMatch = plan.key === 'monthly_unlimited' ? await checkSwitchoverMatch('monthly') : null;
+    const switchoverLine = switchoverMatch ? switchoverWelcomeLine(switchoverMatch.paidThroughNoonEt) : null;
+
     showAlert(
-      `Start Checkout For ${plan.name}?`,
-      `You'll go to Stripe to ${plan.key === 'monthly_unlimited' ? 'start' : 'buy'} ${plan.name}: ${plan.price}${plan.cadence}.${comparisonLine}`,
+      switchoverLine ? 'Welcome Over From Somble?' : `Start Checkout For ${plan.name}?`,
+      switchoverLine
+        ? `${switchoverLine} You can cancel anytime.`
+        : `You'll go to Stripe to ${plan.key === 'monthly_unlimited' ? 'start' : 'buy'} ${plan.name}: ${plan.price}${plan.cadence}.${comparisonLine}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {

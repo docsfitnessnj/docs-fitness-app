@@ -97,11 +97,19 @@ async function upsertSubscription(
 ) {
   const priceId: string | undefined = subscription.items?.data?.[0]?.price?.id;
   const plan = planHint ?? planForPriceId(priceId) ?? 'monthly';
+  // SOMBLE SWITCHOVER ROUND: the one flag that decides every "is this a
+  // real trial" question below -- read straight off the real Stripe
+  // subscription object's own metadata (set once, at create-checkout
+  // time, on BOTH the Checkout Session and the subscription itself, so it
+  // rides along on every later customer.subscription.updated event too,
+  // not just the first one). Never trusted from anywhere else.
+  const isSwitchover = subscription.metadata?.switchover === 'true';
   await admin.from('subscriptions').upsert(
     {
       user_id: userId,
       stripe_customer_id: customerId,
       stripe_subscription_id: subscription.id,
+      is_switchover: isSwitchover,
       price_id: priceId ?? null,
       plan,
       status: subscription.status,
@@ -126,7 +134,13 @@ async function upsertSubscription(
   // after that, enforced by a monotonic, service-role-only trigger on
   // profiles itself, so even a bug here that tried to flip it back to
   // false would be silently reverted by the database.
-  if (subscription.trial_end) {
+  //
+  // SOMBLE SWITCHOVER ROUND: `&& !isSwitchover` is the whole fix for "never
+  // get has_used_trial set because of this" -- a switchover subscription's
+  // own trial_end IS genuinely set (that's the deferred-charge mechanism
+  // itself), but it is never, in this app's own sense, a real trial, so it
+  // must never consume this account's one-trial-ever flag.
+  if (subscription.trial_end && !isSwitchover) {
     await admin.from('profiles').update({ has_used_trial: true }).eq('id', userId);
   }
 
@@ -193,8 +207,18 @@ async function upsertSubscription(
   // a failed invoice re-fetching it) lands in the same place: real access
   // only while the subscription is actually active, revoked the moment it
   // isn't (past_due, canceled, unpaid, incomplete...).
+  //
+  // SOMBLE SWITCHOVER ROUND: 'trialing' now counts as active here too --
+  // a switchover member's deferred-charge period is genuinely Stripe
+  // status 'trialing' for however long remains until their real Somble
+  // paid-through date, during which they must already read as a real,
+  // active In Person Group Training member everywhere in the app, not
+  // just once the first real charge finally lands and status flips to
+  // 'active'. A plain, non-switchover in-person signup never has a
+  // trialing step at all (noTrial in create-checkout), so this widening
+  // only ever matters for a genuine switchover member in practice.
   if (plan === 'in_person_monthly') {
-    if (subscription.status === 'active') {
+    if (subscription.status === 'active' || subscription.status === 'trialing') {
       await admin.from('profiles').update({ in_person_plan: 'monthly_unlimited' }).eq('id', userId);
     } else {
       await admin
@@ -265,7 +289,20 @@ async function resolveUserIdForSubscription(admin: SupabaseAdmin, subscription: 
 // billing action of its own) is never at risk either way.
 // deno-lint-ignore no-explicit-any
 async function sendTrialEndingReminderIfDue(admin: SupabaseAdmin, subscription: any) {
-  if (subscription.status !== 'trialing' || subscription.cancel_at_period_end || !subscription.trial_end) {
+  // SOMBLE SWITCHOVER ROUND: this event fires 3 days before ANY
+  // Stripe-level trial_end, including a switchover member's own deferred-
+  // charge date -- which is never, in this app's own sense, a trial, and
+  // must never reach a member as a trial-ending reminder. The daily
+  // pg_cron backstop (migration_046's own send_trial_ending_reminders_if_due)
+  // is already safe by construction, since it filters plan = 'monthly' and
+  // a switchover member is always on 'in_person_monthly' -- this is the
+  // one real-time path that had no plan check at all before this round.
+  if (
+    subscription.status !== 'trialing' ||
+    subscription.cancel_at_period_end ||
+    !subscription.trial_end ||
+    subscription.metadata?.switchover === 'true'
+  ) {
     return;
   }
 
@@ -372,6 +409,34 @@ Deno.serve(async (req) => {
               // paid for either way; just log it instead of failing the
               // whole webhook over it.
               console.error('stripe-webhook: could not record founding 50 claim for', userId, claimError);
+            }
+          }
+
+          // SOMBLE SWITCHOVER ROUND: "mark the row DONE once the webhook
+          // confirms the subscription" -- switchover_row_id rides on the
+          // Checkout Session's own metadata (set once, at create-checkout
+          // time, only when a real matched row existed). The service role
+          // key bypasses RLS entirely (same as every other direct table
+          // write in this webhook), so this is a plain UPDATE, not an RPC --
+          // guarded on `done = false` so a redelivered event can never
+          // double-process it, and linked_user_id is set here too, so the
+          // SWITCHOVER admin screen's own "Linked to [name]" line is
+          // correct the instant signup completes, not just when Doc links
+          // a row by hand.
+          const switchoverRowId: string | undefined = session.metadata?.switchover_row_id;
+          if (switchoverRowId) {
+            const { error: switchoverDoneError } = await admin
+              .from('switchover_list')
+              .update({
+                done: true,
+                done_at: new Date().toISOString(),
+                linked_user_id: userId,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', switchoverRowId)
+              .eq('done', false);
+            if (switchoverDoneError) {
+              console.error('stripe-webhook: could not mark switchover row done for', userId, switchoverDoneError);
             }
           }
         } else if (session.mode === 'payment' && (plan === 'ten_pack' || plan === 'drop_in' || plan === 'pilates_guest')) {

@@ -396,14 +396,28 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
       // reverse.
       tier = 'online_free';
       hasEverTrialed = simulatedHasEverTrialed;
+    } else if (
+      subscription.plan === 'in_person_monthly' &&
+      (subscription.status === 'trialing' || subscription.status === 'active')
+    ) {
+      // SOMBLE SWITCHOVER ROUND: in-person Monthly Unlimited is checked
+      // BEFORE the generic trialing branch below — a switchover member's
+      // deferred-charge period genuinely reports Stripe status 'trialing'
+      // (that's the whole mechanism, see migration_053's own top comment),
+      // but they are never, in this app's own sense, "on a trial": they
+      // must read as a real, active Monthly Unlimited member everywhere,
+      // with no trial banner, countdown, or copy of any kind. A plain,
+      // non-switchover in-person signup never reaches a trialing status at
+      // all (noTrial in create-checkout always applies to
+      // in_person_monthly), so this branch's own trialing half only ever
+      // matches a genuine switchover member in practice.
+      tier = 'in_person_unlimited';
+      hasEverTrialed = true;
     } else if (subscription.status === 'trialing') {
       tier = 'trial';
       hasEverTrialed = true;
     } else if (subscription.status === 'active' && subscription.plan === 'founding') {
       tier = 'founding_50';
-      hasEverTrialed = true;
-    } else if (subscription.status === 'active' && subscription.plan === 'in_person_monthly') {
-      tier = 'in_person_unlimited';
       hasEverTrialed = true;
     } else if (subscription.status === 'active') {
       tier = 'online_paid';
