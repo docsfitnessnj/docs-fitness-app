@@ -10,6 +10,41 @@ function json(body: unknown, status = 200) {
 
 const ONE_TIME_PLANS: readonly PlanKey[] = ['ten_pack', 'drop_in', 'pilates_guest'];
 
+// SOMBLE SWITCHOVER ROUND: the two real Stripe coupons a matched monthly
+// switchover row can apply -- $80 off forever (bills the $120 plan at $40)
+// for a family discount, $60 off forever (bills $60) for a hybrid one.
+// Created idempotently, server side, in whichever Stripe mode the secret
+// key is -- retrieve first, create only on a genuine 404, so this never
+// errors on the normal case of the coupon already existing from an earlier
+// checkout. These ids are a fixed, deliberate part of this app's own
+// Stripe setup, never read from a secret or a database row.
+const SWITCH_COUPONS: Record<'family' | 'hybrid', { id: string; amountOffCents: number }> = {
+  family: { id: 'SWITCH_FAMILY', amountOffCents: 8000 },
+  hybrid: { id: 'SWITCH_HYBRID', amountOffCents: 6000 },
+};
+
+async function ensureSwitchoverCoupon(
+  stripe: ReturnType<typeof getStripe>,
+  discount: 'family' | 'hybrid'
+): Promise<string> {
+  const { id, amountOffCents } = SWITCH_COUPONS[discount];
+  try {
+    await stripe.coupons.retrieve(id);
+  } catch {
+    // Doesn't exist yet in this Stripe mode -- create it. If two requests
+    // somehow raced to create the same coupon id at once, Stripe's own
+    // "resource_already_exists" error on the loser is harmless here: the
+    // coupon id itself is what matters below, not which call actually
+    // created it.
+    try {
+      await stripe.coupons.create({ id, amount_off: amountOffCents, currency: 'usd', duration: 'forever' });
+    } catch (createErr) {
+      console.error('create-checkout: could not create switchover coupon', id, createErr);
+    }
+  }
+  return id;
+}
+
 // Starts a real Stripe Checkout session for whichever of the 6
 // member-choosable plans (online monthly/annual, in-person Monthly
 // Unlimited, 10 Class Pack, Drop In, or Downbeach Pilates) the client asked
@@ -196,6 +231,53 @@ Deno.serve(async (req) => {
       }
     }
 
+    // SOMBLE SWITCHOVER ROUND: an in-person member moving over from Somble
+    // gets their first REAL charge deferred to their Somble paid-through
+    // date (never a free trial in this app's own sense -- see
+    // migration_053's own top comment), and, if they were on a Somble
+    // discount, the matching real Stripe coupon applied here, server side.
+    // switchover_find_match_for_me() is auth.uid()-scoped -- called through
+    // supabaseForUser (the signed-in member's own client), never the admin
+    // client, which has no JWT context for auth.uid() to resolve against --
+    // and only ever matches a row that isn't already done. A plain
+    // in-person signup with no switchover row at all gets zero rows back
+    // and behaves exactly as it did before this round.
+    let switchoverRowId: string | null = null;
+    let switchoverTrialEndUnix: number | null = null;
+    let switchoverCouponId: string | null = null;
+    if (planLabel === 'in_person_monthly') {
+      const { data: switchoverMatches, error: switchoverError } = await supabaseForUser.rpc(
+        'switchover_find_match_for_me',
+        { p_type: 'monthly' }
+      );
+      if (switchoverError) {
+        // Fail open -- a real switchover member who somehow hits an error
+        // here should still be able to sign up as a plain in-person member
+        // (and Doc can link/fix it by hand on the SWITCHOVER screen
+        // afterward) rather than being blocked from checkout entirely.
+        console.error('create-checkout: switchover_find_match_for_me failed', switchoverError);
+      }
+      const match = Array.isArray(switchoverMatches) ? switchoverMatches[0] : null;
+      if (match) {
+        switchoverRowId = match.id;
+        if (match.paid_through_noon_et) {
+          const paidThroughMs = new Date(match.paid_through_noon_et).getTime();
+          // Only ever defer the charge to a date genuinely in the future --
+          // "if paid_through is today or past, charge immediately like
+          // normal" per the brief. switchoverTrialEndUnix simply stays
+          // null in that case, which (combined with noTrial below, already
+          // always true for in_person_monthly) charges immediately, same
+          // as a plain in-person signup.
+          if (paidThroughMs > Date.now()) {
+            switchoverTrialEndUnix = Math.floor(paidThroughMs / 1000);
+          }
+        }
+        if (match.discount === 'family' || match.discount === 'hybrid') {
+          switchoverCouponId = await ensureSwitchoverCoupon(stripe, match.discount);
+        }
+      }
+    }
+
     // FIX ROUND, owner decision: ANNUAL (ONLINE) gets no trial, ever --
     // before this change `noTrial` never named it, so annual charged a
     // trial_period_days: 14 exactly like monthly, identical to the trial
@@ -247,20 +329,40 @@ Deno.serve(async (req) => {
     const noTrial =
       planLabel === 'founding' || planLabel === 'in_person_monthly' || planLabel === 'annual' || hasEverTrialed;
 
+    // SOMBLE SWITCHOVER ROUND: a matched switchover row's own metadata
+    // (switchover: 'true', plus the real row id) rides on the SUBSCRIPTION
+    // object itself, not just the Checkout Session -- upsertSubscription()
+    // in stripe-webhook reads subscription.metadata directly for every
+    // event type (created/updated, not just the one-time
+    // checkout.session.completed), so this is what makes is_switchover
+    // stick even across a later customer.subscription.updated event, not
+    // just the first one.
+    const switchoverMetadata = switchoverRowId
+      ? { switchover: 'true', switchover_row_id: switchoverRowId }
+      : {};
+
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
       customer: customerId,
       line_items: [{ price: priceId, quantity: 1 }],
       subscription_data: {
-        ...(noTrial ? {} : { trial_period_days: 14 }),
-        metadata: { supabase_user_id: user.id, plan: planLabel },
+        ...(switchoverTrialEndUnix
+          ? { trial_end: switchoverTrialEndUnix }
+          : noTrial
+            ? {}
+            : { trial_period_days: 14 }),
+        metadata: { supabase_user_id: user.id, plan: planLabel, ...switchoverMetadata },
       },
       client_reference_id: user.id,
-      metadata: { supabase_user_id: user.id, plan: planLabel },
+      metadata: { supabase_user_id: user.id, plan: planLabel, ...switchoverMetadata },
       // Round 65: same promo-code allowance as the one-time-plan branch
       // above, for every subscription plan (online monthly/annual/founding,
-      // in-person Monthly Unlimited).
-      allow_promotion_codes: true,
+      // in-person Monthly Unlimited) -- EXCEPT when a switchover coupon is
+      // being applied: Stripe refuses discounts and allow_promotion_codes
+      // together on the same Checkout Session.
+      ...(switchoverCouponId
+        ? { discounts: [{ coupon: switchoverCouponId }] }
+        : { allow_promotion_codes: true }),
       success_url: `${origin}/?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${origin}/?checkout=cancel`,
     });

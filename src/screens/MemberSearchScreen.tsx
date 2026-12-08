@@ -11,6 +11,12 @@ type Props = {
   visible: boolean;
   onBack: () => void;
   onSelect: (memberId: string, memberName: string) => void;
+  // SOMBLE SWITCHOVER ROUND: this screen is now also reused for "link this
+  // switchover row to an existing member" (SwitchoverScreen.tsx) -- a
+  // genuinely different reason to be searching than NEW MESSAGE, so the
+  // header needs its own title. Defaults to the original, so DocsInboxScreen's
+  // own existing call site is untouched.
+  title?: string;
 };
 
 // FIX ROUND, item 8: Doc must be able to message any member first, not
@@ -24,7 +30,7 @@ type Props = {
 // that hook's own markRead() upserts, so there's no "create a new thread"
 // step to build here at all; a brand new conversation and an existing one
 // look identical from this screen's own point of view.
-export function MemberSearchScreen({ visible, onBack, onSelect }: Props) {
+export function MemberSearchScreen({ visible, onBack, onSelect, title = 'NEW MESSAGE' }: Props) {
   const [query, setQuery] = useState('');
   const { members, loading, error } = useAdminMembers(visible);
 
@@ -41,7 +47,7 @@ export function MemberSearchScreen({ visible, onBack, onSelect }: Props) {
 
   return (
     <View style={styles.container}>
-      <ModalHeader title="NEW MESSAGE" onBack={onBack} backTestID="member-search-back" />
+      <ModalHeader title={title} onBack={onBack} backTestID="member-search-back" />
       <View style={styles.searchWrap}>
         <TextInput
           style={styles.searchInput}

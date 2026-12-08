@@ -46,6 +46,7 @@ import { ScheduledContentProvider } from './src/context/ScheduledContentContext'
 import { GroupChatUnreadProvider } from './src/context/GroupChatUnreadContext';
 import { prefetchGroupChat } from './src/lib/groupChatCache';
 import { prefetchMyThread, prefetchThreadSummaries } from './src/lib/docsInboxCache';
+import { claimSwitchoverClassPackOnSignIn } from './src/lib/switchoverClassPackClaim';
 import { TourProvider, useTour } from './src/context/TourContext';
 import { AppTopBar } from './src/components/AppTopBar';
 import { DebugOverlay } from './src/components/DebugOverlay';
@@ -111,6 +112,7 @@ import { MyWorkoutsScreen } from './src/screens/MyWorkoutsScreen';
 import { MembershipsScreen } from './src/screens/MembershipsScreen';
 import { AdminRosterScreen } from './src/screens/AdminRosterScreen';
 import { EmailAdminScreen } from './src/screens/EmailAdminScreen';
+import { SwitchoverScreen } from './src/screens/SwitchoverScreen';
 import { FoundingFiftyAdminScreen } from './src/screens/FoundingFiftyAdminScreen';
 import { CloseFriendsScreen } from './src/screens/CloseFriendsScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
@@ -609,6 +611,18 @@ function MainApp({
   useEffect(() => {
     if (fullContentAccess && groupChatPrefetchUser) prefetchGroupChat(groupChatPrefetchUser.id);
   }, [fullContentAccess, groupChatPrefetchUser]);
+  // SOMBLE SWITCHOVER ROUND, task 6 — "when a user whose email matches a
+  // class_pack row signs in... automatically grant the row's credits."
+  // No tier gate, same as the Message Doc prefetch right below — a
+  // not-yet-granted switchover class pack holder can sign in on any tier
+  // at all (there's no checkout involved for this one; it's a free, admin-
+  // recorded credit). The real RPC (switchover_claim_class_pack_for_me)
+  // is a genuine no-op for every account that doesn't match, or already
+  // has, so firing this on every re-render of this effect (a token
+  // refresh, say) is harmless.
+  useEffect(() => {
+    if (groupChatPrefetchUser) claimSwitchoverClassPackOnSignIn();
+  }, [groupChatPrefetchUser]);
   // MESSAGE DOC ROUND, JOB 1 — "prefetch the member's thread when the app
   // loads or when the drawer opens." Unlike group chat, MESSAGE DOC has no
   // tier gate at all — every signed-in account gets this, fired here
@@ -641,6 +655,7 @@ function MainApp({
   const [memberManagerOpen, setMemberManagerOpen] = useState(false);
   const [foundingFiftyAdminOpen, setFoundingFiftyAdminOpen] = useState(false);
   const [emailAdminOpen, setEmailAdminOpen] = useState(false);
+  const [switchoverAdminOpen, setSwitchoverAdminOpen] = useState(false);
   const [contentLibraryOpen, setContentLibraryOpen] = useState(false);
   const [docsInboxOpen, setDocsInboxOpen] = useState(false);
   const [messagesDraft, setMessagesDraft] = useState<string | undefined>(undefined);
@@ -729,6 +744,7 @@ function MainApp({
     setMemberManagerOpen(false);
     setFoundingFiftyAdminOpen(false);
     setEmailAdminOpen(false);
+    setSwitchoverAdminOpen(false);
     setContentLibraryOpen(false);
     setDocsInboxOpen(false);
     setScheduleOpen(false);
@@ -839,6 +855,7 @@ function MainApp({
           onOpenMemberManager={() => setMemberManagerOpen(true)}
           onOpenFoundingFiftyAdmin={() => setFoundingFiftyAdminOpen(true)}
           onOpenEmailAdmin={() => setEmailAdminOpen(true)}
+          onOpenSwitchoverAdmin={() => setSwitchoverAdminOpen(true)}
           onOpenContentLibrary={() => setContentLibraryOpen(true)}
           onOpenDocsInbox={() => setDocsInboxOpen(true)}
           onOpenInvite={() => setInviteOpen(true)}
@@ -966,6 +983,9 @@ function MainApp({
       </ScreenOverlay>
       <ScreenOverlay visible={emailAdminOpen} fullBleed={sidebarOpen} topBasePadding={60}>
         <EmailAdminScreen visible={emailAdminOpen} onClose={() => setEmailAdminOpen(false)} />
+      </ScreenOverlay>
+      <ScreenOverlay visible={switchoverAdminOpen} fullBleed={sidebarOpen} topBasePadding={60}>
+        <SwitchoverScreen visible={switchoverAdminOpen} onClose={() => setSwitchoverAdminOpen(false)} />
       </ScreenOverlay>
       <ScreenOverlay visible={contentLibraryOpen} fullBleed={sidebarOpen} topBasePadding={60}>
         <ContentLibraryScreen visible={contentLibraryOpen} onClose={() => setContentLibraryOpen(false)} />

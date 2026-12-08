@@ -2,8 +2,10 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConfettiBurst } from './ConfettiBurst';
 import { useMembership } from '../context/MembershipContext';
+import { useSubscription } from '../context/SubscriptionContext';
 import { useTour } from '../context/TourContext';
 import { clearCheckoutRedirectPending } from '../lib/checkoutRedirectGate';
+import { switchoverWelcomeLine } from '../lib/switchoverCheck';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -21,9 +23,21 @@ type Props = {
 // celebration is dismissed.
 export function PurchaseCelebrationOverlay({ onGetStarted }: Props) {
   const { justPurchased, clearJustPurchased } = useMembership();
+  const subscription = useSubscription();
   const tour = useTour();
 
   if (!justPurchased) return null;
+
+  // SOMBLE SWITCHOVER ROUND: by the moment this celebration shows,
+  // notifyCheckoutSuccess() has already confirmed the real subscription
+  // row is fresh (checkoutRedirect.ts polls for exactly that before
+  // calling it) -- so subscription.isSwitchover/trialEnd here are the
+  // real, just-written values, not a stale read. switchoverWelcomeLine
+  // returns null for a switchover member whose own paid_through was
+  // already today/past (charged immediately, same as a plain signup), in
+  // which case this correctly falls through to the ordinary subtitle.
+  const switchoverLine = subscription.isSwitchover ? switchoverWelcomeLine(subscription.trialEnd?.toISOString() ?? null) : null;
+  const subtitle = switchoverLine ?? "You're in. Time to get to work.";
 
   const handleGetStarted = () => {
     clearJustPurchased();
@@ -43,7 +57,7 @@ export function PurchaseCelebrationOverlay({ onGetStarted }: Props) {
       <ConfettiBurst />
       <View style={styles.card}>
         <Text style={styles.title}>WELCOME TO DOC'S FITNESS</Text>
-        <Text style={styles.subtitle}>You're in. Time to get to work.</Text>
+        <Text style={styles.subtitle}>{subtitle}</Text>
         <Pressable style={styles.button} onPress={handleGetStarted} testID="celebration-get-started">
           <Text style={styles.buttonText}>GET STARTED</Text>
         </Pressable>

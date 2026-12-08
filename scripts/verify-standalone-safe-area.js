@@ -6179,9 +6179,17 @@ async function run() {
   // profiles.has_used_trial = true, with the service-role admin client,
   // the moment a real trial is granted (subscription.trial_end truthy) --
   // the one place this flag is ever set to true for real.
+  //
+  // SOMBLE SWITCHOVER ROUND: the real condition widened to
+  // `subscription.trial_end && !isSwitchover` -- a switchover member's own
+  // deferred-charge period genuinely sets trial_end too, but must never
+  // consume this account's one-trial-ever flag. [^)]* lets this check
+  // still pass against that extra condition without caring exactly what
+  // it says, while still requiring the real subscription.trial_end check
+  // to be the thing gating this exact assignment.
   {
     const webhookSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'stripe-webhook', 'index.ts'), 'utf8');
-    const setsFlagOnRealTrial = /if \(subscription\.trial_end\) \{[\s\S]{0,200}has_used_trial: true[\s\S]{0,100}\}/.test(webhookSrc);
+    const setsFlagOnRealTrial = /if \(subscription\.trial_end[^)]*\) \{[\s\S]{0,200}has_used_trial: true[\s\S]{0,100}\}/.test(webhookSrc);
     record(
       '[trial-eligibility/webhook-sets-permanent-flag-static] stripe-webhook sets profiles.has_used_trial = true, via the service-role admin client, the moment a real trial starts',
       setsFlagOnRealTrial,
@@ -23955,7 +23963,15 @@ async function run() {
 
     record(
       '[email/trial-reminder/skip-if-canceled-webhook] stripe-webhook\'s own real-time case returns immediately unless status is still \'trialing\' and cancel_at_period_end is false and trial_end is set',
-      /if \(subscription\.status !== 'trialing' \|\| subscription\.cancel_at_period_end \|\| !subscription\.trial_end\) \{\s*\n\s*return;/.test(stripeWebhookSrc)
+      // SOMBLE SWITCHOVER ROUND: the real condition was reformatted
+      // multi-line (one clause per line) to fit a new fourth clause --
+      // `|| subscription.metadata?.switchover === 'true'` -- a switchover
+      // member's own deferred-charge period genuinely sets trial_end and
+      // status='trialing' too, but must never be read as a real trial.
+      // The widened pattern here tolerates the reformatting and the extra
+      // trailing clause while still requiring the real three original
+      // conditions, in order, to still gate this exact early return.
+      /if \(\s*\n?\s*subscription\.status !== 'trialing' \|\|\s*\n?\s*subscription\.cancel_at_period_end \|\|\s*\n?\s*!subscription\.trial_end[\s\S]{0,150}\) \{\s*\n\s*return;/.test(stripeWebhookSrc)
     );
 
     record(
@@ -27413,6 +27429,550 @@ async function run() {
       JSON.stringify({ rosterText })
     );
 
+    await context.close();
+  }
+
+  // -----------------------------------------------------------------------
+  // SOMBLE SWITCHOVER ROUND -- migration_053. Doc's 39 in-person Monthly
+  // and 21 class-pack Somble members move over with no double charge and
+  // no lost money. The real mechanism (a Stripe Checkout trial_end, an
+  // idempotently-created coupon, a webhook event, a security-definer SQL
+  // match/claim function) has no browser-reachable entry point from this
+  // harness -- the same documented gap every other money-handling Edge
+  // Function in this file already has -- so static source checks cover the
+  // server-side logic itself (already independently verified against a
+  // real local Postgres instance, see this round's AGENTS.md writeup), and
+  // behavioral checks cover the one thing Playwright genuinely can drive:
+  // what the CLIENT shows given a known, mocked server response.
+
+  // [switchover/create-checkout-static]: create-checkout's own real,
+  // unmodified source -- the switchover match, the deferred trial_end, the
+  // idempotent family/hybrid coupon, and discounts-vs-allow_promotion_codes
+  // (Stripe refuses both on the same session, so these must be mutually
+  // exclusive).
+  {
+    const checkoutSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'create-checkout', 'index.ts'), 'utf8');
+    const callsFindMatch = /supabaseForUser\.rpc\(\s*\n?\s*'switchover_find_match_for_me'/.test(checkoutSrc);
+    const gatedOnInPersonMonthly = /if \(planLabel === 'in_person_monthly'\) \{/.test(checkoutSrc);
+    const trialEndFromPaidThrough = /switchoverTrialEndUnix = Math\.floor\(paidThroughMs \/ 1000\);/.test(checkoutSrc);
+    record(
+      '[switchover/create-checkout-static] a monthly-plan checkout calls switchover_find_match_for_me and, for a future paid_through, computes trial_end from it',
+      callsFindMatch && gatedOnInPersonMonthly && trialEndFromPaidThrough,
+      JSON.stringify({ callsFindMatch, gatedOnInPersonMonthly, trialEndFromPaidThrough })
+    );
+
+    const familyCoupon = /family:\s*\{\s*id:\s*'SWITCH_FAMILY',\s*amountOffCents:\s*8000\s*\}/.test(checkoutSrc);
+    const hybridCoupon = /hybrid:\s*\{\s*id:\s*'SWITCH_HYBRID',\s*amountOffCents:\s*6000\s*\}/.test(checkoutSrc);
+    const idempotentRetrieveThenCreate = /stripe\.coupons\.retrieve\(id\);[\s\S]{0,400}stripe\.coupons\.create\(\{ id, amount_off: amountOffCents, currency: 'usd', duration: 'forever' \}\);/.test(
+      checkoutSrc
+    );
+    record(
+      '[switchover/create-checkout-static] the real $80-off/forever (family) and $60-off/forever (hybrid) coupons are created idempotently (retrieve, create only on failure)',
+      familyCoupon && hybridCoupon && idempotentRetrieveThenCreate,
+      JSON.stringify({ familyCoupon, hybridCoupon, idempotentRetrieveThenCreate })
+    );
+
+    const discountsBranch = /switchoverCouponId\s*\?\s*\{ discounts: \[\{ coupon: switchoverCouponId \}\] \}\s*:\s*\{ allow_promotion_codes: true \}/.test(
+      checkoutSrc
+    );
+    record(
+      '[switchover/create-checkout-static] discounts and allow_promotion_codes are mutually exclusive on the real Checkout Session call -- never both',
+      discountsBranch,
+      JSON.stringify({ discountsBranch })
+    );
+
+    const metadataFlag = /switchover: 'true', switchover_row_id: switchoverRowId/.test(checkoutSrc);
+    record(
+      '[switchover/create-checkout-static] a matched row writes metadata.switchover = \'true\' plus the real row id, onto both the session and the subscription',
+      metadataFlag,
+      JSON.stringify({ metadataFlag })
+    );
+  }
+
+  // [switchover/stripe-webhook-static]: the real, unmodified webhook source
+  // -- is_switchover propagated, has_used_trial guarded, the trial-ending
+  // reminder (both the real-time webhook path and, by extension, its
+  // shared gate) skipped, and the switchover_list row marked DONE only
+  // once Stripe itself confirms the subscription.
+  {
+    const webhookSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'stripe-webhook', 'index.ts'), 'utf8');
+    const derivesIsSwitchover = /const isSwitchover = subscription\.metadata\?\.switchover === 'true';/.test(webhookSrc);
+    const writesFlagToRow = /is_switchover: isSwitchover,/.test(webhookSrc);
+    record(
+      '[switchover/stripe-webhook-static] is_switchover is derived from the real Stripe subscription metadata and written onto the subscriptions row',
+      derivesIsSwitchover && writesFlagToRow,
+      JSON.stringify({ derivesIsSwitchover, writesFlagToRow })
+    );
+
+    const hasUsedTrialGuarded = /if \(subscription\.trial_end && !isSwitchover\) \{/.test(webhookSrc);
+    record(
+      '[switchover/stripe-webhook-static] profiles.has_used_trial is never set for a switchover subscription, even though Stripe genuinely reports a trial_end',
+      hasUsedTrialGuarded,
+      JSON.stringify({ hasUsedTrialGuarded })
+    );
+
+    const reminderSkipsSwitchover = /async function sendTrialEndingReminderIfDue[\s\S]{0,900}subscription\.metadata\?\.switchover === 'true'/.test(
+      webhookSrc
+    );
+    record(
+      '[switchover/stripe-webhook-static] the real-time trial_will_end reminder send is skipped outright for a switchover subscription',
+      reminderSkipsSwitchover,
+      JSON.stringify({ reminderSkipsSwitchover })
+    );
+
+    const inPersonPlanWidened = /if \(plan === 'in_person_monthly'\) \{\s*\n\s*if \(subscription\.status === 'active' \|\| subscription\.status === 'trialing'\) \{/.test(
+      webhookSrc
+    );
+    record(
+      "[switchover/stripe-webhook-static] profiles.in_person_plan mirrors Monthly Unlimited while the real status is EITHER active or trialing -- a switchover member's deferred-charge period still reads as a real plan everywhere else that reads this column",
+      inPersonPlanWidened,
+      JSON.stringify({ inPersonPlanWidened })
+    );
+
+    const marksRowDone = /const switchoverRowId: string \| undefined = session\.metadata\?\.switchover_row_id;[\s\S]{0,400}from\('switchover_list'\)[\s\S]{0,200}done: true,[\s\S]{0,200}\.eq\('id', switchoverRowId\)\s*\n\s*\.eq\('done', false\);/.test(
+      webhookSrc
+    );
+    record(
+      '[switchover/stripe-webhook-static] the matched switchover_list row is marked DONE (and linked to the real new account) only once checkout.session.completed actually fires',
+      marksRowDone,
+      JSON.stringify({ marksRowDone })
+    );
+  }
+
+  // [switchover/membership-context-tier-static]: the real ordering bug fix
+  // -- in-person Monthly Unlimited (any real Stripe status, trialing
+  // included) must be checked BEFORE the generic "tier === 'trial'"
+  // branch, or a switchover member's own deferred-charge period (which
+  // genuinely reports Stripe status 'trialing') would read as a plain
+  // online trial everywhere in the app.
+  {
+    const membershipSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'context', 'MembershipContext.tsx'), 'utf8');
+    const inPersonBranchIndex = membershipSrc.indexOf("subscription.plan === 'in_person_monthly' &&");
+    const genericTrialBranchIndex = membershipSrc.indexOf("else if (subscription.status === 'trialing') {");
+    const inPersonChecksBothStatuses = /subscription\.plan === 'in_person_monthly' &&\s*\n\s*\(subscription\.status === 'trialing' \|\| subscription\.status === 'active'\)/.test(
+      membershipSrc
+    );
+    const inPersonResolvesCorrectTier = /tier = 'in_person_unlimited';\s*\n\s*hasEverTrialed = true;/.test(membershipSrc);
+    const orderedCorrectly = inPersonBranchIndex !== -1 && genericTrialBranchIndex !== -1 && inPersonBranchIndex < genericTrialBranchIndex;
+    record(
+      "[switchover/membership-context-tier-static] the in-person Monthly Unlimited branch (either Stripe status) is checked BEFORE the generic online-trial branch, and resolves to tier 'in_person_unlimited'",
+      orderedCorrectly && inPersonChecksBothStatuses && inPersonResolvesCorrectTier,
+      JSON.stringify({ inPersonBranchIndex, genericTrialBranchIndex, orderedCorrectly, inPersonChecksBothStatuses, inPersonResolvesCorrectTier })
+    );
+  }
+
+  // [switchover/class-pack-claim-wired-static]: the real client-side
+  // trigger for task 6 -- fired on every sign-in, no tier gate, the same
+  // "prefetch on sign-in" shape the group chat/Message Doc prefetches
+  // already established. The real exactly-once/additive-grant guarantee
+  // is server-side (switchover_claim_class_pack_for_me, migration_053),
+  // already confirmed directly against a real local Postgres instance.
+  {
+    const appSrc = fs.readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8');
+    const importsClaim = /import \{ claimSwitchoverClassPackOnSignIn \} from '\.\/src\/lib\/switchoverClassPackClaim';/.test(appSrc);
+    const firesOnSignIn = /useEffect\(\(\) => \{\s*\n\s*if \(groupChatPrefetchUser\) claimSwitchoverClassPackOnSignIn\(\);\s*\n\s*\}, \[groupChatPrefetchUser\]\);/.test(
+      appSrc
+    );
+    record(
+      '[switchover/class-pack-claim-wired-static] App.tsx calls the real class-pack auto-claim RPC on every sign-in, with no tier gate',
+      importsClaim && firesOnSignIn,
+      JSON.stringify({ importsClaim, firesOnSignIn })
+    );
+  }
+
+  // [switchover/no-trial-banner-full-access]: a real Stripe subscription
+  // shape a genuine switchover member's deferred-charge period produces --
+  // plan in_person_monthly, status trialing (Stripe's own word for the
+  // waiting period this round repurposes), is_switchover true, a real
+  // trial_end 2 days out (inside TRIAL_WARNING_THRESHOLD, so this is a
+  // meaningful test: if the ordering bug ever came back, this would show
+  // the trial-ending modal AND the trial banner). Must show as a full,
+  // active member everywhere instead.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            user_id: USER_ID,
+            plan: 'in_person_monthly',
+            status: 'trialing',
+            current_period_end: new Date(Date.now() + 30 * 86400000).toISOString(),
+            trial_end: new Date(Date.now() + 2 * 86400000).toISOString(),
+            cancel_at_period_end: false,
+            stripe_customer_id: 'cus_switch_test',
+            is_switchover: true,
+          },
+        ]),
+      })
+    );
+    await page.route('**/rest/v1/class_packs*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleSw1 = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleSw1) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+
+    const crewTitleVisible = await page.getByText("YOU'RE PART OF THE CREW", { exact: false }).first().isVisible().catch(() => false);
+    const fullAccessVisible = await page.getByText('FULL ACCESS', { exact: true }).first().isVisible().catch(() => false);
+    const trialModalVisible = await page.getByText('ALMOST OVER', { exact: false }).isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'switchover-community-full-access.png') }).catch(() => {});
+    record(
+      "[switchover/no-trial-banner-full-access] Community shows YOU'RE PART OF THE CREW / FULL ACCESS for a switchover member, never the trial-ending modal, even 2 days from trial_end",
+      crewTitleVisible && fullAccessVisible && !trialModalVisible,
+      JSON.stringify({ crewTitleVisible, fullAccessVisible, trialModalVisible })
+    );
+
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('MEMBERSHIPS', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const currentPlanTagVisible = await page.getByTestId('current-plan-tag-monthly_unlimited').isVisible().catch(() => false);
+    const yourPlanButtonVisible = await page.getByTestId('your-plan-monthly_unlimited').isVisible().catch(() => false);
+    const anyTrialTextOnMemberships = await page.getByText('TRIAL', { exact: false }).count().catch(() => -1);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'switchover-memberships-current-plan.png') }).catch(() => {});
+    record(
+      "[switchover/no-trial-banner-full-access] Memberships shows Monthly Unlimited as CURRENT PLAN/YOUR PLAN for a switchover member, with the word TRIAL appearing nowhere on the screen",
+      currentPlanTagVisible && yourPlanButtonVisible && anyTrialTextOnMemberships === 0,
+      JSON.stringify({ currentPlanTagVisible, yourPlanButtonVisible, anyTrialTextOnMemberships })
+    );
+    await context.close();
+  }
+
+  // [switchover/member-manager-grouping]: the real, pre-existing bug this
+  // round found and fixed -- an in-person Monthly Unlimited subscription
+  // (switchover or not) with Stripe status 'trialing' must group under
+  // MONTHLY UNLIMITED (IN PERSON), never MONTHLY (ONLINE), and must never
+  // show a TRIAL status label.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    await page.route('**/rest/v1/profiles*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) }));
+    await page.route('**/rest/v1/rpc/admin_list_members*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            id: 'switch-member-1',
+            display_name: 'Switchover Member',
+            email: 'switch@example.com',
+            how_train: 'boathouse',
+            in_person_plan: null,
+            is_admin: false,
+            created_at: new Date(Date.now() - 5 * 86400000).toISOString(),
+            founding_member: false,
+            sub_status: 'trialing',
+            sub_plan: 'in_person_monthly',
+            sub_current_period_end: new Date(Date.now() + 30 * 86400000).toISOString(),
+            sub_trial_end: new Date(Date.now() + 2 * 86400000).toISOString(),
+            sub_cancel_at_period_end: false,
+            group_chat_muted: false,
+            legacy_starting_count: 0,
+            pack_credits_remaining: 0,
+            has_full_access: true,
+          },
+        ]),
+      })
+    );
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('sidebar-member-manager').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    const inMonthlyUnlimitedGroup = await page
+      .getByTestId('member-group-monthly_unlimited')
+      .getByTestId('member-row-Switchover Member')
+      .isVisible()
+      .catch(() => false);
+    const inMonthlyOnlineGroupCount = await page
+      .getByTestId('member-group-monthly_online')
+      .getByTestId('member-row-Switchover Member')
+      .count()
+      .catch(() => -1);
+    const noTrialLabelOnRow = await page
+      .getByTestId('member-row-Switchover Member')
+      .getByText('TRIAL', { exact: false })
+      .count()
+      .catch(() => -1);
+    if (SCREENSHOT_DIR) {
+      await page.getByTestId('member-group-monthly_unlimited').scrollIntoViewIfNeeded().catch(() => {});
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'switchover-member-manager-grouping.png') }).catch(() => {});
+    }
+    record(
+      '[switchover/member-manager-grouping] a trialing, in-person Monthly Unlimited subscription groups under MONTHLY UNLIMITED (IN PERSON), never MONTHLY (ONLINE), with no TRIAL label on the row',
+      inMonthlyUnlimitedGroup && inMonthlyOnlineGroupCount === 0 && noTrialLabelOnRow === 0,
+      JSON.stringify({ inMonthlyUnlimitedGroup, inMonthlyOnlineGroupCount, noTrialLabelOnRow })
+    );
+    await context.close();
+  }
+
+  // [switchover/admin-screen-paste-import]: Doc's own SWITCHOVER admin
+  // screen -- paste a CSV, see the real preview, confirm it, and see the
+  // real roster list afterward with the right status tag for each row.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    await page.route('**/rest/v1/profiles*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) }));
+    let switchoverRows = [];
+    let replaceCalled = false;
+    let replaceRequestBody = null;
+    await page.route('**/rest/v1/rpc/admin_switchover_replace_pending*', (route) => {
+      replaceCalled = true;
+      // A real, root-caused bug (found reviewing a screenshot, not from a
+      // passing suite alone): SheetJS's own cellDates:true silently
+      // converts an ISO or m/d/yyyy date cell into a real Date object,
+      // which switchoverParser.ts's own normalizeRow() used to destroy via
+      // String(v) BEFORE parseFlexibleDate ever saw it -- silently nulling
+      // paid_through for every real-world CSV, which create-checkout then
+      // reads as "charge immediately," the opposite of this whole feature.
+      // Capturing the REAL request body here, rather than only a hardcoded
+      // switchoverRows fixture below, is what actually proves the fix --
+      // the fixture alone would pass this check regardless of what the
+      // real client computed and sent.
+      try {
+        replaceRequestBody = JSON.parse(route.request().postData() || '{}');
+      } catch {
+        replaceRequestBody = null;
+      }
+      switchoverRows = [
+        {
+          id: 'row-jane',
+          email: 'jane@example.com',
+          name: 'Jane Somble',
+          type: 'monthly',
+          paid_through: '2027-01-15',
+          discount: 'family',
+          credits: null,
+          linked_user_id: null,
+          linked_display_name: null,
+          done: false,
+          done_at: null,
+          created_at: new Date().toISOString(),
+          signup_status: 'not_signed_up',
+        },
+        {
+          id: 'row-bob',
+          email: 'bob@example.com',
+          name: 'Bob Classpack',
+          type: 'class_pack',
+          paid_through: null,
+          discount: 'none',
+          credits: 12,
+          linked_user_id: null,
+          linked_display_name: null,
+          done: false,
+          done_at: null,
+          created_at: new Date().toISOString(),
+          signup_status: 'not_signed_up',
+        },
+      ];
+      return route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
+    });
+    await page.route('**/rest/v1/rpc/admin_switchover_status*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(switchoverRows) })
+    );
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('SWITCHOVER', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    // Jane's own date is typed as plain ISO text, "2027-01-15" -- the exact
+    // shape SheetJS's cellDates:true silently turns into a real Date object
+    // (confirmed directly, not assumed), which is exactly the input the
+    // root-caused bug above broke for every real admin CSV.
+    const csv = 'email,name,type,paid_through,discount,credits\njane@example.com,Jane Somble,monthly,2027-01-15,family,\nbob@example.com,Bob Classpack,class_pack,,none,12';
+    await page.getByTestId('switchover-paste-input').fill(csv).catch(() => {});
+    await page.getByTestId('switchover-load-pasted').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const previewSummary = await page.getByTestId('switchover-preview').innerText().catch(() => '');
+    const previewShowsTwoRows = previewSummary.includes('2 rows ready to import');
+    const previewHasNoProblems = await page.getByTestId('switchover-preview-problems').count().catch(() => 1);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'switchover-admin-preview.png') }).catch(() => {});
+
+    await page.getByTestId('switchover-confirm-import').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    // The real, decisive proof: what did the client actually SEND to the
+    // server for Jane's own paid_through, not just what a hardcoded mock
+    // fixture echoes back afterward for display -- the fixture below would
+    // have passed this check regardless of whether the real parser was
+    // broken, which is exactly how the original bug slipped past this
+    // check's own first version.
+    const janeSentPaidThrough = replaceRequestBody?.p_rows?.find((r) => r.email === 'jane@example.com')?.paid_through ?? null;
+
+    const janeRowVisible = await page.getByTestId('switchover-row-row-jane').isVisible().catch(() => false);
+    const bobRowVisible = await page.getByTestId('switchover-row-row-bob').isVisible().catch(() => false);
+    const janeStatus = await page.getByTestId('switchover-status-row-jane').innerText().catch(() => '');
+    const janeRowText = await page.getByTestId('switchover-row-row-jane').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'switchover-admin-roster.png') }).catch(() => {});
+    record(
+      '[switchover/admin-screen-paste-import] pasting a real CSV with a plain ISO date previews 2 rows with ZERO parse problems, sends the real paid_through date (not null) to admin_switchover_replace_pending, and the real roster list shows both rows as NOT SIGNED UP',
+      previewShowsTwoRows &&
+        previewHasNoProblems === 0 &&
+        replaceCalled &&
+        janeSentPaidThrough === '2027-01-15' &&
+        janeRowVisible &&
+        bobRowVisible &&
+        janeStatus === 'NOT SIGNED UP' &&
+        janeRowText.includes('FAMILY DISCOUNT'),
+      JSON.stringify({ previewShowsTwoRows, previewHasNoProblems, replaceCalled, janeSentPaidThrough, janeRowVisible, bobRowVisible, janeStatus, janeRowText })
+    );
+    await context.close();
+  }
+
+  // [switchover/csv-date-formats]: both of switchoverParser.ts's own
+  // documented date formats (ISO and m/d/yyyy) must parse cleanly through
+  // the real, unmodified parser -- the exact root-caused bug (SheetJS's own
+  // cellDates:true silently producing a real Date object for either shape,
+  // which normalizeRow() used to destroy before parseFlexibleDate ever saw
+  // it) broke BOTH formats identically, so both are exercised here, each as
+  // its own isolated case, directly against the real compiled module.
+  {
+    const ts = require('typescript');
+    const parserSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'switchoverParser.ts'), 'utf8');
+    const compiled = ts.transpileModule(parserSrc, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2019 } }).outputText;
+    const tmpPath = path.join(__dirname, '..', 'switchoverParser.suite-check.cjs');
+    fs.writeFileSync(tmpPath, compiled);
+    let isoResult = null;
+    let mdyResult = null;
+    try {
+      delete require.cache[require.resolve(tmpPath)];
+      const mod = require(tmpPath);
+      isoResult = mod.buildSwitchoverPreview(
+        'email,name,type,paid_through,discount,credits\njane@example.com,Jane Somble,monthly,2027-01-15,family,'
+      );
+      mdyResult = mod.buildSwitchoverPreview(
+        'email,name,type,paid_through,discount,credits\njane@example.com,Jane Somble,monthly,1/15/2027,family,'
+      );
+    } finally {
+      fs.unlinkSync(tmpPath);
+    }
+    const isoParsesCleanly = isoResult?.problems.length === 0 && isoResult?.rows[0]?.paidThrough === '2027-01-15';
+    const mdyParsesCleanly = mdyResult?.problems.length === 0 && mdyResult?.rows[0]?.paidThrough === '2027-01-15';
+    record(
+      "[switchover/csv-date-formats] both documented date formats (ISO 2027-01-15, and M/D/YYYY 1/15/2027) parse to the identical, real date through the real, unmodified parser -- neither is silently destroyed by SheetJS's own cellDates:true Date-object coercion",
+      isoParsesCleanly && mdyParsesCleanly,
+      JSON.stringify({ isoResult, mdyResult })
+    );
+  }
+
+  // [switchover/founding-never-in-person]: the brief's own explicitly
+  // required check -- "with the Founding window live, choosing In Person
+  // Group Training shows no Founding text and charges the regular in
+  // person price." Confirmed already true by construction (ONLINE_PLANS
+  // and inPersonPlans are two completely separate .map() calls in
+  // MembershipsScreen.tsx, with `founding` only ever computed inside the
+  // ONLINE_PLANS one) -- this is the permanent regression guard for that.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    // No active plan at all -- the CHOOSE button renders (not YOUR PLAN),
+    // so there's something real to tap.
+    await page.route('**/rest/v1/subscriptions*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await page.route('**/rest/v1/class_packs*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await page.route('**/rest/v1/founding_fifty_settings*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ starts_at: new Date(Date.now() - 86400000).toISOString(), ends_at: new Date(Date.now() + 30 * 86400000).toISOString(), enabled: true }]),
+      })
+    );
+    await page.route('**/rest/v1/founding_fifty_members*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleSw2 = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleSw2) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('MEMBERSHIPS', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+
+    // The ONLINE Monthly card really is leading with the founding rate
+    // right now, confirming the window genuinely is live for this test --
+    // a passing "no founding in person" result would otherwise be
+    // meaningless if the window somehow wasn't live at all.
+    const onlineFoundingReallyLive = await page.getByTestId('select-founding-fifty').isVisible().catch(() => false);
+
+    await page.getByTestId('select-in-person-monthly_unlimited').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    // Both the exact title AND the exact body sentence, checked directly --
+    // never an unscoped .first() match, which would ambiguously resolve to
+    // the still-mounted plan card's own "MONTHLY UNLIMITED (IN-PERSON)"
+    // text sitting earlier in the DOM than AppModal's own portaled dialog.
+    // The real regular price, $120, and the complete absence of any
+    // founding/Somble wording are both baked directly into this one exact
+    // string, which chooseInPerson() builds with zero reference to
+    // founding50 state at all.
+    const exactDialogTitleVisible = await page.getByText('Start Checkout For MONTHLY UNLIMITED (IN-PERSON)?', { exact: true }).isVisible().catch(() => false);
+    const exactDialogBodyVisible = await page
+      .getByText("You'll go to Stripe to start MONTHLY UNLIMITED (IN-PERSON): $120/ month.", { exact: true })
+      .isVisible()
+      .catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'switchover-founding-in-person-sweep.png') }).catch(() => {});
+    record(
+      '[switchover/founding-never-in-person] with the Founding window genuinely live, choosing In Person Group Training (Monthly Unlimited) shows the exact ordinary dialog (no Founding text, the regular $120 price)',
+      onlineFoundingReallyLive && exactDialogTitleVisible && exactDialogBodyVisible,
+      JSON.stringify({ onlineFoundingReallyLive, exactDialogTitleVisible, exactDialogBodyVisible })
+    );
+    await context.close();
+  }
+
+  // [switchover/normal-in-person-unchanged]: a plain, non-switchover
+  // in-person signup (no matching switchover row at all -- the real
+  // switchover_find_match_for_me RPC answers [], this file's own generic
+  // fallback for any unhandled table/RPC) shows the exact ordinary
+  // confirmation copy it always has, never the switchover wording.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await page.route('**/rest/v1/class_packs*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleSw3 = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleSw3) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('MEMBERSHIPS', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('select-in-person-monthly_unlimited').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+
+    const ordinaryTitleVisible = await page.getByText('Start Checkout For MONTHLY UNLIMITED (IN-PERSON)?', { exact: true }).isVisible().catch(() => false);
+    const switchoverWordingAbsent = (await page.getByText('Welcome Over From Somble', { exact: false }).count().catch(() => -1)) === 0;
+    const somblePhraseAbsent = (await page.getByText('Somble', { exact: false }).count().catch(() => -1)) === 0;
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'switchover-normal-in-person-unchanged.png') }).catch(() => {});
+    record(
+      '[switchover/normal-in-person-unchanged] a plain in-person signup with no matching switchover row shows the exact ordinary confirmation copy, never any Somble wording',
+      ordinaryTitleVisible && switchoverWordingAbsent && somblePhraseAbsent,
+      JSON.stringify({ ordinaryTitleVisible, switchoverWordingAbsent, somblePhraseAbsent })
+    );
     await context.close();
   }
 
