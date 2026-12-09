@@ -45,44 +45,40 @@ function normalizeRow(row: Record<string, unknown>): Record<string, string> {
   return out;
 }
 
-// Finds a column's RAW, un-stringified value by case-insensitive key match --
-// needed specifically for paid_through, never for any other column. Every
-// other column (email, name, type, discount, credits) is always genuinely
-// plain text, so normalizeRow()'s own eager String(v) above is correct and
-// harmless for them. But SheetJS's own cellDates:true option -- confirmed
-// directly, not assumed -- silently converts an ISO ("2027-01-15") OR an
-// m/d/yyyy ("1/15/2027") date cell into a real JS Date object, the exact
-// shape parseFlexibleDate()'s own `value instanceof Date` branch exists to
-// handle. normalizeRow()'s String(v) call runs BEFORE parseFlexibleDate ever
-// sees the value, and String(aRealDate) produces something like "Fri Jan 15
-// 2027 00:00:00 GMT+0000 (Coordinated Universal Time)" -- which matches
-// neither of parseFlexibleDate's own regexes either, so by the time the
-// bug this comment fixes was caught (reviewing a real screenshot, not just
-// a passing suite -- the house's own standing lesson that a check reading
-// computed state alone can miss a real rendering/parsing defect), BOTH of
-// this parser's own documented date formats silently failed to parse, on
-// every real CSV, turning every monthly row's paid_through into null --
-// which create-checkout then reads as "charge immediately," the opposite
-// of the entire feature and a direct violation of "no double charges."
-function rawColumnValue(row: Record<string, unknown>, key: string): unknown {
-  for (const [k, v] of Object.entries(row)) {
-    if (k.trim().toLowerCase() === key) return v;
-  }
-  return undefined;
-}
-
-// Accepts either a real Excel/CSV date cell (already a JS Date once
-// XLSX.read's own cellDates:true converts it) or the two plain text shapes
-// Doc is most likely to actually type/export: ISO (2027-01-15) or
-// m/d/yyyy (1/15/2027), the exact format scheduledWeekParser.ts's own
-// parseMDY already accepts for the identical reason.
+// Round 95: a real, confirmed TZ off-by-one bug, found while fixing the
+// identical bug class in scheduledWeekParser.ts and verified directly
+// against THIS file's own current, already-merged code (never just read
+// and assumed) -- confirmed with real XLSX.read() round trips across
+// four real timezones (UTC, America/New_York, Asia/Tokyo, Pacific/
+// Kiritimati): feeding a plain ISO-text paid_through ("2027-01-15")
+// through `XLSX.read(csvText, {type:'string', cellDates:true})` and then
+// reading the resulting Date object with LOCAL getters (what the prior
+// version of this function did) gives 2027-01-14 in America/New_York --
+// this gym's own real timezone -- wrong, and never caught before because
+// every prior test of this file happened to run in UTC, where the bug is
+// invisible. The m/d/yyyy format was unaffected by this specific bug
+// (SheetJS's own CSV-text date sniffing constructs that shape's Date
+// local-midnight-anchored, not UTC-anchored, so local getters recovered
+// it correctly there) -- but an inconsistency between the two documented
+// formats, where only one of them is timezone-safe, is exactly the kind
+// of landmine this round exists to remove, not just patch around.
+//
+// The fix, shared with scheduledWeekParser.ts's own fix: XLSX.read()
+// below is called with `raw: true`, never `cellDates: true` -- "plaintext
+// parsing will not parse values" is SheetJS's own documented meaning,
+// confirmed directly to make every CSV cell (date-shaped or not) come
+// back as its exact original string, with zero sniffing of any kind.
+// This file only ever reads a pasted/uploaded CSV, never a real binary
+// .xlsx (SwitchoverScreen.tsx's own file picker is `accept=".csv,text/
+// csv,text/plain"`, confirmed directly), so there is no real Excel date-
+// typed cell to ever worry about here either -- every value this parser
+// sees is always, unconditionally, plain text, read straight off the
+// string with no Date/serial-number machinery involved at all, which is
+// also why the old rawColumnValue()/`instanceof Date` workaround this
+// comment used to describe is gone outright rather than kept around:
+// with raw:true, a Date object can never reach this function in the
+// first place, so there is nothing left for it to guard against.
 function parseFlexibleDate(value: unknown): string | null {
-  if (value instanceof Date) {
-    const y = value.getFullYear();
-    const m = String(value.getMonth() + 1).padStart(2, '0');
-    const d = String(value.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  }
   const text = String(value ?? '').trim();
   let m = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
   if (m) {
@@ -104,7 +100,9 @@ export function buildSwitchoverPreview(csvText: string): SwitchoverImportPreview
 
   let sheet: XLSX.WorkSheet;
   try {
-    const workbook = XLSX.read(csvText, { type: 'string', cellDates: true });
+    // `raw: true`, never `cellDates: true` -- see this file's own
+    // parseFlexibleDate() comment for the real, confirmed reason.
+    const workbook = XLSX.read(csvText, { type: 'string', raw: true });
     sheet = workbook.Sheets[workbook.SheetNames[0]];
   } catch {
     return { rows: [], problems: ["Couldn't read this as a CSV."] };
@@ -140,17 +138,14 @@ export function buildSwitchoverPreview(csvText: string): SwitchoverImportPreview
     let credits: number | null = null;
 
     if (type === 'monthly') {
-      // Read the RAW cell value for the date -- never row['paid_through'],
-      // which normalizeRow() has already stringified by this point (see
-      // rawColumnValue()'s own comment: that stringify step genuinely
-      // destroys the real Date object SheetJS's cellDates:true produces
-      // for either documented date format, which is exactly the shape
-      // parseFlexibleDate's own instanceof-Date branch needs to see).
-      const rawPaidThrough = rawColumnValue(r, 'paid_through');
-      if (!rawPaidThrough) {
+      // With `raw: true` above, row['paid_through'] is always the exact
+      // original text Doc typed/pasted -- never a Date object, never
+      // sniffed or coerced in any way -- so reading it straight off the
+      // already-normalized row is correct and safe.
+      if (!row['paid_through']) {
         problems.push(`${rowLabel} (${email}): a monthly row needs a paid_through date.`);
       } else {
-        paidThrough = parseFlexibleDate(rawPaidThrough);
+        paidThrough = parseFlexibleDate(row['paid_through']);
         if (!paidThrough) {
           problems.push(`${rowLabel} (${email}): "${row['paid_through']}" isn't a valid date. Use YYYY-MM-DD or M/D/YYYY.`);
         }

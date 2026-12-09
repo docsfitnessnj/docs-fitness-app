@@ -164,14 +164,30 @@ export function ScheduledWeekImportScreen({ onBack, onImported }: Props) {
               );
             })}
 
+            {/* Round 95: a row whose date couldn't be read always lands in
+                globalProblems, never silently skipped -- import must be
+                genuinely blocked while that's non-empty, not just when
+                literally every row failed (preview.weeks.length === 0),
+                since an otherwise-valid week elsewhere in the same file
+                could previously still be confirmed and written while a
+                real problem sat unresolved right above it. */}
             <Pressable
-              style={[styles.importButton, (importing || preview.weeks.length === 0) && styles.importButtonDisabled]}
-              disabled={importing || preview.weeks.length === 0}
+              style={[
+                styles.importButton,
+                (importing || preview.weeks.length === 0 || preview.globalProblems.length > 0) && styles.importButtonDisabled,
+              ]}
+              disabled={importing || preview.weeks.length === 0 || preview.globalProblems.length > 0}
               onPress={handleImport}
               testID="scheduled-import-confirm"
             >
               <Text style={styles.importButtonText}>{importing ? 'IMPORTING…' : `IMPORT ${preview.weeks.length} WEEK${preview.weeks.length === 1 ? '' : 'S'}`}</Text>
             </Pressable>
+
+            {preview.globalProblems.length > 0 && (
+              <Text style={styles.blockedNote} testID="scheduled-import-blocked-note">
+                Fix the problem{preview.globalProblems.length === 1 ? '' : 's'} above before importing.
+              </Text>
+            )}
 
             {importError && (
               <View style={[styles.globalProblemsBox, styles.importErrorBox]} testID="scheduled-import-error">
@@ -329,5 +345,12 @@ const styles = StyleSheet.create({
     fontFamily: fonts.labelBold,
     fontSize: 13,
     letterSpacing: 1,
+  },
+  blockedNote: {
+    color: colors.scoreboardRed,
+    fontFamily: fonts.body,
+    fontSize: 12,
+    textAlign: 'center',
+    marginTop: 8,
   },
 });
