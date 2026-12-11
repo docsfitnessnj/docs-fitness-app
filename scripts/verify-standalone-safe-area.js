@@ -13317,7 +13317,10 @@ async function run() {
     const nudgeText = await page.getByTestId('alert-backdrop').isVisible().catch(() => false)
       ? await page.locator('body').innerText().catch(() => '')
       : '';
-    const nudgeSaysNewCopy = nudgeText.includes("No Doc's WODs, no COW, no Deck.");
+    // TUNE UP ROUND: "no Deck." -> "no Deck of WODs." (the app wide sweep
+    // against the bare, one-letter-from-embarrassing "the deck"/"your
+    // deck" wording) -- this check's own literal moves with it.
+    const nudgeSaysNewCopy = nudgeText.includes("No Doc's WODs, no COW, no Deck of WODs.");
     const nudgeSaysOldFive = nudgeText.includes('2 of 5');
     const nudgeSaysOldFour = nudgeText.includes('2 of 4');
     if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
@@ -20177,21 +20180,23 @@ async function run() {
     await page.getByTestId('this-week-locked-close').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
 
-    // locked-thursday-popup: exact, word-for-word copy.
+    // locked-thursday-popup: exact, word-for-word copy. TUNE UP ROUND: "the
+    // Deck" -> "the Deck of WODs" -- both the locator's own substring and
+    // the final equality check move with the real app copy.
     await page.getByTestId('this-week-row-thu').click();
     await page.waitForTimeout(400);
     const thuHeadline = await page.getByText('JOIN THE CREW').first().innerText().catch(() => '');
     const thuLine = await page.getByTestId('this-week-locked-line').innerText().catch(() => '');
     const thuBody = await page
-      .getByText('Every workout, every week, plus the COW, the Deck, and Doc', { exact: false })
+      .getByText('Every workout, every week, plus the COW, the Deck of WODs, and Doc', { exact: false })
       .first()
       .innerText()
       .catch(() => '');
     record(
-      '[this-week-card/locked-thursday-popup] exact copy: JOIN THE CREW / THURSDAY · BLACK ICE / "Every workout, every week, plus the COW, the Deck, and Doc\'s Stories."',
+      '[this-week-card/locked-thursday-popup] exact copy: JOIN THE CREW / THURSDAY · BLACK ICE / "Every workout, every week, plus the COW, the Deck of WODs, and Doc\'s Stories."',
       thuHeadline === 'JOIN THE CREW' &&
         thuLine === 'THURSDAY · BLACK ICE' &&
-        thuBody === "Every workout, every week, plus the COW, the Deck, and Doc's Stories.",
+        thuBody === "Every workout, every week, plus the COW, the Deck of WODs, and Doc's Stories.",
       JSON.stringify({ thuHeadline, thuLine, thuBody })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'this-week-card-locked-thursday-popup.png') }).catch(() => {});
@@ -28944,7 +28949,13 @@ async function run() {
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tune-up-already-covered-popup.png') }).catch(() => {});
     // Tap INVITE A FRIEND directly off the pop up -- it should open the
     // real invite screen (never a second confirmation, never checkout).
-    await page.getByText('Invite A Friend', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    // .last(), not .first(): MembershipsScreen is opened NESTED under the
+    // still-open hamburger drawer (SidebarDrawer's own openNested()
+    // convention), which has its own, earlier-in-DOM-order "INVITE A
+    // FRIEND" row sitting underneath this entire screen the whole time --
+    // AlertHost's own portaled pop up renders after it, so the real
+    // button is reliably the LAST match, never the first.
+    await page.getByText('Invite A Friend', { exact: false }).last().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
     const inviteScreenOpened = await page.getByTestId('invite-link-preview').isVisible().catch(() => false);
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tune-up-invite-from-already-covered.png') }).catch(() => {});
@@ -29010,7 +29021,12 @@ async function run() {
       .isVisible()
       .catch(() => false);
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tune-up-already-have-membership-popup.png') }).catch(() => {});
-    await page.getByText('Manage Billing', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    // .last(), not .first(): this pop up's own BODY text ("...cancel your
+    // current one in Manage Billing first, or message Doc.") also
+    // contains the literal substring "Manage Billing", and AlertHost
+    // renders the message ABOVE the button row -- the real button is
+    // reliably the LAST match, never the first.
+    await page.getByText('Manage Billing', { exact: false }).last().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
     record(
       '[tune-up/online-monthly-taps-annual-sees-popup] a member already on online Monthly tapping a DIFFERENT recurring plan (Annual) sees the "You already have a membership" pop up, MANAGE BILLING calls the real billing portal function, and no checkout is ever started',
