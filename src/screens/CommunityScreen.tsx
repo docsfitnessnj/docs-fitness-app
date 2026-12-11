@@ -21,6 +21,7 @@ import { Post, REACTION_EMOJIS, useCommunity } from '../context/CommunityContext
 import { useAuth } from '../context/AuthContext';
 import { useMembership } from '../context/MembershipContext';
 import { prefetchGroupChat } from '../lib/groupChatCache';
+import { useHomeScreenGuideBlockingTour } from '../lib/homeScreenGuideGate';
 import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
 import { useStories } from '../context/StoriesContext';
@@ -540,14 +541,23 @@ export default function CommunityScreen() {
   // this mount — see TourContext.start() for the matching defense-in-depth
   // check.
   const memberStateSettled = !membershipLoading && !membershipRefetching && !profileLoading && !profileRefetching;
+  // CHECKPOINT 2: the Add To Home Screen guide's own real first-sign-in
+  // appearance, see homeScreenGuideGate.ts -- a THIRD thing this one
+  // attempt waits on, same discipline as memberStateSettled: while it's
+  // true, the ref below is never set, so the one real attempt isn't
+  // consumed yet. The moment the guide resolves (I DID IT / REMIND ME
+  // LATER), this flips false, this effect's own dependency change re-runs
+  // it, and tour.start() finally gets its real first try.
+  const blockedByHomeScreenGuide = useHomeScreenGuideBlockingTour();
   useEffect(() => {
     if (tourStarted.current) return;
     if (!isFocused) return;
     if (!memberStateSettled) return;
+    if (blockedByHomeScreenGuide) return;
     tourStarted.current = true;
     tour.start();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isFocused, memberStateSettled]);
+  }, [isFocused, memberStateSettled, blockedByHomeScreenGuide]);
 
   // The shareable DOWNBEACH PILATES deep link (`?book=pilates`, see
   // pilatesDeepLink.ts) — "open the app directly to this class," for

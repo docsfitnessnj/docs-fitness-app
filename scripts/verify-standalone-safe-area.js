@@ -29330,6 +29330,491 @@ async function run() {
     );
   }
 
+  // -------------------------------------------------------------------
+  // CHECKPOINT 2: ADD TO HOME SCREEN GUIDE.
+  //
+  // Every pre-existing check in this whole file uses browser.newContext
+  // with no custom userAgent -- this sandbox's own default Chromium UA
+  // carries neither an "iPhone"/"iPad"/"iPod" nor an "Android" token, so
+  // detectHomeScreenGuidePlatform() resolves 'desktop' for every one of
+  // them, same as a real desktop visitor -- the guide's own auto mode is
+  // therefore 'none' everywhere else in this suite, confirmed directly
+  // rather than assumed: this round's whole change is a structural no-op
+  // for every OTHER check in this file, never something that needed a
+  // sweep of stale literals the way a real copy change would.
+  //
+  // A fresh profile fixture (tour_completed_at: null) is the one real
+  // "first sign in" shape this block needs -- mirroring the identical
+  // fixture Round 27's own [post/every-tier] block already established
+  // for the same reason (the real entry point, CommunityScreen's own
+  // mount effect, firing exactly as it would for a genuine new member).
+  function freshTourProfileFixture(route) {
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          display_name: 'Test Member',
+          instagram_handle: '',
+          favorite_quote: '',
+          avatar_url: null,
+          how_train: 'boathouse',
+          is_admin: false,
+          show_tomorrows_workout: true,
+          tour_completed_at: null,
+          group_chat_muted: false,
+        },
+      ]),
+    });
+  }
+
+  const IOS_SAFARI_UA =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+  const IOS_CHROME_UA =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/122.0.6261.89 Mobile/15E148 Safari/604.1';
+  const ANDROID_CHROME_UA =
+    'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36';
+  const ANDROID_SAMSUNG_UA =
+    'Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0.0.0 Mobile Safari/537.36';
+
+  // Headless Chromium has no real navigator.clipboard permission grant by
+  // default -- this stands in for it (addInitScript so it's in place
+  // before any app code ever reads navigator.clipboard), capturing
+  // whatever gets written for the check below to read back.
+  async function stubClipboard(page) {
+    await page.addInitScript(() => {
+      window.__copiedToClipboard = null;
+      Object.defineProperty(window.navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (text) => { window.__copiedToClipboard = text; } },
+      });
+    });
+  }
+
+  // A real beforeinstallprompt event, but Chromium's own real
+  // implementation never fires it from this harness (no real install
+  // heuristic will ever pass for a throwaway localhost fixture) -- the
+  // same "force what the real mechanism would produce" convention this
+  // suite already uses throughout (visualViewport shrinking, standalone
+  // display-mode) applies here too: a genuine Event, with prompt()/
+  // userChoice stubbed on afterward so the real, unmodified listener
+  // (homeScreenGuideGate.ts) has something real to call without
+  // throwing.
+  async function dispatchFakeBeforeInstallPrompt(page) {
+    await page.evaluate(() => {
+      const evt = new Event('beforeinstallprompt', { cancelable: true });
+      evt.prompt = () => Promise.resolve();
+      evt.userChoice = Promise.resolve({ outcome: 'accepted' });
+      window.dispatchEvent(evt);
+    });
+  }
+
+  const REMIND_LATER_KEY = 'docsfitness.addToHomeScreenRemindAt.v1';
+
+  {
+    // [add-to-home-screen/ios-safari-auto-shows-and-blocks-tour] -- the
+    // real, central claim: the guide shows automatically on a genuine
+    // first sign in, before the spotlight tour, and the tour only gets
+    // its real first attempt once the guide is actually dismissed.
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const guideVisible = await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false);
+    const title = await page.getByText("Put Doc's on your home screen", { exact: false }).isVisible().catch(() => false);
+    const why = await page
+      .getByText("It opens like a real app and you'll get notifications.", { exact: false })
+      .isVisible()
+      .catch(() => false);
+    const safariSteps = await page.getByTestId('add-to-home-screen-steps-ios-safari').isVisible().catch(() => false);
+    const tourNotYetStarted = !(await page.getByTestId('tour-card').isVisible().catch(() => false));
+
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'add-to-home-screen-ios-safari.png') }).catch(() => {});
+
+    record(
+      '[add-to-home-screen/ios-safari-auto-shows] the full guide shows automatically with the right title/why/steps, and blocks the tour until dismissed',
+      guideVisible && title && why && safariSteps && tourNotYetStarted,
+      JSON.stringify({ guideVisible, title, why, safariSteps, tourNotYetStarted })
+    );
+
+    await page.getByTestId('add-to-home-screen-did-it').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(1800);
+
+    const guideGoneAfterDidIt = !(await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false));
+    const tourNowStarted = await page.getByTestId('tour-card').isVisible().catch(() => false);
+    const remindAtNeverSet = (await page.evaluate((k) => window.localStorage.getItem(k), REMIND_LATER_KEY)) === null;
+
+    record(
+      '[add-to-home-screen/did-it-dismisses-and-unblocks-tour] I DID IT closes the guide, never sets the remind-later timer, and the tour gets its real first attempt right after',
+      guideGoneAfterDidIt && tourNowStarted && remindAtNeverSet,
+      JSON.stringify({ guideGoneAfterDidIt, tourNowStarted, remindAtNeverSet })
+    );
+
+    await context.close();
+  }
+
+  {
+    // [add-to-home-screen/ios-chrome-copy-link-then-safari-steps]
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_CHROME_UA });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await stubClipboard(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const otherStepsVisible = await page.getByTestId('add-to-home-screen-steps-ios-other').isVisible().catch(() => false);
+    const copyButtonVisible = await page.getByTestId('add-to-home-screen-copy-link').isVisible().catch(() => false);
+    const safariStepsAfter = await page.getByTestId('add-to-home-screen-steps-ios-safari').isVisible().catch(() => false);
+
+    await page.getByTestId('add-to-home-screen-copy-link').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const copiedLink = await page.evaluate(() => window.__copiedToClipboard);
+    const copiedLabelFlipped = await page.getByText('LINK COPIED', { exact: false }).isVisible().catch(() => false);
+
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'add-to-home-screen-ios-chrome.png') }).catch(() => {});
+
+    record(
+      '[add-to-home-screen/ios-chrome-copy-link-then-safari-steps] Chrome on iPhone offers COPY LINK, copies the real app link, and still shows the Safari steps underneath',
+      otherStepsVisible && copyButtonVisible && safariStepsAfter && copiedLink === 'https://docsfitnessnj.github.io/docs-fitness-app' && copiedLabelFlipped,
+      JSON.stringify({ otherStepsVisible, copyButtonVisible, safariStepsAfter, copiedLink, copiedLabelFlipped })
+    );
+
+    await context.close();
+  }
+
+  {
+    // [add-to-home-screen/android-chrome-with-beforeinstallprompt]
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: ANDROID_CHROME_UA });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await dispatchFakeBeforeInstallPrompt(page);
+    await page.waitForTimeout(300);
+
+    const promptButtonVisible = await page.getByTestId('add-to-home-screen-trigger-prompt').isVisible().catch(() => false);
+    const menuStepsAbsent = !(await page.getByTestId('add-to-home-screen-steps-android-menu').isVisible().catch(() => false));
+
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'add-to-home-screen-android-chrome-prompt.png') }).catch(() => {});
+
+    record(
+      '[add-to-home-screen/android-chrome-beforeinstallprompt] a real beforeinstallprompt swaps in one big ADD TO HOME SCREEN button, not the menu steps',
+      promptButtonVisible && menuStepsAbsent,
+      JSON.stringify({ promptButtonVisible, menuStepsAbsent })
+    );
+
+    await page.getByTestId('add-to-home-screen-trigger-prompt').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    await context.close();
+  }
+
+  {
+    // [add-to-home-screen/android-chrome-no-prompt-falls-back-to-menu]
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: ANDROID_CHROME_UA });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const menuStepsVisible = await page.getByTestId('add-to-home-screen-steps-android-menu').isVisible().catch(() => false);
+    const threeDotsText = await page.getByText('Tap the three dots menu.', { exact: false }).isVisible().catch(() => false);
+
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'add-to-home-screen-android-chrome-menu.png') }).catch(() => {});
+
+    record(
+      '[add-to-home-screen/android-chrome-no-prompt] with no beforeinstallprompt, Android Chrome falls back to the three dots menu steps',
+      menuStepsVisible && threeDotsText,
+      JSON.stringify({ menuStepsVisible, threeDotsText })
+    );
+
+    await context.close();
+  }
+
+  {
+    // [add-to-home-screen/android-other-browser-menu-steps] -- Samsung
+    // Internet (or any other non Chrome Android browser) gets the same
+    // generic menu steps, documented as this round's own judgment call.
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: ANDROID_SAMSUNG_UA });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const menuStepsVisible = await page.getByTestId('add-to-home-screen-steps-android-menu').isVisible().catch(() => false);
+    record(
+      '[add-to-home-screen/android-other-browser] a non Chrome Android browser gets the same generic three dots menu steps',
+      menuStepsVisible,
+      JSON.stringify({ menuStepsVisible })
+    );
+    await context.close();
+  }
+
+  {
+    // [add-to-home-screen/desktop-never-shows] rule 3d -- desktop never
+    // sees the full guide, and the tour is never blocked by anything
+    // here either. No userAgent override at all -- this sandbox's own
+    // default Chromium UA is already a real desktop one.
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const guideVisible = await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false);
+    const bannerVisible = await page.getByTestId('add-to-home-screen-banner').isVisible().catch(() => false);
+    await page.waitForTimeout(1800);
+    const tourStartedNormally = await page.getByTestId('tour-card').isVisible().catch(() => false);
+
+    record(
+      '[add-to-home-screen/desktop-never-shows] desktop never shows the full guide or the banner, and the tour starts normally, unblocked',
+      !guideVisible && !bannerVisible && tourStartedNormally,
+      JSON.stringify({ guideVisible, bannerVisible, tourStartedNormally })
+    );
+    await context.close();
+  }
+
+  {
+    // [add-to-home-screen/standalone-never-shows] rule 1 -- already
+    // installed suppresses everything, on a platform that would
+    // otherwise clearly qualify (iPhone Safari).
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA });
+    const page = await context.newPage();
+    await forceStandaloneDisplayMode(page);
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const guideVisible = await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false);
+    await page.waitForTimeout(1800);
+    const tourStartedNormally = await page.getByTestId('tour-card').isVisible().catch(() => false);
+
+    // The hamburger drawer's own row must be gone too -- rule 5.
+    await page.getByTestId('open-sidebar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const menuRowAbsent = !(await page.getByText('ADD TO HOME SCREEN', { exact: false }).isVisible().catch(() => false));
+
+    record(
+      '[add-to-home-screen/standalone-never-shows] already installed suppresses the guide, the tour runs unblocked, and the hamburger row is gone',
+      !guideVisible && tourStartedNormally && menuRowAbsent,
+      JSON.stringify({ guideVisible, tourStartedNormally, menuRowAbsent })
+    );
+    await context.close();
+  }
+
+  {
+    // [add-to-home-screen/remind-later-...] the full lifecycle: tapping
+    // REMIND ME LATER sets the real 3 day timer and unblocks the tour;
+    // while that window is still active nothing shows at all; once it's
+    // passed, the quieter banner takes over instead of the full screen
+    // guide again, and tapping it reopens the full guide manually
+    // (which never re-blocks the tour, already long since resolved).
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    await page.getByTestId('add-to-home-screen-remind-later').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(1800);
+
+    const guideGone = !(await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false));
+    const tourStartedAfterRemindLater = await page.getByTestId('tour-card').isVisible().catch(() => false);
+    const remindAtRaw = await page.evaluate((k) => window.localStorage.getItem(k), REMIND_LATER_KEY);
+    const remindAtMs = remindAtRaw ? Number(remindAtRaw) : null;
+    const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
+    const remindAtRoughlyThreeDaysOut =
+      remindAtMs !== null && Math.abs(remindAtMs - (Date.now() + threeDaysMs)) < 5 * 60 * 1000;
+
+    record(
+      '[add-to-home-screen/remind-later-sets-timer-and-unblocks-tour] REMIND ME LATER closes the guide, sets a real ~3 day timer, and still unblocks the tour right after',
+      guideGone && tourStartedAfterRemindLater && remindAtRoughlyThreeDaysOut,
+      JSON.stringify({ guideGone, tourStartedAfterRemindLater, remindAtMs, now: Date.now() })
+    );
+
+    await context.close();
+  }
+
+  {
+    // Still within the 3 day window -- nothing shows at all, full stop.
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA });
+    const page = await context.newPage();
+    await page.addInitScript(
+      (key) => window.localStorage.setItem(key, String(Date.now() + 2 * 24 * 60 * 60 * 1000)),
+      REMIND_LATER_KEY
+    );
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const guideVisible = await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false);
+    const bannerVisible = await page.getByTestId('add-to-home-screen-banner').isVisible().catch(() => false);
+    await page.waitForTimeout(1800);
+    const tourStartedNormally = await page.getByTestId('tour-card').isVisible().catch(() => false);
+
+    record(
+      '[add-to-home-screen/remind-later-still-active] within the 3 day window, neither the full guide nor the banner show, and the tour is never blocked',
+      !guideVisible && !bannerVisible && tourStartedNormally,
+      JSON.stringify({ guideVisible, bannerVisible, tourStartedNormally })
+    );
+    await context.close();
+  }
+
+  {
+    // Past the 3 day window -- the small banner, not the full screen
+    // guide, and tapping it reopens the full guide manually.
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA });
+    const page = await context.newPage();
+    await page.addInitScript(
+      (key) => window.localStorage.setItem(key, String(Date.now() - 24 * 60 * 60 * 1000)),
+      REMIND_LATER_KEY
+    );
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const guideVisible = await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false);
+    const bannerVisible = await page.getByTestId('add-to-home-screen-banner').isVisible().catch(() => false);
+    await page.waitForTimeout(1800);
+    const tourStartedWhileBannerShowing = await page.getByTestId('tour-card').isVisible().catch(() => false);
+
+    record(
+      '[add-to-home-screen/remind-later-expired-shows-banner] past the 3 day window, the small banner shows instead of the full guide, and it never blocks the tour',
+      !guideVisible && bannerVisible && tourStartedWhileBannerShowing,
+      JSON.stringify({ guideVisible, bannerVisible, tourStartedWhileBannerShowing })
+    );
+
+    await page.getByTestId('add-to-home-screen-banner').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const fullGuideReopenedFromBanner = await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false);
+    const bannerGoneWhileFullOpen = !(await page.getByTestId('add-to-home-screen-banner').isVisible().catch(() => false));
+
+    record(
+      '[add-to-home-screen/banner-reopens-full-guide] tapping the banner reopens the exact same full guide',
+      fullGuideReopenedFromBanner && bannerGoneWhileFullOpen,
+      JSON.stringify({ fullGuideReopenedFromBanner, bannerGoneWhileFullOpen })
+    );
+
+    await context.close();
+  }
+
+  {
+    // The banner's own X dismisses it without opening anything.
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA });
+    const page = await context.newPage();
+    await page.addInitScript(
+      (key) => window.localStorage.setItem(key, String(Date.now() - 24 * 60 * 60 * 1000)),
+      REMIND_LATER_KEY
+    );
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const bannerVisibleBefore = await page.getByTestId('add-to-home-screen-banner').isVisible().catch(() => false);
+    await page.getByTestId('add-to-home-screen-banner-dismiss').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const bannerGoneAfterX = !(await page.getByTestId('add-to-home-screen-banner').isVisible().catch(() => false));
+    const guideOpenedByMistake = await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false);
+
+    record(
+      '[add-to-home-screen/banner-dismiss-x] the banner’s own X dismisses it without opening the full guide',
+      bannerVisibleBefore && bannerGoneAfterX && !guideOpenedByMistake,
+      JSON.stringify({ bannerVisibleBefore, bannerGoneAfterX, guideOpenedByMistake })
+    );
+
+    await context.close();
+  }
+
+  {
+    // [add-to-home-screen/menu-row-...] the hamburger drawer's own
+    // permanent row -- visible only while there's a real reason to offer
+    // it (not installed, a real phone), reopens the exact same guide.
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    // Dismiss the auto-triggered guide first so this check is purely
+    // about the MENU row's own reopen path, not the first-sign-in one.
+    await page.getByTestId('add-to-home-screen-did-it').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    await page.getByTestId('open-sidebar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const rowVisible = await page.getByText('ADD TO HOME SCREEN', { exact: false }).isVisible().catch(() => false);
+    await page.getByText('ADD TO HOME SCREEN', { exact: false }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+
+    const guideReopenedFromMenu = await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false);
+    const drawerClosedBehindIt = !(await page.getByText('SETTINGS & NOTIFICATIONS', { exact: false }).isVisible().catch(() => false));
+
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'add-to-home-screen-menu-reopen.png') }).catch(() => {});
+
+    record(
+      '[add-to-home-screen/menu-row-reopens-guide] the hamburger drawer’s own permanent row reopens the exact same full guide, closing the drawer first',
+      rowVisible && guideReopenedFromMenu && drawerClosedBehindIt,
+      JSON.stringify({ rowVisible, guideReopenedFromMenu, drawerClosedBehindIt })
+    );
+
+    await context.close();
+  }
+
+  {
+    // Static checks: the installed app's own name/icon/splash colors,
+    // read directly off the real built files this server ships -- not
+    // what the app's JS happens to render, which already confirmed the
+    // same strings above.
+    const manifestRes = await fetch(`${BASE}/manifest.json`);
+    const manifest = await manifestRes.json();
+    const manifestCorrect =
+      manifest.name === "Doc's Fitness" &&
+      manifest.short_name === "Doc's" &&
+      manifest.theme_color === '#076652' &&
+      manifest.background_color === '#076652';
+    record(
+      '[add-to-home-screen/manifest-name-and-splash-colors] manifest.json reads "Doc’s Fitness" / "Doc’s", with the real icon’s own #076652 as both theme and background color',
+      manifestCorrect,
+      JSON.stringify(manifest)
+    );
+
+    const indexHtmlRes = await fetch(`${BASE}/`);
+    const indexHtmlText = await indexHtmlRes.text();
+    const appleTitleCorrect = indexHtmlText.includes('apple-mobile-web-app-title" content="Doc\'s"');
+    const oldAllCapsGone = !indexHtmlText.includes('apple-mobile-web-app-title" content="DOC\'S"');
+    record(
+      '[add-to-home-screen/apple-touch-icon-title-fixed] apple-mobile-web-app-title reads "Doc’s," not "DOC’S"',
+      appleTitleCorrect && oldAllCapsGone,
+      JSON.stringify({ appleTitleCorrect, oldAllCapsGone })
+    );
+  }
+
   await browser.close();
   console.log('\n=== SUMMARY ===');
   const failed = results.filter((r) => !r.pass);

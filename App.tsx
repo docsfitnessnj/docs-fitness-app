@@ -57,6 +57,7 @@ import { AlertHost } from './src/components/AlertHost';
 import { UndoToastHost } from './src/components/UndoToastHost';
 import { ModalRootProvider } from './src/components/ModalRootContext';
 import { ScreenOverlay } from './src/components/ScreenOverlay';
+import { AddToHomeScreenGuideOverlay } from './src/components/AddToHomeScreenGuide';
 import { SidebarDrawer } from './src/components/SidebarDrawer';
 import { InviteFriendModal } from './src/components/InviteFriendModal';
 import { IdentitySidebar } from './src/components/IdentitySidebar';
@@ -656,6 +657,19 @@ function MainApp({
   const [foundingFiftyAdminOpen, setFoundingFiftyAdminOpen] = useState(false);
   const [emailAdminOpen, setEmailAdminOpen] = useState(false);
   const [switchoverAdminOpen, setSwitchoverAdminOpen] = useState(false);
+  // CHECKPOINT 2: ADD TO HOME SCREEN GUIDE -- the one manual trigger
+  // (the hamburger drawer's own row, and the small reminder banner's own
+  // tap target) shares this single piece of state; the FIRST automatic
+  // appearance on sign in is decided independently inside the overlay
+  // itself (see homeScreenGuideGate.ts/AddToHomeScreenGuide.tsx) and
+  // never touches this flag at all.
+  const [homeScreenGuideManualOpen, setHomeScreenGuideManualOpen] = useState(false);
+  // Reported upward by the overlay itself (see AddToHomeScreenGuide.tsx's
+  // own onFullVisibleChange) -- true while either the auto triggered
+  // first sign in guide or a manual reopen is actually on screen, folded
+  // into tabBarHidden below the same way sidebarOpen/groupChatOpen already
+  // are.
+  const [homeScreenGuideFullVisible, setHomeScreenGuideFullVisible] = useState(false);
   const [contentLibraryOpen, setContentLibraryOpen] = useState(false);
   const [docsInboxOpen, setDocsInboxOpen] = useState(false);
   const [messagesDraft, setMessagesDraft] = useState<string | undefined>(undefined);
@@ -769,8 +783,11 @@ function MainApp({
           onOpenGroupChat={activeTab === 'Community' ? onOpenGroupChat : undefined}
           onOpenDebugOverlay={Platform.OS === 'web' ? () => setDebugOverlayOpen(true) : undefined}
         />
-        <RootNavigator tabBarHidden={sidebarOpen || keyboardVisible || groupChatOpen} onTabPress={closeAllOverlays} />
-        {!(sidebarOpen || keyboardVisible || groupChatOpen) && (
+        <RootNavigator
+          tabBarHidden={sidebarOpen || keyboardVisible || groupChatOpen || homeScreenGuideFullVisible}
+          onTabPress={closeAllOverlays}
+        />
+        {!(sidebarOpen || keyboardVisible || groupChatOpen || homeScreenGuideFullVisible) && (
           <SafeAreaBottomFill nativeID="tab-bar-safe-area-fill" backgroundColor={colors.card} />
         )}
         <TabBarTourMarker />
@@ -859,6 +876,7 @@ function MainApp({
           onOpenContentLibrary={() => setContentLibraryOpen(true)}
           onOpenDocsInbox={() => setDocsInboxOpen(true)}
           onOpenInvite={() => setInviteOpen(true)}
+          onOpenAddToHomeScreen={() => setHomeScreenGuideManualOpen(true)}
         />
       </ScreenOverlay>
       {/* Rendered directly above (before) Messages' own ScreenOverlay
@@ -1009,6 +1027,17 @@ function MainApp({
           initialReturnLabel={movementVaultReturnLabel}
         />
       </ScreenOverlay>
+      {/* Rendered first, before TrialExpiryModal/TourOverlay below -- this
+          is also the one component that claims the shared interruption
+          slot synchronously at module load (see homeScreenGuideGate.ts),
+          before either of those two components' own mount effects could
+          otherwise win a same-commit race to claim it first. */}
+      <AddToHomeScreenGuideOverlay
+        manualOpen={homeScreenGuideManualOpen}
+        onCloseManual={() => setHomeScreenGuideManualOpen(false)}
+        onRequestOpen={() => setHomeScreenGuideManualOpen(true)}
+        onFullVisibleChange={setHomeScreenGuideFullVisible}
+      />
       <TrialExpiryModal />
       <TourOverlay />
       <PurchaseCelebrationOverlay onGetStarted={closeEverythingAndGoToCommunity} />
