@@ -953,6 +953,7 @@ function MainApp({
           visible={membershipsOpen}
           onClose={() => setMembershipsOpen(false)}
           onlyFullAccess={membershipsMode === 'unlock'}
+          onOpenInvite={() => setInviteOpen(true)}
         />
       </ScreenOverlay>
       <ScreenOverlay visible={myWorkoutsOpen} fullBleed={sidebarOpen} topBasePadding={60}>

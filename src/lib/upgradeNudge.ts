@@ -74,7 +74,7 @@ export function useWeeklyUpgradeNudge() {
     saveJSON(STORAGE_KEY, Date.now());
     showAlert(
       'Unlock Everything',
-      "You're on the free plan. No Doc's WODs, no COW, no Deck. Upgrade any time for full access.",
+      "You're on the free plan. No Doc's WODs, no COW, no Deck of WODs. Upgrade any time for full access.",
       [
         { text: 'Not now', style: 'cancel', onPress: () => releaseInterruption('upgradeNudge') },
         {

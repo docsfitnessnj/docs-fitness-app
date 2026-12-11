@@ -413,7 +413,7 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
           ) : (
             <LockedDayCard
               line={`${weekdayName.toUpperCase()} · ${lockedDayName}`}
-              body="Every workout, every week, plus the COW, the Deck, and Doc's Stories."
+              body="Every workout, every week, plus the COW, the Deck of WODs, and Doc's Stories."
               testIDPrefix="day-panel-locked"
             />
           )

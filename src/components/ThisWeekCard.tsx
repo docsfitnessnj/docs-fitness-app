@@ -165,7 +165,7 @@ export function ThisWeekCard() {
       locked: !isDayWodUnlocked(mondayDay, wodAccessLevel),
       gold: false,
       lockedLine: `${WEEKDAY_FULL_LABELS[0]} · ${mondayWod?.title ?? ''}`,
-      lockedBody: "Every workout, every week, plus the COW, the Deck, and Doc's Stories.",
+      lockedBody: "Every workout, every week, plus the COW, the Deck of WODs, and Doc's Stories.",
       onPress: () => navigateToTab('DocsWods', { jumpToDate: mondayDay.date.getTime() }),
     },
     {
@@ -177,7 +177,7 @@ export function ThisWeekCard() {
       locked: !isDayWodUnlocked(tuesdayDay, wodAccessLevel),
       gold: false,
       lockedLine: `${WEEKDAY_FULL_LABELS[1]} · ${tuesdayWod?.title ?? ''}`,
-      lockedBody: "Every workout, every week, plus the COW, the Deck, and Doc's Stories.",
+      lockedBody: "Every workout, every week, plus the COW, the Deck of WODs, and Doc's Stories.",
       onPress: () => navigateToTab('DocsWods', { jumpToDate: tuesdayDay.date.getTime() }),
     },
     {
@@ -201,7 +201,7 @@ export function ThisWeekCard() {
       locked: !isDayWodUnlocked(thursdayDay, wodAccessLevel),
       gold: false,
       lockedLine: `${WEEKDAY_FULL_LABELS[3]} · ${thursdayWod?.title ?? ''}`,
-      lockedBody: "Every workout, every week, plus the COW, the Deck, and Doc's Stories.",
+      lockedBody: "Every workout, every week, plus the COW, the Deck of WODs, and Doc's Stories.",
       onPress: () => navigateToTab('DocsWods', { jumpToDate: thursdayDay.date.getTime() }),
     },
     {
@@ -213,7 +213,7 @@ export function ThisWeekCard() {
       locked: !isDayWodUnlocked(fridayDay, wodAccessLevel),
       gold: false,
       lockedLine: `${WEEKDAY_FULL_LABELS[4]} · ${fridayWod?.title ?? ''}`,
-      lockedBody: "Every workout, every week, plus the COW, the Deck, and Doc's Stories.",
+      lockedBody: "Every workout, every week, plus the COW, the Deck of WODs, and Doc's Stories.",
       onPress: () => navigateToTab('DocsWods', { jumpToDate: fridayDay.date.getTime() }),
     },
   ];

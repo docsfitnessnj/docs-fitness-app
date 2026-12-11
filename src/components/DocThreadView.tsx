@@ -314,7 +314,7 @@ export function DocThreadView({
       <View nativeID="doc-thread-composer-keyboard-rise" style={[styles.bottomArea, { paddingBottom: inputAreaBottomPadding }]}>
         {photoPromptVisible && (
           <Text style={styles.photoHint} testID="verify-photo-prompt">
-            ATTACH A PHOTO OF YOUR DECK
+            ADD A PHOTO OF YOUR DECK OF WODS
           </Text>
         )}
 

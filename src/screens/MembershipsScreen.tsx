@@ -8,6 +8,8 @@ import { MembershipTier, useMembership } from '../context/MembershipContext';
 import { useProfile } from '../context/ProfileContext';
 import { useSubscription } from '../context/SubscriptionContext';
 import {
+  ALREADY_COVERED_POPUP,
+  ALREADY_HAVE_MEMBERSHIP_POPUP,
   FOUNDING_FIFTY_BANNER,
   FOUNDING_NO_TRIAL_SENTENCE,
   FOUNDING_VALUE_LINE,
@@ -36,6 +38,10 @@ type Props = {
   // in-person plan that unlocks app features, so 10 Class Pack and Drop In
   // (which don't) can't muddy a decision that's specifically about unlocking.
   onlyFullAccess?: boolean;
+  // TUNE UP ROUND: opens the existing INVITE A FRIEND screen — the one
+  // button on the "You're already covered" pop up below that isn't a plain
+  // dismiss or a billing-portal redirect.
+  onOpenInvite: () => void;
 };
 
 function priceNumber(price: string): number {
@@ -72,7 +78,7 @@ function priceDifferenceLine(currentTier: MembershipTier, nextPrice: number): st
     : ` That's $${Math.abs(diff)} less than your current plan.`;
 }
 
-export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: Props) {
+export function MembershipsScreen({ visible, onClose, onlyFullAccess = false, onOpenInvite }: Props) {
   const { tier, daysLeftInTrial, hasActivePack, tenPackClassesRemaining } = useMembership();
   const founding50 = useFoundingFifty();
   const subscription = useSubscription();
@@ -80,6 +86,19 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
   const [checkoutPendingKey, setCheckoutPendingKey] = useState<string | null>(null);
 
   if (!visible) return null;
+
+  // TUNE UP ROUND: real Supabase subscription state only -- same
+  // "never the admin dev-preview simulated tier" rule isCurrentOnlinePlan
+  // already follows just above, so these two checks can never misfire
+  // based on whatever tier Doc happens to be previewing. `past_due` counts
+  // as a real, live recurring plan here too, matching create-checkout's
+  // own server-side guard exactly -- a failed renewal hasn't actually
+  // ended the Stripe subscription yet, so a second one still must not be
+  // started on top of it.
+  const hasLiveRecurringSub =
+    subscription.status === 'active' || subscription.status === 'trialing' || subscription.status === 'past_due';
+  const isInPersonUnlimitedMember = hasLiveRecurringSub && subscription.plan === 'in_person_monthly';
+  const isOnAnyOtherRecurringPlan = hasLiveRecurringSub && subscription.plan !== 'in_person_monthly';
 
   // PR #221 follow-up: one trial per account, ever. subscriptions.trial_end
   // alone is NOT reliable for this -- the Stripe webhook's own upsert
@@ -120,6 +139,22 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
   // create-checkout — this only decides which confirmation copy to show,
   // matching whatever the card on screen already says.
   const chooseOnline = (plan: OnlinePlan, founding: boolean) => {
+    // TUNE UP ROUND: both guard pop ups fire before any of the real
+    // checkout-confirmation copy below is even computed -- an in-person
+    // Monthly Unlimited member tapping an online plan sees ALREADY_COVERED,
+    // and a member already on any OTHER live recurring plan (a different
+    // online plan, or Founding 50) sees ALREADY_HAVE_MEMBERSHIP. Neither
+    // ever reaches startOnlineCheckout -- the real, final guard against a
+    // second live subscription is server-side, in create-checkout, but a
+    // stale screen or a double-fast-tap should never even get this far.
+    if (isInPersonUnlimitedMember) {
+      showAlreadyCoveredPopup();
+      return;
+    }
+    if (isOnAnyOtherRecurringPlan) {
+      showAlreadyHaveMembershipPopup();
+      return;
+    }
     const title = founding ? 'Start Your Founding 50 Checkout?' : `Start Checkout For ${plan.name}?`;
     // FIX ROUND: this body text used to say "with a 14-day free trial"
     // unconditionally for every non-founding plan, including Annual
@@ -156,6 +191,24 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
     if (error) showAlert("Couldn't Open Billing", error);
   };
 
+  // TUNE UP ROUND: the two guard pop ups themselves -- both reuse
+  // showAlert, the standing pop up mechanism (X in the corner, backdrop
+  // tap, both dismiss without calling either button's own onPress), so
+  // neither needed a bespoke modal component.
+  const showAlreadyCoveredPopup = () => {
+    showAlert(ALREADY_COVERED_POPUP.title, `${ALREADY_COVERED_POPUP.body}\n\n${ALREADY_COVERED_POPUP.secondLine}`, [
+      { text: 'Invite A Friend', onPress: onOpenInvite },
+      { text: 'Got It' },
+    ]);
+  };
+
+  const showAlreadyHaveMembershipPopup = () => {
+    showAlert(ALREADY_HAVE_MEMBERSHIP_POPUP.title, ALREADY_HAVE_MEMBERSHIP_POPUP.body, [
+      { text: 'Manage Billing', onPress: manageMembership },
+      { text: 'Got It' },
+    ]);
+  };
+
   // DROP IN isn't a plan to switch to from here — it's a $25 charge per
   // class, paid at the moment of booking (see useClassBooking's drop-in
   // gate), including the first-class-free path which skips payment
@@ -172,6 +225,16 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false }: 
   const chooseInPerson = async (plan: InPersonPlanCard) => {
     if (plan.key === 'drop_in') {
       chooseDropIn();
+      return;
+    }
+    // TUNE UP ROUND: a member already on an ONLINE recurring plan (or
+    // Founding 50) who taps Monthly Unlimited sees ALREADY_HAVE_MEMBERSHIP
+    // -- never reaches startInPersonCheckout. 10 Class Pack is a one-time
+    // purchase, never a recurring plan, so this guard is scoped to
+    // monthly_unlimited alone -- a member with a recurring plan can still
+    // buy a pack on top of it, exactly as the brief requires.
+    if (plan.key === 'monthly_unlimited' && isOnAnyOtherRecurringPlan) {
+      showAlreadyHaveMembershipPopup();
       return;
     }
     const checkoutPlan = plan.key === 'monthly_unlimited' ? 'in_person_monthly' : 'ten_pack';

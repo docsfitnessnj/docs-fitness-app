@@ -196,6 +196,42 @@ Deno.serve(async (req) => {
 
     // Everything else is a subscription — online monthly/annual, or
     // in-person Monthly Unlimited.
+
+    // TUNE UP ROUND: the real, final guarantee behind both of this round's
+    // client-side pop ups (see MembershipsScreen.tsx / InPersonPlansScreen.tsx)
+    // -- a member already on ANY recurring plan (online monthly/annual,
+    // Founding 50, or in-person Monthly Unlimited) can never start a second
+    // one here, no matter what a stale screen, a second tab, or a client
+    // that somehow skipped its own pop up tries to do. Looked up directly
+    // against Stripe itself, never this app's own `subscriptions` table --
+    // that table holds exactly one row per member (upsert onConflict:
+    // 'user_id'), so it could in principle miss a second, genuinely live
+    // Stripe subscription that a later webhook event simply overwrote the
+    // row with rather than ever reflecting both. `status: 'all'` plus the
+    // explicit status filter below (rather than Stripe's own
+    // `status: 'active'` list filter, which does not include `trialing` or
+    // `past_due`) is what makes this catch a switchover member's own
+    // deferred-first-charge subscription too -- that one genuinely reports
+    // `trialing` in Stripe's own eyes the whole time its first real charge
+    // is still pending, exactly the case the brief calls out by name. A
+    // thrown error here (a genuine Stripe API failure) is deliberately left
+    // to propagate to this function's own outer try/catch, which already
+    // fails the whole request closed with a generic retry message -- the
+    // safe direction to fail in for a check that exists purely to prevent a
+    // real double charge, unlike the switchover lookup further below, which
+    // fails open on purpose since that one is a nice-to-have, not a safety
+    // guard.
+    const existingSubs = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 20 });
+    const hasLiveRecurringSubscription = existingSubs.data.some(
+      (s) => s.status === 'active' || s.status === 'trialing' || s.status === 'past_due'
+    );
+    if (hasLiveRecurringSubscription) {
+      return json(
+        { error: 'ALREADY_SUBSCRIBED: you already have a membership. Manage or switch it from MANAGE BILLING.' },
+        400
+      );
+    }
+
     let priceId: string = PRICE_IDS.monthly;
     let planLabel: PlanKey = 'monthly';
 
