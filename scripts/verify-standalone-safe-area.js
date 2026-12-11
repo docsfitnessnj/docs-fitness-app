@@ -28891,6 +28891,429 @@ async function run() {
     await context.close();
   }
 
+  // ROUND 97 -- TUNE UP ROUND. Part 1: blocking a second live recurring
+  // subscription, with a friendly pop up before checkout rather than a
+  // dead end. The real, final guarantee lives server side in
+  // create-checkout (a direct Stripe lookup, confirmed via the static
+  // check below, since the Deno runtime has no browser-reachable entry
+  // point from this harness) -- these behavioral checks cover the two
+  // client-side pop ups MembershipsScreen now shows BEFORE ever reaching
+  // checkout, plus the server guard's own effect on a stale client that
+  // skipped past them.
+
+  // [tune-up/in-person-unlimited-taps-online-sees-popup]: setupMocks()'s
+  // own default subscription fixture is ALREADY plan: 'in_person_monthly',
+  // status: 'active' -- exactly the real, in-person Monthly Unlimited
+  // member this scenario needs -- so no subscriptions override at all,
+  // confirming the guard fires for the real baseline every other
+  // pre-existing check in this file already assumes, not a hand-picked one.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    let tuneUpCheckoutCalls1 = 0;
+    await page.route('**/functions/v1/create-checkout*', (route) => {
+      tuneUpCheckoutCalls1 += 1;
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: 'about:blank' }) });
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('MEMBERSHIPS', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('select-online-monthly').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const popup2TitleVisible = await page.getByText("You're already covered.", { exact: true }).isVisible().catch(() => false);
+    const popup2BodyVisible = await page
+      .getByText(
+        'Your In Person membership includes everything in the online plan: every workout, the community, and the app.',
+        { exact: false }
+      )
+      .isVisible()
+      .catch(() => false);
+    const popup2SecondLineVisible = await page
+      .getByText("Buying for someone else? They'll need their own account.", { exact: false })
+      .isVisible()
+      .catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tune-up-already-covered-popup.png') }).catch(() => {});
+    // Tap INVITE A FRIEND directly off the pop up -- it should open the
+    // real invite screen (never a second confirmation, never checkout).
+    await page.getByText('Invite A Friend', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const inviteScreenOpened = await page.getByTestId('invite-link-preview').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tune-up-invite-from-already-covered.png') }).catch(() => {});
+    record(
+      '[tune-up/in-person-unlimited-taps-online-sees-popup] an in-person Monthly Unlimited member tapping an ONLINE plan sees the "You\'re already covered" pop up (both lines), tapping INVITE A FRIEND opens the real invite screen, and no checkout is ever started',
+      popup2TitleVisible && popup2BodyVisible && popup2SecondLineVisible && inviteScreenOpened && tuneUpCheckoutCalls1 === 0,
+      JSON.stringify({ popup2TitleVisible, popup2BodyVisible, popup2SecondLineVisible, inviteScreenOpened, tuneUpCheckoutCalls1 })
+    );
+    await context.close();
+  }
+
+  // [tune-up/online-monthly-taps-annual-sees-popup]: a member already on a
+  // DIFFERENT recurring plan (online Monthly, not in-person) taps Annual --
+  // sees the other pop up, with MANAGE BILLING wired to the real billing
+  // portal function.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            user_id: USER_ID,
+            plan: 'monthly',
+            status: 'active',
+            current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(),
+            trial_end: null,
+            cancel_at_period_end: false,
+            stripe_customer_id: 'cus_test',
+          },
+        ]),
+      })
+    );
+    let tuneUpCheckoutCalls2 = 0;
+    await page.route('**/functions/v1/create-checkout*', (route) => {
+      tuneUpCheckoutCalls2 += 1;
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: 'about:blank' }) });
+    });
+    let tuneUpPortalCalls = 0;
+    await page.route('**/functions/v1/customer-portal*', (route) => {
+      tuneUpPortalCalls += 1;
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: 'about:blank' }) });
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('MEMBERSHIPS', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('select-online-annual').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const popup3TitleVisible = await page.getByText('You already have a membership.', { exact: true }).isVisible().catch(() => false);
+    const popup3BodyVisible = await page
+      .getByText('To switch plans, cancel your current one in Manage Billing first, or message Doc.', { exact: false })
+      .isVisible()
+      .catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tune-up-already-have-membership-popup.png') }).catch(() => {});
+    await page.getByText('Manage Billing', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    record(
+      '[tune-up/online-monthly-taps-annual-sees-popup] a member already on online Monthly tapping a DIFFERENT recurring plan (Annual) sees the "You already have a membership" pop up, MANAGE BILLING calls the real billing portal function, and no checkout is ever started',
+      popup3TitleVisible && popup3BodyVisible && tuneUpPortalCalls === 1 && tuneUpCheckoutCalls2 === 0,
+      JSON.stringify({ popup3TitleVisible, popup3BodyVisible, tuneUpPortalCalls, tuneUpCheckoutCalls2 })
+    );
+    await context.close();
+  }
+
+  // [tune-up/switchover-pending-charge-still-blocked]: a switchover
+  // member's own deferred-first-charge subscription genuinely reports
+  // Stripe status 'trialing' the whole time it's pending (SOMBLE
+  // SWITCHOVER ROUND) -- the exact case this round's brief names by name.
+  // Rather than re-test the same client pop up scenario 1 above already
+  // covers (status trialing + plan in_person_monthly already resolves to
+  // isInPersonUnlimitedMember, the identical code path), this test proves
+  // the REAL, FINAL guarantee instead: subscriptions is mocked EMPTY,
+  // simulating a stale client/second tab that doesn't know about the
+  // pending subscription at all -- so the client's own pop up never fires,
+  // and the request reaches create-checkout, which (per the static check
+  // below) looks the member up directly in Stripe and refuses. That real
+  // server refusal is mocked here as the one plain 400 ALREADY_SUBSCRIBED
+  // response create-checkout actually returns, and the test confirms the
+  // member sees it as a real, readable error rather than a silent success
+  // or a crash -- "a stale screen can never create a second subscription."
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await page.route('**/rest/v1/class_packs*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    let tuneUpCheckoutCalls3 = 0;
+    await page.route('**/functions/v1/create-checkout*', (route) => {
+      tuneUpCheckoutCalls3 += 1;
+      route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'ALREADY_SUBSCRIBED: you already have a membership. Manage or switch it from MANAGE BILLING.' }),
+      });
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('MEMBERSHIPS', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('select-online-monthly').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    // Neither new pop up fires (subscriptions is empty, so the client has
+    // no idea anything already exists) -- the ordinary "Start Checkout
+    // For..." confirmation shows exactly as it would for a genuinely new
+    // member, confirming this test is really exercising the stale-client
+    // case, not accidentally re-triggering the client guard a different
+    // way.
+    const ordinaryDialogShown = await page.getByText('Start Checkout For MONTHLY (ONLINE)?', { exact: true }).isVisible().catch(() => false);
+    await page.getByText('Continue', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const serverRefusalShown = await page.getByText('already have a membership', { exact: false }).isVisible().catch(() => false);
+    const noRealRedirect = page.url().startsWith(BASE);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tune-up-switchover-pending-blocked.png') }).catch(() => {});
+    record(
+      '[tune-up/switchover-pending-charge-still-blocked] a switchover member\'s own pending first charge (status trialing) still blocks a second checkout attempt EVEN with a stale client that never showed the pop up -- the real server refusal reaches the member as a readable error, never a silent success',
+      ordinaryDialogShown && tuneUpCheckoutCalls3 === 1 && serverRefusalShown && noRealRedirect,
+      JSON.stringify({ ordinaryDialogShown, tuneUpCheckoutCalls3, serverRefusalShown, noRealRedirect })
+    );
+    await context.close();
+  }
+
+  // [tune-up/no-recurring-plan-checks-out-normally]: the whole point of
+  // every guard above -- a member with NO existing recurring plan at all
+  // must see zero change in behavior. The ordinary confirmation dialog
+  // shows, and tapping Continue genuinely reaches create-checkout.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await page.route('**/rest/v1/class_packs*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    let tuneUpCheckoutCalls4 = 0;
+    let tuneUpCheckoutBody4 = null;
+    await page.route('**/functions/v1/create-checkout*', (route) => {
+      tuneUpCheckoutCalls4 += 1;
+      tuneUpCheckoutBody4 = route.request().postData();
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: 'about:blank' }) });
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('MEMBERSHIPS', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('select-online-monthly').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const ordinaryDialogShown2 = await page.getByText('Start Checkout For MONTHLY (ONLINE)?', { exact: true }).isVisible().catch(() => false);
+    const neitherPopupShown =
+      (await page.getByText("You're already covered.", { exact: true }).count().catch(() => -1)) === 0 &&
+      (await page.getByText('You already have a membership.', { exact: true }).count().catch(() => -1)) === 0;
+    await page.getByText('Continue', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    let planRequested = null;
+    try {
+      planRequested = JSON.parse(tuneUpCheckoutBody4 || '{}').plan;
+    } catch {
+      planRequested = null;
+    }
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tune-up-no-recurring-plan-normal-checkout.png') }).catch(() => {});
+    record(
+      '[tune-up/no-recurring-plan-checks-out-normally] a member with no recurring plan at all sees the exact ordinary confirmation dialog (neither new pop up), and tapping Continue genuinely reaches create-checkout with the right plan -- completely unaffected by this round\'s own guard',
+      ordinaryDialogShown2 && neitherPopupShown && tuneUpCheckoutCalls4 === 1 && planRequested === 'monthly',
+      JSON.stringify({ ordinaryDialogShown2, neitherPopupShown, tuneUpCheckoutCalls4, planRequested })
+    );
+    await context.close();
+  }
+
+  // [tune-up/one-time-purchases-unaffected-by-recurring-plan]: a member
+  // who already has a live recurring plan can still buy a 10 Class Pack on
+  // top of it -- a one-time purchase, never blocked by either guard. Drop
+  // In and Downbeach Pilates are started from the real class-booking flow
+  // (useClassBooking.ts), a completely different code path from
+  // MembershipsScreen's chooseInPerson/chooseOnline that this round never
+  // touched at all -- and, like 10 Class Pack, both are handled by
+  // create-checkout's own ONE_TIME_PLANS branch, which the static check
+  // below confirms returns BEFORE this round's new Stripe lookup is ever
+  // reached, so the identical structural guarantee covers them too.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    // Default fixture is already plan: 'in_person_monthly', status:
+    // 'active' -- a real, live recurring plan -- left as is on purpose, so
+    // this test proves a 10 Class Pack purchase still works for exactly
+    // the same member scenario 1's own guard fires for.
+    let tuneUpCheckoutCalls5 = 0;
+    let tuneUpCheckoutBody5 = null;
+    await page.route('**/functions/v1/create-checkout*', (route) => {
+      tuneUpCheckoutCalls5 += 1;
+      tuneUpCheckoutBody5 = route.request().postData();
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: 'about:blank' }) });
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('MEMBERSHIPS', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('select-in-person-ten_pack').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const tenPackDialogShown = await page.getByText('Start Checkout For 10 CLASS PACK (IN-PERSON)?', { exact: true }).isVisible().catch(() => false);
+    const neitherPopupShown2 =
+      (await page.getByText("You're already covered.", { exact: true }).count().catch(() => -1)) === 0 &&
+      (await page.getByText('You already have a membership.', { exact: true }).count().catch(() => -1)) === 0;
+    await page.getByText('Continue', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    let tenPackPlanRequested = null;
+    try {
+      tenPackPlanRequested = JSON.parse(tuneUpCheckoutBody5 || '{}').plan;
+    } catch {
+      tenPackPlanRequested = null;
+    }
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tune-up-ten-pack-still-works.png') }).catch(() => {});
+    record(
+      '[tune-up/one-time-purchases-unaffected-by-recurring-plan] a member already on a live recurring plan (in-person Monthly Unlimited) can still buy a 10 Class Pack on top of it -- neither pop up fires, and checkout genuinely proceeds',
+      tenPackDialogShown && neitherPopupShown2 && tuneUpCheckoutCalls5 === 1 && tenPackPlanRequested === 'ten_pack',
+      JSON.stringify({ tenPackDialogShown, neitherPopupShown2, tuneUpCheckoutCalls5, tenPackPlanRequested })
+    );
+    await context.close();
+  }
+
+  // [tune-up/create-checkout-static]: the real, final guarantee -- the
+  // Deno runtime has no browser-reachable entry point from this harness,
+  // so this reads the real, unmodified source directly. Confirms the
+  // Stripe lookup (a) exists, (b) checks the real statuses that matter
+  // (active/trialing/past_due -- trialing being what makes this catch a
+  // switchover member's own pending first charge too), (c) runs BEFORE the
+  // subscription-mode Checkout Session is ever created, and (d) runs AFTER
+  // the one-time-plans branch's own early return, so Drop In/10 Class
+  // Pack/Pilates are structurally never affected by it at all.
+  {
+    const checkoutSrcTuneUp = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'create-checkout', 'index.ts'), 'utf8');
+    const oneTimePlansIdx = checkoutSrcTuneUp.indexOf('ONE_TIME_PLANS.includes');
+    const subsListIdx = checkoutSrcTuneUp.indexOf('stripe.subscriptions.list(');
+    const subsModeCreateIdx = checkoutSrcTuneUp.indexOf("mode: 'subscription'");
+    const hasRealLookup = subsListIdx !== -1 && checkoutSrcTuneUp.includes("status: 'all'");
+    const checksRealStatuses =
+      checkoutSrcTuneUp.includes("s.status === 'active'") &&
+      checkoutSrcTuneUp.includes("s.status === 'trialing'") &&
+      checkoutSrcTuneUp.includes("s.status === 'past_due'");
+    const returnsAlreadySubscribed = checkoutSrcTuneUp.includes('ALREADY_SUBSCRIBED');
+    const lookupBeforeSubscriptionCreate = subsListIdx !== -1 && subsModeCreateIdx !== -1 && subsListIdx < subsModeCreateIdx;
+    const lookupAfterOneTimePlansReturn = oneTimePlansIdx !== -1 && subsListIdx !== -1 && oneTimePlansIdx < subsListIdx;
+    record(
+      '[tune-up/create-checkout-static] create-checkout looks the member up directly in Stripe (status: all, checking active/trialing/past_due) and refuses with ALREADY_SUBSCRIBED BEFORE ever creating a subscription-mode Checkout Session -- and this lookup sits entirely AFTER the one-time-plans branch\'s own early return, so Drop In/10 Class Pack/Pilates are never touched by it',
+      hasRealLookup && checksRealStatuses && returnsAlreadySubscribed && lookupBeforeSubscriptionCreate && lookupAfterOneTimePlansReturn,
+      JSON.stringify({ hasRealLookup, checksRealStatuses, returnsAlreadySubscribed, lookupBeforeSubscriptionCreate, lookupAfterOneTimePlansReturn })
+    );
+  }
+
+  // ROUND 97 -- TUNE UP ROUND. Part 2: the Message Doc wording fix itself,
+  // plus a representative sample of the app-wide "Deck of WODs" sweep (the
+  // full list of every change lives in AGENTS.md and the pull request
+  // body -- these are permanent regressions checks for the riskiest/most
+  // visible ones, not an exhaustive re-check of every single string).
+
+  // [tune-up/verify-deck-hint-fixed]: the one, specific, named wording fix
+  // -- confirmed both in the real built bundle (so it can never silently
+  // regress) and live, on the real screen, reached via the exact flow the
+  // brief itself names (THE TROPHY CASE's own Joker VERIFY OWNERSHIP ->
+  // Message Doc Directly).
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('THE TROPHY CASE', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByText('VERIFY OWNERSHIP', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const newHintVisible = await page.getByTestId('verify-photo-prompt').getByText('ADD A PHOTO OF YOUR DECK OF WODS', { exact: true }).isVisible().catch(() => false);
+    const oldHintGone = (await page.getByText('ATTACH A PHOTO OF YOUR DECK', { exact: false }).count().catch(() => -1)) === 0;
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tune-up-verify-deck-hint.png') }).catch(() => {});
+    // Same recursive-walk technique auditStalePrices()/auditTwelveHourClock()
+    // already establish for "is this literal string genuinely shipped"
+    // checks the real screen alone can't prove came from the real app code
+    // rather than, say, a stale cached build.
+    let bundleTextHint = '';
+    (function walk(dir) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+          continue;
+        }
+        if (!/\.js$/.test(entry.name)) continue;
+        bundleTextHint += fs.readFileSync(full, 'utf8');
+      }
+    })(DIST_DIR);
+    const shippedInBundle = bundleTextHint.includes('ADD A PHOTO OF YOUR DECK OF WODS') && !bundleTextHint.includes('ATTACH A PHOTO OF YOUR DECK');
+    record(
+      '[tune-up/verify-deck-hint-fixed] Message Doc Directly\'s own photo hint for the Joker ownership flow reads exactly "ADD A PHOTO OF YOUR DECK OF WODS", never the old "ATTACH A PHOTO OF YOUR DECK" -- live on screen and shipped in the real built bundle',
+      newHintVisible && oldHintGone && shippedInBundle,
+      JSON.stringify({ newHintVisible, oldHintGone, shippedInBundle })
+    );
+    await context.close();
+  }
+
+  // [tune-up/deck-of-wods-sweep-static]: a representative sample of the
+  // full app-wide sweep (every real change is listed in AGENTS.md and the
+  // pull request body) -- the free-tier nudge, the trial sign-up subtext
+  // (both versions), and the shared locked-day card body (DayPanel,
+  // DocsWodsScreen, and all four weekday rows of ThisWeekCard) all now say
+  // "the Deck of WODs" in full, never the bare "the Deck"/"your deck" the
+  // brief asked to be swept out of every corner of the app. Checked
+  // against the real built bundle, since several of these strings live on
+  // screens this suite doesn't otherwise visit in this round.
+  {
+    let bundleTextTuneUp = '';
+    (function walk(dir) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+          continue;
+        }
+        if (!/\.js$/.test(entry.name)) continue;
+        bundleTextTuneUp += fs.readFileSync(full, 'utf8');
+      }
+    })(DIST_DIR);
+    const nudgeFixed = bundleTextTuneUp.includes("No Doc's WODs, no COW, no Deck of WODs.");
+    const onlineStartFixed = bundleTextTuneUp.includes('The Deck of WODs, and Community.');
+    const lockedDayCardFixed = bundleTextTuneUp.includes("plus the COW, the Deck of WODs, and Doc's Stories.");
+    const oldBareNudgeGone = !bundleTextTuneUp.includes('no COW, no Deck.');
+    const oldBareOnlineStartGone = !bundleTextTuneUp.includes('The Deck, and Community.');
+    const oldBareLockedDayGone = !bundleTextTuneUp.includes('plus the COW, the Deck, and ');
+    record(
+      '[tune-up/deck-of-wods-sweep-static] a representative sample of the app-wide sweep (the free-tier nudge, the trial sign-up subtext, and the shared locked-day card body) all say "the Deck of WODs" in full, and none of their old bare "the Deck"/"no Deck." wording remains anywhere in the shipped bundle',
+      nudgeFixed && onlineStartFixed && lockedDayCardFixed && oldBareNudgeGone && oldBareOnlineStartGone && oldBareLockedDayGone,
+      JSON.stringify({ nudgeFixed, onlineStartFixed, lockedDayCardFixed, oldBareNudgeGone, oldBareOnlineStartGone, oldBareLockedDayGone })
+    );
+  }
+
   await browser.close();
   console.log('\n=== SUMMARY ===');
   const failed = results.filter((r) => !r.pass);

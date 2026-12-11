@@ -390,7 +390,7 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
           .then(({ error: upsertError }) => {
             if (upsertError) {
               setBrowseOrder(previousOrder);
-              setWriteError(describeChatFailure(upsertError, "Couldn't save the deck's new order. Check your connection and try again."));
+              setWriteError(describeChatFailure(upsertError, "Couldn't save your new card order. Check your connection and try again."));
             }
           });
       },

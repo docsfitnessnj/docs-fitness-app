@@ -203,7 +203,7 @@ export default function DocsWodsScreen() {
       ) : !isUnlocked(selectedIndex) ? (
         <LockedDayCard
           line={`${lockedDayLabelFull} · ${lockedDayName}`}
-          body="Every workout, every week, plus the COW, the Deck, and Doc's Stories."
+          body="Every workout, every week, plus the COW, the Deck of WODs, and Doc's Stories."
           testIDPrefix="wods-locked-day"
         />
       ) : wod ? (

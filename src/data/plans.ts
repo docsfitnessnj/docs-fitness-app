@@ -103,6 +103,54 @@ export const ONLINE_PLANS: OnlinePlan[] = [
   },
 ];
 
+// TUNE UP ROUND: the real, final guarantee against a member ending up on
+// two live recurring plans at once lives server side, in create-checkout
+// (a direct Stripe lookup before any second Checkout Session is ever
+// created) -- these two pop ups exist purely to explain why, BEFORE
+// checkout is ever attempted, for the one screen (MembershipsScreen) a
+// real member with an existing plan can actually reach a different plan's
+// own CHOOSE button from. Both go through showAlert, so both already get
+// this app's own standing X-and-backdrop escape hatch for free.
+
+// Shown to an in-person Monthly Unlimited member who taps any ONLINE plan
+// -- their own plan already includes everything an online plan would add,
+// so there's nothing to actually switch to. One-directional: an online
+// member tapping Monthly Unlimited gets ALREADY_HAVE_MEMBERSHIP_POPUP
+// below instead, since the reverse isn't true (an online plan does not
+// already include in-person classes).
+export const ALREADY_COVERED_POPUP = {
+  title: "You're already covered.",
+  body: 'Your In Person membership includes everything in the online plan: every workout, the community, and the app.',
+  secondLine:
+    "Buying for someone else? They'll need their own account. Send them an invite and they can sign up on their phone.",
+};
+
+// Whether Stripe's own hosted billing portal is configured, in the live
+// Dashboard, to let a member switch between plans (Stripe's own name for
+// this feature is "subscription_update" -- in the Dashboard UI it's
+// Settings -> Billing -> Customer portal -> the Subscriptions section ->
+// "Allow customers to switch plans," which also needs the specific
+// products/prices members may switch between added to that same section,
+// up to Stripe's own 10-product cap on the list). This sandbox has no
+// credentials to check the live Dashboard directly, so this stays `false`
+// -- the safer default, since showing the "tap Manage Billing to switch"
+// copy when the portal might not actually offer a switch option would be a
+// real dead end, while the fallback copy below is only ever overly
+// cautious, never wrong. Flip to `true` once Doc confirms that setting is
+// turned on in the live Stripe Dashboard -- see the pull request
+// description for the exact steps.
+export const BILLING_PORTAL_SUPPORTS_PLAN_SWITCH = false;
+
+// Shown to a member on any live recurring plan who taps a DIFFERENT
+// recurring plan -- online monthly tapping annual, founding tapping
+// annual, or an online member tapping in-person Monthly Unlimited.
+export const ALREADY_HAVE_MEMBERSHIP_POPUP = {
+  title: 'You already have a membership.',
+  body: BILLING_PORTAL_SUPPORTS_PLAN_SWITCH
+    ? 'To switch plans, tap Manage Billing.'
+    : 'To switch plans, cancel your current one in Manage Billing first, or message Doc.',
+};
+
 export type InPersonPlanCard = {
   key: InPersonPlan;
   name: string;

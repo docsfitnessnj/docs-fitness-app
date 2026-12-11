@@ -40,14 +40,14 @@ export default function OnlineStartScreen({ onBack, onSkipToPricing }: Props) {
           <>
             <Text style={styles.title}>FOUNDING 50{'\n'}RATE</Text>
             <Text style={styles.subtext}>
-              Full access to Doc's WODs, COWS, The Deck, and Community. {FOUNDING_NO_TRIAL_SENTENCE}
+              Full access to Doc's WODs, COWS, The Deck of WODs, and Community. {FOUNDING_NO_TRIAL_SENTENCE}
             </Text>
           </>
         ) : (
           <>
             <Text style={styles.title}>2 WEEKS FREE,{'\n'}ON US</Text>
             <Text style={styles.subtext}>
-              Full access to Doc's WODs, COWS, The Deck, and Community. Card required to start. You won't be
+              Full access to Doc's WODs, COWS, The Deck of WODs, and Community. Card required to start. You won't be
               charged until your trial ends, and you can cancel anytime.
             </Text>
           </>
