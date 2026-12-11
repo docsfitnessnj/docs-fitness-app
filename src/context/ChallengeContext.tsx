@@ -168,7 +168,14 @@ type ChallengeContextValue = {
   loading: boolean;
   error: string | null;
   entries: ChallengeEntry[];
-  addEntry: (entry: Omit<ChallengeEntry, 'id' | 'userId' | 'createdAt' | 'author' | 'tag' | 'isPb' | 'editedAt'>) => void;
+  // SABOTEUR ROUND: returns a real Promise, not fire-and-forget void, so
+  // EntryForm can block a genuine fast double-tap on POST SCORE for
+  // exactly as long as this one real insert is in flight -- confirmed
+  // directly that without this, two near-simultaneous taps insert two
+  // identical rows for the same account, both landing on the leaderboard
+  // as two duplicate entries. Awaiting it is optional everywhere else;
+  // nothing about the existing fire-and-forget callers had to change.
+  addEntry: (entry: Omit<ChallengeEntry, 'id' | 'userId' | 'createdAt' | 'author' | 'tag' | 'isPb' | 'editedAt'>) => Promise<void>;
   // Server-side enforcement lives in challenge_entries' own RLS (the
   // UPDATE/DELETE policies gate on is_admin(auth.uid()) or (user_id =
   // auth.uid() and cow_entry_is_still_open(created_at)), migration_050.sql)
@@ -282,7 +289,7 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
       error,
       entries,
       addEntry: (entry) => {
-        if (!user) return;
+        if (!user) return Promise.resolve();
         // Round 44 — "same workout, any path: ... COW by challenge": every
         // other entry THIS account has ever posted for this exact
         // challengeTitle, computed from what's already loaded (no extra
@@ -296,24 +303,25 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
           { time: entry.time, rounds: entry.rounds, reps: entry.reps },
           history
         );
-        supabase
-          .from('challenge_entries')
-          .insert({
-            user_id: user.id,
-            challenge_title: entry.challengeTitle,
-            kettlebell_kg: entry.kettlebell,
-            rounds: entry.rounds,
-            reps: entry.reps ?? null,
-            time_taken: entry.time,
-            level: entry.level ?? null,
-            team: entry.team ?? null,
-            is_pb: isPb,
-          })
-          .select(ENTRY_SELECT)
-          .single()
-          .then(({ data }) => {
-            if (data) setEntries((prev) => [...prev, rowToEntry(data as unknown as ChallengeEntryRow)]);
-          });
+        return Promise.resolve(
+          supabase
+            .from('challenge_entries')
+            .insert({
+              user_id: user.id,
+              challenge_title: entry.challengeTitle,
+              kettlebell_kg: entry.kettlebell,
+              rounds: entry.rounds,
+              reps: entry.reps ?? null,
+              time_taken: entry.time,
+              level: entry.level ?? null,
+              team: entry.team ?? null,
+              is_pb: isPb,
+            })
+            .select(ENTRY_SELECT)
+            .single()
+        ).then(({ data }) => {
+          if (data) setEntries((prev) => [...prev, rowToEntry(data as unknown as ChallengeEntryRow)]);
+        });
       },
       // EDIT EVERYTHING ROUND, item 2 -- a member edits their own score
       // (rounds/reps/kettlebell/level/time/team) until scores close; Doc

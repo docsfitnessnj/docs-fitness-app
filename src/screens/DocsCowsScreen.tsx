@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenContainer } from '../components/ScreenContainer';
@@ -411,7 +411,10 @@ function EntryForm({
   onCancel,
 }: {
   scoringType: ContentCowScoringType | null;
-  onSubmit: (entry: EditableChallengeFields) => void;
+  // May return a real Promise (the new-post path's addEntry does) or
+  // plain undefined (the edit path's own inline wrapper, below) -- submit()
+  // treats either the same way via Promise.resolve().
+  onSubmit: (entry: EditableChallengeFields) => void | Promise<void>;
   // Present only when editing an EXISTING score -- seeds every field from
   // it instead of starting blank, and skips the "most recent team pick"
   // prefill guess (an edit shows the entry's OWN real team, never a
@@ -463,15 +466,38 @@ function EntryForm({
 
   const canSubmit = showRounds && !showTime ? rounds.trim().length > 0 : time.trim().length > 0;
 
+  // SABOTEUR ROUND: a genuine fast double tap on POST SCORE (confirmed
+  // directly, two near simultaneous presses with nothing in between)
+  // fired addEntry's own real insert twice before either request's
+  // response could land and clear the typed fields -- canSubmit alone
+  // never catches this, since it only ever reads whatever is CURRENTLY
+  // typed, and both presses still see the same not yet cleared text. A
+  // plain ref, checked and set on the very first line below, is not
+  // subject to React's own render/state batching timing the way a
+  // useState guard would be -- it takes effect the instant this line
+  // runs, so the second press's own call to this same function sees it
+  // already true and returns immediately, before onSubmit is ever called
+  // a second time. Released once onSubmit's own return value settles
+  // (Promise.resolve() handles a plain void return too, for the edit
+  // path's own inline wrapper below, which has no real duplication risk
+  // of its own -- it's an UPDATE by id, not an INSERT -- but shares this
+  // same guard for free since it shares this same submit function).
+  const submittingRef = useRef(false);
+
   const submit = () => {
-    if (!canSubmit) return;
-    onSubmit({
-      kettlebell: kettlebell.trim() || '·',
-      rounds: rounds.trim() || '·',
-      reps: showReps ? reps.trim() || '·' : undefined,
-      time: showTime ? time.trim() || '·' : '·',
-      level: level ?? undefined,
-      team: classicLive ? team ?? undefined : undefined,
+    if (!canSubmit || submittingRef.current) return;
+    submittingRef.current = true;
+    Promise.resolve(
+      onSubmit({
+        kettlebell: kettlebell.trim() || '·',
+        rounds: rounds.trim() || '·',
+        reps: showReps ? reps.trim() || '·' : undefined,
+        time: showTime ? time.trim() || '·' : '·',
+        level: level ?? undefined,
+        team: classicLive ? team ?? undefined : undefined,
+      })
+    ).finally(() => {
+      submittingRef.current = false;
     });
     if (!isEditing) {
       recordCowKillerScore();

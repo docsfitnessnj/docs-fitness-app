@@ -21,6 +21,25 @@ export function useActionCompletion(durationMs = 900) {
   const [status, setStatus] = useState<ActionStatus>('idle');
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
+  // SABOTEUR ROUND: a genuine fast double tap (two real click events back
+  // to back, confirmed directly by instrumenting run() itself) can call
+  // this function TWICE before either one's own setStatus('busy') has been
+  // reflected in a new render -- the `status === 'busy'` check this
+  // replaced read the SAME stale 'idle' value both times, since it relies
+  // on React state, which only ever updates on the NEXT render, not the
+  // instant setStatus is called. This bug was invisible on several real
+  // screens only because whatever the double-called action actually wrote
+  // happened to be idempotent on its own (e.g. an upsert on a unique key) --
+  // it was never actually blocked here, it just didn't always show. A
+  // plain ref, checked and set on the very first line of run(), takes
+  // effect the instant that line runs, with no render/commit cycle
+  // involved -- the two calls can land as close together as they like and
+  // the second one still sees it already true. Released the instant the
+  // action settles (success or failure), deliberately not held through
+  // the cosmetic "completed" flash afterward -- matching this hook's own
+  // original behavior, which never blocked a tap during that window
+  // either, only while the real action was still in flight.
+  const busyRef = useRef(false);
 
   useEffect(
     () => () => {
@@ -31,7 +50,8 @@ export function useActionCompletion(durationMs = 900) {
   );
 
   const run = async (action: () => Promise<boolean | void> | boolean | void, onSettled?: () => void) => {
-    if (status === 'busy') return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setStatus('busy');
     let succeeded = true;
     try {
@@ -39,6 +59,8 @@ export function useActionCompletion(durationMs = 900) {
       succeeded = result !== false;
     } catch {
       succeeded = false;
+    } finally {
+      busyRef.current = false;
     }
     if (!mountedRef.current) return;
     if (!succeeded) {

@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { formatDateKey } from '../data/content';
-import { supabase } from '../lib/supabaseClient';
+import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 
 // Real, server-backed class booking (migration_023) — replaces the old
 // device-local ClassSignUpContext, whose Record<string, ClassSignUp> lived
@@ -268,8 +268,43 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
     return map;
   }, [myBookings]);
 
-  function rpcErrorToResult(rpcError: { message: string } | null): BookResult {
+  function rpcErrorToResult(rpcError: { message: string; code?: string } | null): BookResult {
     if (!rpcError) return { ok: true };
+    // SABOTEUR ROUND: a genuine dropped connection while book_class/
+    // cancel_class_booking was in flight (confirmed directly by aborting
+    // the request mid call) surfaces as a raw browser error — "TypeError:
+    // Failed to fetch" — shown to the member verbatim, since every branch
+    // below this one just parses or forwards rpcError.message as is. This
+    // has nothing to do with the booking itself (it's checked first, ahead
+    // of the SQLSTATE/RAISE EXCEPTION parsing below, which only ever
+    // applies once a request genuinely reached the server), and reuses the
+    // same isBackendUnavailableError check every other context in this app
+    // already uses for the identical class of failure.
+    if (isBackendUnavailableError(rpcError)) {
+      return { ok: false, code: 'NETWORK_ERROR', message: "Couldn't reach the server. Check your connection and try again." };
+    }
+    // SABOTEUR ROUND: a genuine Postgres unique-constraint race — two
+    // tabs of the SAME member tapping FIRST TIME HERE on two different
+    // classes within the same race window, each landing on its own
+    // session row lock with nothing to serialize them against each
+    // other — reaches the backstop unique index
+    // (class_bookings_one_first_class_free_ever_idx, setup.sql) instead
+    // of the friendly ALREADY_USED check inside book_class(), which only
+    // ever catches this when both calls hit the SAME session's row lock.
+    // Confirmed directly against a real two-tab race: the losing tab's
+    // error carries a real SQLSTATE ('23505' — unique_violation), never
+    // the bare app-raised RAISE EXCEPTION text the code below parses, and
+    // its own message is raw database text (`duplicate key value
+    // violates unique constraint "..."`) that must never reach a member
+    // verbatim — mapped here to the exact same message the SQL function's
+    // own exists() check already raises for the ordinary, same-session
+    // case, so the two are indistinguishable to the member either way.
+    if (rpcError.code === '23505') {
+      if (rpcError.message.includes('one_first_class_free_ever')) {
+        return { ok: false, code: 'ALREADY_USED', message: 'ALREADY_USED: first class free has already been redeemed on this account.' };
+      }
+      return { ok: false, code: 'ALREADY_BOOKED', message: 'ALREADY_BOOKED' };
+    }
     // book_class/cancel_class_booking raise plain `RAISE EXCEPTION 'CODE:
     // human text'` — the code is always the leading token up to the first
     // colon or whitespace, same convention throughout migration_023.sql.
