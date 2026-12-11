@@ -165,6 +165,18 @@ export function ProfileScreen({ visible, onClose, memberId }: Props) {
     draftQuote !== favoriteQuote ||
     draftHowTrain !== howTrain;
 
+  // SABOTEUR ROUND: confirmed directly -- nothing anywhere in this screen
+  // or updateProfile() ever checked this. A member who cleared the NAME
+  // field entirely and tapped SAVE had it genuinely persisted as the
+  // empty string, both in the database and in this account's own live
+  // ProfileContext state, with every other screen that reads it (post
+  // authorship, group chat, the leaderboard, Avatar's own initials
+  // fallback) then showing a blank name for the rest of that account's
+  // existence. Same required-field convention every other "must have
+  // text" field in this app already follows (CreatePostModal's own
+  // title, matched here rather than a new rule invented for this one).
+  const canSave = draftName.trim().length > 0;
+
   const pickPhoto = async () => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
@@ -393,9 +405,9 @@ export function ProfileScreen({ visible, onClose, memberId }: Props) {
           />
 
           <AppPressable
-            style={[styles.saveButton, saving && styles.saveButtonDisabled]}
+            style={[styles.saveButton, (saving || !canSave) && styles.saveButtonDisabled]}
             pressedStyle={styles.saveButtonPressed}
-            disabled={saving}
+            disabled={saving || !canSave}
             onPress={save}
             testID="save-profile"
           >

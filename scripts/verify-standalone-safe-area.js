@@ -28475,6 +28475,422 @@ async function run() {
     await context.close();
   }
 
+  // SABOTEUR ROUND: the real two-tab first-class-free race, confirmed
+  // directly before fixing -- the same member, two different classes,
+  // tapping FIRST TIME HERE in both within the same race window. Each
+  // tab's book_class call holds its OWN session row lock (migration_023),
+  // so nothing serializes the two against each other the way a single
+  // session's own repeat tap already is -- only the backstop unique index
+  // (class_bookings_one_first_class_free_ever_idx, setup.sql) stops a
+  // second free class from ever actually being granted. Before the fix,
+  // the losing tab's alert showed raw database text (`duplicate key value
+  // violates unique constraint "..."`) verbatim; this asserts it never
+  // does again, on either tab, regardless of which one happens to win the
+  // race. Two real pages sharing one CONTEXT (not one page, which would
+  // only mock itself -- the mistake this round's own first draft of this
+  // repro made) is what makes this a genuine two-tab test.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const sessA = makeSessionFixture({ id: 'sess-race-A', classKey: 'mwf-530a', className: 'Dawn Patrol', classType: 'Kettlebell Strength', capacity: 20, date: dateAtOffsetDays(MONDAY_OFFSET, 5, 30) });
+    const sessB = makeSessionFixture({ id: 'sess-race-B', classKey: 'tth-930a', className: 'Yawn Patrol', classType: 'Kettlebell Cardio', capacity: 20, date: dateAtOffsetDays(MONDAY_OFFSET + 1, 9, 30) });
+    const raceState = createClassBookingState([sessA, sessB]);
+    await setupMocks(context);
+    await context.route('**/rest/v1/subscriptions*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await registerClassBookingMocks(context, raceState, USER_ID);
+    // registerClassBookingMocks's own book_class mock resolves
+    // synchronously with no network-style delay, so two real browser
+    // requests never actually overlap inside it -- this override adds
+    // the one thing needed to reproduce the real race: both calls pass
+    // their own "have I ever used this" check BEFORE either commits,
+    // exactly like two separate Postgres transactions holding two
+    // different session row locks with nothing to serialize them.
+    let raceCallCount = 0;
+    await context.route('**/rest/v1/rpc/book_class*', async (route) => {
+      raceCallCount++;
+      const body = route.request().postDataJSON() || {};
+      if (body.p_payment_method !== 'first_class_free') return route.fallback();
+      const alreadyBookedThisSession = raceState.bookings.some((b) => b.session_id === body.p_session_id && b.user_id === USER_ID && b.status === 'booked');
+      if (alreadyBookedThisSession) {
+        return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'ALREADY_BOOKED', code: 'P0001' }) });
+      }
+      const everUsedBeforeDelay = raceState.bookings.some((b) => b.user_id === USER_ID && b.payment_method === 'first_class_free');
+      if (everUsedBeforeDelay) {
+        return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'ALREADY_USED: first class free has already been redeemed on this account.', code: 'P0001' }) });
+      }
+      await new Promise((r) => setTimeout(r, 120)); // the real race window
+      const everUsedAfterDelay = raceState.bookings.some((b) => b.user_id === USER_ID && b.payment_method === 'first_class_free');
+      if (everUsedAfterDelay) {
+        return route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            code: '23505',
+            message: 'duplicate key value violates unique constraint "class_bookings_one_first_class_free_ever_idx"',
+            details: `Key (user_id)=(${USER_ID}) already exists.`,
+            hint: null,
+          }),
+        });
+      }
+      raceState.bookings.push({ id: `race-booking-${raceState.nextId++}`, session_id: body.p_session_id, user_id: USER_ID, status: 'booked', payment_method: 'first_class_free', booked_at: new Date().toISOString() });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
+    });
+    await seedSignedInSession(context);
+
+    const page1 = await context.newPage();
+    await page1.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page1.waitForTimeout(900);
+    const page2 = await context.newPage();
+    await page2.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page2.waitForTimeout(900);
+
+    await page1.getByTestId(`date-strip-cell-${MONDAY_OFFSET}`).click({ timeout: 5000 }).catch(() => {});
+    await page1.waitForTimeout(400);
+    await page1.getByTestId('sign-up-mwf-530a').click({ timeout: 5000 }).catch(() => {});
+    await page1.waitForTimeout(200);
+
+    await page2.getByTestId(`date-strip-cell-${MONDAY_OFFSET + 1}`).click({ timeout: 5000 }).catch(() => {});
+    await page2.waitForTimeout(400);
+    await page2.getByTestId('sign-up-tth-930a').click({ timeout: 5000 }).catch(() => {});
+    await page2.waitForTimeout(200);
+
+    const click1 = page1.getByText('FIRST TIME HERE', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page1.waitForTimeout(10);
+    const click2 = page2.getByText('FIRST TIME HERE', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await Promise.all([click1, click2]);
+    await page1.waitForTimeout(600);
+    await page2.waitForTimeout(600);
+
+    const alert1 = (await page1.getByTestId('alert-backdrop').isVisible().catch(() => false)) ? await page1.getByTestId('alert-backdrop').innerText().catch(() => '') : '';
+    const alert2 = (await page2.getByTestId('alert-backdrop').isVisible().catch(() => false)) ? await page2.getByTestId('alert-backdrop').innerText().catch(() => '') : '';
+    const noRawDbTextAnywhere = !alert1.includes('duplicate key') && !alert2.includes('duplicate key') && !alert1.includes('23505') && !alert2.includes('23505');
+    const exactlyOneFreeClassEverGranted = raceState.bookings.filter((b) => b.payment_method === 'first_class_free' && b.status === 'booked').length === 1;
+    if (SCREENSHOT_DIR) await page2.screenshot({ path: path.join(SCREENSHOT_DIR, 'saboteur-first-class-free-race.png') }).catch(() => {});
+
+    record(
+      '[saboteur/first-class-free-two-tab-race] the losing tab never shows raw database text, and the free class is granted exactly once regardless of which tab wins',
+      noRawDbTextAnywhere && exactlyOneFreeClassEverGranted && raceCallCount === 2,
+      JSON.stringify({ alert1, alert2, noRawDbTextAnywhere, exactlyOneFreeClassEverGranted, raceCallCount })
+    );
+    await context.close();
+  }
+
+  // SABOTEUR ROUND: a member who cleared their own display NAME field
+  // entirely and tapped SAVE had the blank written straight through to
+  // the database and to every other screen that reads this account's
+  // name for the rest of its existence (post authorship, group chat, the
+  // leaderboard, Avatar's own initials fallback), confirmed directly
+  // before fixing -- the SAVE button had no name-required guard at all,
+  // unlike every other "must have text" field in this app (e.g.
+  // CreatePostModal's own title). Covers both a fully empty field and a
+  // whitespace-only one, and confirms a real, non-blank edit still saves
+  // normally -- the fix must never block a legitimate save.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    let sentPatch = null;
+    await page.route('**/rest/v1/profiles*', async (route) => {
+      if (route.request().method() === 'PATCH') {
+        sentPatch = JSON.parse(route.request().postData() || '{}');
+        return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            display_name: 'Test Member',
+            instagram_handle: '',
+            favorite_quote: '',
+            avatar_url: null,
+            how_train: 'boathouse',
+            is_admin: false,
+            show_tomorrows_workout: true,
+            tour_completed_at: new Date(Date.now() - 30 * 86400000).toISOString(),
+            group_chat_muted: false,
+          },
+        ]),
+      });
+    });
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.getByTestId('open-sidebar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-profile').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    const nameInput = page.locator('#profile-name-input');
+    await nameInput.fill('').catch(() => {});
+    await page.waitForTimeout(100);
+    const disabledEmpty = await page.getByTestId('save-profile').getAttribute('aria-disabled').catch(() => null);
+    await page.getByTestId('save-profile').click({ timeout: 5000, force: true }).catch(() => {});
+    await page.waitForTimeout(400);
+    const patchAfterEmptyAttempt = sentPatch;
+
+    await nameInput.fill('   ').catch(() => {});
+    await page.waitForTimeout(100);
+    const disabledWhitespace = await page.getByTestId('save-profile').getAttribute('aria-disabled').catch(() => null);
+
+    await nameInput.fill('Real Saved Name').catch(() => {});
+    await page.waitForTimeout(100);
+    const disabledRealName = await page.getByTestId('save-profile').getAttribute('aria-disabled').catch(() => null);
+    await page.getByTestId('save-profile').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'saboteur-blank-name-blocked.png') }).catch(() => {});
+
+    record(
+      '[saboteur/profile-blank-name-blocked] SAVE is inert for an empty or whitespace-only name, and a real name change still saves normally',
+      disabledEmpty === 'true' && patchAfterEmptyAttempt === null && disabledWhitespace === 'true' && disabledRealName === null && sentPatch?.display_name === 'Real Saved Name',
+      JSON.stringify({ disabledEmpty, patchAfterEmptyAttempt, disabledWhitespace, disabledRealName, sentPatch })
+    );
+    await context.close();
+  }
+
+  // SABOTEUR ROUND: a genuine dropped connection while booking or
+  // cancelling a class (confirmed directly by aborting the request mid
+  // flight) used to show the member a raw JavaScript error verbatim --
+  // "TypeError: Failed to fetch" -- instead of this app's own established,
+  // honest network-failure copy every other context already shows for the
+  // identical class of problem. Confirms both the booking path and the
+  // cancel path (both go through ClassBookingContext's one shared
+  // rpcErrorToResult, so this is really one fix covering both), and that
+  // neither leaves the member in a half-finished state -- booking still
+  // shows SIGN UP afterward (nothing was created), cancelling still shows
+  // the class as booked afterward (nothing was cancelled) -- so a retry
+  // once back online just works normally.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    const MONDAY_OFFSET = offsetToWeekday(1) || 7;
+    // Both sessions, and the pre-existing booking the cancel half needs,
+    // are seeded BEFORE the page ever loads -- this app fetches sessions
+    // once on load, so a session added only after that point never shows
+    // up without a real refetch, which this check has no reason to force.
+    const sess = makeSessionFixture({ id: 'sess-offline-book', classKey: 'mwf-530a', className: 'Dawn Patrol', classType: 'Kettlebell Strength', capacity: 20, date: dateAtOffsetDays(MONDAY_OFFSET, 5, 30) });
+    const sess2 = makeSessionFixture({ id: 'sess-offline-cancel', classKey: 'tth-930a', className: 'Yawn Patrol', classType: 'Kettlebell Cardio', capacity: 20, date: dateAtOffsetDays(MONDAY_OFFSET + 1, 9, 30) });
+    const state = createClassBookingState([sess, sess2]);
+    state.bookings.push({ id: 'booking-offline-cancel-check', session_id: sess2.id, user_id: MEMBER_FIXTURE_ID, status: 'booked', payment_method: 'unlimited', booked_at: new Date().toISOString() });
+    await setupMocks(page);
+    const IN_PERSON_UNLIMITED_SUBSCRIPTION = [{ user_id: MEMBER_FIXTURE_ID, plan: 'in_person_monthly', status: 'active', current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_test' }];
+    await page.route('**/rest/v1/subscriptions*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(IN_PERSON_UNLIMITED_SUBSCRIPTION) }));
+    await registerClassBookingMocks(page, state, MEMBER_FIXTURE_ID);
+    await page.route('**/rest/v1/rpc/book_class*', (route) => route.abort('internetdisconnected'));
+    await page.route('**/rest/v1/rpc/cancel_class_booking*', (route) => route.abort('internetdisconnected'));
+
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.getByTestId(`date-strip-cell-${MONDAY_OFFSET}`).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sign-up-mwf-530a').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    const bookAlert = (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) ? await page.getByTestId('alert-backdrop').innerText().catch(() => '') : '';
+    await page.getByText('OK', { exact: true }).click({ timeout: 3000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const stillShowsSignUp = await page.getByTestId('sign-up-mwf-530a').isVisible().catch(() => false);
+    const bookingNeverCreated = state.bookings.filter((b) => b.id !== 'booking-offline-cancel-check').length === 0;
+
+    // Same fix, same shared function -- confirm the cancel path too, on
+    // the already-booked Tuesday session seeded above.
+    await page.getByTestId(`date-strip-cell-${MONDAY_OFFSET + 1}`).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('cancel-class-tth-930a').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByText('Cancel Class', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    const cancelAlert = (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) ? await page.getByTestId('alert-backdrop').innerText().catch(() => '') : '';
+    const bookingStillBooked = state.bookings.find((b) => b.id === 'booking-offline-cancel-check')?.status === 'booked';
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'saboteur-offline-network-error.png') }).catch(() => {});
+
+    const friendlyNetworkCopy = "Couldn't reach the server. Check your connection and try again.";
+    const bookShowsFriendlyMessage = bookAlert.includes(friendlyNetworkCopy) && !bookAlert.toLowerCase().includes('failed to fetch') && !bookAlert.toLowerCase().includes('typeerror');
+    const cancelShowsFriendlyMessage = cancelAlert.includes(friendlyNetworkCopy) && !cancelAlert.toLowerCase().includes('failed to fetch') && !cancelAlert.toLowerCase().includes('typeerror');
+
+    record(
+      '[saboteur/offline-booking-and-cancel-friendly-error] a dropped connection while booking or cancelling shows the honest network message, never a raw JS error, and never half completes the action',
+      bookShowsFriendlyMessage && stillShowsSignUp && bookingNeverCreated && cancelShowsFriendlyMessage && bookingStillBooked,
+      JSON.stringify({ bookAlert, stillShowsSignUp, bookingNeverCreated, cancelAlert, bookingStillBooked })
+    );
+    await context.close();
+  }
+
+  // SABOTEUR ROUND: a genuine fast double tap on POST SCORE (two real
+  // click events dispatched back to back, with nothing in between -- the
+  // most aggressive double tap this harness can produce, since a plain
+  // Playwright Promise.all([click(), click()]) on the SAME locator was
+  // confirmed, by direct investigation, to not reliably produce two
+  // independent presses the way a real finger double tapping a real
+  // screen does) used to insert the SAME score twice, landing on the
+  // leaderboard as two duplicate rows for the same account with the
+  // identical time -- canSubmit alone never caught this, since both
+  // presses still read the same not yet cleared typed value. Confirms
+  // exactly one row lands from the double tap, and that a real, later,
+  // deliberate second post (an actual improved score) still works
+  // normally afterward -- the fix must never block a legitimate repost.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.clock.setFixedTime(new Date('2027-01-20T17:00:00.000Z'));
+    await setupMocks(page, USER_ID);
+    await page.addInitScript(() => {
+      try {
+        const releaseAt = Date.now() - 2 * 24 * 60 * 60 * 1000;
+        window.localStorage.setItem(
+          'contentLibraryDrafts.v1',
+          JSON.stringify([
+            {
+              id: 'saboteur-cow-doubletap',
+              name: 'SABOTEUR DOUBLE TAP TEST',
+              originalTitle: 'SABOTEUR DOUBLE TAP TEST',
+              type: 'cow',
+              format: '20min AMRAP',
+              formatDescription: '',
+              movements: ['Swings'],
+              videoUrl: '',
+              notes: '',
+              scoringType: 'time',
+              releaseAt,
+              status: 'published',
+              scheduled: true,
+              createdAt: releaseAt,
+              updatedAt: releaseAt,
+            },
+          ])
+        );
+        window.localStorage.setItem('contentLibraryDrafts.v1.seedVersion', '999');
+      } catch {}
+    });
+    const insertedCowEntries = [];
+    let postCount = 0;
+    await page.route('**/rest/v1/challenge_entries*', async (route) => {
+      const req = route.request();
+      if (req.method() === 'POST') {
+        postCount += 1;
+        let payload = {};
+        try {
+          payload = JSON.parse(req.postData() || '{}');
+        } catch {}
+        const row = {
+          id: `cow-entry-${insertedCowEntries.length + 1}`,
+          user_id: payload.user_id ?? USER_ID,
+          challenge_title: payload.challenge_title ?? '',
+          kettlebell_kg: payload.kettlebell_kg ?? '',
+          rounds: payload.rounds ?? '',
+          reps: payload.reps ?? null,
+          time_taken: payload.time_taken ?? '',
+          level: payload.level ?? null,
+          team: payload.team ?? null,
+          is_pb: payload.is_pb ?? false,
+          created_at: new Date().toISOString(),
+          profiles: { display_name: 'Test Member', how_train: 'boathouse' },
+        };
+        insertedCowEntries.push(row);
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(row) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(insertedCowEntries) });
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByRole('tab', { name: /DOC'?S COWS/i }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByTestId('cow-hero').waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('cow-post-score-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.locator('#cowkiller-time-input').fill('19:45').catch(() => {});
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="cow-submit-score"]');
+      if (el) {
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      }
+    });
+    await page.waitForTimeout(700);
+    const rowTextsAfterDoubleTap = await page.locator('[data-testid="cow-leaderboard-own-row"]').allInnerTexts().catch(() => []);
+    const doubleTapInsertedExactlyOne = postCount === 1 && insertedCowEntries.length === 1 && rowTextsAfterDoubleTap.length === 1;
+
+    // A real, deliberate, LATER second post -- the fix must not block this.
+    await page.getByTestId('cow-post-score-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.locator('#cowkiller-time-input').fill('18:30').catch(() => {});
+    await page.getByTestId('cow-submit-score').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(700);
+    const rowTextsAfterLegitSecondPost = await page.locator('[data-testid="cow-leaderboard-own-row"]').allInnerTexts().catch(() => []);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'saboteur-cow-double-tap.png') }).catch(() => {});
+    const legitSecondPostStillWorks = rowTextsAfterLegitSecondPost.length === 2;
+
+    record(
+      '[saboteur/cow-score-double-tap-blocked] a fast double tap on POST SCORE inserts exactly one entry, never two duplicate leaderboard rows, and a real later second post still works normally',
+      doubleTapInsertedExactlyOne && legitSecondPostStillWorks,
+      JSON.stringify({ postCount, insertedCount: insertedCowEntries.length, rowTextsAfterDoubleTap, rowTextsAfterLegitSecondPost })
+    );
+    await context.close();
+  }
+
+  // SABOTEUR ROUND: the real root cause behind the COW double-tap bug
+  // above traces to a genuine, pre-existing race in useActionCompletion
+  // itself -- the one shared "SAVED/POSTED" hook behind nearly every
+  // one-time write button in this app (save, post, submit, book, ...).
+  // Its own `if (status === 'busy') return;` guard reads React state,
+  // which does not update until the NEXT render -- confirmed directly by
+  // instrumenting the hook itself that two real, back-to-back click
+  // events both see the SAME stale 'idle' status and both call the real
+  // action. This was invisible on several screens (e.g. LOG RESULTS'
+  // own SAVE RESULTS) purely because whatever the doubled action
+  // happened to write was ALREADY idempotent on its own for an unrelated
+  // reason -- it was never actually being blocked here, it just didn't
+  // always show. The hook now uses a plain ref instead, checked and set
+  // on run()'s very first line -- takes effect the instant that line
+  // executes, immune to the same timing gap. This check drives the real
+  // bug's own original, confirmed symptom (CreatePostModal's own POST
+  // button inserting two duplicate community posts) end to end through
+  // the real, unmodified app, with the exact same real-event-dispatch
+  // technique that originally exposed it -- a plain Playwright
+  // `Promise.all([locator.click(), locator.click()])` on one locator was
+  // confirmed, separately, to not reliably fire two independent events in
+  // the first place, so this uses two raw native click events dispatched
+  // back to back instead, with nothing in between.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    let postCount = 0;
+    await page.route('**/rest/v1/community_posts*', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      postCount += 1;
+      await new Promise((r) => setTimeout(r, 600));
+      route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify([{ id: `saboteur-post-${postCount}` }]) });
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.getByTestId('composer-bar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.locator('#compose-post-title-input').fill('Saboteur double tap title').catch(() => {});
+    await page.locator('#compose-post-body-input').fill('Saboteur double tap body text').catch(() => {});
+    await page.waitForTimeout(200);
+    const dispatched = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="compose-submit"]');
+      if (!el) return 'not-found';
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      return 'dispatched-2';
+    });
+    await page.waitForTimeout(1200);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'saboteur-create-post-double-tap.png') }).catch(() => {});
+    record(
+      '[saboteur/use-action-completion-double-tap-blocked] a fast double tap on POST (create post, the real one-time-write hook every save/post/submit button in the app shares) writes exactly once, never twice',
+      dispatched === 'dispatched-2' && postCount === 1,
+      JSON.stringify({ dispatched, postCount })
+    );
+    await context.close();
+  }
+
   await browser.close();
   console.log('\n=== SUMMARY ===');
   const failed = results.filter((r) => !r.pass);
@@ -28495,9 +28911,20 @@ module.exports = {
   chromium,
   BASE,
   USER_ID,
+  SECOND_BOOKER_ID,
   MEMBER_FIXTURE_ID,
   setupMocks,
   seedSignedInSession,
+  // SABOTEUR ROUND: exported so this round's own standalone repro scripts
+  // (scratchpad, never committed) can reuse the exact same booking/class
+  // fixtures and mocks the permanent suite checks below use, rather than
+  // a second, drifted copy of the same logic.
+  makeSessionFixture,
+  createClassBookingState,
+  registerClassBookingMocks,
+  dateAtOffsetDays,
+  offsetToWeekday,
+  bookedCountFor,
   registerGroupChatMock,
   gcRow,
   registerDocThreadMock,
