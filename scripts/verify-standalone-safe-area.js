@@ -29682,7 +29682,10 @@ async function run() {
 
   {
     // Past the 3 day window -- the small banner, not the full screen
-    // guide, and tapping it reopens the full guide manually.
+    // guide, and it never blocks the tour. A fresh (tour not yet
+    // completed) fixture is the whole point of this one block -- it's
+    // the only place this file actually proves the banner and a
+    // genuinely running spotlight tour can be on screen at once.
     const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA });
     const page = await context.newPage();
     await page.addInitScript(
@@ -29706,6 +29709,34 @@ async function run() {
       JSON.stringify({ guideVisible, bannerVisible, tourStartedWhileBannerShowing })
     );
 
+    // Deliberately stops here -- with the real spotlight tour's own
+    // zIndex:9999 overlay now genuinely covering the whole screen (the
+    // very thing just confirmed above), a tap on the banner underneath
+    // it would be testing whether the tour intercepts taps, not whether
+    // the banner itself works. The next two checks use a separate
+    // context with the tour already marked complete specifically to
+    // isolate that.
+    await context.close();
+  }
+
+  {
+    // Tapping the banner reopens the full guide -- a tour-completed
+    // fixture on purpose, since TourContext.start() itself is a no-op
+    // once completed (`completed = tourCompletedAt !== null`), so there
+    // is no real spotlight overlay here to ever compete with the tap,
+    // and the banner's own visibility rule (rule 4) never depended on
+    // tour state in the first place.
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA });
+    const page = await context.newPage();
+    await page.addInitScript(
+      (key) => window.localStorage.setItem(key, String(Date.now() - 24 * 60 * 60 * 1000)),
+      REMIND_LATER_KEY
+    );
+    await setupMocks(page, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
     await page.getByTestId('add-to-home-screen-banner').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
     const fullGuideReopenedFromBanner = await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false);
@@ -29721,7 +29752,8 @@ async function run() {
   }
 
   {
-    // The banner's own X dismisses it without opening anything.
+    // The banner's own X dismisses it without opening anything -- same
+    // tour-completed reasoning as the block right above.
     const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA });
     const page = await context.newPage();
     await page.addInitScript(
@@ -29729,7 +29761,6 @@ async function run() {
       REMIND_LATER_KEY
     );
     await setupMocks(page, USER_ID);
-    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
     await seedSignedInSession(page, USER_ID);
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(900);
@@ -29753,10 +29784,19 @@ async function run() {
     // [add-to-home-screen/menu-row-...] the hamburger drawer's own
     // permanent row -- visible only while there's a real reason to offer
     // it (not installed, a real phone), reopens the exact same guide.
+    // Tour-completed fixture, same reasoning as the two banner checks
+    // above: dismissing the auto-triggered guide via I DID IT unblocks
+    // the tour's own effect dependency, and with a fresh (not yet
+    // completed) fixture that really would start the real spotlight
+    // tour and its zIndex:9999 overlay right as this block tries to open
+    // the hamburger drawer underneath it -- genuinely confirmed via a
+    // standalone repro (document.elementFromPoint at the drawer/banner's
+    // own screen position resolved to the tour overlay, not the drawer),
+    // not assumed. This block is purely about the menu row's own reopen
+    // path, which has nothing to do with tour timing either way.
     const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA });
     const page = await context.newPage();
     await setupMocks(page, USER_ID);
-    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
     await seedSignedInSession(page, USER_ID);
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(900);
