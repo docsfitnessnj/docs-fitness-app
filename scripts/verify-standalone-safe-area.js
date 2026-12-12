@@ -30299,14 +30299,25 @@ async function run() {
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
-    // setupMocks's own generic **/rest/v1/** catch-all and
-    // **/functions/v1/** fallthrough must be registered FIRST --
-    // Playwright matches routes in reverse registration order (most
-    // recently registered wins), so a specific override registered
-    // before setupMocks would be shadowed by its own later catch-all.
+    // Playwright gives a PAGE-level route() absolute precedence over a
+    // CONTEXT-level one whenever both match the same request, regardless
+    // of which was registered first or last -- confirmed directly with a
+    // standalone repro before trusting this, not assumed from the docs
+    // alone. setupMocks's own generic **/rest/v1/** catch-all is
+    // registered via page.route() internally; a later, more-specific
+    // context.route('**/rest/v1/push_subscriptions*', ...) override can
+    // never win against it, no matter how it's ordered, since the two
+    // sit at different scopes entirely. The established fix, already
+    // used elsewhere in this file (see the SABOTEUR two-tab race block
+    // above): call setupMocks(context, ...) instead of setupMocks(page,
+    // ...) -- setupMocks only ever calls .route()/.routeWebSocket(),
+    // both of which exist identically on a BrowserContext, so this just
+    // registers its own catch-all at the SAME context level as the
+    // override below, where ordinary reverse-registration-order
+    // precedence correctly applies.
     await stubPushManagerSubscribe(page);
     await forcePushPermissionDefaultThenGranted(page);
-    await setupMocks(page, USER_ID);
+    await setupMocks(context, USER_ID);
     await context.route('**/functions/v1/get-vapid-public-key*', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ publicKey: PUSH_VAPID_PUBLIC_KEY_FIXTURE }) })
     );
@@ -30315,7 +30326,7 @@ async function run() {
       if (route.request().method() === 'POST' || route.request().method() === 'PATCH') pushSubUpsertCount++;
       return route.fulfill({ status: 201, contentType: 'application/json', body: '[{}]' });
     });
-    await registerPushProfileFixture(page);
+    await registerPushProfileFixture(context);
     await seedSignedInSession(page, USER_ID);
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(900);
