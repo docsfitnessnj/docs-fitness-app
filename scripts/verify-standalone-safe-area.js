@@ -29495,6 +29495,88 @@ async function run() {
     await context.close();
   }
 
+  // TUNE UP 2: a real device confirmed the hero's own icon didn't match
+  // what the phone's home screen actually shows -- the fix reads the real,
+  // single apple-touch-icon.png file directly off public/index.html's own
+  // <link rel="apple-touch-icon"> element, rather than a second, separately
+  // maintained copy of it, so both the big tile and the small highlighted
+  // slot can never again silently drift out of sync with the real icon.
+  // Driven at both of the brief's own required sizes, Safari only, each
+  // with its own fresh screenshot of the hero itself (never scrolled past
+  // it, unlike the TUNE UP 1 scroll-fix screenshots just above, which are
+  // deliberately taken AFTER scrolling to the very end).
+  for (const [label, viewport] of [
+    ['se', { width: 375, height: 667 }],
+    ['big', { width: 430, height: 932 }],
+  ]) {
+    const context = await browser.newContext({ viewport, userAgent: IOS_SAFARI_UA });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    // The real, already-resolved absolute URL the live DOM reports for
+    // index.html's own <link rel="apple-touch-icon"> -- the exact same
+    // read the component itself performs, so this check can never pass
+    // just because it happens to agree with its own assumption of what
+    // the URL "should" be.
+    const realIconUrl = await page.evaluate(() => {
+      const link = document.querySelector('link[rel="apple-touch-icon"]');
+      return link ? link.href : null;
+    });
+
+    // react-native-web's own Image renders a painted div (background-
+    // image) plus a hidden, real <img> carrying the identical resolved
+    // uri as its own src attribute, purely for accessibility/context-menu
+    // support -- the same real DOM shape this suite has already relied on
+    // since Round 54's own documented finding. Reading that real <img>'s
+    // own src is what actually proves the rendered icon is this exact
+    // file, not just that *some* image is showing.
+    const tileImgSrc = await page
+      .getByTestId('add-to-home-screen-hero-icon')
+      .evaluate((el) => el.querySelector('img')?.getAttribute('src') ?? null)
+      .catch(() => null);
+    const slotImgSrc = await page
+      .getByTestId('add-to-home-screen-hero-highlight')
+      .evaluate((el) => el.querySelector('img')?.getAttribute('src') ?? null)
+      .catch(() => null);
+
+    // Reading one real longhand corner property (never the borderRadius
+    // shorthand, whose own getComputedStyle serialization can vary by
+    // browser when not all four corners are declared identically) off the
+    // exact same element that carries both the icon and the testID --
+    // confirms real, nonzero rounding is actually being applied to the
+    // real icon, not just present somewhere else on the page.
+    const tileRadius = await page
+      .getByTestId('add-to-home-screen-hero-icon')
+      .evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0)
+      .catch(() => 0);
+    const slotRadius = await page
+      .getByTestId('add-to-home-screen-hero-highlight')
+      .evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0)
+      .catch(() => 0);
+
+    if (SCREENSHOT_DIR) {
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, `add-to-home-screen-hero-icon-${label}.png`) }).catch(() => {});
+    }
+
+    record(
+      `[add-to-home-screen/hero-icon-matches-apple-touch-icon-${label}] at ${viewport.width}x${viewport.height}, both the big tile and the small highlighted slot render the exact same real file index.html's own apple-touch-icon link points at -- one source of truth, never a separate copy`,
+      !!realIconUrl && tileImgSrc === realIconUrl && slotImgSrc === realIconUrl,
+      JSON.stringify({ viewport, realIconUrl, tileImgSrc, slotImgSrc })
+    );
+
+    record(
+      `[add-to-home-screen/hero-icon-rounded-${label}] at ${viewport.width}x${viewport.height}, both the tile and the highlighted slot round the real icon's own flat, square-cornered artwork, never a bare uncorrected square`,
+      tileRadius >= 6 && tileRadius <= 16 && slotRadius >= 1 && slotRadius <= 6,
+      JSON.stringify({ viewport, tileRadius, slotRadius })
+    );
+
+    await context.close();
+  }
+
   {
     // [add-to-home-screen/ios-chrome-copy-link-then-safari-steps]
     const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_CHROME_UA });
