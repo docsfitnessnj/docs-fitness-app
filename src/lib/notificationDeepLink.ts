@@ -1,0 +1,125 @@
+// CHECKPOINT 3, item 1a: "tapping a notification opens the app straight to
+// the right screen." The real URL a tapped push opens is built server
+// side (supabase/functions/_shared/pushDeepLink.ts, the one place that
+// decides the shape below) and always looks like
+// ?notif=<kind>[&id=<id>] -- this file is this app's own client-side
+// mirror of that shape, the one place that reads it back.
+//
+// Two separate delivery paths land here, and both have to work:
+// (1) a brand new tab/window (the device had no app tab open, or the
+//     member tapped while backgrounded enough that the OS opened a fresh
+//     one) -- the URL param itself carries the intent, read exactly once
+//     at module load time, same convention as pilatesDeepLink.ts /
+//     checkoutRedirectGate.ts (before any component has rendered, so
+//     there's no race between "did we see the URL yet" and the first
+//     paint). Stripped immediately and persisted to sessionStorage so the
+//     intent survives a sign-in redirect, mirroring pilatesDeepLink.ts's
+//     own reasoning exactly.
+// (2) an ALREADY OPEN tab -- public/sw.js's own notificationclick handler
+//     focuses the existing window instead of opening a new one, and posts
+//     the real URL to it via postMessage rather than reloading the page
+//     (reloading a single-page app just to pick up a query param would be
+//     needlessly disruptive) -- handled below by a real
+//     navigator.serviceWorker.onmessage listener that re-parses that same
+//     URL string through the identical parser the module-load path uses.
+export type PushNotificationIntent = { kind: 'class' | 'post' | 'cow' | 'announcement' | 'memberships' | 'community'; id?: string };
+
+const SESSION_KEY = 'docsfitness.pushNotificationIntent.v1';
+
+function parseIntentFromSearch(search: string): PushNotificationIntent | null {
+  const params = new URLSearchParams(search);
+  const kind = params.get('notif');
+  if (kind !== 'class' && kind !== 'post' && kind !== 'cow' && kind !== 'announcement' && kind !== 'memberships' && kind !== 'community') {
+    return null;
+  }
+  const id = params.get('id');
+  return id ? { kind, id } : { kind };
+}
+
+function writeSessionIntent(intent: PushNotificationIntent | null): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    if (intent) sessionStorage.setItem(SESSION_KEY, JSON.stringify(intent));
+    else sessionStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Private browsing/storage disabled — the in-memory value below still
+    // covers the common case (the member never leaves this tab).
+  }
+}
+
+function readSessionIntent(): PushNotificationIntent | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(SESSION_KEY);
+    return raw ? (JSON.parse(raw) as PushNotificationIntent) : null;
+  } catch {
+    return null;
+  }
+}
+
+function readFromUrlOnce(): PushNotificationIntent | null {
+  if (typeof window === 'undefined' || typeof window.location === 'undefined') return null;
+  const intent = parseIntentFromSearch(window.location.search);
+  if (!intent) return null;
+  // Strip the query string immediately, same as every other query-param
+  // entry point in this app (checkoutRedirect.ts, pilatesDeepLink.ts) — a
+  // later refresh shouldn't replay this.
+  window.history.replaceState({}, '', window.location.pathname + window.location.hash);
+  return intent;
+}
+
+let currentIntent: PushNotificationIntent | null = readFromUrlOnce();
+if (currentIntent) writeSessionIntent(currentIntent);
+
+export function hasPushNotificationIntent(): boolean {
+  return currentIntent !== null || readSessionIntent() !== null;
+}
+
+// Consumes and clears the intent in one step — once read, it's gone,
+// exactly like consumePilatesBookingIntent(), so a later, unrelated visit
+// in the same tab never re-fires it.
+export function consumePushNotificationIntent(): PushNotificationIntent | null {
+  const intent = currentIntent ?? readSessionIntent();
+  currentIntent = null;
+  writeSessionIntent(null);
+  return intent;
+}
+
+// Path (2) above — an already-open tab, told about a fresh tap via
+// public/sw.js's own client.postMessage({type:'docsfitness-notification-
+// click', url}). Re-parses that real URL's own query string through the
+// identical parser the module-load path uses, then hands it to whichever
+// listener (App.tsx's own one-shot consumer effect) is currently
+// registered — the exact same shape useGroupChatUnread.ts and friends
+// already use for "something outside React happened, tell the one
+// component that cares."
+type Listener = (intent: PushNotificationIntent) => void;
+let liveListener: Listener | null = null;
+
+export function setPushNotificationLiveListener(listener: Listener | null): void {
+  liveListener = listener;
+}
+
+if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    const data = event.data as { type?: string; url?: string } | undefined;
+    if (!data || data.type !== 'docsfitness-notification-click' || !data.url) return;
+    let intent: PushNotificationIntent | null = null;
+    try {
+      intent = parseIntentFromSearch(new URL(data.url).search);
+    } catch {
+      intent = null;
+    }
+    if (!intent) return;
+    if (liveListener) {
+      liveListener(intent);
+    } else {
+      // No listener registered yet (a tap landing before the app has
+      // fully mounted its own consumer) — fall back to the same
+      // sessionStorage path a fresh page load would use, so the intent
+      // isn't lost, just deferred to the next consumer-effect run.
+      currentIntent = intent;
+      writeSessionIntent(intent);
+    }
+  });
+}

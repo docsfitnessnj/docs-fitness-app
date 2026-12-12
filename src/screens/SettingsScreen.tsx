@@ -7,40 +7,39 @@ import { useProfile } from '../context/ProfileContext';
 import { requestAppReset } from '../lib/appReset';
 import { showAlert } from '../lib/alert';
 import { openBillingPortal } from '../lib/stripeCheckout';
-import { clearAppStorage, loadJSON, saveJSON } from '../lib/storage';
+import { clearAppStorage } from '../lib/storage';
 import { clearGroupChatCache } from '../lib/useGroupChat';
 import { clearDocsInboxCache } from '../lib/docsInboxCache';
 import { colors, fonts } from '../theme';
+import { getNotificationPermission, isPushSupported, needsHomeScreenToEnablePush, PushPrefKey } from '../lib/pushGate';
+import { disablePushNotifications, enablePushNotifications, isThisDeviceSubscribed } from '../lib/webPushClient';
 
 type Props = {
   visible: boolean;
   onClose: () => void;
   onOpenMemberships: () => void;
+  // CHECKPOINT 3, item 8d: the "add to home screen to turn on
+  // notifications" line's own button — opens the SAME full screen guide
+  // the hamburger menu's own row and the one-time auto-prompts (item 8a/
+  // 8b) all share, threaded down from App.tsx exactly like
+  // onOpenMemberships above.
+  onOpenAddToHomeScreen: () => void;
 };
 
-type NotificationPrefs = {
-  newWod: boolean;
-  newChallenge: boolean;
-  commentsOnMyPosts: boolean;
-  classReminders: boolean;
-  trialEnding: boolean;
-};
-
-const NOTIFICATIONS_STORAGE_KEY = 'docsfitness.notificationPrefs.v1';
-const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
-  newWod: true,
-  newChallenge: true,
-  commentsOnMyPosts: true,
-  classReminders: true,
-  trialEnding: true,
-};
-
-const NOTIFICATION_ROWS: { key: keyof NotificationPrefs; label: string; subtext: string }[] = [
-  { key: 'newWod', label: 'New WOD Posted', subtext: "Doc's Workout of the Day is up." },
-  { key: 'newChallenge', label: 'New Challenge of the Week', subtext: 'A new COW just dropped.' },
-  { key: 'commentsOnMyPosts', label: 'Comments On My Posts', subtext: "When someone replies to you." },
-  { key: 'classReminders', label: 'Class Reminders', subtext: "Before a class you're signed up for." },
-  { key: 'trialEnding', label: 'Trial Ending', subtext: 'A heads up before your trial runs out.' },
+// Item 4/9: the eight real, server-backed switches (profiles.push_prefs —
+// see pushGate.ts/ProfileContext.tsx), Doc's own plain-words copy, short
+// enough a 10 year old would understand every one. Order follows the
+// brief's own list exactly, with New WOD Posted (the one OFF by default)
+// kept last.
+const NOTIFICATION_ROWS: { key: PushPrefKey; label: string; subtext: string }[] = [
+  { key: 'class_reminders', label: 'Class Reminders', subtext: 'A heads up before a class you booked.' },
+  { key: 'class_changes', label: 'Class Canceled or Changed', subtext: 'If a class you booked is canceled or moves.' },
+  { key: 'replies', label: 'Replies', subtext: 'When someone replies to your post or comment.' },
+  { key: 'mentions', label: 'Mentions', subtext: 'When someone tags your name in a post or comment.' },
+  { key: 'trial_ending', label: 'Trial Ending', subtext: 'A heads up before your trial runs out.' },
+  { key: 'new_cow', label: 'New Challenge Of The Week', subtext: 'Once, when the new COW goes live.' },
+  { key: 'announcements', label: 'Announcements From Doc', subtext: 'Closures, snow days, and big news.' },
+  { key: 'new_wod', label: 'New WOD Posted', subtext: "Doc's Workout of the Day is up." },
 ];
 
 // Tiers with an actual paid or trial plan to manage. Expired-free accounts
@@ -66,12 +65,19 @@ function Toggle({ on }: { on: boolean }) {
   );
 }
 
-export function SettingsScreen({ visible, onClose, onOpenMemberships }: Props) {
+export function SettingsScreen({ visible, onClose, onOpenMemberships, onOpenAddToHomeScreen }: Props) {
   const membership = useMembership();
-  const { signOut: authSignOut } = useAuth();
-  const { showTomorrowsWorkout, setShowTomorrowsWorkout, newsletterOptIn, setNewsletterOptIn, weeklyEmailOptIn, setWeeklyEmailOptIn } =
-    useProfile();
-  const [prefs, setPrefs] = useState<NotificationPrefs>(() => loadJSON(NOTIFICATIONS_STORAGE_KEY, DEFAULT_NOTIFICATION_PREFS));
+  const { user, signOut: authSignOut } = useAuth();
+  const {
+    showTomorrowsWorkout,
+    setShowTomorrowsWorkout,
+    newsletterOptIn,
+    setNewsletterOptIn,
+    weeklyEmailOptIn,
+    setWeeklyEmailOptIn,
+    pushPrefs,
+    setPushPref,
+  } = useProfile();
   const [cancelStage, setCancelStage] = useState<'none' | 'confirmed'>('none');
   const [openingPortal, setOpeningPortal] = useState(false);
   // Every tier with a REAL Stripe subscription behind it — online
@@ -89,12 +95,45 @@ export function SettingsScreen({ visible, onClose, onOpenMemberships }: Props) {
     membership.tier === 'founding_50' ||
     membership.tier === 'in_person_unlimited';
 
-  useEffect(() => {
-    saveJSON(NOTIFICATIONS_STORAGE_KEY, prefs);
-  }, [prefs]);
+  // CHECKPOINT 3, item 8f: a plain, freshly-read snapshot of this ONE
+  // device's own real permission/subscription state — refreshed on mount
+  // (this screen fully unmounts via ScreenOverlay's own `!visible` early
+  // return whenever it's closed, see App.tsx, so "on mount" already means
+  // "every time this screen opens") and again right after a real enable
+  // attempt. There is no standard, reliable cross-browser event to
+  // subscribe to for "permission changed," so this is a read, not a
+  // subscription — see pushGate.ts's own top comment.
+  const [permission, setPermission] = useState(getNotificationPermission());
+  const [deviceSubscribed, setDeviceSubscribed] = useState(false);
+  const [enablingPush, setEnablingPush] = useState(false);
+  const pushSupported = isPushSupported();
+  const needsHomeScreen = needsHomeScreenToEnablePush();
 
-  const togglePref = (key: keyof NotificationPrefs) => {
-    setPrefs((prev) => ({ ...prev, [key]: !prev[key] }));
+  useEffect(() => {
+    let cancelled = false;
+    setPermission(getNotificationPermission());
+    isThisDeviceSubscribed().then((subscribed) => {
+      if (!cancelled) setDeviceSubscribed(subscribed);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Item 8c: this is itself a direct tap handler, so the real browser
+  // permission prompt is allowed to fire from it — Settings is a third,
+  // always-available way to turn notifications on, alongside the two
+  // one-time auto-prompts (item 8a/8b).
+  const handleEnablePush = async () => {
+    if (!user) return;
+    setEnablingPush(true);
+    const result = await enablePushNotifications(user.id);
+    setEnablingPush(false);
+    setPermission(getNotificationPermission());
+    setDeviceSubscribed(await isThisDeviceSubscribed());
+    if (!result.ok && result.error && result.error !== 'denied') {
+      showAlert("Couldn't Turn On Notifications", result.error);
+    }
   };
 
   if (!visible) return null;
@@ -114,6 +153,17 @@ export function SettingsScreen({ visible, onClose, onOpenMemberships }: Props) {
   // docsInboxCache.ts) so a remount alone can't clear either one.
   // Lands back on the pre-signup About page since AuthContext's session is
   // now null (see MembershipContext's signedUp).
+  //
+  // CHECKPOINT 3: disablePushNotifications() runs FIRST, still fully
+  // signed in -- it has to, since the real DELETE against
+  // push_subscriptions is RLS-gated on `user_id = auth.uid()` (migration_
+  // 054.sql), which authSignOut() would otherwise tear down before that
+  // request ever lands. Without this, this one device's own subscription
+  // row would keep pointing at the account that just signed out, and a
+  // real push meant for them could still land on this device -- a real
+  // privacy gap on a shared or reused device, not just stale local state.
+  // Best effort either way (same as every other call this function
+  // already makes), so a failed unsubscribe can never block signing out.
   const confirmSignOut = () => {
     showAlert("Sign out of Doc's Fitness?", undefined, [
       { text: 'Cancel', style: 'cancel' },
@@ -121,11 +171,13 @@ export function SettingsScreen({ visible, onClose, onOpenMemberships }: Props) {
         text: 'Sign Out',
         style: 'destructive',
         onPress: () => {
-          authSignOut();
-          clearAppStorage();
-          clearGroupChatCache();
-          clearDocsInboxCache();
-          requestAppReset();
+          disablePushNotifications().finally(() => {
+            authSignOut();
+            clearAppStorage();
+            clearGroupChatCache();
+            clearDocsInboxCache();
+            requestAppReset();
+          });
         },
       },
     ]);
@@ -264,19 +316,75 @@ export function SettingsScreen({ visible, onClose, onOpenMemberships }: Props) {
         )}
 
         <Text style={[styles.sectionHeading, styles.sectionHeadingSpaced]}>NOTIFICATIONS</Text>
+
+        {/* Item 8d/8e/8f: this device's own real status, computed fresh
+            above — never a toggle itself, since whether notifications work
+            on THIS device is a browser/OS fact, not a preference. The
+            eight switches below still always render regardless of this
+            device's own status: they're the member's real, server-side
+            preference, which matters even on a device that can't receive
+            push at all right now (another one of the member's own devices
+            still reads it). */}
+        <View style={styles.deviceStatusCard} testID="notif-device-status">
+          {needsHomeScreen ? (
+            <>
+              <Text style={styles.deviceStatusTextOff}>Add Doc's to your home screen to turn on notifications.</Text>
+              <Pressable style={styles.enableButton} onPress={onOpenAddToHomeScreen} testID="notif-add-to-home-screen-redirect">
+                <Text style={styles.enableButtonText}>GET STARTED</Text>
+              </Pressable>
+            </>
+          ) : !pushSupported ? (
+            <Text style={styles.deviceStatusTextOff} testID="notif-device-status-unsupported">
+              Notifications aren't supported in this browser.
+            </Text>
+          ) : deviceSubscribed ? (
+            <Text style={styles.deviceStatusTextOn} testID="notif-device-status-on">
+              Notifications are on for this device.
+            </Text>
+          ) : permission === 'denied' ? (
+            <>
+              <Text style={styles.deviceStatusTextOff} testID="notif-device-status-off">
+                Notifications are off for this device.
+              </Text>
+              <Text style={styles.deviceStatusHelp}>
+                You turned off notifications for Doc's in your device settings. To turn them back on, find Doc's in your
+                phone's notification settings and allow notifications, then come back here.
+              </Text>
+            </>
+          ) : (
+            <>
+              <Text style={styles.deviceStatusTextOff} testID="notif-device-status-off">
+                Notifications are off for this device.
+              </Text>
+              <Pressable
+                style={styles.enableButton}
+                onPress={handleEnablePush}
+                disabled={enablingPush}
+                testID="notif-enable-button"
+              >
+                {enablingPush ? (
+                  <ActivityIndicator color={colors.white} />
+                ) : (
+                  <Text style={styles.enableButtonText}>TURN ON NOTIFICATIONS</Text>
+                )}
+              </Pressable>
+            </>
+          )}
+        </View>
+
         <View style={styles.rowGroup}>
           {NOTIFICATION_ROWS.map((row, i) => (
             <Pressable
               key={row.key}
               style={[styles.row, i === NOTIFICATION_ROWS.length - 1 && styles.rowLast]}
-              onPress={() => togglePref(row.key)}
+              onPress={() => setPushPref(row.key, !pushPrefs[row.key])}
               testID={`notif-toggle-${row.key}`}
             >
               <View style={{ flex: 1 }}>
                 <Text style={styles.rowLabel}>{row.label}</Text>
                 <Text style={styles.rowSubtext}>{row.subtext}</Text>
               </View>
-              <Toggle on={prefs[row.key]} />
+              <Toggle on={pushPrefs[row.key]} />
             </Pressable>
           ))}
         </View>
@@ -449,6 +557,43 @@ const styles = StyleSheet.create({
   },
   cancelButtonText: {
     color: colors.scoreboardRed,
+    fontFamily: fonts.labelBold,
+    fontSize: 12,
+    letterSpacing: 1,
+  },
+  deviceStatusCard: {
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 12,
+  },
+  deviceStatusTextOn: {
+    color: colors.green,
+    fontFamily: fonts.bodyBold,
+    fontSize: 14,
+  },
+  deviceStatusTextOff: {
+    color: colors.textMuted,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 14,
+    marginBottom: 10,
+  },
+  deviceStatusHelp: {
+    color: colors.textMuted,
+    fontFamily: fonts.body,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  enableButton: {
+    backgroundColor: colors.green,
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  enableButtonText: {
+    color: colors.white,
     fontFamily: fonts.labelBold,
     fontSize: 12,
     letterSpacing: 1,

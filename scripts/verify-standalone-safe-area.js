@@ -1543,7 +1543,12 @@ async function registerClassBookingMocks(page, state, userId) {
   await page.route('**/rest/v1/class_bookings*', (route) => {
     if (route.request().method() === 'HEAD') {
       const everCount = state.bookings.filter((b) => b.user_id === userId).length;
-      return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'content-range': `*/${everCount}` }, body: '' });
+      // The app's own fetch() call is cross-origin (the real Supabase host),
+      // so the browser hides content-range from JS unless it's explicitly
+      // exposed -- without this, ClassBookingContext.tsx's own
+      // `(everBookedRes.count ?? 0) > 0` always reads a null count and
+      // hasEverBooked can never become true in this mocked harness.
+      return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'content-range': `*/${everCount}`, 'access-control-expose-headers': 'content-range' }, body: '' });
     }
     // Round 45: BadgeContext.tsx's own LEGACY/UPSTAIRS computation reads
     // this same query's class_sessions(start_at) embed (added to the real
@@ -1566,7 +1571,8 @@ async function registerClassBookingMocks(page, state, userId) {
     if (route.request().method() === 'HEAD') {
       const url = new URL(route.request().url());
       const count = url.searchParams.get('plan') === 'eq.drop_in' ? (state.dropInPurchasesCount ?? 0) : 0;
-      return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'content-range': `*/${count}` }, body: '' });
+      // Same cross-origin content-range exposure fix as class_bookings above.
+      return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'content-range': `*/${count}`, 'access-control-expose-headers': 'content-range' }, body: '' });
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
   });
@@ -30045,6 +30051,993 @@ async function run() {
       '[add-to-home-screen/apple-touch-icon-title-fixed] apple-mobile-web-app-title reads "Doc’s," not "DOC’S"',
       appleTitleCorrect && oldAllCapsGone,
       JSON.stringify({ appleTitleCorrect, oldAllCapsGone })
+    );
+  }
+
+  // =========================================================================
+  // CHECKPOINT 3: REAL PUSH NOTIFICATIONS.
+  // =========================================================================
+
+  // Shared helpers for every [push/*]/[announcements/*] check below.
+
+  // Confirmed directly, two separate ways, before writing this: this
+  // sandbox's own headless Chromium reports Notification.permission as
+  // 'denied' by default (real browsers default to 'default') AND never
+  // flips the static property to 'granted' after a real
+  // requestPermission() call resolves 'granted' via
+  // context.grantPermissions -- both genuine, confirmed environment gaps,
+  // not assumed. This override closes both the same "force what the real
+  // mechanism would produce" way this suite already closes every other
+  // sandbox-only gap: reads map the sandbox's own 'denied' baseline onto
+  // 'default' (so the not-yet-asked UI renders correctly), and a sticky
+  // flag set the instant requestPermission() itself resolves 'granted'
+  // makes every later read see exactly what a real device would show
+  // after a real grant -- including the app's OWN later re-checks
+  // (isThisDeviceSubscribed's own permission re-read), not just this one
+  // call site.
+  async function forcePushPermissionDefaultThenGranted(page) {
+    await page.addInitScript(() => {
+      let grantedSticky = false;
+      const original = Object.getOwnPropertyDescriptor(Notification, 'permission');
+      Object.defineProperty(Notification, 'permission', {
+        configurable: true,
+        get: function () {
+          if (grantedSticky) return 'granted';
+          const real = original && original.get ? original.get.call(Notification) : 'denied';
+          return real === 'granted' ? 'granted' : 'default';
+        },
+      });
+      const origRequest = Notification.requestPermission.bind(Notification);
+      Notification.requestPermission = function (...args) {
+        return origRequest(...args).then((r) => {
+          if (r === 'granted') grantedSticky = true;
+          return r;
+        });
+      };
+    });
+  }
+
+  async function forcePushPermissionDenied(page) {
+    await page.addInitScript(() => {
+      Object.defineProperty(Notification, 'permission', { get: () => 'denied', configurable: true });
+    });
+  }
+
+  // iOS Safari genuinely has no PushManager at all outside standalone --
+  // this sandbox's real Chromium always has one regardless of UA, so a
+  // test exercising "push isn't available yet" has to remove it directly,
+  // confirmed working against the real served app before relying on it.
+  async function forcePushUnsupported(page) {
+    await page.addInitScript(() => {
+      try {
+        delete window.PushManager;
+      } catch {}
+    });
+  }
+
+  // PushManager.subscribe() genuinely trying to reach a real push service
+  // (Google's, on Chromium) has no real network path from this sandbox --
+  // the same "can't drive the real external mechanism from here" gap this
+  // file already documents for Stripe/Resend. Stands in with a real,
+  // internally-consistent fake PushSubscription (subscribe() and
+  // getSubscription() share the same tracked state), confirmed directly
+  // against the real app before trusting it.
+  async function stubPushManagerSubscribe(page) {
+    await page.addInitScript(() => {
+      window.__fakeSubState = null;
+      if (window.PushManager && window.PushManager.prototype) {
+        window.PushManager.prototype.subscribe = function () {
+          window.__fakeSubState = { endpoint: 'https://fake-push-service.example.test/abc123' };
+          return Promise.resolve({
+            endpoint: window.__fakeSubState.endpoint,
+            toJSON: () => ({
+              endpoint: window.__fakeSubState.endpoint,
+              keys: {
+                p256dh: 'ZmFrZV9wMjU2ZGhfa2V5X2Zvcl90ZXN0aW5nX29ubHlfMDAwMDAwMDAwMDAwMDAwMDAwMDAw',
+                auth: 'ZmFrZV9hdXRoX2tleQ',
+              },
+            }),
+            unsubscribe: () => {
+              window.__fakeSubState = null;
+              return Promise.resolve(true);
+            },
+          });
+        };
+        window.PushManager.prototype.getSubscription = function () {
+          if (!window.__fakeSubState) return Promise.resolve(null);
+          return Promise.resolve({
+            endpoint: window.__fakeSubState.endpoint,
+            unsubscribe: () => {
+              window.__fakeSubState = null;
+              return Promise.resolve(true);
+            },
+          });
+        };
+      }
+    });
+  }
+
+  // Suppresses the Add To Home Screen guide's own auto-show (Round 98)
+  // whenever a push check uses a mobile UA but isn't itself testing that
+  // guide -- a fresh mobile session with no stored dismiss state would
+  // otherwise open it full-screen the instant the app loads, intercepting
+  // every later tap in the test.
+  async function suppressAddToHomeScreenGuide(page) {
+    await page.addInitScript(() => {
+      window.localStorage.setItem('docsfitness.addToHomeScreenRemindAt.v1', String(Date.now() + 2 * 24 * 60 * 60 * 1000));
+    });
+  }
+
+  const PUSH_VAPID_PUBLIC_KEY_FIXTURE =
+    'BC8g8N1234567890abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345';
+
+  const IOS_SAFARI_UA_PUSH =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+
+  function pushAdminProfileFixture() {
+    return [
+      {
+        display_name: 'Test Admin',
+        instagram_handle: '',
+        favorite_quote: '',
+        avatar_url: null,
+        how_train: 'boathouse',
+        is_admin: true,
+        show_tomorrows_workout: true,
+        tour_completed_at: new Date(Date.now() - 30 * 86400000).toISOString(),
+        group_chat_muted: false,
+      },
+    ];
+  }
+
+  async function registerPushProfileFixture(page) {
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(pushAdminProfileFixture()) })
+    );
+  }
+
+  async function openSettingsScreen(page) {
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByText('SETTINGS', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+  }
+
+  async function openPushSetupScreen(page) {
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-push-setup').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+  }
+
+  async function openAnnouncementsScreen(page) {
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-announcements').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+  }
+
+  const PUSH_MONDAY_OFFSET = offsetToWeekday(1);
+
+  // --- Settings: item 8d, a plain iPhone Safari browser tab that hasn't
+  // been added to the home screen yet -- shows the real redirect message
+  // and button, never a push prompt that could never succeed there.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA_PUSH });
+    const page = await context.newPage();
+    await forcePushUnsupported(page);
+    await suppressAddToHomeScreenGuide(page);
+    await setupMocks(page, USER_ID);
+    await registerPushProfileFixture(page);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await openSettingsScreen(page);
+
+    const messageVisible = await page
+      .getByText("Add Doc's to your home screen to turn on notifications.", { exact: false })
+      .first()
+      .isVisible()
+      .catch(() => false);
+    const buttonVisible = await page.getByTestId('notif-add-to-home-screen-redirect').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-settings-ios-safari-plain.png') }).catch(() => {});
+    record(
+      '[push/settings-needs-home-screen] a plain iPhone Safari tab, never added to the home screen, shows the real redirect message and GET STARTED button, never a push ask',
+      messageVisible && buttonVisible,
+      JSON.stringify({ messageVisible, buttonVisible })
+    );
+
+    // Tapping GET STARTED opens the real Add To Home Screen guide.
+    await page.getByTestId('notif-add-to-home-screen-redirect').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const guideOpened = await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false);
+    record(
+      '[push/settings-needs-home-screen-opens-guide] GET STARTED genuinely opens the real Add To Home Screen guide, not a dead stub',
+      guideOpened,
+      JSON.stringify({ guideOpened })
+    );
+
+    await context.close();
+  }
+
+  // --- Settings: item 8f + 8e, a standalone session with notifications
+  // already denied -- the real "off" status plus the real explanation of
+  // how to turn it back on, with no enable button (the browser's own real
+  // permission UI refuses to re-prompt once denied anyway).
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await forcePushPermissionDenied(page);
+    await setupMocks(page, USER_ID);
+    await registerPushProfileFixture(page);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await openSettingsScreen(page);
+
+    const offVisible = await page.getByTestId('notif-device-status-off').isVisible().catch(() => false);
+    const helpVisible = await page
+      .getByText('you turned off notifications for Doc', { exact: false })
+      .first()
+      .isVisible()
+      .catch(() => false);
+    const enableButtonAbsent = !(await page.getByTestId('notif-enable-button').isVisible().catch(() => false));
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-settings-denied.png') }).catch(() => {});
+    record(
+      '[push/settings-denied] a device with notifications denied shows "off for this device" and the real plain-words explanation, no enable button',
+      offVisible && helpVisible && enableButtonAbsent,
+      JSON.stringify({ offVisible, helpVisible, enableButtonAbsent })
+    );
+
+    await context.close();
+  }
+
+  // --- Settings: item 8c/8f, the real end-to-end enable flow -- a tap on
+  // TURN ON NOTIFICATIONS, through the real requestPermission()/
+  // subscribe()/upsert chain (subscribe stubbed, nothing else), ending in
+  // the real "on for this device" status.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    // setupMocks's own generic **/rest/v1/** catch-all and
+    // **/functions/v1/** fallthrough must be registered FIRST --
+    // Playwright matches routes in reverse registration order (most
+    // recently registered wins), so a specific override registered
+    // before setupMocks would be shadowed by its own later catch-all.
+    await stubPushManagerSubscribe(page);
+    await forcePushPermissionDefaultThenGranted(page);
+    await setupMocks(page, USER_ID);
+    await context.route('**/functions/v1/get-vapid-public-key*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ publicKey: PUSH_VAPID_PUBLIC_KEY_FIXTURE }) })
+    );
+    let pushSubUpsertCount = 0;
+    await context.route('**/rest/v1/push_subscriptions*', (route) => {
+      if (route.request().method() === 'POST' || route.request().method() === 'PATCH') pushSubUpsertCount++;
+      return route.fulfill({ status: 201, contentType: 'application/json', body: '[{}]' });
+    });
+    await registerPushProfileFixture(page);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await openSettingsScreen(page);
+
+    const offBefore = await page.getByTestId('notif-device-status-off').isVisible().catch(() => false);
+    const enableButtonBefore = await page.getByTestId('notif-enable-button').isVisible().catch(() => false);
+    await context.grantPermissions(['notifications']);
+    await page.getByTestId('notif-enable-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(1500);
+    const onAfter = await page.getByTestId('notif-device-status-on').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-settings-enabled.png') }).catch(() => {});
+    record(
+      '[push/settings-enable-flow] tapping TURN ON NOTIFICATIONS, through the real requestPermission/subscribe chain, ends showing "on for this device"',
+      offBefore && enableButtonBefore && onAfter && pushSubUpsertCount >= 1,
+      JSON.stringify({ offBefore, enableButtonBefore, onAfter, pushSubUpsertCount })
+    );
+
+    await context.close();
+  }
+
+  // --- Settings: item 4, every notification row renders with the exact
+  // brief-specified ON/OFF defaults, carried over from any legacy local
+  // prefs (none seeded here, so this is the pure migration default).
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await registerPushProfileFixture(page);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await openSettingsScreen(page);
+
+    // Reads the real Toggle's own "on" visual state via its background
+    // color rather than re-deriving the default from the migration's own
+    // JSON literal a second time -- this is the UI actually rendering
+    // what the server-side default produced, not a parallel assumption.
+    const rowOnState = async (key) => {
+      return page.evaluate((k) => {
+        const row = document.querySelector(`[data-testid="notif-toggle-${k}"]`);
+        if (!row) return null;
+        // The row's first child is the flex:1 label+subtext wrapper; the
+        // Toggle's own track View is the second direct child.
+        const track = row.children[1];
+        return track ? getComputedStyle(track).backgroundColor : null;
+      }, key);
+    };
+    const classRemindersOn = await rowOnState('class_reminders');
+    const classCanceledOn = await rowOnState('class_changes');
+    const repliesOn = await rowOnState('replies');
+    const mentionsOn = await rowOnState('mentions');
+    const trialEndingOn = await rowOnState('trial_ending');
+    const newCowOn = await rowOnState('new_cow');
+    const announcementsOn = await rowOnState('announcements');
+    const newWodOn = await rowOnState('new_wod');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-settings-rows-defaults.png') }).catch(() => {});
+    // An "off" Toggle and an "on" Toggle render two genuinely different
+    // background colors (see Toggle's own styles) -- new_wod's own color
+    // must differ from every other row's shared "on" color, which must
+    // all agree with each other.
+    const sevenOnAgree =
+      classRemindersOn === classCanceledOn &&
+      classRemindersOn === repliesOn &&
+      classRemindersOn === mentionsOn &&
+      classRemindersOn === trialEndingOn &&
+      classRemindersOn === newCowOn &&
+      classRemindersOn === announcementsOn;
+    const newWodDiffers = newWodOn !== classRemindersOn;
+    record(
+      '[push/settings-notification-rows-defaults] item 4\'s exact default set: 7 rows ON (class reminders, class canceled, replies, mentions, trial ending, new COW, announcements), New WOD Posted OFF',
+      sevenOnAgree && newWodDiffers,
+      JSON.stringify({ classRemindersOn, classCanceledOn, repliesOn, mentionsOn, trialEndingOn, newCowOn, announcementsOn, newWodOn })
+    );
+
+    await context.close();
+  }
+
+  // --- Item 8a: the ask fires right after a member's FIRST ever booking,
+  // through its own real synchronous "YOU'RE IN" confirmation, and never
+  // fires again on a later booking once hasEverBooked is already true.
+  {
+    const sessA = makeSessionFixture({ id: 'push-ask-A', classKey: 'mwf-530a', className: 'Dawn Patrol', classType: 'Kettlebell Strength', capacity: 10, date: dateAtOffsetDays(PUSH_MONDAY_OFFSET, 5, 30) });
+    const sessB = makeSessionFixture({ id: 'push-ask-B', classKey: 'mwf-930a', className: 'Yawn Patrol', classType: 'Kettlebell Strength', capacity: 10, date: dateAtOffsetDays(PUSH_MONDAY_OFFSET, 9, 30) });
+    const bookingState = createClassBookingState([sessA, sessB]);
+    bookingState.packCreditsRemaining = 5;
+
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await forcePushPermissionDefaultThenGranted(page);
+    await setupMocks(page, USER_ID);
+    // A plain online member with an active 10 Class Pack -- not an
+    // instant-book tier, so EVERY booking (first and later) goes through
+    // the same real, synchronous pack_credit "YOU'RE IN" confirmation this
+    // ask is chained onto, letting one fixture prove both halves of item
+    // 8a (fires once, never again) through the identical real code path.
+    await page.route('**/rest/v1/subscriptions*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          { user_id: USER_ID, plan: 'monthly', status: 'active', current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(), trial_end: null, cancel_at_period_end: false, stripe_customer_id: 'cus_test' },
+        ]),
+      })
+    );
+    await registerClassBookingMocks(page, bookingState, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.getByTestId(`date-strip-cell-${PUSH_MONDAY_OFFSET}`).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    await page.getByTestId('sign-up-mwf-530a').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByText('OK', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const askVisibleAfterFirst = await page.getByText('Want A Reminder Before Class?', { exact: false }).first().isVisible().catch(() => false);
+    const notNowVisible = await page.getByText('NOT NOW', { exact: true }).first().isVisible().catch(() => false);
+    const turnOnVisible = await page.getByText('TURN ON NOTIFICATIONS', { exact: true }).first().isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-ask-after-first-booking.png') }).catch(() => {});
+    record(
+      '[push/booking-first-time-ask] right after a member\'s first ever booking, once YOU\'RE IN is dismissed, "Want A Reminder Before Class?" shows with NOT NOW / TURN ON NOTIFICATIONS',
+      askVisibleAfterFirst && notNowVisible && turnOnVisible,
+      JSON.stringify({ askVisibleAfterFirst, notNowVisible, turnOnVisible })
+    );
+
+    await page.getByText('NOT NOW', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+
+    await page.getByTestId(`date-strip-cell-${PUSH_MONDAY_OFFSET}`).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('sign-up-mwf-930a').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByText('OK', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const askVisibleAfterSecond = await page.getByText('Want A Reminder Before Class?', { exact: false }).first().isVisible().catch(() => false);
+    record(
+      '[push/booking-second-time-no-ask] a second real booking, now that hasEverBooked is already true, never asks again',
+      !askVisibleAfterSecond,
+      JSON.stringify({ askVisibleAfterSecond })
+    );
+
+    await context.close();
+  }
+
+  // --- Item 8b: the ask fires right after I DID IT in the Add To Home
+  // Screen guide, never after REMIND ME LATER.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA_PUSH });
+    const page = await context.newPage();
+    await forcePushPermissionDefaultThenGranted(page);
+    await setupMocks(page, USER_ID);
+    await registerPushProfileFixture(page);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const guideVisible = await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false);
+    await page.getByTestId('add-to-home-screen-did-it').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const askVisible = await page.getByText('Want A Reminder Before Class?', { exact: false }).first().isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-ask-after-i-did-it.png') }).catch(() => {});
+    record(
+      '[push/add-to-home-screen-i-did-it-asks] tapping I DID IT in the real, auto-shown guide triggers the same push ask',
+      guideVisible && askVisible,
+      JSON.stringify({ guideVisible, askVisible })
+    );
+
+    await context.close();
+  }
+
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA_PUSH });
+    const page = await context.newPage();
+    await forcePushPermissionDefaultThenGranted(page);
+    await setupMocks(page, USER_ID);
+    await registerPushProfileFixture(page);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    await page.getByTestId('add-to-home-screen-remind-later').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const askVisible = await page.getByText('Want A Reminder Before Class?', { exact: false }).first().isVisible().catch(() => false);
+    record(
+      '[push/add-to-home-screen-remind-later-no-ask] REMIND ME LATER never triggers the push ask -- a member who just said "not yet" plainly isn\'t ready for a second ask in the same breath',
+      !askVisible,
+      JSON.stringify({ askVisible })
+    );
+
+    await context.close();
+  }
+
+  // --- PUSH SETUP: item 2a, GENERATE KEYS shows both keys exactly once
+  // with COPY buttons, plus the exact step-by-step secret instructions.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await registerPushProfileFixture(page);
+    await page.route('**/functions/v1/push-admin-status*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ publicKeySet: false, privateKeySet: false, subjectSet: false, ready: false, mode: 'test', myDeviceCount: 0 }),
+      })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await openPushSetupScreen(page);
+
+    const notReadyVisible = await page.getByTestId('push-status-ready').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-setup-screen.png') }).catch(() => {});
+    record(
+      '[push/setup-status-not-ready] STATUS shows KEYS NOT SAVED YET when no VAPID secret is set',
+      notReadyVisible.trim() === 'KEYS NOT SAVED YET',
+      JSON.stringify({ notReadyVisible })
+    );
+
+    await page.getByTestId('generate-vapid-keys-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    const publicKeyText = await page.getByTestId('copy-vapid-public-key-value').innerText().catch(() => '');
+    const privateKeyText = await page.getByTestId('copy-vapid-private-key-value').innerText().catch(() => '');
+    // Checks for the generic shape of the step 5 instruction (names the
+    // VAPID_SUBJECT secret and the mailto: value format) without
+    // embedding the owner's own real address in this test file.
+    const pageBodyText = await page.locator('body').innerText().catch(() => '');
+    const subjectInstructionVisible = pageBodyText.includes('VAPID_SUBJECT') && pageBodyText.includes('mailto:');
+    const publicKeyLabelVisible = await page.getByText('VAPID_PUBLIC_KEY', { exact: false }).first().isVisible().catch(() => false);
+    const privateKeyLabelVisible = await page.getByText('VAPID_PRIVATE_KEY', { exact: false }).first().isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-setup-generated-keys.png') }).catch(() => {});
+    record(
+      '[push/setup-generate-keys] GENERATE KEYS produces two distinct, real, non-empty keys shown with COPY rows and the exact VAPID_SUBJECT/mailto instruction',
+      !!publicKeyText &&
+        !!privateKeyText &&
+        publicKeyText !== privateKeyText &&
+        publicKeyLabelVisible &&
+        privateKeyLabelVisible &&
+        subjectInstructionVisible,
+      JSON.stringify({ publicKeyLen: publicKeyText.length, privateKeyLen: privateKeyText.length, keysDiffer: publicKeyText !== privateKeyText, subjectInstructionVisible })
+    );
+
+    await context.close();
+  }
+
+  // --- PUSH SETUP: item 2c, STATUS reads READY once all three secrets are
+  // set, and SEND TEST TO MY DEVICES invokes the real admin-send-test-push
+  // function.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await registerPushProfileFixture(page);
+    await page.route('**/functions/v1/push-admin-status*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ publicKeySet: true, privateKeySet: true, subjectSet: true, ready: true, mode: 'test', myDeviceCount: 2 }),
+      })
+    );
+    let sendTestPushCount = 0;
+    await page.route('**/functions/v1/admin-send-test-push*', (route) => {
+      sendTestPushCount++;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sent: 2, devices: 2 }) });
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await openPushSetupScreen(page);
+
+    const readyVisible = await page.getByTestId('push-status-ready').innerText().catch(() => '');
+    const deviceCountVisible = await page.getByText('2 of your own devices', { exact: false }).first().isVisible().catch(() => false);
+    await page.getByTestId('send-test-push-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const successVisible = await page.getByTestId('send-test-push-success').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-setup-send-test.png') }).catch(() => {});
+    record(
+      '[push/setup-ready-and-send-test] STATUS reads READY TO SEND once all three secrets are saved, and SEND TEST TO MY DEVICES invokes the real function and reports the real device count',
+      readyVisible.trim() === 'READY TO SEND' && deviceCountVisible && sendTestPushCount === 1 && successVisible.includes('2 device'),
+      JSON.stringify({ readyVisible, deviceCountVisible, sendTestPushCount, successVisible })
+    );
+
+    await context.close();
+  }
+
+  // --- The EMAIL admin screen: item 3, PUSH TEST MODE next to EMAIL TEST
+  // MODE, default TEST, the same confirmation-gate convention.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await registerPushProfileFixture(page);
+    let pushSettingsRow = { mode: 'test' };
+    await page.route('**/rest/v1/push_settings*', async (route) => {
+      const req = route.request();
+      if (req.method() === 'PATCH') {
+        let payload = {};
+        try {
+          payload = JSON.parse(req.postData() || '{}');
+        } catch {}
+        pushSettingsRow = { ...pushSettingsRow, ...payload };
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([pushSettingsRow]) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([pushSettingsRow]) });
+    });
+    await page.route('**/rest/v1/email_settings*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ mode: 'test' }]) })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByText('EMAIL', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    const initialLabel = await page.getByTestId('push-test-mode-label').innerText().catch(() => '');
+    record(
+      '[push/admin-starts-test] the PUSH TEST MODE switch starts in TEST, matching the migration default',
+      initialLabel.trim() === 'TEST',
+      JSON.stringify({ initialLabel })
+    );
+
+    await page.getByTestId('push-test-mode-toggle').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const confirmVisible = await page.getByText('Switch Push To LIVE?', { exact: false }).first().isVisible().catch(() => false);
+    const confirmBodyVisible = await page
+      .getByText('Real members will start getting real notifications', { exact: false })
+      .first()
+      .isVisible()
+      .catch(() => false);
+    record(
+      '[push/admin-live-confirm-shown] TEST -> LIVE shows a real confirmation before anything is written',
+      confirmVisible && confirmBodyVisible,
+      JSON.stringify({ confirmVisible, confirmBodyVisible })
+    );
+
+    await page.getByText('CANCEL', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const labelAfterCancel = await page.getByTestId('push-test-mode-label').innerText().catch(() => '');
+    record(
+      '[push/admin-live-cancel-noop] CANCEL leaves the mode on TEST with no write performed',
+      labelAfterCancel.trim() === 'TEST' && pushSettingsRow.mode === 'test',
+      JSON.stringify({ labelAfterCancel, pushSettingsRowMode: pushSettingsRow.mode })
+    );
+
+    await page.getByTestId('push-test-mode-toggle').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByText('SWITCH TO LIVE', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const labelAfterLive = await page.getByTestId('push-test-mode-label').innerText().catch(() => '');
+    record(
+      '[push/admin-live-confirmed] confirming SWITCH TO LIVE flips the mode and writes through',
+      labelAfterLive.trim() === 'LIVE' && pushSettingsRow.mode === 'live',
+      JSON.stringify({ labelAfterLive, pushSettingsRowMode: pushSettingsRow.mode })
+    );
+
+    await context.close();
+  }
+
+  // --- ANNOUNCEMENTS: item 5, create -> preview -> confirm (exact count
+  // and copy) -> send -> history, URGENT changes the confirm wording, and
+  // CANCEL sends nothing.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await registerPushProfileFixture(page);
+    let announcementRows = [];
+    let createCallCount = 0;
+    await page.route('**/rest/v1/announcements*', (route) => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(announcementRows) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    });
+    await page.route('**/rest/v1/rpc/admin_count_announcement_audience*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: '17' })
+    );
+    await page.route('**/rest/v1/rpc/admin_create_announcement*', (route) => {
+      createCallCount++;
+      const body = route.request().postDataJSON() || {};
+      announcementRows = [
+        {
+          id: 'ann-1',
+          title: body.p_title,
+          message: body.p_message,
+          audience: body.p_audience,
+          urgent: body.p_urgent,
+          created_at: new Date().toISOString(),
+          recipient_count: 17,
+          device_reach: 12,
+        },
+        ...announcementRows,
+      ];
+      return route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await openAnnouncementsScreen(page);
+
+    await page.getByTestId('announcement-title-input').fill('Gym Closed Tomorrow').catch(() => {});
+    await page.getByTestId('announcement-message-input').fill('We are closed for the holiday. See you Monday.').catch(() => {});
+    const previewTitle = await page.getByTestId('announcement-preview-title').innerText().catch(() => '');
+    const previewBody = await page.getByTestId('announcement-preview-body').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'announcements-create-preview.png') }).catch(() => {});
+    record(
+      '[announcements/preview-reflects-live-fields] the PREVIEW phone mockup shows the real, live-typed title and message',
+      previewTitle === 'Gym Closed Tomorrow' && previewBody === 'We are closed for the holiday. See you Monday.',
+      JSON.stringify({ previewTitle, previewBody })
+    );
+
+    await page.getByTestId('announcement-send-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const confirmTitleVisible = await page.getByText('Send To 17 People?', { exact: true }).first().isVisible().catch(() => false);
+    const confirmBodyVisible = await page
+      .getByText('EVERYONE will get this. This can not be undone.', { exact: false })
+      .first()
+      .isVisible()
+      .catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'announcements-confirm-dialog.png') }).catch(() => {});
+    record(
+      '[announcements/confirm-exact-copy] the confirm step reads the real, live-counted "Send To 17 People?" with the exact audience/urgency body text',
+      confirmTitleVisible && confirmBodyVisible,
+      JSON.stringify({ confirmTitleVisible, confirmBodyVisible })
+    );
+
+    await page.getByText('CANCEL', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    record(
+      '[announcements/confirm-cancel-sends-nothing] CANCEL in the confirm dialog never actually sends',
+      createCallCount === 0,
+      JSON.stringify({ createCallCount })
+    );
+
+    await page.getByTestId('announcement-send-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('SEND', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const sentVisible = await page.getByTestId('announcement-send-success').isVisible().catch(() => false);
+    const historyRowVisible = await page.getByTestId('announcement-history-ann-1').isVisible().catch(() => false);
+    const historyText = await page.getByTestId('announcement-history-ann-1').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'announcements-history.png') }).catch(() => {});
+    record(
+      '[announcements/send-and-history] confirming SEND actually sends once, and the real new row appears in HISTORY with date, audience, and device reach',
+      createCallCount === 1 && sentVisible && historyRowVisible && historyText.includes('EVERYONE') && historyText.includes('reached 12 device'),
+      JSON.stringify({ createCallCount, sentVisible, historyRowVisible, historyText })
+    );
+
+    await context.close();
+  }
+
+  // --- ANNOUNCEMENTS: URGENT changes the confirm wording to name quiet
+  // hours, and SEND NOW replaces the plain SEND label.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await registerPushProfileFixture(page);
+    await page.route('**/rest/v1/announcements*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await page.route('**/rest/v1/rpc/admin_count_announcement_audience*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: '1' })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await openAnnouncementsScreen(page);
+
+    await page.getByTestId('announcement-title-input').fill('Snow Day').catch(() => {});
+    await page.getByTestId('announcement-message-input').fill('The gym is closed today. Stay safe.').catch(() => {});
+    await page.getByTestId('announcement-urgent-toggle').click({ timeout: 5000 }).catch(() => {});
+    await page.getByTestId('announcement-send-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const urgentConfirmTitle = await page.getByText('Send To 1 Person?', { exact: true }).first().isVisible().catch(() => false);
+    const urgentBodyVisible = await page
+      .getByText('right away, even during quiet hours. This can not be undone.', { exact: false })
+      .first()
+      .isVisible()
+      .catch(() => false);
+    const sendNowVisible = await page.getByText('SEND NOW', { exact: true }).first().isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'announcements-urgent-confirm.png') }).catch(() => {});
+    record(
+      '[announcements/urgent-confirm-copy] URGENT changes the confirm body to name quiet hours and the button to SEND NOW, with the real singular "1 Person" count',
+      urgentConfirmTitle && urgentBodyVisible && sendNowVisible,
+      JSON.stringify({ urgentConfirmTitle, urgentBodyVisible, sendNowVisible })
+    );
+
+    await context.close();
+  }
+
+  // --- Community: item 5's own universal backstop banner, shown to every
+  // signed-in member regardless of push settings, and a real, persisted
+  // dismiss.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    let dismissalRows = [];
+    await page.route('**/rest/v1/announcements*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          { id: 'ann-urgent-1', title: 'Gym Closed Today', message: 'Burst pipe, we are closed. Sorry for the short notice.', urgent: true },
+          { id: 'ann-plain-1', title: "New Year's Party", message: 'Join us December 31st at the boathouse.', urgent: false },
+        ]),
+      })
+    );
+    await page.route('**/rest/v1/announcement_dismissals*', (route) => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(dismissalRows) });
+      }
+      if (route.request().method() === 'POST' || route.request().method() === 'PATCH') {
+        const body = route.request().postDataJSON() || {};
+        dismissalRows = [...dismissalRows, { announcement_id: body.announcement_id }];
+        return route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const bannerWrapVisible = await page.getByTestId('announcement-banner-wrap').isVisible().catch(() => false);
+    const urgentBannerVisible = await page.getByTestId('announcement-banner-ann-urgent-1').isVisible().catch(() => false);
+    const plainBannerVisible = await page.getByTestId('announcement-banner-ann-plain-1').isVisible().catch(() => false);
+    const urgentColor = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="announcement-banner-ann-urgent-1"]');
+      return el ? getComputedStyle(el).borderColor : null;
+    });
+    const plainColor = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="announcement-banner-ann-plain-1"]');
+      return el ? getComputedStyle(el).borderColor : null;
+    });
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'community-announcement-banner.png') }).catch(() => {});
+    record(
+      '[announcement-banner/shows-both-urgent-and-plain] every real announcement shows as its own banner at the top of Community, urgent and plain distinguished by border color',
+      bannerWrapVisible && urgentBannerVisible && plainBannerVisible && urgentColor !== plainColor,
+      JSON.stringify({ bannerWrapVisible, urgentBannerVisible, plainBannerVisible, urgentColor, plainColor })
+    );
+
+    await page.getByTestId('announcement-banner-dismiss-ann-plain-1').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const plainGoneAfterDismiss = !(await page.getByTestId('announcement-banner-ann-plain-1').isVisible().catch(() => false));
+    const urgentStillVisible = await page.getByTestId('announcement-banner-ann-urgent-1').isVisible().catch(() => false);
+
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const plainStillGoneAfterReload = !(await page.getByTestId('announcement-banner-ann-plain-1').isVisible().catch(() => false));
+    const urgentStillVisibleAfterReload = await page.getByTestId('announcement-banner-ann-urgent-1').isVisible().catch(() => false);
+    record(
+      '[announcement-banner/dismiss-persists] dismissing one banner removes only that one, and a real, persisted dismissal (not local storage) keeps it gone after a reload',
+      plainGoneAfterDismiss && urgentStillVisible && plainStillGoneAfterReload && urgentStillVisibleAfterReload,
+      JSON.stringify({ plainGoneAfterDismiss, urgentStillVisible, plainStillGoneAfterReload, urgentStillVisibleAfterReload })
+    );
+
+    await context.close();
+  }
+
+  // --- Admin roster: item 4's own admin half, CANCEL CLASS and CHANGE
+  // TIME, reachable from the real CLASS ROSTER screen.
+  {
+    const rosterSession = makeSessionFixture({ id: 'push-roster-sess', classKey: 'mwf-530a', className: 'Dawn Patrol', classType: 'Kettlebell Strength', capacity: 20, date: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000) });
+    const bookingState = createClassBookingState([rosterSession]);
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await registerPushProfileFixture(page);
+    let sessionCanceled = false;
+    let rescheduleCallCount = 0;
+    await page.route('**/rest/v1/class_sessions*', (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ canceled: sessionCanceled }]) });
+    });
+    await page.route('**/rest/v1/rpc/admin_cancel_class_session*', (route) => {
+      sessionCanceled = true;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
+    });
+    await page.route('**/rest/v1/rpc/admin_reschedule_class_session*', (route) => {
+      rescheduleCallCount++;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
+    });
+    await registerClassBookingMocks(page, bookingState, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByText('CLASS ROSTER', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('roster-class-push-roster-sess').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    await page.getByTestId('reschedule-open-push-roster-sess').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const rescheduleFormVisible = await page.getByTestId('reschedule-date-push-roster-sess').isVisible().catch(() => false);
+    await page.getByTestId('reschedule-date-push-roster-sess').fill('2027-02-01').catch(() => {});
+    await page.getByTestId('reschedule-time-push-roster-sess').fill('6:00 AM').catch(() => {});
+    await page.getByTestId('reschedule-save-push-roster-sess').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'admin-roster-reschedule.png') }).catch(() => {});
+    record(
+      '[roster/reschedule] CHANGE TIME reveals real date/time inputs, and SAVE NEW TIME calls the real admin_reschedule_class_session RPC',
+      rescheduleFormVisible && rescheduleCallCount === 1,
+      JSON.stringify({ rescheduleFormVisible, rescheduleCallCount })
+    );
+
+    await page.getByTestId('cancel-class-push-roster-sess').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const cancelConfirmVisible = await page.getByText('Cancel This Class?', { exact: true }).first().isVisible().catch(() => false);
+    const cancelBodyVisible = await page
+      .getByText('Everyone currently booked will be told right away.', { exact: true })
+      .first()
+      .isVisible()
+      .catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'admin-roster-cancel-confirm.png') }).catch(() => {});
+    record(
+      '[roster/cancel-class-confirm] CANCEL CLASS shows the real confirm dialog with the exact copy',
+      cancelConfirmVisible && cancelBodyVisible,
+      JSON.stringify({ cancelConfirmVisible, cancelBodyVisible })
+    );
+
+    await page.getByText('CANCEL CLASS', { exact: true }).last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const canceledBadgeVisible = await page.getByTestId('roster-canceled-push-roster-sess').isVisible().catch(() => false);
+    record(
+      '[roster/cancel-class-confirmed] confirming CANCEL CLASS calls the real admin_cancel_class_session RPC and shows the CLASS CANCELED badge',
+      sessionCanceled && canceledBadgeVisible,
+      JSON.stringify({ sessionCanceled, canceledBadgeVisible })
+    );
+
+    await context.close();
+  }
+
+  // --- Regression: the three real gaps found and fixed during this
+  // round's own file-by-file review, each verified against the real,
+  // unmodified source rather than assumed fixed.
+  {
+    const migrationText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_054.sql'), 'utf8');
+    const setupText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    const webhookText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'stripe-webhook', 'index.ts'), 'utf8');
+    const settingsText = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'SettingsScreen.tsx'), 'utf8');
+
+    const audienceCountAdminGatedMigration =
+      /function public\.admin_count_announcement_audience[\s\S]{0,400}if not public\.is_admin\(auth\.uid\(\)\) then[\s\S]{0,200}raise exception 'FORBIDDEN/.test(migrationText);
+    const audienceCountAdminGatedSetup =
+      /function public\.admin_count_announcement_audience[\s\S]{0,400}if not public\.is_admin\(auth\.uid\(\)\) then[\s\S]{0,200}raise exception 'FORBIDDEN/.test(setupText);
+    record(
+      '[push/regression-audience-count-admin-gated] admin_count_announcement_audience is genuinely admin-gated in both migration_054.sql and setup.sql, not a plain unrestricted SQL function',
+      audienceCountAdminGatedMigration && audienceCountAdminGatedSetup,
+      JSON.stringify({ audienceCountAdminGatedMigration, audienceCountAdminGatedSetup })
+    );
+
+    const webhookEnqueuesPushOnTrialReminder =
+      /sendTrialEndingReminderIfDue[\s\S]{0,4000}enqueue_trial_ending_push/.test(webhookText);
+    record(
+      '[push/regression-trial-reminder-webhook-enqueues-push] the real-time customer.subscription.trial_will_end webhook handler enqueues the push the same guarded moment it sends the email, not only via the daily cron backstop',
+      webhookEnqueuesPushOnTrialReminder,
+      JSON.stringify({ webhookEnqueuesPushOnTrialReminder })
+    );
+
+    const signOutDisablesPushBeforeAuthSignOut =
+      /disablePushNotifications\(\)\.finally\(\(\) => \{\s*authSignOut\(\)/.test(settingsText);
+    record(
+      '[push/regression-signout-disables-push-first] signing out disables this device\'s own push subscription BEFORE tearing down the session, so a different account signing in later on this device can never still receive the prior account\'s notifications',
+      signOutDisablesPushBeforeAuthSignOut,
+      JSON.stringify({ signOutDisablesPushBeforeAuthSignOut })
+    );
+  }
+
+  // --- Static: item 3's real-send reroute, and item 1b's 404/410 cleanup.
+  {
+    const sendPushText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'send-push', 'index.ts'), 'utf8');
+    const webPushSharedText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', '_shared', 'webPush.ts'), 'utf8');
+    // send-push itself deletes on the shared `gone` flag; the literal
+    // 404/410 check that DERIVES that flag lives in _shared/webPush.ts,
+    // one layer down -- both halves have to be read to confirm the real
+    // end-to-end chain.
+    const sendPushDeletesOnGone = /result\.gone[\s\S]{0,200}push_subscriptions[\s\S]{0,100}\.delete\(\)/.test(sendPushText);
+    const webPushDerivesGoneFrom404Or410 = /gone\s*=\s*response\.status\s*===\s*404\s*\|\|\s*response\.status\s*===\s*410/.test(webPushSharedText);
+    const goneDeletesSubscription = sendPushDeletesOnGone && webPushDerivesGoneFrom404Or410;
+    const testModeReroutesToAdmins = /mode\s*===\s*'test'[\s\S]{0,600}admin/i.test(sendPushText) && /\[TEST\]/.test(sendPushText);
+    record(
+      '[push/send-push-static] send-push reroutes every send to admin devices with a [TEST] title while PUSH TEST MODE is test, and deletes a subscription once the push service reports it gone (404/410)',
+      goneDeletesSubscription && testModeReroutesToAdmins,
+      JSON.stringify({ goneDeletesSubscription, testModeReroutesToAdmins })
+    );
+  }
+
+  // --- Static: item 6's quiet hours (9pm-6am ET, deferred to 6am, urgent
+  // bypasses it) and item 7's exactly-once guarantee.
+  {
+    const migrationText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_054.sql'), 'utf8');
+    const quietHoursDefersToSixAm = /compute_push_scheduled_for[\s\S]{0,2000}p_urgent/.test(migrationText) && /06:00|6:00|'06'/.test(migrationText);
+    const neverSentTwice = /unique\s*\(\s*user_id\s*,\s*dedupe_key\s*\)/.test(migrationText) && /on conflict[\s\S]{0,100}do nothing/i.test(migrationText);
+    const classReminderTiming =
+      /schedule_class_reminder/.test(migrationText) && /< 9/.test(migrationText) && /interval '1 hour'/.test(migrationText);
+    const cancelRemovesReminder = /cancel_class_reminder/.test(migrationText);
+    record(
+      '[push/migration-static] quiet hours defer non-urgent sends to 6am ET, push_outbox\'s own unique(user_id, dedupe_key) + ON CONFLICT DO NOTHING is the real never-sent-twice guarantee, and class reminder timing/cancellation both exist',
+      quietHoursDefersToSixAm && neverSentTwice && classReminderTiming && cancelRemovesReminder,
+      JSON.stringify({ quietHoursDefersToSixAm, neverSentTwice, classReminderTiming, cancelRemovesReminder })
+    );
+  }
+
+  // --- No dashes or emojis in any user-facing push/announcement copy.
+  {
+    const settingsText = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'SettingsScreen.tsx'), 'utf8');
+    const pushPromptText = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'pushPermissionPrompt.ts'), 'utf8');
+    const announcementsText = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'AnnouncementsScreen.tsx'), 'utf8');
+    const pushSetupText = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'PushSetupScreen.tsx'), 'utf8');
+    const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\/\/.*$/gm, '');
+    const combined = [settingsText, pushPromptText, announcementsText, pushSetupText].map(stripComments).join('\n');
+    const hasEmDashOrEnDash = /[–—]/.test(combined);
+    const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+    const hasEmoji = emojiRegex.test(combined);
+    record(
+      '[push/no-dashes-no-emojis] every user-facing string in Settings/the push prompt/Announcements/PUSH SETUP is free of em/en dashes and emoji',
+      !hasEmDashOrEnDash && !hasEmoji,
+      JSON.stringify({ hasEmDashOrEnDash, hasEmoji })
     );
   }
 
