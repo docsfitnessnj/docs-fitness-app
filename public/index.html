@@ -59,7 +59,12 @@
          theme-color/short_name above. -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="DOC'S" />
+    <!-- CHECKPOINT 2: Doc's, not DOC'S -- iOS's own Add to Home Screen
+         home-screen label reads this exactly as typed, with no caps
+         transform of its own, so this is the literal text under the real
+         icon. manifest.json's own name/short_name were corrected to match
+         for Android/desktop installs, which read those instead. -->
+    <meta name="apple-mobile-web-app-title" content="Doc's" />
 
     <!-- Open Graph — the rich preview card shown by Messages, WhatsApp,
          Instagram DMs, Slack, and most email clients when this link is
@@ -1453,6 +1458,16 @@
          breathing room on top of the real inset, never less than before. */
       #welcome-back-safe-top {
         top: calc(60px + var(--real-safe-top, 0px)) !important;
+      }
+      /* CHECKPOINT 2: the small Add To Home Screen reminder banner (see
+         AddToHomeScreenGuide.tsx) -- a fixed, top anchored pill that has
+         to clear the real top bar (its own flat `top: 68` RN style,
+         ordinary browser chrome's correct value) PLUS the real safe area
+         inset in standalone mode, the same additive technique as every
+         other rule in this block -- never a separate SafeAreaTopFill
+         sibling stacking a second offset on top of its own flat value. */
+      #add-to-home-screen-banner-wrap {
+        top: calc(68px + var(--real-safe-top, 0px)) !important;
       }
       /* Pins WelcomeScreen's (and, same reasoning, AboutScreen onboarding
          variant's) root to a real minimum height equal to the same plain

@@ -14,6 +14,11 @@ import { useDocsInbox } from '../context/DocsInboxContext';
 import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileContext';
 import { useTour } from '../context/TourContext';
 import { useWorkoutLog } from '../context/WorkoutLogContext';
+import {
+  detectHomeScreenGuidePlatform,
+  isMobileHomeScreenGuidePlatform,
+  isStandaloneDisplay,
+} from '../lib/homeScreenGuideGate';
 import { MERCH_STORE_URL, LOCATION_MAPS_URL } from '../lib/links';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { openFullSchedule } from '../lib/scheduleModal';
@@ -37,6 +42,7 @@ type Props = {
   onOpenContentLibrary: () => void;
   onOpenDocsInbox: () => void;
   onOpenInvite: () => void;
+  onOpenAddToHomeScreen: () => void;
 };
 
 type Row = {
@@ -78,6 +84,7 @@ export function SidebarDrawer({
   onOpenContentLibrary,
   onOpenDocsInbox,
   onOpenInvite,
+  onOpenAddToHomeScreen,
 }: Props) {
   const navigation = useNavigation<any>();
   const { completedWorkouts } = useWorkoutLog();
@@ -253,6 +260,26 @@ export function SidebarDrawer({
       icon: 'settings-outline',
       onPress: () => openNested(onOpenSettings),
     },
+    // CHECKPOINT 2: permanent, reopens the exact same full screen guide a
+    // brand new member sees automatically on first sign in (see
+    // AddToHomeScreenGuide.tsx) -- shown only while there's still a real
+    // reason to: not already installed, and on a real phone, matching
+    // rule 3d's own "desktop never shows the full screen guide" (a
+    // reopen would otherwise have no real platform specific steps to
+    // offer at all). A true full screen takeover, not a nested row, so
+    // this one closes the drawer first rather than stacking under it --
+    // the same shape DECK OF WODS's own tab jump and MERCH STORE's own
+    // outside link already use.
+    ...(!isStandaloneDisplay() && isMobileHomeScreenGuidePlatform(detectHomeScreenGuidePlatform())
+      ? [
+          {
+            key: 'add-to-home-screen',
+            label: 'ADD TO HOME SCREEN',
+            icon: 'phone-portrait-outline' as const,
+            onPress: () => go(onOpenAddToHomeScreen),
+          },
+        ]
+      : []),
   ];
 
   return (

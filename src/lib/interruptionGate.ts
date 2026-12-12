@@ -19,7 +19,14 @@ import { useSyncExternalStore } from 'react';
 // always sees the true, up-to-the-instant owner, checked synchronously at
 // the exact moment it's about to show something, never "show now, hide a
 // moment later."
-export type InterruptionKind = 'tour' | 'upgradeNudge' | 'trialExpiry';
+// CHECKPOINT 2: 'addToHomeScreen' added -- the Add To Home Screen guide's
+// own auto triggered first-sign-in appearance claims this slot too (see
+// homeScreenGuideGate.ts), so the trial expiry warning or the free tier
+// nudge can never pop up underneath it. It's never pre-empted by the tour
+// the way every other kind can be, but it doesn't need to be: the guide
+// independently blocks the tour from even attempting to start for as long
+// as it holds this slot, so the two never actually contest it.
+export type InterruptionKind = 'tour' | 'upgradeNudge' | 'trialExpiry' | 'addToHomeScreen';
 
 let owner: InterruptionKind | null = null;
 const listeners = new Set<() => void>();
