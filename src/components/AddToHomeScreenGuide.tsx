@@ -143,34 +143,60 @@ function AddToHomeScreenGuideContent({ platform, onDidIt, onRemindLater }: Conte
 }
 
 // ---------------------------------------------------------------------------
-// TUNE UP 1, item 1: the new hero -- the goal in one glance, left to right:
-// Doc's real app icon (the exact same image icon-192.png/icon-512.png put
-// on a real home screen -- a green rounded tile with the kettlewave mark,
-// rebuilt here from the same committed white-ink-on-transparent asset
-// KettlewaveMark.tsx already uses, never a screenshot of the real icon
-// file itself, since public/*.png is a static web asset outside Metro's
-// require() pipeline, not a bundled one) + a plus + an arrow + a small
-// drawn phone mockup with a grid of plain placeholder app squares and
-// that same mark sitting in one slot, gold-ringed to read as "the one
-// that was just added." Pure RN Views/Image, no screenshot of real OS
-// chrome anywhere in it. Kept to the three named app colors (green,
-// gold, the off-white background) for every drawn element; the
-// headline/subline text below it keeps this app's own ordinary text
-// colors, same as every other screen.
+// TUNE UP 1, item 1 (hero built) / TUNE UP 2 (this round -- the real icon,
+// read from one real source): the goal in one glance, left to right: Doc's
+// real home screen icon + a plus + an arrow + a small drawn phone mockup
+// with a grid of plain placeholder app squares and that same real icon
+// sitting in one slot, gold-ringed to read as "the one that was just
+// added." Pure RN Views/Image, no screenshot of real OS chrome anywhere
+// in it.
+//
+// TUNE UP 2's own fix: a real device confirmed this hero's OLD icon (the
+// solid-filled kettlewave mark, no green tile baked in, rebuilt here from
+// assets/brand/kettlewave-filled.png) didn't match what the phone's own
+// home screen actually shows -- the thin white OUTLINE kettlebell-and-wave
+// on solid green, apple-touch-icon.png, filling the whole tile edge to
+// edge. The fix reads that exact file directly off the live DOM's own
+// <link rel="apple-touch-icon"> element (public/index.html) rather than a
+// second, separately maintained copy of it or a require() of
+// assets/brand/kettlewave-*.png -- getAppleTouchIconUrl() below returns
+// the browser's own fully resolved absolute URL for whatever relative href
+// that tag declares, which is also exactly the mechanism iOS itself reads
+// to put the icon on a home screen in the first place. One real file, one
+// real read of it, so this can never again silently drift out of sync
+// with the real icon -- if that tag's own filename or the real artwork it
+// points at ever changes, this hero follows automatically, with nothing
+// else to update.
 // ---------------------------------------------------------------------------
 
 const HERO_GRID_HIGHLIGHT_INDEX = 3;
 const HERO_GRID_SLOT_COUNT = 6;
 
+// Reading the element's own `.href` PROPERTY (never getAttribute, which
+// would hand back the raw, still-relative "apple-touch-icon.png" string
+// index.html itself writes) is what gives the real, already-resolved
+// absolute URL -- the same URL a real iPhone fetches for the home screen
+// icon, confirmed working regardless of deployment base path since the
+// browser itself does the resolving, not this code. Only ever called from
+// a browser context (this whole guide is unreachable from window===
+// undefined, per homeScreenGuideGate.ts's own rule 1), so `document` is
+// always real here -- the typeof guard is just this file's own standing
+// defensive habit, not a genuine runtime branch.
+function getAppleTouchIconUrl(): string | null {
+  if (typeof document === 'undefined') return null;
+  const link = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+  return link ? link.href : null;
+}
+
 function HomeScreenGuideHero() {
+  // Computed once per mount, not on every render -- this tag is static
+  // markup baked into index.html at build time, so its resolved URL can
+  // never change for the life of this page load.
+  const iconUrl = useMemo(() => getAppleTouchIconUrl(), []);
   return (
     <View style={styles.heroRow} testID="add-to-home-screen-hero">
       <View style={styles.heroIconTile} testID="add-to-home-screen-hero-icon">
-        <Image
-          source={require('../../assets/brand/kettlewave-filled.png')}
-          resizeMode="contain"
-          style={styles.heroIconMark}
-        />
+        {iconUrl && <Image source={{ uri: iconUrl }} resizeMode="cover" style={styles.heroIconMark} />}
       </View>
       <Ionicons name="add" size={18} color={colors.green} style={styles.heroConnector} />
       <Ionicons name="arrow-forward" size={18} color={colors.green} style={styles.heroConnector} />
@@ -183,11 +209,7 @@ function HomeScreenGuideHero() {
                 style={[styles.heroGridSlot, styles.heroGridSlotHighlight]}
                 testID="add-to-home-screen-hero-highlight"
               >
-                <Image
-                  source={require('../../assets/brand/kettlewave-filled.png')}
-                  resizeMode="contain"
-                  style={styles.heroGridSlotMark}
-                />
+                {iconUrl && <Image source={{ uri: iconUrl }} resizeMode="cover" style={styles.heroGridSlotMark} />}
               </View>
             ) : (
               <View key={i} style={styles.heroGridSlot} />
@@ -395,17 +417,32 @@ const styles = StyleSheet.create({
     marginTop: 8,
     marginBottom: 24,
   },
+  // TUNE UP 2, item 2: a real app icon file is a flat, square-cornered PNG
+  // (confirmed directly against apple-touch-icon.png's own pixels -- iOS
+  // applies its own rounded mask to it at display time, the art itself has
+  // none baked in), so this tile has to apply that rounding itself now
+  // that it holds the real square image edge to edge rather than a small
+  // centered glyph floating over its own flat-colored backdrop. True iOS
+  // "squircle" corners are a continuous superellipse curve, not a plain
+  // circular arc -- not reproducible with a single borderRadius number --
+  // so this uses the widely cited ~22% of width approximation (round(44 *
+  // 0.22) = 10) as the closest a plain circular radius gets to that real
+  // shape, a stylistic judgment call, not an exact replica. overflow:
+  // hidden is what actually clips the edge-to-edge image to that rounded
+  // rect; backgroundColor stays only as a same-color fallback for the
+  // brief window before the image paints.
   heroIconTile: {
     width: 44,
     height: 44,
-    borderRadius: 11,
+    borderRadius: 10,
+    overflow: 'hidden',
     backgroundColor: colors.green,
     alignItems: 'center',
     justifyContent: 'center',
   },
   heroIconMark: {
-    width: 18,
-    height: 26,
+    width: '100%',
+    height: '100%',
   },
   heroConnector: {
     marginHorizontal: -2,
@@ -427,6 +464,18 @@ const styles = StyleSheet.create({
     gap: 4,
     justifyContent: 'center',
   },
+  // heroGridSlot's own borderRadius:4 is shared by the plain gray
+  // placeholder squares too, which are generic decorative "other apps"
+  // stand ins, not icons -- left exactly as is, per "change nothing else."
+  // Only the one highlighted slot now holds the real icon edge to edge, so
+  // only it gets its own tighter, icon-accurate borderRadius override
+  // below (round(15 * 0.22) = 3, the same ~22% ratio as heroIconTile's
+  // own, just scaled to this cell's own smaller size) plus overflow:
+  // hidden to actually clip the image to it. The gold ring (borderWidth/
+  // borderColor) is this hero's own "the one that was just added"
+  // affordance, layered OUTSIDE that rounded icon shape -- it has nothing
+  // to do with how iOS itself rounds the icon artwork, so it stays
+  // untouched.
   heroGridSlot: {
     width: 15,
     height: 15,
@@ -434,6 +483,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.hairline,
   },
   heroGridSlotHighlight: {
+    borderRadius: 3,
+    overflow: 'hidden',
     backgroundColor: colors.green,
     borderWidth: 1.5,
     borderColor: colors.gold,
@@ -441,8 +492,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   heroGridSlotMark: {
-    width: 6,
-    height: 9,
+    width: '100%',
+    height: '100%',
   },
   title: {
     color: colors.text,
