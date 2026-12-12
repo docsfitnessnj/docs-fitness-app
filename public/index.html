@@ -1505,6 +1505,20 @@
       #about-footer {
         padding-bottom: calc(40px + var(--real-safe-bottom, 0px)) !important;
       }
+      /* CHECKPOINT 2 TUNE UP 1: the Add To Home Screen guide's own
+         button row, same additive convention as #about-footer directly
+         above -- the flat 24px base (AddToHomeScreenGuide.tsx's own
+         buttonColumn.paddingBottom) is what actually fixes the real
+         device report (REMIND ME LATER sitting partly off the bottom
+         of the screen, in ordinary, not-yet-installed browser chrome,
+         where --real-safe-bottom always reports 0); the real inset
+         stacks on top of it for the one path this screen could in
+         principle still reach from standalone mode, even though in
+         practice it never can (the guide is suppressed the instant
+         isStandaloneDisplay() is true). */
+      #add-to-home-screen-guide-footer {
+        padding-bottom: calc(24px + var(--real-safe-bottom, 0px)) !important;
+      }
       /* Round 13: in standalone mode, size the shell with 100lvh instead
          of 100dvh -- measured directly via the debug overlay on a real
          installed iPhone: 100lvh read 874px while 100dvh/

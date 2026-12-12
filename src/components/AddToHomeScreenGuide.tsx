@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from './AppPressable';
 import { ScreenOverlay } from './ScreenOverlay';
@@ -115,15 +115,22 @@ function AddToHomeScreenGuideContent({ platform, onDidIt, onRemindLater }: Conte
       showsVerticalScrollIndicator={false}
       testID="add-to-home-screen-guide"
     >
-      <View style={styles.iconBadge}>
-        <Ionicons name="add-circle" size={40} color={colors.green} />
-      </View>
-      <Text style={styles.title}>Put Doc's on your home screen</Text>
-      <Text style={styles.why}>It opens like a real app and you'll get notifications.</Text>
+      <HomeScreenGuideHero />
+      <Text style={styles.title}>ADD DOC'S TO YOUR HOME SCREEN</Text>
+      <Text style={styles.why}>Open it with one tap, just like any other app.</Text>
 
       <PlatformSteps platform={platform} />
 
-      <View style={styles.buttonColumn}>
+      {/* TUNE UP 1: a dedicated nativeID so this exact row gets its own
+          additive real-safe-area-bottom padding, matching the house's
+          own #about-footer precedent (Round 52) -- the generous flat
+          24px base below is the one that actually matters here (this
+          screen never shows once the app is genuinely standalone, so
+          --real-safe-bottom itself is always 0 in the one mode it's
+          reachable in), but wiring the real variable too costs nothing
+          and keeps this consistent with every other trailing-content
+          safe-area rule in this app. */}
+      <View style={styles.buttonColumn} nativeID="add-to-home-screen-guide-footer">
         <AppPressable style={styles.primaryButton} onPress={onDidIt} testID="add-to-home-screen-did-it">
           <Text style={styles.primaryButtonText}>I DID IT</Text>
         </AppPressable>
@@ -132,6 +139,63 @@ function AddToHomeScreenGuideContent({ platform, onDidIt, onRemindLater }: Conte
         </AppPressable>
       </View>
     </ScrollView>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// TUNE UP 1, item 1: the new hero -- the goal in one glance, left to right:
+// Doc's real app icon (the exact same image icon-192.png/icon-512.png put
+// on a real home screen -- a green rounded tile with the kettlewave mark,
+// rebuilt here from the same committed white-ink-on-transparent asset
+// KettlewaveMark.tsx already uses, never a screenshot of the real icon
+// file itself, since public/*.png is a static web asset outside Metro's
+// require() pipeline, not a bundled one) + a plus + an arrow + a small
+// drawn phone mockup with a grid of plain placeholder app squares and
+// that same mark sitting in one slot, gold-ringed to read as "the one
+// that was just added." Pure RN Views/Image, no screenshot of real OS
+// chrome anywhere in it. Kept to the three named app colors (green,
+// gold, the off-white background) for every drawn element; the
+// headline/subline text below it keeps this app's own ordinary text
+// colors, same as every other screen.
+// ---------------------------------------------------------------------------
+
+const HERO_GRID_HIGHLIGHT_INDEX = 3;
+const HERO_GRID_SLOT_COUNT = 6;
+
+function HomeScreenGuideHero() {
+  return (
+    <View style={styles.heroRow} testID="add-to-home-screen-hero">
+      <View style={styles.heroIconTile} testID="add-to-home-screen-hero-icon">
+        <Image
+          source={require('../../assets/brand/kettlewave-filled.png')}
+          resizeMode="contain"
+          style={styles.heroIconMark}
+        />
+      </View>
+      <Ionicons name="add" size={18} color={colors.green} style={styles.heroConnector} />
+      <Ionicons name="arrow-forward" size={18} color={colors.green} style={styles.heroConnector} />
+      <View style={styles.heroPhone} testID="add-to-home-screen-hero-phone">
+        <View style={styles.heroPhoneGrid}>
+          {Array.from({ length: HERO_GRID_SLOT_COUNT }).map((_, i) =>
+            i === HERO_GRID_HIGHLIGHT_INDEX ? (
+              <View
+                key={i}
+                style={[styles.heroGridSlot, styles.heroGridSlotHighlight]}
+                testID="add-to-home-screen-hero-highlight"
+              >
+                <Image
+                  source={require('../../assets/brand/kettlewave-filled.png')}
+                  resizeMode="contain"
+                  style={styles.heroGridSlotMark}
+                />
+              </View>
+            ) : (
+              <View key={i} style={styles.heroGridSlot} />
+            )
+          )}
+        </View>
+      </View>
+    </View>
   );
 }
 
@@ -148,12 +212,30 @@ function PlatformSteps({ platform }: { platform: HomeScreenGuidePlatform }) {
   return <AndroidMenuSteps />;
 }
 
+// TUNE UP 1, item 2: rewritten to match the real newest iOS flow, confirmed
+// against a real device -- the share sheet's own "..." entry point, not a
+// flat Share-button-then-scroll journey a current iPhone no longer shows.
 function IosSafariSteps() {
   return (
     <View style={styles.stepList} testID="add-to-home-screen-steps-ios-safari">
-      <Step number={1} icon="share-outline" text="Tap the Share button at the bottom of the screen." />
-      <Step number={2} icon="add-circle-outline" text='Scroll down and tap "Add to Home Screen."' />
-      <Step number={3} icon="checkmark-circle-outline" text='Tap "Add."' />
+      <View style={styles.stepWithFootnote}>
+        <Step
+          number={1}
+          icon="ellipsis-horizontal-circle-outline"
+          text='Tap the "..." button at the bottom right of the screen.'
+        />
+        <Text style={styles.stepFootnote} testID="add-to-home-screen-step1-footnote">
+          Don't see the three dots? Tap the Share button at the bottom instead, then go to step 3.
+        </Text>
+      </View>
+      <Step number={2} icon="share-outline" text="Tap Share." />
+      <Step number={3} icon="chevron-down-outline" text="Tap View More (the down arrow)." />
+      <Step number={4} icon="add-outline" text='Tap "Add to Home Screen."' />
+      <Step
+        number={5}
+        icon="checkmark-circle-outline"
+        text='Make sure "Open as Web App" is on, then tap "Add."'
+      />
     </View>
   );
 }
@@ -173,7 +255,11 @@ function IosOtherSteps() {
         <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={18} color={colors.green} />
         <Text style={styles.copyButtonText}>{copied ? 'LINK COPIED' : 'COPY LINK'}</Text>
       </AppPressable>
-      <Text style={styles.subNoteThen}>Once you're in Safari:</Text>
+      {/* TUNE UP 1, item 3: the whole journey stays on one screen -- the
+          same 5 Safari steps, same icons, right here, rather than asking
+          the member to remember what to do once they've actually switched
+          browsers. */}
+      <Text style={styles.subNoteThen}>Then, in Safari:</Text>
       <IosSafariSteps />
     </View>
   );
@@ -287,16 +373,76 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
   },
+  // TUNE UP 1, item 4: flexGrow:1 here only ever STRETCHES short content to
+  // fill the visible area (it never shrinks below natural content height),
+  // so it was never what stood between a member and a genuinely scrollable
+  // screen -- the real fix is making sure there's always real headroom
+  // below the button column regardless of browser chrome, via
+  // buttonColumn's own generous paddingBottom plus the #add-to-home-
+  // screen-guide-footer CSS rule below for the real safe-area inset on
+  // top of it (see that nativeID's own comment).
   screenContent: {
     flexGrow: 1,
     paddingHorizontal: 24,
-    paddingBottom: 32,
+    paddingBottom: 16,
     alignItems: 'stretch',
   },
-  iconBadge: {
-    alignSelf: 'center',
+  heroRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
     marginTop: 8,
-    marginBottom: 12,
+    marginBottom: 24,
+  },
+  heroIconTile: {
+    width: 44,
+    height: 44,
+    borderRadius: 11,
+    backgroundColor: colors.green,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroIconMark: {
+    width: 18,
+    height: 26,
+  },
+  heroConnector: {
+    marginHorizontal: -2,
+  },
+  heroPhone: {
+    width: 52,
+    height: 78,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: colors.green,
+    backgroundColor: colors.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroPhoneGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    width: 36,
+    gap: 4,
+    justifyContent: 'center',
+  },
+  heroGridSlot: {
+    width: 15,
+    height: 15,
+    borderRadius: 4,
+    backgroundColor: colors.hairline,
+  },
+  heroGridSlotHighlight: {
+    backgroundColor: colors.green,
+    borderWidth: 1.5,
+    borderColor: colors.gold,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroGridSlotMark: {
+    width: 6,
+    height: 9,
   },
   title: {
     color: colors.text,
@@ -318,10 +464,20 @@ const styles = StyleSheet.create({
   stepList: {
     gap: 18,
   },
+  stepWithFootnote: {
+    gap: 8,
+  },
   stepRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
+  },
+  stepFootnote: {
+    color: colors.textMuted,
+    fontFamily: fonts.body,
+    fontSize: 13,
+    lineHeight: 18,
+    marginLeft: 70,
   },
   stepIllustration: {
     width: 56,
@@ -384,6 +540,19 @@ const styles = StyleSheet.create({
   buttonColumn: {
     marginTop: 32,
     gap: 16,
+    // TUNE UP 1, item 4: a real, generous flat buffer below REMIND ME
+    // LATER on its own (the one that actually matters in ordinary,
+    // not-yet-installed browser chrome, where --real-safe-bottom is
+    // always 0) -- confirmed on a real iPhone this button used to sit
+    // partly off the bottom of the screen with nothing below it to
+    // scroll into view. The matching index.html CSS rule, keyed to this
+    // row's own nativeID, stacks the real safe-area inset on top of this
+    // additively for the one path this component could in principle
+    // still reach it from (it never actually can in practice, since the
+    // guide is suppressed the instant the app is genuinely standalone --
+    // kept anyway for consistency with every other trailing-content
+    // safe-area rule in this app).
+    paddingBottom: 24,
     alignItems: 'stretch',
   },
   primaryButton: {

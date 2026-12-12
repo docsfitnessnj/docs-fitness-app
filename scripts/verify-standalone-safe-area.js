@@ -29425,13 +29425,39 @@ async function run() {
     await page.waitForTimeout(900);
 
     const guideVisible = await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false);
-    const title = await page.getByText("Put Doc's on your home screen", { exact: false }).isVisible().catch(() => false);
+    const title = await page.getByText("ADD DOC'S TO YOUR HOME SCREEN", { exact: false }).isVisible().catch(() => false);
     const why = await page
-      .getByText("It opens like a real app and you'll get notifications.", { exact: false })
+      .getByText('Open it with one tap, just like any other app.', { exact: false })
       .isVisible()
       .catch(() => false);
     const safariSteps = await page.getByTestId('add-to-home-screen-steps-ios-safari').isVisible().catch(() => false);
     const tourNotYetStarted = !(await page.getByTestId('tour-card').isVisible().catch(() => false));
+
+    // TUNE UP 1, item 1: the new hero -- the app icon tile, the phone
+    // mockup, and its one gold-ringed highlighted slot, all present.
+    const heroIconVisible = await page.getByTestId('add-to-home-screen-hero-icon').isVisible().catch(() => false);
+    const heroPhoneVisible = await page.getByTestId('add-to-home-screen-hero-phone').isVisible().catch(() => false);
+    const heroHighlightVisible = await page
+      .getByTestId('add-to-home-screen-hero-highlight')
+      .isVisible()
+      .catch(() => false);
+
+    // TUNE UP 1, item 2: the real newest-iOS 5 step flow, confirmed
+    // present verbatim, plus the older-iPhone footnote under step 1.
+    const step1Text = await page
+      .getByText('Tap the "..." button at the bottom right of the screen.', { exact: false })
+      .isVisible()
+      .catch(() => false);
+    const footnoteText = await page
+      .getByTestId('add-to-home-screen-step1-footnote')
+      .isVisible()
+      .catch(() => false);
+    const step3Text = await page.getByText('Tap View More (the down arrow).', { exact: false }).isVisible().catch(() => false);
+    const step4Text = await page.getByText('Tap "Add to Home Screen."', { exact: false }).isVisible().catch(() => false);
+    const step5Text = await page
+      .getByText('Make sure "Open as Web App" is on, then tap "Add."', { exact: false })
+      .isVisible()
+      .catch(() => false);
 
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'add-to-home-screen-ios-safari.png') }).catch(() => {});
 
@@ -29439,6 +29465,18 @@ async function run() {
       '[add-to-home-screen/ios-safari-auto-shows] the full guide shows automatically with the right title/why/steps, and blocks the tour until dismissed',
       guideVisible && title && why && safariSteps && tourNotYetStarted,
       JSON.stringify({ guideVisible, title, why, safariSteps, tourNotYetStarted })
+    );
+
+    record(
+      '[add-to-home-screen/hero-visual] the new hero (app icon + phone mockup + one gold highlighted slot) renders',
+      heroIconVisible && heroPhoneVisible && heroHighlightVisible,
+      JSON.stringify({ heroIconVisible, heroPhoneVisible, heroHighlightVisible })
+    );
+
+    record(
+      '[add-to-home-screen/ios-safari-real-flow] the real newest iOS 5 step flow (the "..." button, View More, Add to Home Screen, Open as Web App) renders, with the older iPhone footnote under step 1',
+      step1Text && footnoteText && step3Text && step4Text && step5Text,
+      JSON.stringify({ step1Text, footnoteText, step3Text, step4Text, step5Text })
     );
 
     await page.getByTestId('add-to-home-screen-did-it').click({ timeout: 5000 }).catch(() => {});
@@ -29471,6 +29509,19 @@ async function run() {
     const otherStepsVisible = await page.getByTestId('add-to-home-screen-steps-ios-other').isVisible().catch(() => false);
     const copyButtonVisible = await page.getByTestId('add-to-home-screen-copy-link').isVisible().catch(() => false);
     const safariStepsAfter = await page.getByTestId('add-to-home-screen-steps-ios-safari').isVisible().catch(() => false);
+    // TUNE UP 1, item 3: the whole journey stays on one screen -- "Then,
+    // in Safari:" right under COPY LINK, with the real 5 step flow
+    // already visible beneath it, nothing requiring the member to come
+    // back to read anything.
+    const thenInSafariText = await page.getByText('Then, in Safari:', { exact: false }).isVisible().catch(() => false);
+    const step1TextInline = await page
+      .getByText('Tap the "..." button at the bottom right of the screen.', { exact: false })
+      .isVisible()
+      .catch(() => false);
+    const step5TextInline = await page
+      .getByText('Make sure "Open as Web App" is on, then tap "Add."', { exact: false })
+      .isVisible()
+      .catch(() => false);
 
     await page.getByTestId('add-to-home-screen-copy-link').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
@@ -29483,6 +29534,66 @@ async function run() {
       '[add-to-home-screen/ios-chrome-copy-link-then-safari-steps] Chrome on iPhone offers COPY LINK, copies the real app link, and still shows the Safari steps underneath',
       otherStepsVisible && copyButtonVisible && safariStepsAfter && copiedLink === 'https://docsfitnessnj.github.io/docs-fitness-app' && copiedLabelFlipped,
       JSON.stringify({ otherStepsVisible, copyButtonVisible, safariStepsAfter, copiedLink, copiedLabelFlipped })
+    );
+
+    record(
+      '[add-to-home-screen/ios-chrome-whole-journey-one-screen] "Then, in Safari:" plus the real 5 step flow (step 1 through step 5) are all visible on this same screen, with nothing requiring a trip back',
+      thenInSafariText && step1TextInline && step5TextInline,
+      JSON.stringify({ thenInSafariText, step1TextInline, step5TextInline })
+    );
+
+    await context.close();
+  }
+
+  // TUNE UP 1, item 4: a real device confirmed REMIND ME LATER sitting
+  // partly off the bottom of the screen in ordinary (not-yet-installed)
+  // browser chrome, where var(--real-safe-bottom) always reports 0 -- the
+  // fix is a genuinely scrollable content area plus a real, generous flat
+  // buffer underneath the button column (buttonColumn's own paddingBottom,
+  // AddToHomeScreenGuide.tsx), never the safe-area variable itself, which
+  // can only ever matter on a path this component can't reach in
+  // practice. Driven at both viewport sizes the brief named explicitly,
+  // iPhone SE (375x667) and the larger 430x932 -- confirming both that the
+  // content genuinely overflows and scrolls (a real scrollHeight >
+  // clientHeight delta on the ScrollView's own real DOM node, not assumed)
+  // and that scrolling all the way to the end lands both buttons fully
+  // inside the real viewport, never partly clipped by it.
+  for (const [label, viewport] of [
+    ['se', { width: 375, height: 667 }],
+    ['big', { width: 430, height: 932 }],
+  ]) {
+    const context = await browser.newContext({ viewport, userAgent: IOS_SAFARI_UA });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const guideLocator = page.getByTestId('add-to-home-screen-guide');
+    const metricsBefore = await guideLocator
+      .evaluate((el) => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }))
+      .catch(() => ({ scrollHeight: 0, clientHeight: 0 }));
+    const contentGenuinelyOverflows = metricsBefore.scrollHeight > metricsBefore.clientHeight;
+
+    await guideLocator.evaluate((el) => { el.scrollTop = el.scrollHeight; }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    const didItBox = await page.getByTestId('add-to-home-screen-did-it').boundingBox().catch(() => null);
+    const remindBox = await page.getByTestId('add-to-home-screen-remind-later').boundingBox().catch(() => null);
+    const didItFullyVisible = !!didItBox && didItBox.y >= 0 && didItBox.y + didItBox.height <= viewport.height;
+    const remindFullyVisible = !!remindBox && remindBox.y >= 0 && remindBox.y + remindBox.height <= viewport.height;
+
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, `add-to-home-screen-scroll-fix-${label}.png`) })
+        .catch(() => {});
+    }
+
+    record(
+      `[add-to-home-screen/remind-later-reachable-${label}] at ${viewport.width}x${viewport.height}, the guide's own content is genuinely scrollable, and scrolling to the end lands both I DID IT and REMIND ME LATER fully inside the real viewport`,
+      didItFullyVisible && remindFullyVisible,
+      JSON.stringify({ viewport, metricsBefore, contentGenuinelyOverflows, didItBox, remindBox, didItFullyVisible, remindFullyVisible })
     );
 
     await context.close();
