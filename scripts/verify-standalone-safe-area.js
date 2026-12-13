@@ -29023,19 +29023,22 @@ async function run() {
     await page.waitForTimeout(400);
     const popup3TitleVisible = await page.getByText('You already have a membership.', { exact: true }).isVisible().catch(() => false);
     const popup3BodyVisible = await page
-      .getByText('To switch plans, cancel your current one in Manage Billing first, or message Doc.', { exact: false })
+      .getByText('To switch plans, cancel your current one in Manage Membership first, or message Doc.', { exact: false })
       .isVisible()
       .catch(() => false);
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tune-up-already-have-membership-popup.png') }).catch(() => {});
+    // CHECKPOINT 4: this button's own label was renamed from "Manage
+    // Billing" to "Manage Membership" (one consistent name for the real
+    // Stripe billing portal action, everywhere a member can reach it).
     // .last(), not .first(): this pop up's own BODY text ("...cancel your
-    // current one in Manage Billing first, or message Doc.") also
-    // contains the literal substring "Manage Billing", and AlertHost
+    // current one in Manage Membership first, or message Doc.") also
+    // contains the literal substring "Manage Membership", and AlertHost
     // renders the message ABOVE the button row -- the real button is
     // reliably the LAST match, never the first.
-    await page.getByText('Manage Billing', { exact: false }).last().click({ timeout: 5000 }).catch(() => {});
+    await page.getByText('Manage Membership', { exact: false }).last().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
     record(
-      '[tune-up/online-monthly-taps-annual-sees-popup] a member already on online Monthly tapping a DIFFERENT recurring plan (Annual) sees the "You already have a membership" pop up, MANAGE BILLING calls the real billing portal function, and no checkout is ever started',
+      '[tune-up/online-monthly-taps-annual-sees-popup] a member already on online Monthly tapping a DIFFERENT recurring plan (Annual) sees the "You already have a membership" pop up, MANAGE MEMBERSHIP calls the real billing portal function, and no checkout is ever started',
       popup3TitleVisible && popup3BodyVisible && tuneUpPortalCalls === 1 && tuneUpCheckoutCalls2 === 0,
       JSON.stringify({ popup3TitleVisible, popup3BodyVisible, tuneUpPortalCalls, tuneUpCheckoutCalls2 })
     );
