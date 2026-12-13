@@ -4407,6 +4407,29 @@ alter table public.push_outbox enable row level security;
 -- No policies at all -- see the table's own comment above.
 
 -- ----------------------------------------------------------------------------
+-- CHECKPOINT 3 TUNE UP 2 (migration_056): push_test_broadcast_dedup -- the
+-- one, real, race-safe record of "has this exact broadcast event already
+-- been sent to admin devices once, in TEST mode." Keyed on (type,
+-- dedupe_key), the same two fields every real push_outbox row already
+-- carries -- a second, later call for the SAME real event (a flood of
+-- otherwise-identical per-recipient calls) hits this table's own unique
+-- primary key and is told to send nothing at all; a call for a genuinely
+-- DIFFERENT event always gets its own fresh row. Locked down entirely for
+-- `authenticated`/`anon` -- the only thing that ever touches this table is
+-- send-push/index.ts's own service-role client, the same shape push_outbox
+-- itself already established right above it.
+-- ----------------------------------------------------------------------------
+create table if not exists public.push_test_broadcast_dedup (
+  type text not null,
+  dedupe_key text not null,
+  sent_at timestamptz not null default now(),
+  primary key (type, dedupe_key)
+);
+
+alter table public.push_test_broadcast_dedup enable row level security;
+-- No policies at all -- see the table's own comment above.
+
+-- ----------------------------------------------------------------------------
 -- 5. announcements + announcement_dismissals -- Doc's own broadcast tool
 -- and the Community banner's per-member "I've seen this" state, kept in
 -- the database (not localStorage) so a dismissal follows the member
@@ -4646,7 +4669,9 @@ begin
             'body', 'You have ' || grp.n || ' new replies.',
             'url', grp.urls[grp.n],
             'urgent', false,
-            'announcement_id', null
+            'announcement_id', null,
+            'type', 'reply',
+            'dedupe_key', null
           ),
           headers := jsonb_build_object('Content-Type', 'application/json', 'x-webhook-secret', v_secret)
         );
@@ -4668,7 +4693,9 @@ begin
               'body', grp.bodies[i],
               'url', grp.urls[i],
               'urgent', grp.urgents[i],
-              'announcement_id', v_announcement_id
+              'announcement_id', v_announcement_id,
+              'type', grp.type,
+              'dedupe_key', grp.dedupes[i]
             ),
             headers := jsonb_build_object('Content-Type', 'application/json', 'x-webhook-secret', v_secret)
           );
@@ -4680,6 +4707,11 @@ begin
   end loop;
 end;
 $$;
+
+-- CHECKPOINT 3 TUNE UP 2 (migration_056): item 1/3's own two new JSON
+-- fields above (`type`, `dedupe_key`) are the only change to this
+-- function from migration_054's original -- see send-push/index.ts's own
+-- comment for why the real TEST-mode-flood fix lives there instead.
 
 -- CHECKPOINT 3 TUNE UP 1 (migration_055): item 4's own server-side half --
 -- called the instant the app opens or comes back to the front (see
@@ -4799,6 +4831,17 @@ begin
   end loop;
 
   update public.announcements set recipient_count = v_recipient_count where id = v_id;
+
+  -- CHECKPOINT 3 TUNE UP 2 (migration_056), item 2: dispatch right away
+  -- rather than waiting for the next 5-minute pg_cron tick. A failure
+  -- here can only ever mean this one real-time attempt did nothing -- the
+  -- rows themselves are already committed above, so the ordinary
+  -- pg_cron tick still picks them up a few minutes later either way.
+  begin
+    perform public.process_push_outbox_if_due();
+  exception when others then
+    raise warning 'admin_create_announcement: immediate dispatch failed for % (%)', v_id, sqlerrm;
+  end;
 
   return v_id;
 end;

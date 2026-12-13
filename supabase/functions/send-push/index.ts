@@ -43,6 +43,48 @@ function json(body: unknown, status = 200) {
 // badge number, and a real LIVE-mode member always sees the exact same
 // thing this computation would have produced for them directly either
 // way.
+//
+// CHECKPOINT 3 TUNE UP 2, items 1 and 3: an announcement (or a new WOD/
+// COW) is one real event with MANY recipients -- process_push_outbox_
+// if_due() calls this function once PER RECIPIENT, so in TEST mode,
+// where every one of those non-admin recipients independently reroutes
+// to the same admin device(s), the old code sent one real push per
+// recipient, every one identical apart from its own "(Intended for:
+// name)" tail. Doc's own real report: 24 copies of one announcement, on
+// one phone.
+//
+// The fix lives entirely here, never in the SQL grouping/dispatch loop
+// (which still calls this function once per row, unchanged, for every
+// type -- LIVE mode behavior stays exactly "one per member" by
+// construction, since this whole reroute branch below never runs in
+// LIVE mode at all). For the three types that genuinely "go to
+// everyone" as one administrative broadcast action (announcement,
+// new_wod, new_cow -- the three whose own dedupe_key is identical
+// across every recipient, confirmed by reading enqueue_push's own real
+// call sites: a class_canceled/class_changed dedupe_key is ALSO shared
+// across a session's own booked members, but item 3 explicitly says to
+// KEEP the Intended For tag for those, so they are deliberately left
+// out of this set and never collapsed), a small, race-safe dedup table
+// (push_test_broadcast_dedup, migration_056) is consulted right before
+// ever rerouting: the first of the 24 calls to reach it inserts
+// (type, dedupe_key) and proceeds exactly as before; every later call
+// for the SAME real event hits the table's own unique constraint and
+// returns immediately, sending nothing at all. This has to be a real
+// database constraint, not a check-then-insert in application code --
+// net.http_post is fire-and-forget, so the SQL loop fires all 24 calls
+// in rapid succession and pg_net's own background workers can process
+// several of them concurrently; only a unique index genuinely
+// serializes "which one call gets to be first" correctly. Any OTHER
+// insert error (never a unique violation) fails OPEN -- still sends --
+// rather than silently drop a real notification over an unrelated
+// database problem.
+//
+// The Intended For tag itself is now skipped for exactly these same
+// three broadcast types, in TEST mode, admin reroute or not -- "Do not
+// add (Intended for: name) to announcements, since they go to
+// everyone" (item 3), with every other personal type (reply, mention,
+// class_reminder, class_canceled, class_changed, trial_ending)
+// completely untouched, still tagged exactly as before.
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (!verifyWebhookSecret(req)) return json({ error: 'Unauthorized' }, 401);
@@ -53,7 +95,16 @@ Deno.serve(async (req) => {
   const pushBody: string | undefined = body.body;
   const urlCode: string | undefined = body.url;
   const announcementId: string | null = body.announcement_id ?? null;
+  const notifType: string | undefined = body.type;
+  const dedupeKey: string | undefined = body.dedupe_key;
   if (!userId || !title || !pushBody) return json({ error: 'user_id, title, and body are required' }, 400);
+
+  // CHECKPOINT 3 TUNE UP 2, item 1/3: the three types whose own real
+  // event genuinely has many recipients at once -- see this file's own
+  // top comment for why class_canceled/class_changed, which share the
+  // identical structural shape, are deliberately excluded here.
+  const BROADCAST_TYPES = new Set(['announcement', 'new_wod', 'new_cow']);
+  const isBroadcastType = !!notifType && BROADCAST_TYPES.has(notifType);
 
   const vapidPublicKey = Deno.env.get('VAPID_PUBLIC_KEY');
   const vapidPrivateKey = Deno.env.get('VAPID_PRIVATE_KEY');
@@ -76,10 +127,28 @@ Deno.serve(async (req) => {
   let recipientIds: string[] = [userId];
 
   if (mode === 'test' && !targetIsAdmin) {
+    if (isBroadcastType && dedupeKey) {
+      const { error: dedupeError } = await admin
+        .from('push_test_broadcast_dedup')
+        .insert({ type: notifType, dedupe_key: dedupeKey });
+      if (dedupeError && dedupeError.code === '23505') {
+        // Already sent one TEST-mode copy of this exact broadcast event
+        // to admin devices -- this is one of the other 23 identical,
+        // per-recipient calls for the SAME real event (one
+        // announcement, one new WOD, one new COW), never a different
+        // event (the table's own key is type + dedupe_key, and every
+        // real event has its own distinct dedupe_key). Skip entirely.
+        return json({ received: true, skipped: 'broadcast_already_sent_in_test_mode' });
+      }
+      // Any other insert error (not a unique violation) fails open --
+      // fall through and still send below.
+    }
     const { data: admins } = await admin.from('profiles').select('id').eq('is_admin', true);
     recipientIds = (admins ?? []).map((a) => a.id);
     sendTitle = `[TEST] ${title}`;
-    sendBody = `${pushBody} (Intended for: ${targetProfile?.display_name ?? 'a member'})`;
+    if (!isBroadcastType) {
+      sendBody = `${pushBody} (Intended for: ${targetProfile?.display_name ?? 'a member'})`;
+    }
   }
 
   if (recipientIds.length === 0) {

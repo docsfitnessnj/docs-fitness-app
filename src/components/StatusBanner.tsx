@@ -60,7 +60,7 @@ export function StatusBanner() {
 
   if (fullContentAccess) {
     return (
-      <View style={[styles.card, styles.crewCard]}>
+      <View testID="crew-card" style={[styles.card, styles.crewCard]}>
         <Ionicons name="boat-outline" size={20} color={colors.green} />
         <View style={styles.textCol}>
           <Text style={styles.crewTitle}>YOU'RE PART OF THE CREW</Text>

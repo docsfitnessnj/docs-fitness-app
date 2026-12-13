@@ -108,10 +108,25 @@ export function AnnouncementBanner() {
 }
 
 const styles = StyleSheet.create({
+  // CHECKPOINT 3 TUNE UP 2, item 4: the shared scroll container
+  // (CommunityPullToRefresh's own scrollContent) already applies
+  // paddingHorizontal: 20 -- the exact inset StatusBanner's own card
+  // relies on alone, with no horizontal padding/margin of its own. This
+  // wrap used to ALSO apply its own paddingHorizontal: 16 on top of
+  // that, making the banner sit 36px in from each edge instead of 20 --
+  // narrower than, and inset further than, the card below it. Removed
+  // entirely so the banner's own left/right edges land on the exact
+  // same 20px the cards below it already use, with nothing of its own
+  // to double up. marginBottom: 16 matches StatusBanner's own crewCard
+  // convention (the gap it leaves before whatever comes after it), so
+  // the banner stack no longer sits almost touching the card below; the
+  // same 16 is reused for gap (between stacked announcements) rather
+  // than a separate, smaller number, per the brief's own "same gap
+  // between stacked announcements" wording.
   wrap: {
-    gap: 8,
-    paddingHorizontal: 16,
+    gap: 16,
     paddingTop: 10,
+    marginBottom: 16,
   },
   banner: {
     flexDirection: 'row',
