@@ -31052,6 +31052,263 @@ async function run() {
     );
   }
 
+  // =========================================================================
+  // CHECKPOINT 3 TUNE UP 1: unread number on the app icon.
+  // No new user-facing text was written anywhere this round (the badge is
+  // a silent OS artifact, never a copy string) -- confirmed by reading
+  // every touched file directly rather than assumed, so there's no
+  // separate no-dashes/no-emoji check needed here the way the main push
+  // round's own [push/no-dashes-no-emojis] check was for its own, real
+  // new copy.
+  // =========================================================================
+
+  // --- Static: migration_055.sql's own enqueue_push -- the exact counted
+  // list, and "only on a genuine insert." setup.sql mirrors both.
+  {
+    const migrationText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_055.sql'), 'utf8');
+    const setupText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+
+    const exactCountedListRegex =
+      /p_type in \('reply', 'mention', 'announcement', 'class_canceled', 'class_changed', 'new_cow', 'new_wod'\)/;
+    const neverCountsReminderOrTrial = !/'class_reminder'[\s\S]{0,40}unread_notification_count/.test(migrationText) &&
+      !/'trial_ending'[\s\S]{0,40}unread_notification_count/.test(migrationText);
+    const onlyOnGenuineInsert =
+      /returning id into v_inserted_id/.test(migrationText) && /if v_inserted_id is not null/.test(migrationText);
+    const migrationHasAllOf = exactCountedListRegex.test(migrationText) && neverCountsReminderOrTrial && onlyOnGenuineInsert;
+    const setupHasAllOf = exactCountedListRegex.test(setupText) && onlyOnGenuineInsert;
+    record(
+      '[push/badge-countable-types-static] migration_055.sql (and its setup.sql mirror) increments the counter for exactly replies, mentions, announcements, class canceled/changed, new COW, new WOD -- only on a genuine insert, never class_reminder or trial_ending',
+      migrationHasAllOf && setupHasAllOf,
+      JSON.stringify({ migrationHasAllOf, setupHasAllOf })
+    );
+
+    const checkConstraint = /unread_notification_count integer not null default 0 check \(unread_notification_count >= 0\)/.test(migrationText) &&
+      /unread_notification_count integer not null default 0 check \(unread_notification_count >= 0\)/.test(setupText);
+    record(
+      '[push/badge-column-static] profiles.unread_notification_count exists, defaults to 0, and can never go negative, in both migration_055.sql and setup.sql',
+      checkConstraint,
+      JSON.stringify({ checkConstraint })
+    );
+
+    const resetRpcScopedToCaller =
+      /function public\.reset_unread_notification_count[\s\S]{0,200}update public\.profiles set unread_notification_count = 0 where id = auth\.uid\(\)/.test(migrationText) &&
+      /grant execute on function public\.reset_unread_notification_count\(\) to authenticated/.test(migrationText);
+    const resetRpcInSetup =
+      /function public\.reset_unread_notification_count[\s\S]{0,200}update public\.profiles set unread_notification_count = 0 where id = auth\.uid\(\)/.test(setupText);
+    record(
+      '[push/badge-reset-rpc-static] reset_unread_notification_count is auth.uid()-scoped only (never a passed-in target), granted to authenticated, in both files',
+      resetRpcScopedToCaller && resetRpcInSetup,
+      JSON.stringify({ resetRpcScopedToCaller, resetRpcInSetup })
+    );
+
+    // process_push_outbox_if_due is DELIBERATELY untouched by this round
+    // (the badge is computed inside send-push itself, per final
+    // recipient, after any PUSH TEST MODE reroute -- see that function's
+    // own updated comment) -- confirmed directly rather than assumed, by
+    // checking no 'badge' literal was added to either of its two
+    // jsonb_build_object calls.
+    const processOutboxFnMatch = migrationText.match(/create or replace function public\.process_push_outbox_if_due[\s\S]*?\n\$\$;/);
+    const processOutboxUntouchedInMigration = !processOutboxFnMatch; // this migration never redefines it at all
+    const setupProcessOutboxFnMatch = setupText.match(/create or replace function public\.process_push_outbox_if_due[\s\S]*?\n\$\$;/);
+    const setupProcessOutboxNeverMentionsBadge = setupProcessOutboxFnMatch ? !/'badge'/.test(setupProcessOutboxFnMatch[0]) : false;
+    record(
+      '[push/badge-not-in-outbox-processor-static] process_push_outbox_if_due is never redefined by migration_055.sql at all, and setup.sql\'s own copy of it never mentions "badge" -- the badge is computed later, inside send-push, per final recipient',
+      processOutboxUntouchedInMigration && setupProcessOutboxNeverMentionsBadge,
+      JSON.stringify({ processOutboxUntouchedInMigration, setupProcessOutboxNeverMentionsBadge })
+    );
+  }
+
+  // --- Static: send-push/index.ts reads each FINAL recipient's own live
+  // badge count (post PUSH TEST MODE reroute), never a borrowed one --
+  // and _shared/webPush.ts's payload type carries it through.
+  {
+    const sendPushText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'send-push', 'index.ts'), 'utf8');
+    const webPushSharedText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', '_shared', 'webPush.ts'), 'utf8');
+
+    const selectsUserIdOnSubscriptions = /push_subscriptions[\s\S]{0,60}select\(['"]id, user_id, endpoint, p256dh, auth['"]\)/.test(sendPushText);
+    const looksUpBadgeFromProfiles =
+      /from\(['"]profiles['"]\)[\s\S]{0,120}select\(['"]id, unread_notification_count['"]\)/.test(sendPushText) &&
+      /\.in\(['"]id['"], recipientIds\)/.test(sendPushText);
+    const buildsPerUserBadgeMap = /badgeByUserId/.test(sendPushText) && /new Map/.test(sendPushText);
+    const readsBadgeAfterReroute = (() => {
+      const rerouteIdx = sendPushText.indexOf("mode === 'test' && !targetIsAdmin");
+      const badgeLookupIdx = sendPushText.indexOf('badgeByUserId = new Map');
+      return rerouteIdx !== -1 && badgeLookupIdx !== -1 && badgeLookupIdx > rerouteIdx;
+    })();
+    const includesBadgeInEachPayload = /const payload = \{ title: sendTitle, body: sendBody, url: deepLinkUrl, badge \}/.test(sendPushText);
+    record(
+      '[push/send-push-badge-static] send-push selects user_id on each subscription, looks up every FINAL recipient\'s (post-reroute) own live profiles.unread_notification_count, and includes that recipient\'s own badge in their own payload -- never a count borrowed from the original target',
+      selectsUserIdOnSubscriptions && looksUpBadgeFromProfiles && buildsPerUserBadgeMap && readsBadgeAfterReroute && includesBadgeInEachPayload,
+      JSON.stringify({ selectsUserIdOnSubscriptions, looksUpBadgeFromProfiles, buildsPerUserBadgeMap, readsBadgeAfterReroute, includesBadgeInEachPayload })
+    );
+
+    const payloadTypeCarriesBadge = /payload: \{ title: string; body: string; url: string; badge\?: number \}/.test(webPushSharedText);
+    record(
+      '[push/webpush-shared-badge-type-static] sendWebPush\'s own payload type carries an optional numeric badge field through to the real encrypted JSON body',
+      payloadTypeCarriesBadge,
+      JSON.stringify({ payloadTypeCarriesBadge })
+    );
+  }
+
+  // --- Static: admin-send-test-push never counts toward, or reads, the
+  // badge at all -- item 2's own "do NOT count the admin test
+  // notification," true by construction since this function never calls
+  // enqueue_push or touches unread_notification_count in any way.
+  {
+    const adminTestPushText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'admin-send-test-push', 'index.ts'), 'utf8');
+    const neverTouchesTheCounter = !/unread_notification_count/.test(adminTestPushText) && !/enqueue_push/.test(adminTestPushText);
+    record(
+      '[push/admin-test-never-counted-static] admin-send-test-push never references unread_notification_count or enqueue_push anywhere -- the admin test notification cannot count toward, or carry, the badge',
+      neverTouchesTheCounter,
+      JSON.stringify({ neverTouchesTheCounter })
+    );
+  }
+
+  // --- Static: public/sw.js's own setAppBadge call -- guarded by a real
+  // 'in navigator' support check (item 1's "where it is not supported, do
+  // nothing"), wrapped in try/catch (item 1's "never throw"), and run
+  // alongside showNotification inside the same event.waitUntil so a
+  // failure in one can never cancel the other.
+  {
+    const swText = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
+    const readsNumericBadgeFromPayload = /typeof parsed\.badge === 'number'/.test(swText);
+    const guardedBySupportCheck = /'setAppBadge' in navigator/.test(swText);
+    const wrappedInTryCatch = /try \{\s*badgePromise = navigator\.setAppBadge\(payload\.badge\)\.catch/.test(swText);
+    const bothPromisesAwaitedTogether = /event\.waitUntil\(Promise\.all\(\[showPromise, badgePromise\]\)\)/.test(swText);
+    record(
+      '[push/sw-set-app-badge-static] sw.js reads a numeric badge off the decrypted push payload, calls navigator.setAppBadge only where "setAppBadge" in navigator, wraps the call in try/catch, and awaits it alongside showNotification in the same event.waitUntil',
+      readsNumericBadgeFromPayload && guardedBySupportCheck && wrappedInTryCatch && bothPromisesAwaitedTogether,
+      JSON.stringify({ readsNumericBadgeFromPayload, guardedBySupportCheck, wrappedInTryCatch, bothPromisesAwaitedTogether })
+    );
+  }
+
+  // --- Static: the client half of item 4 -- resetUnreadNotificationBadge
+  // (webPushClient.ts) calls the real reset RPC and guards clearAppBadge
+  // the identical "in navigator" + try/catch shape, and App.tsx actually
+  // wires it to both real triggers (sign in, and visibilitychange ->
+  // visible), not just one of the two the brief names.
+  {
+    const webPushClientText = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'webPushClient.ts'), 'utf8');
+    const appText = fs.readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8');
+
+    const callsResetRpc = /supabase\.rpc\('reset_unread_notification_count'\)/.test(webPushClientText);
+    const guardsClearAppBadge = /'clearAppBadge' in navigator/.test(webPushClientText);
+    const neverThrows = /export async function resetUnreadNotificationBadge[\s\S]*?\n\}/.test(webPushClientText) &&
+      (webPushClientText.match(/try \{/g) || []).length >= 2; // one around the RPC, one around clearAppBadge
+    record(
+      '[push/client-reset-badge-static] resetUnreadNotificationBadge calls the real reset RPC and guards navigator.clearAppBadge the same "in navigator" + try/catch shape as sw.js\'s own setAppBadge call, never throwing',
+      callsResetRpc && guardsClearAppBadge && neverThrows,
+      JSON.stringify({ callsResetRpc, guardsClearAppBadge, neverThrows })
+    );
+
+    const wiredOnSignIn = /resetUnreadNotificationBadge\(\);\s*const onVisibilityChange/.test(appText);
+    const wiredOnVisibilityChange =
+      /document\.visibilityState === 'visible'\) resetUnreadNotificationBadge\(\)/.test(appText) &&
+      /addEventListener\('visibilitychange', onVisibilityChange\)/.test(appText);
+    record(
+      '[push/client-reset-wiring-static] App.tsx calls resetUnreadNotificationBadge both on sign in and on every real visibilitychange -> visible, matching item 4\'s own "opens the app (or brings it back to the front)"',
+      wiredOnSignIn && wiredOnVisibilityChange,
+      JSON.stringify({ wiredOnSignIn, wiredOnVisibilityChange })
+    );
+  }
+
+  // Stubs the Badging API (confirmed absent from this sandbox's own
+  // headless Chromium -- 'setAppBadge'/'clearAppBadge' are both false in
+  // navigator here, the same documented class of gap as PushManager
+  // never reaching a real push service) the same way stubPushManagerSubscribe
+  // already stands in for a different unsupported-in-this-sandbox API --
+  // a plain assignment onto the real navigator object, confirmed working
+  // directly before relying on it here.
+  async function stubAppBadgeApi(page) {
+    await page.addInitScript(() => {
+      window.__appBadgeSetCalls = [];
+      window.__appBadgeClearCalls = 0;
+      navigator.setAppBadge = function (n) {
+        window.__appBadgeSetCalls.push(n);
+        return Promise.resolve();
+      };
+      navigator.clearAppBadge = function () {
+        window.__appBadgeClearCalls++;
+        return Promise.resolve();
+      };
+    });
+  }
+
+  // Lets a check flip document.visibilityState and dispatch the real
+  // event App.tsx's own listener reacts to -- document.visibilityState is
+  // normally tied to the real OS window and can't be driven directly from
+  // Playwright, so this shadows the getter on the document instance
+  // itself (configurable, same technique forcePushPermissionDefaultThen
+  // Granted already uses for Notification.permission) and exposes a
+  // window-level setter the test can call from page.evaluate.
+  async function stubDocumentVisibility(page, initial = 'visible') {
+    await page.addInitScript((initialState) => {
+      let state = initialState;
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => state,
+      });
+      window.__setDocVisibility = (next) => {
+        state = next;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+    }, initial);
+  }
+
+  // --- Behavioral: item 4, end to end against the real, unmodified
+  // App.tsx effect -- a fresh sign in resets the real server count and
+  // clears the real device badge; going to the background alone does
+  // neither; coming back to the front does both again.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await stubAppBadgeApi(page);
+    await stubDocumentVisibility(page, 'visible');
+    await setupMocks(page, USER_ID);
+    await registerPushProfileFixture(page);
+    let resetRpcCallCount = 0;
+    await page.route('**/rest/v1/rpc/reset_unread_notification_count*', (route) => {
+      resetRpcCallCount++;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const resetCountAfterSignIn = resetRpcCallCount;
+    const clearCountAfterSignIn = await page.evaluate(() => window.__appBadgeClearCalls);
+
+    // Going to the background alone must not fire a second reset -- only
+    // a real transition BACK to visible should.
+    await page.evaluate(() => window.__setDocVisibility('hidden'));
+    await page.waitForTimeout(200);
+    const resetCountAfterHidden = resetRpcCallCount;
+    const clearCountAfterHidden = await page.evaluate(() => window.__appBadgeClearCalls);
+
+    await page.evaluate(() => window.__setDocVisibility('visible'));
+    await page.waitForTimeout(200);
+    const resetCountAfterForeground = resetRpcCallCount;
+    const clearCountAfterForeground = await page.evaluate(() => window.__appBadgeClearCalls);
+
+    record(
+      '[push/badge-reset-on-sign-in] a fresh sign in calls the real reset_unread_notification_count RPC and navigator.clearAppBadge at least once',
+      resetCountAfterSignIn >= 1 && clearCountAfterSignIn >= 1,
+      JSON.stringify({ resetCountAfterSignIn, clearCountAfterSignIn })
+    );
+    record(
+      '[push/badge-reset-not-on-hidden] going to the background alone never fires a second reset -- only a real transition back to visible does',
+      resetCountAfterHidden === resetCountAfterSignIn && clearCountAfterHidden === clearCountAfterSignIn,
+      JSON.stringify({ resetCountAfterSignIn, resetCountAfterHidden, clearCountAfterSignIn, clearCountAfterHidden })
+    );
+    record(
+      '[push/badge-reset-on-foreground] coming back to the front (visibilitychange -> visible) resets the count and clears the badge again',
+      resetCountAfterForeground > resetCountAfterHidden && clearCountAfterForeground > clearCountAfterHidden,
+      JSON.stringify({ resetCountAfterHidden, resetCountAfterForeground, clearCountAfterHidden, clearCountAfterForeground })
+    );
+
+    await context.close();
+  }
+
   await browser.close();
   console.log('\n=== SUMMARY ===');
   const failed = results.filter((r) => !r.pass);

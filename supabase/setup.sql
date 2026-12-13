@@ -4301,6 +4301,15 @@ alter table public.profiles
     'new_wod', false
   );
 
+-- CHECKPOINT 3 TUNE UP 1 (migration_055): the real home screen app icon
+-- badge number -- see migration_055.sql's own top comment for the full
+-- reasoning (one plain counter, incremented inside enqueue_push for a
+-- fixed list of countable types, read live by process_push_outbox_if_due
+-- into each dispatch's own payload, zeroed by reset_unread_notification_
+-- count on app open/foreground).
+alter table public.profiles
+  add column if not exists unread_notification_count integer not null default 0 check (unread_notification_count >= 0);
+
 -- ----------------------------------------------------------------------------
 -- 2. push_subscriptions -- one row per real browser PushSubscription, so a
 -- member can have several devices. `endpoint` is globally unique (the
@@ -4498,6 +4507,11 @@ $$;
 -- per-recipient loop), and quiet hours (section 7). The actual insert's
 -- own `on conflict ... do nothing` is "nothing is ever sent twice."
 -- ----------------------------------------------------------------------------
+-- CHECKPOINT 3 TUNE UP 1 (migration_055): also increments profiles.
+-- unread_notification_count the instant a countable notification is
+-- genuinely inserted (never on an early return above, never on an
+-- on-conflict no-op) -- see migration_055.sql's own top comment for the
+-- full reasoning and the exact counted-type list.
 create or replace function public.enqueue_push(
   p_user_id uuid,
   p_type text,
@@ -4517,6 +4531,7 @@ set search_path = public
 as $$
 declare
   v_final_scheduled timestamptz;
+  v_inserted_id uuid;
 begin
   if p_actor_user_id is not null and p_actor_user_id = p_user_id then
     return;
@@ -4532,7 +4547,14 @@ begin
 
   insert into public.push_outbox (user_id, type, title, body, url, dedupe_key, urgent, scheduled_for)
   values (p_user_id, p_type, p_title, p_body, p_url, p_dedupe_key, p_urgent, v_final_scheduled)
-  on conflict (user_id, dedupe_key) do nothing;
+  on conflict (user_id, dedupe_key) do nothing
+  returning id into v_inserted_id;
+
+  if v_inserted_id is not null
+     and p_type in ('reply', 'mention', 'announcement', 'class_canceled', 'class_changed', 'new_cow', 'new_wod')
+  then
+    update public.profiles set unread_notification_count = unread_notification_count + 1 where id = p_user_id;
+  end if;
 end;
 $$;
 
@@ -4658,6 +4680,21 @@ begin
   end loop;
 end;
 $$;
+
+-- CHECKPOINT 3 TUNE UP 1 (migration_055): item 4's own server-side half --
+-- called the instant the app opens or comes back to the front (see
+-- src/lib/webPushClient.ts's resetUnreadNotificationBadge, wired in
+-- App.tsx). auth.uid()-scoped only, never a passed-in target.
+create or replace function public.reset_unread_notification_count()
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  update public.profiles set unread_notification_count = 0 where id = auth.uid();
+$$;
+
+grant execute on function public.reset_unread_notification_count() to authenticated;
 
 -- ----------------------------------------------------------------------------
 -- 10. increment_announcement_reach -- send-push (service-role) calls this
