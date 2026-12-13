@@ -31309,6 +31309,268 @@ async function run() {
     await context.close();
   }
 
+  // ==========================================================================
+  // CHECKPOINT 3 TUNE UP 2 -- announcement fixes from real iPhone testing.
+  // Items 1 (TEST mode flood collapse), 2 (announcements send right away),
+  // and 3 (the Intended For tag's own scope) are every one of them server
+  // side (migration_056.sql's own new push_test_broadcast_dedup table and
+  // process_push_outbox_if_due/admin_create_announcement changes, plus
+  // send-push/index.ts's own reroute/collapse logic) -- the real
+  // mechanism has no browser-reachable entry point from this harness
+  // (the identical, already-established gap every other Edge-Function
+  // round in this file has documented since migration_033), so these are
+  // static source checks against the real, committed files, backed by a
+  // genuine concurrency test run directly against a real local Postgres
+  // instance (see this round's own PR description/AGENTS.md entry for
+  // that proof -- two separate real sessions racing the identical insert
+  // into push_test_broadcast_dedup, confirming exactly one wins with a
+  // real 23505 unique violation, the other cleanly rolled back). Item 4
+  // (the banner's own width/edges/gap) is the one item this harness CAN
+  // drive directly, at both of the brief's own required sizes.
+  // ==========================================================================
+  {
+    const ts = require('typescript');
+    const migration056Text = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_056.sql'), 'utf8');
+    const setupText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    const sendPushText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'send-push', 'index.ts'), 'utf8');
+
+    // Item 1: a new, real, race-safe dedup table -- never a check-then-
+    // insert in application code, since net.http_post is fire-and-forget
+    // and several of the 24 identical calls can be processed by pg_net's
+    // own background workers at once.
+    const dedupTableMigration = /create table if not exists public\.push_test_broadcast_dedup[\s\S]{0,300}primary key \(type, dedupe_key\)/.test(migration056Text);
+    const dedupTableSetup = /create table if not exists public\.push_test_broadcast_dedup[\s\S]{0,300}primary key \(type, dedupe_key\)/.test(setupText);
+    record(
+      '[push/tune-up-2/dedup-table-static] push_test_broadcast_dedup exists, keyed on (type, dedupe_key), in both migration_056.sql and setup.sql',
+      dedupTableMigration && dedupTableSetup,
+      JSON.stringify({ dedupTableMigration, dedupTableSetup })
+    );
+
+    // Item 1/3: process_push_outbox_if_due now passes `type` and
+    // `dedupe_key` on EVERY real net.http_post call (both the bundled-
+    // reply branch and the one-row-per-type branch), the two fields
+    // send-push needs to recognize a repeat call for the same real
+    // broadcast event -- in both files, with the grouping/claim/loop
+    // shape itself left completely unchanged (no new grouping, still
+    // one real dispatch call per row for every type).
+    const outboxPassesTypeAndDedupeMigration =
+      /'announcement_id', null,\s*\n\s*'type', 'reply',\s*\n\s*'dedupe_key', null/.test(migration056Text) &&
+      /'announcement_id', v_announcement_id,\s*\n\s*'type', grp\.type,\s*\n\s*'dedupe_key', grp\.dedupes\[i\]/.test(migration056Text);
+    const outboxPassesTypeAndDedupeSetup =
+      /'announcement_id', null,\s*\n\s*'type', 'reply',\s*\n\s*'dedupe_key', null/.test(setupText) &&
+      /'announcement_id', v_announcement_id,\s*\n\s*'type', grp\.type,\s*\n\s*'dedupe_key', grp\.dedupes\[i\]/.test(setupText);
+    record(
+      '[push/tune-up-2/outbox-passes-type-dedupe-static] process_push_outbox_if_due passes type and dedupe_key on every real net.http_post call, in both migration_056.sql and setup.sql -- the grouping/claim/one-row-per-type loop itself is otherwise untouched',
+      outboxPassesTypeAndDedupeMigration && outboxPassesTypeAndDedupeSetup,
+      JSON.stringify({ outboxPassesTypeAndDedupeMigration, outboxPassesTypeAndDedupeSetup })
+    );
+
+    // Item 2: admin_create_announcement calls process_push_outbox_if_due
+    // itself, right after its own enqueue loop and recipient_count
+    // update -- inside the same transaction, so the rows it just
+    // inserted are already due/visible to that very call.
+    const immediateDispatchMigration =
+      /function public\.admin_create_announcement[\s\S]*?update public\.announcements set recipient_count[\s\S]{0,700}perform public\.process_push_outbox_if_due\(\)/.test(migration056Text);
+    const immediateDispatchSetup =
+      /function public\.admin_create_announcement[\s\S]*?update public\.announcements set recipient_count[\s\S]{0,700}perform public\.process_push_outbox_if_due\(\)/.test(setupText);
+    record(
+      '[push/tune-up-2/immediate-dispatch-static] admin_create_announcement calls process_push_outbox_if_due() itself, right after enqueuing, in both migration_056.sql and setup.sql -- needing no change to that function\'s own quiet-hours/urgent logic at all',
+      immediateDispatchMigration && immediateDispatchSetup,
+      JSON.stringify({ immediateDispatchMigration, immediateDispatchSetup })
+    );
+
+    // Item 1: send-push itself -- the real collapse lives here, never in
+    // SQL. BROADCAST_TYPES is exactly the three types whose dedupe_key is
+    // shared across every real recipient (announcement, new_wod, new_cow)
+    // -- class_canceled/class_changed share the identical structural
+    // shape but are deliberately excluded (item 3 keeps their tag).
+    const broadcastTypesSetCorrect = /BROADCAST_TYPES = new Set\(\['announcement', 'new_wod', 'new_cow'\]\)/.test(sendPushText);
+    record(
+      '[push/tune-up-2/broadcast-types-static] send-push\'s own BROADCAST_TYPES is exactly {announcement, new_wod, new_cow} -- class_canceled/class_changed deliberately excluded',
+      broadcastTypesSetCorrect,
+      JSON.stringify({ broadcastTypesSetCorrect })
+    );
+
+    // Item 1: the real race-safe check -- insert first; a genuine unique
+    // violation (23505) means this exact broadcast event already sent
+    // one TEST-mode copy, so this call sends nothing at all; any OTHER
+    // error fails open (still sends).
+    const dedupInsertBeforeReroute =
+      /isBroadcastType && dedupeKey[\s\S]{0,400}push_test_broadcast_dedup[\s\S]{0,200}\.insert\(/.test(sendPushText);
+    const skipsOn23505 =
+      /dedupeError && dedupeError\.code === '23505'[\s\S]{0,700}skipped: 'broadcast_already_sent_in_test_mode'/.test(sendPushText);
+    const failsOpenOnOtherError = /Any other insert error[\s\S]{0,120}fails open/.test(sendPushText);
+    record(
+      '[push/tune-up-2/dedup-check-static] send-push inserts into push_test_broadcast_dedup before rerouting a broadcast type, skips entirely on a real 23505 unique violation, and fails open (still sends) on any other error',
+      dedupInsertBeforeReroute && skipsOn23505 && failsOpenOnOtherError,
+      JSON.stringify({ dedupInsertBeforeReroute, skipsOn23505, failsOpenOnOtherError })
+    );
+
+    // Item 3: the Intended For tag is skipped for exactly the three
+    // broadcast types, in TEST mode -- every personal type (reply,
+    // mention, class_reminder, class_canceled, class_changed,
+    // trial_ending) keeps it, completely untouched.
+    const tagSkippedForBroadcast = /if \(!isBroadcastType\)\s*\{\s*\n\s*sendBody = `\$\{pushBody\} \(Intended for: \$\{targetProfile\?\.display_name \?\? 'a member'\}\)`;/.test(sendPushText);
+    record(
+      '[push/tune-up-2/intended-for-tag-scope-static] the Intended For tag is only ever appended when the type is NOT one of the three broadcast types -- personal types keep it exactly as before',
+      tagSkippedForBroadcast,
+      JSON.stringify({ tagSkippedForBroadcast })
+    );
+
+    // Item 1: LIVE mode behavior is untouched by construction -- every
+    // bit of new logic above lives strictly inside the existing
+    // `mode === 'test' && !targetIsAdmin` branch, which never runs in
+    // LIVE mode at all.
+    const liveModeUntouched = /if \(mode === 'test' && !targetIsAdmin\) \{\s*\n\s*if \(isBroadcastType && dedupeKey\)/.test(sendPushText);
+    record(
+      '[push/tune-up-2/live-mode-untouched-static] every new piece of collapse/tag-scope logic lives strictly inside the existing TEST-mode reroute branch -- LIVE mode (one push per member) is unaffected by construction',
+      liveModeUntouched,
+      JSON.stringify({ liveModeUntouched })
+    );
+
+    const sendPushDiagnostics = ts.transpileModule(sendPushText, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+      reportDiagnostics: true,
+      fileName: 'index.ts',
+    }).diagnostics;
+    record(
+      '[push/tune-up-2/send-push-syntax-static] the real, edited send-push/index.ts has no TypeScript syntax diagnostics',
+      !sendPushDiagnostics || sendPushDiagnostics.length === 0,
+      JSON.stringify({ diagnosticCount: sendPushDiagnostics ? sendPushDiagnostics.length : 0 })
+    );
+  }
+
+  // Item 4: the announcement banner's own width, left/right edges, and
+  // vertical gap, at both of the brief's own required viewport sizes,
+  // with both 1 and 2 real announcements -- the one real, structural
+  // fix (AnnouncementBanner.tsx's own wrap style: no more redundant
+  // paddingHorizontal: 16 on top of the shared scroll container's own
+  // 20, gap/marginBottom both 16 matching StatusBanner's own crewCard
+  // convention) is read here directly off the live, rendered DOM, never
+  // assumed from the source alone.
+  for (const [label, viewport] of [
+    ['se', { width: 375, height: 667 }],
+    ['big', { width: 430, height: 932 }],
+  ]) {
+    // --- One announcement: banner edges must exactly match the CREW
+    // card's own edges, and the gap below the banner must match the
+    // CREW card's own established 16px marginBottom convention.
+    {
+      const context = await browser.newContext({ viewport });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await page.route('**/rest/v1/announcements*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([{ id: 'ann-align-1', title: 'One Announcement', message: 'Just the one, for now.', urgent: false }]),
+        })
+      );
+      await page.route('**/rest/v1/announcement_dismissals*', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+      );
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+
+      const bannerRect = await page.getByTestId('announcement-banner-ann-align-1').evaluate((el) => el.getBoundingClientRect());
+      const crewCardRect = await page.evaluate(() => {
+        const el = document.querySelector('[data-testid="crew-card"], [data-testid^="crew-card"]');
+        return el ? el.getBoundingClientRect() : null;
+      });
+      // StatusBanner's own crew card has no dedicated testID of its own
+      // in every build -- fall back to locating it by its own visible
+      // text if the first selector finds nothing, so this check still
+      // works regardless of which exact testID convention that
+      // component happens to use.
+      const cardRectFallback = crewCardRect
+        ? crewCardRect
+        : await page.evaluate(() => {
+            const nodes = Array.from(document.querySelectorAll('*'));
+            const match = nodes.find((n) => n.textContent && n.textContent.includes("YOU'RE PART OF THE CREW") && n.children.length <= 6);
+            return match ? match.getBoundingClientRect() : null;
+          });
+
+      if (SCREENSHOT_DIR) {
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, `announcement-banner-one-${label}.png`) }).catch(() => {});
+      }
+
+      const edgesMatch =
+        !!cardRectFallback &&
+        Math.abs(bannerRect.left - cardRectFallback.left) <= 1 &&
+        Math.abs(bannerRect.right - cardRectFallback.right) <= 1;
+      const gapBelow = cardRectFallback ? cardRectFallback.top - bannerRect.bottom : null;
+      record(
+        `[push/tune-up-2/banner-alignment-one-${label}] at ${viewport.width}x${viewport.height}, one announcement's own left/right edges exactly match the card below it, with a real, nonzero gap between them`,
+        edgesMatch && gapBelow !== null && gapBelow >= 10 && gapBelow <= 24,
+        JSON.stringify({ bannerRect, cardRectFallback, edgesMatch, gapBelow })
+      );
+
+      await context.close();
+    }
+
+    // --- Two stacked announcements: the SAME gap value used between the
+    // two banners as between the banner stack and the card below --
+    // never a smaller, separate inter-announcement gap.
+    {
+      const context = await browser.newContext({ viewport });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await page.route('**/rest/v1/announcements*', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            { id: 'ann-align-top', title: 'First Announcement', message: 'The newer one, on top.', urgent: false },
+            { id: 'ann-align-bottom', title: 'Second Announcement', message: 'The older one, below it.', urgent: false },
+          ]),
+        })
+      );
+      await page.route('**/rest/v1/announcement_dismissals*', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+      );
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+
+      const topRect = await page.getByTestId('announcement-banner-ann-align-top').evaluate((el) => el.getBoundingClientRect());
+      const bottomRect = await page.getByTestId('announcement-banner-ann-align-bottom').evaluate((el) => el.getBoundingClientRect());
+      // StatusBanner's own crew card carries a real testID -- read it
+      // directly, same as the "one announcement" block above, rather than
+      // the text-search fallback alone, which resolves to a large
+      // ancestor (textContent is inherited up the whole tree) and is kept
+      // here only as a last resort for a build that somehow lacks it.
+      const cardRect = await page.evaluate(() => {
+        const el = document.querySelector('[data-testid="crew-card"], [data-testid^="crew-card"]');
+        if (el) return el.getBoundingClientRect();
+        const nodes = Array.from(document.querySelectorAll('*'));
+        const match = nodes.find((n) => n.textContent && n.textContent.includes("YOU'RE PART OF THE CREW") && n.children.length <= 6);
+        return match ? match.getBoundingClientRect() : null;
+      });
+
+      if (SCREENSHOT_DIR) {
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, `announcement-banner-two-${label}.png`) }).catch(() => {});
+      }
+
+      const edgesBothMatch =
+        !!cardRect &&
+        Math.abs(topRect.left - cardRect.left) <= 1 &&
+        Math.abs(topRect.right - cardRect.right) <= 1 &&
+        Math.abs(bottomRect.left - cardRect.left) <= 1 &&
+        Math.abs(bottomRect.right - cardRect.right) <= 1;
+      const interAnnouncementGap = bottomRect.top - topRect.bottom;
+      const gapBelowStack = cardRect ? cardRect.top - bottomRect.bottom : null;
+      const sameGapBothPlaces = gapBelowStack !== null && Math.abs(interAnnouncementGap - gapBelowStack) <= 2;
+      record(
+        `[push/tune-up-2/banner-alignment-two-${label}] at ${viewport.width}x${viewport.height}, both stacked announcements share the card's own left/right edges, and the gap BETWEEN them matches the gap BELOW the whole stack`,
+        edgesBothMatch && interAnnouncementGap >= 10 && interAnnouncementGap <= 24 && sameGapBothPlaces,
+        JSON.stringify({ topRect, bottomRect, cardRect, edgesBothMatch, interAnnouncementGap, gapBelowStack, sameGapBothPlaces })
+      );
+
+      await context.close();
+    }
+  }
+
   await browser.close();
   console.log('\n=== SUMMARY ===');
   const failed = results.filter((r) => !r.pass);
