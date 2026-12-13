@@ -101,3 +101,27 @@ verify_jwt = false
 # admin-only gate as admin-send-test-email above.
 [functions.resync-lead-magnet-signups]
 verify_jwt = true
+
+# CHECKPOINT 3, item 2b: the app reads the VAPID public key from here at
+# runtime (never a hardcoded value) — public on purpose, no login
+# required. A VAPID public key is, by its own design, safe for anyone to
+# see; only VAPID_PRIVATE_KEY is a secret, and this function never reads
+# or returns it.
+[functions.get-vapid-public-key]
+verify_jwt = false
+
+# CHECKPOINT 3, item 2c: PUSH SETUP's own status readout — same admin-only
+# gate as admin-send-test-email above.
+[functions.push-admin-status]
+verify_jwt = true
+
+# CHECKPOINT 3, item 2c: PUSH SETUP's own SEND TEST TO MY DEVICES button —
+# same admin-only gate as admin-send-test-email above.
+[functions.admin-send-test-push]
+verify_jwt = true
+
+# CHECKPOINT 3, item 1d/3: migration_054.sql's own process_push_outbox_if_due()
+# pg_cron sweep calls this over pg_net, never a signed-in member — same
+# shared-secret shape as notify-new-signup/send-weekly-release-email above.
+[functions.send-push]
+verify_jwt = false

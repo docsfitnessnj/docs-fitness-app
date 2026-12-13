@@ -321,6 +321,23 @@ async function sendTrialEndingReminderIfDue(admin: SupabaseAdmin, subscription: 
       .select('user_id');
     if (!claimed || claimed.length === 0) return;
 
+    // CHECKPOINT 3, item 4: "Trial Ending: same timing as the existing
+    // trial ending email" -- the claim just above is the one real gate
+    // both the email and the push share, so this has to fire from the
+    // SAME guarded moment the email does, not only from
+    // migration_054.sql's own daily cron backstop (send_trial_ending_
+    // reminders_if_due) -- that backstop alone would have left the push
+    // lagging the email by up to a full day whenever this real-time
+    // webhook path is the one that actually claims it. Best effort,
+    // wrapped on its own, so a push failure can never block the email
+    // (or the other way around) -- matching this whole function's own
+    // "a failure anywhere in this block only ever logs" rule.
+    try {
+      await admin.rpc('enqueue_trial_ending_push', { p_user_id: userId });
+    } catch (pushErr) {
+      console.error('stripe-webhook: trial reminder push enqueue failed for', userId, pushErr);
+    }
+
     const { data: authUser } = await admin.auth.admin.getUserById(userId);
     const email = authUser?.user?.email;
     if (!email) {

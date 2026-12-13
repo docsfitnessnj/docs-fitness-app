@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ModalHeader } from '../components/ModalHeader';
 import { SaveConfirmation } from '../components/SaveConfirmation';
 import { useEmail } from '../context/EmailContext';
+import { usePush } from '../context/PushContext';
 import { showAlert } from '../lib/alert';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 import { useSaveConfirmation } from '../lib/useSaveConfirmation';
@@ -35,8 +36,11 @@ type SendState = 'idle' | 'sending' | 'sent' | 'error';
 // exact same template the real Sunday send uses.
 export function EmailAdminScreen({ visible, onClose }: Props) {
   const email = useEmail();
+  const push = usePush();
   const [modePending, setModePending] = useState(false);
   const modeSaveConfirm = useSaveConfirmation();
+  const [pushModePending, setPushModePending] = useState(false);
+  const pushModeSaveConfirm = useSaveConfirmation();
   const [sendState, setSendState] = useState<SendState>('idle');
   const [sendError, setSendError] = useState<string | null>(null);
   const [sentWeekLabel, setSentWeekLabel] = useState<string | null>(null);
@@ -79,6 +83,38 @@ export function EmailAdminScreen({ visible, onClose }: Props) {
     // LIVE -> TEST needs no confirmation -- turning the safety switch back
     // on is never the risky direction.
     doSetMode('test');
+  };
+
+  const doSetPushMode = async (next: 'test' | 'live') => {
+    setPushModePending(true);
+    pushModeSaveConfirm.start();
+    const result = await push.setMode(next);
+    setPushModePending(false);
+    if (result.error) {
+      pushModeSaveConfirm.fail(result.error);
+      showAlert("Couldn't Save", result.error);
+      return;
+    }
+    pushModeSaveConfirm.succeed();
+  };
+
+  const togglePushMode = () => {
+    if (push.mode === 'test') {
+      // CHECKPOINT 3, item 3: PUSH TEST MODE, same shape as EMAIL TEST
+      // MODE above -- default TEST, and flipping to LIVE is the one
+      // direction that actually arms a real send to real members' real
+      // devices. Doc flips this at launch. Do not flip it.
+      showAlert(
+        'Switch Push To LIVE?',
+        'Real members will start getting real notifications on their own devices. This is not a drill. Switch to LIVE?',
+        [
+          { text: 'CANCEL', style: 'cancel' },
+          { text: 'SWITCH TO LIVE', style: 'destructive', onPress: () => doSetPushMode('live') },
+        ]
+      );
+      return;
+    }
+    doSetPushMode('test');
   };
 
   const sendTestEmail = async () => {
@@ -183,6 +219,32 @@ export function EmailAdminScreen({ visible, onClose }: Props) {
         </Pressable>
         <View style={styles.saveConfirmWrap}>
           <SaveConfirmation state={modeSaveConfirm.state} errorMessage={modeSaveConfirm.errorMessage} />
+        </View>
+
+        <Pressable
+          style={[styles.masterToggleRow, pushModePending && styles.disabled]}
+          disabled={pushModePending}
+          onPress={togglePushMode}
+          testID="push-test-mode-toggle"
+        >
+          <Toggle on={push.mode === 'live'} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.masterToggleTitle}>PUSH TEST MODE</Text>
+            <Text style={styles.masterToggleSubtext}>
+              TEST reroutes every notification meant for a member to every admin's own devices instead, with a [TEST]
+              title and a note showing who it would have gone to. No member ever receives anything. LIVE sends for
+              real.
+            </Text>
+          </View>
+          <Text
+            style={[styles.masterToggleState, push.mode === 'live' ? styles.masterToggleStateLive : styles.masterToggleStateOff]}
+            testID="push-test-mode-label"
+          >
+            {push.mode === 'live' ? 'LIVE' : 'TEST'}
+          </Text>
+        </Pressable>
+        <View style={styles.saveConfirmWrap}>
+          <SaveConfirmation state={pushModeSaveConfirm.state} errorMessage={pushModeSaveConfirm.errorMessage} />
         </View>
 
         <Text style={styles.sectionHeading}>SEND TEST EMAIL</Text>

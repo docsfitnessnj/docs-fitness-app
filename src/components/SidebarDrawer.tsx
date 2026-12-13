@@ -39,6 +39,8 @@ type Props = {
   onOpenFoundingFiftyAdmin: () => void;
   onOpenEmailAdmin: () => void;
   onOpenSwitchoverAdmin: () => void;
+  onOpenPushSetup: () => void;
+  onOpenAnnouncements: () => void;
   onOpenContentLibrary: () => void;
   onOpenDocsInbox: () => void;
   onOpenInvite: () => void;
@@ -81,6 +83,8 @@ export function SidebarDrawer({
   onOpenFoundingFiftyAdmin,
   onOpenEmailAdmin,
   onOpenSwitchoverAdmin,
+  onOpenPushSetup,
+  onOpenAnnouncements,
   onOpenContentLibrary,
   onOpenDocsInbox,
   onOpenInvite,
@@ -251,6 +255,18 @@ export function SidebarDrawer({
             label: 'SWITCHOVER',
             icon: 'swap-horizontal-outline' as const,
             onPress: () => openNested(onOpenSwitchoverAdmin),
+          },
+          {
+            key: 'push-setup',
+            label: 'PUSH SETUP',
+            icon: 'notifications-outline' as const,
+            onPress: () => openNested(onOpenPushSetup),
+          },
+          {
+            key: 'announcements',
+            label: 'ANNOUNCEMENTS',
+            icon: 'megaphone-outline' as const,
+            onPress: () => openNested(onOpenAnnouncements),
           },
         ]
       : []),

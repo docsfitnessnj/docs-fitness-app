@@ -3,6 +3,7 @@ import { Image, Platform, ScrollView, StyleSheet, Text, View } from 'react-nativ
 import { AppPressable } from '../components/AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused, useNavigation, useRoute } from '@react-navigation/native';
+import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { Avatar } from '../components/Avatar';
 import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { CreatePostModal } from '../components/CreatePostModal';
@@ -635,6 +636,7 @@ export default function CommunityScreen() {
 
   return (
     <CommunityPullToRefresh onRefresh={handleRefresh}>
+      <AnnouncementBanner />
       <StatusBanner />
       <DateStrip
         week={days}

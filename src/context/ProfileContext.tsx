@@ -2,6 +2,8 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import { useAuth } from './AuthContext';
 import { useMembership } from './MembershipContext';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
+import { loadJSON, saveJSON } from '../lib/storage';
+import { DEFAULT_PUSH_PREFS, mergeLegacyLocalPrefs, PushPrefKey, PushPrefs } from '../lib/pushGate';
 
 export type HowTrain = 'online' | 'boathouse';
 
@@ -41,6 +43,10 @@ type ProfileRow = {
   // the same row). This is the authoritative signal for "has this account
   // ever trialed," read-only from the client — there is no setter here.
   hasUsedTrial: boolean;
+  // CHECKPOINT 3, item 1c: the eight real-push switches (profiles.push_
+  // prefs, migration_054.sql) -- see pushGate.ts's own top comment for
+  // why this is one jsonb column rather than eight separate booleans.
+  pushPrefs: PushPrefs;
 };
 
 const DEFAULT_PROFILE: ProfileRow = {
@@ -55,7 +61,19 @@ const DEFAULT_PROFILE: ProfileRow = {
   newsletterOptIn: false,
   weeklyEmailOptIn: true,
   hasUsedTrial: false,
+  pushPrefs: DEFAULT_PUSH_PREFS,
 };
+
+// CHECKPOINT 3, item 1c: "carry over any choices already saved on the
+// device" -- the old, local-storage-only notification switches
+// SettingsScreen.tsx used before this round, before they moved server
+// side. Read and merged onto the real server value exactly once per
+// device (gated by this flag), the first time the profile ever loads
+// successfully on it -- never again afterward, so a later, deliberate
+// server-side change on a DIFFERENT device is never clobbered back by
+// this device's own stale local copy on some future load.
+const PUSH_PREFS_MIGRATED_KEY = 'docsfitness.pushPrefsMigrated.v1';
+const LEGACY_NOTIFICATION_PREFS_KEY = 'docsfitness.notificationPrefs.v1';
 
 export type UpdateProfileInput = {
   name: string;
@@ -106,10 +124,13 @@ type ProfileContextValue = {
   // See ProfileRow.hasUsedTrial — read-only, no setter; permanently true
   // the moment a real trial has ever started on this account.
   hasUsedTrial: boolean;
+  // See ProfileRow.pushPrefs.
+  pushPrefs: PushPrefs;
   updateProfile: (input: UpdateProfileInput) => Promise<{ error: string | null }>;
   setHowTrain: (value: HowTrain) => Promise<void>;
   setNewsletterOptIn: (value: boolean) => Promise<void>;
   setWeeklyEmailOptIn: (value: boolean) => Promise<void>;
+  setPushPref: (key: PushPrefKey, value: boolean) => Promise<void>;
   setShowTomorrowsWorkout: (value: boolean) => Promise<void>;
   // Writes the tour's once-ever flag — true when the tour finishes or is
   // skipped (both read as "done"), false only from the admin dev-preview
@@ -199,7 +220,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
     supabase
       .from('profiles')
       .select(
-        'display_name, instagram_handle, favorite_quote, avatar_url, how_train, is_admin, show_tomorrows_workout, tour_completed_at, newsletter_opt_in, weekly_email_opt_in, has_used_trial'
+        'display_name, instagram_handle, favorite_quote, avatar_url, how_train, is_admin, show_tomorrows_workout, tour_completed_at, newsletter_opt_in, weekly_email_opt_in, has_used_trial, push_prefs'
       )
       .eq('id', user.id)
       .maybeSingle()
@@ -249,6 +270,44 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
             tourCompletedAt: data?.tour_completed_at ?? null,
           });
         }
+        // CHECKPOINT 3, item 1c: merge the real server value over the
+        // defaults (a partial/missing jsonb — an account that existed
+        // before this round's migration ran — still gets every key),
+        // then, exactly once per device, carry over whatever this device
+        // already had saved locally from before these switches moved
+        // server side. Writing the migrated result straight back to the
+        // server (fire-and-forget, same posture as every other best-
+        // effort write in this file) is what makes "carry over" durable
+        // rather than a one-time local illusion that a later refetch or a
+        // different device would never see.
+        const serverPushPrefs: PushPrefs = { ...DEFAULT_PUSH_PREFS, ...((data?.push_prefs as Partial<PushPrefs> | null) ?? {}) };
+        let effectivePushPrefs = serverPushPrefs;
+        if (!isRefetch) {
+          const alreadyMigrated = loadJSON<boolean>(PUSH_PREFS_MIGRATED_KEY, false);
+          if (!alreadyMigrated) {
+            const legacy = loadJSON<{
+              newWod?: boolean;
+              newChallenge?: boolean;
+              commentsOnMyPosts?: boolean;
+              classReminders?: boolean;
+              trialEnding?: boolean;
+            } | null>(LEGACY_NOTIFICATION_PREFS_KEY, null);
+            const migrated = mergeLegacyLocalPrefs(serverPushPrefs, legacy);
+            effectivePushPrefs = migrated;
+            saveJSON(PUSH_PREFS_MIGRATED_KEY, true);
+            if (legacy) {
+              supabase
+                .from('profiles')
+                .update({ push_prefs: migrated })
+                .eq('id', user.id)
+                .then(() => {
+                  // Best-effort — this device's own in-memory value below
+                  // is already correct either way.
+                });
+            }
+          }
+        }
+
         setProfile({
           photoUri: data?.avatar_url ?? null,
           name: data?.display_name ?? '',
@@ -261,6 +320,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
           newsletterOptIn: data?.newsletter_opt_in ?? false,
           weeklyEmailOptIn: data?.weekly_email_opt_in ?? true,
           hasUsedTrial: data?.has_used_trial ?? false,
+          pushPrefs: effectivePushPrefs,
         });
         hasLoadedOnce.current = true;
         if (isRefetch) {
@@ -292,6 +352,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
       newsletterOptIn: profile.newsletterOptIn,
       weeklyEmailOptIn: profile.weeklyEmailOptIn,
       hasUsedTrial: profile.hasUsedTrial,
+      pushPrefs: profile.pushPrefs,
       updateProfile: async (input) => {
         if (!user) return { error: 'Not signed in.' };
         try {
@@ -381,6 +442,21 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
         const { error: updateError } = await supabase.from('profiles').update({ weekly_email_opt_in: value }).eq('id', user.id);
         if (updateError) {
           // Best-effort, same pattern as the others on this screen.
+        }
+      },
+      // CHECKPOINT 3, item 1c: writes the WHOLE push_prefs object back
+      // (never a partial jsonb merge) -- Postgres's own jsonb columns
+      // have no "set just this one key" update operator as simple as a
+      // plain column assignment, so the full, already-known object (this
+      // device's own current value with just this one key flipped) is
+      // what gets sent every time.
+      setPushPref: async (key, value) => {
+        if (!user) return;
+        const nextPrefs = { ...profile.pushPrefs, [key]: value };
+        setProfile((prev) => ({ ...prev, pushPrefs: nextPrefs }));
+        const { error: updateError } = await supabase.from('profiles').update({ push_prefs: nextPrefs }).eq('id', user.id);
+        if (updateError) {
+          // Best-effort, same pattern as every other toggle on this screen.
         }
       },
       markTourCompleted: async (completed) => {

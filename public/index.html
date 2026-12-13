@@ -2022,5 +2022,30 @@
         }
       })();
     </script>
+    <!-- CHECKPOINT 3, item 1a: register public/sw.js -- a plain relative
+         path, exactly like manifest.json's own start_url/scope ("./") and
+         every icon href in <head> above, so this resolves to the real
+         GitHub Pages base path (/docs-fitness-app/sw.js) and scope
+         (/docs-fitness-app/) without hardcoding either one here. Guarded
+         behind feature detection since the service worker API doesn't
+         exist on every browser this app still has to run correctly in
+         (desktop/Android Chrome and iOS 16.4+ Safari both have it; an
+         older iOS Safari simply never registers one, and the rest of the
+         app is already written to work with notifications entirely
+         absent -- see src/lib/pushGate.ts). Registered once, here, at
+         plain page load -- never re-registered anywhere else. -->
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('sw.js').catch(function () {
+            // A failed registration (an unsupported browser quirk, a
+            // blocked script) simply means push notifications won't work
+            // on this device -- never a reason to break the rest of the
+            // app, which is why this is a silent catch rather than a
+            // thrown error.
+          });
+        });
+      }
+    </script>
   </body>
 </html>

@@ -1,7 +1,9 @@
+import { useAuth } from '../context/AuthContext';
 import { ClassSession, useClassBookingData } from '../context/ClassBookingContext';
 import { useClassPack } from '../context/ClassPackContext';
 import { planLabel, useMembership } from '../context/MembershipContext';
 import { showAlert } from './alert';
+import { maybeShowPushPermissionPrompt } from './pushPermissionPrompt';
 import { startInPersonCheckout } from './stripeCheckout';
 
 // Tiers that book a class instantly, no payment gate — Doc's own account
@@ -29,6 +31,7 @@ export function useClassBooking() {
   const booking = useClassBookingData();
   const membership = useMembership();
   const classPack = useClassPack();
+  const { user } = useAuth();
 
   const hasUsedFirstClass = booking.sessions.some(
     (s) => booking.getMyBooking(s.id)?.paymentMethod === 'first_class_free'
@@ -83,6 +86,21 @@ export function useClassBooking() {
     // to it — its own universal paid gate below is unaffected.
     if (isFull(session)) return;
 
+    // CHECKPOINT 3, item 8a: "ask right after a member books their first
+    // class" — captured here, BEFORE the booking call, since
+    // booking.hasEverBooked flips true the moment this NEW booking lands
+    // and gets refetched; a snapshot taken after the fact could never
+    // tell "my first ever booking" apart from "my fifth." Only the three
+    // synchronous, in-app-confirmed success paths below (instant,
+    // pack_credit, first_class_free) ever reach this — a paid drop-in/
+    // Pilates booking is confirmed later, out of band, by Stripe's own
+    // webhook, with no single "booking just succeeded" moment inside this
+    // function to hang this ask on.
+    const wasFirstBooking = !booking.hasEverBooked;
+    const maybeAskForPush = () => {
+      if (wasFirstBooking && user) maybeShowPushPermissionPrompt(user.id);
+    };
+
     // Downbeach Pilates: universal paid gate, no other path at all.
     if (session.isGuestClass) {
       startPaidBooking(session, label, 'pilates_guest');
@@ -92,7 +110,13 @@ export function useClassBooking() {
     if (INSTANT_BOOK_TIERS.includes(membership.tier)) {
       booking.book(session.id, 'unlimited').then((result) => {
         if (result.ok) {
-          showAlert("YOU'RE IN", label);
+          // maybeAskForPush fires from the OK button's own onPress, never
+          // right alongside showAlert — AlertHost's button handler always
+          // calls close() before onPress(), so this reliably shows YOU'RE
+          // IN first and only asks about notifications once that's been
+          // dismissed, instead of one showAlert call instantly clobbering
+          // the other before either ever paints.
+          showAlert("YOU'RE IN", label, [{ text: 'OK', onPress: maybeAskForPush }]);
         } else if (result.code === 'CLASS_FULL') {
           // The client's own capacity check above just missed a real race
           // (someone else took the last spot a moment earlier) — still a
@@ -122,7 +146,9 @@ export function useClassBooking() {
           // — ClassPackContext has no way to learn that on its own, so this
           // is what keeps "X OF 10 CLASSES LEFT" from reading stale.
           classPack.refetch();
-          showAlert("YOU'RE IN", `${label}\n${remaining - 1} classes left`);
+          showAlert("YOU'RE IN", `${label}\n${remaining - 1} classes left`, [
+            { text: 'OK', onPress: maybeAskForPush },
+          ]);
         } else if (result.code === 'CLASS_FULL') {
           showAlert('Class Full', `${label} filled up just now. Try a different class.`);
         } else {
@@ -144,7 +170,9 @@ export function useClassBooking() {
           onPress: async () => {
             const result = await booking.book(session.id, 'first_class_free');
             if (result.ok) {
-              showAlert('Your First Class Is On Us', `You're in: ${label}.`);
+              showAlert('Your First Class Is On Us', `You're in: ${label}.`, [
+                { text: 'OK', onPress: maybeAskForPush },
+              ]);
             } else if (result.code === 'CLASS_FULL') {
               showAlert('Class Full', `${label} filled up just now. Try a different class, your free first class is still waiting.`);
             } else {

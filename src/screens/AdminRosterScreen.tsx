@@ -5,9 +5,60 @@ import { AppPressable } from '../components/AppPressable';
 import { ModalHeader } from '../components/ModalHeader';
 import { SaveConfirmation } from '../components/SaveConfirmation';
 import { useClassBookingData } from '../context/ClassBookingContext';
+import { showAlert } from '../lib/alert';
+import { getEasternParts } from '../lib/challengeSchedule';
 import { useSaveConfirmation } from '../lib/useSaveConfirmation';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 import { colors, fonts } from '../theme';
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+// CHECKPOINT 3, item 4's own admin half -- "when admin cancels a class or
+// changes its time, everyone booked on it gets told." Dates/times here
+// are plain Eastern wall clock values, matching session_date/
+// start_time_local themselves (migration_023) -- no UTC round trip at
+// all, unlike the Founding 50 window's own etDateStrOf/etTimeStrOf pair
+// (which converts a stored UTC instant), since this admin screen edits
+// those two plain local columns directly via admin_reschedule_class_
+// session(p_session_id, p_new_date date, p_new_time time). Prefilling
+// the two draft fields from the session's own real startAt (a derived
+// UTC instant, class_sessions.start_at) still needs a real Eastern-time
+// read, so Doc always sees the same wall clock values regardless of
+// which timezone her own device happens to be in.
+function etDateStrFromStartAt(startAtMs: number): string {
+  const p = getEasternParts(new Date(startAtMs));
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
+}
+function etTimeStrFromStartAt(startAtMs: number): string {
+  const p = getEasternParts(new Date(startAtMs));
+  const hour12 = p.hour % 12 === 0 ? 12 : p.hour % 12;
+  const ampm = p.hour < 12 ? 'AM' : 'PM';
+  return `${hour12}:${pad2(p.minute)} ${ampm}`;
+}
+
+// Same regex shape FoundingFiftyAdminScreen.tsx's own parseEtParts
+// already established for this exact "YYYY-MM-DD" + "H:MM AM/PM" admin
+// input convention -- case insensitive AM/PM, optional space before it.
+// Returns the plain 24-hour "HH:MM:00" string admin_reschedule_class_
+// session's own `time` parameter expects, or null for anything that
+// doesn't parse.
+function parseAdminDateStr(dateStr: string): string | null {
+  return /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim()) ? dateStr.trim() : null;
+}
+function parseAdminTimeStrTo24h(timeStr: string): string | null {
+  const m = timeStr.trim().match(/^(\d{1,2}):(\d{2})\s*([AaPp][Mm])$/);
+  if (!m) return null;
+  const [, h, mi, meridiem] = m;
+  let hour = Number(h);
+  const minute = Number(mi);
+  if (hour < 1 || hour > 12 || minute > 59) return null;
+  const isPM = meridiem.toUpperCase() === 'PM';
+  hour = hour % 12;
+  if (isPM) hour += 12;
+  return `${pad2(hour)}:${pad2(minute)}:00`;
+}
 
 type Props = {
   visible: boolean;
@@ -53,21 +104,188 @@ function paymentMethodLabel(method: string): string {
   }
 }
 
-function ClassRosterCard({ sessionId, label, dateLabel, capacity, bookedCount }: {
+// CHECKPOINT 3, item 4's own admin half: CANCEL CLASS and CHANGE TIME,
+// below the roster list in the same expanded card. Both call the real
+// admin_cancel_class_session/admin_reschedule_class_session RPCs
+// (migration_054) -- the actual notification to every booked member
+// fires from an ordinary AFTER UPDATE trigger on class_sessions itself
+// (notify_class_session_change), so this screen never has to send
+// anything directly; it just performs the real write and refetches.
+function CancelRescheduleControls({
+  sessionId,
+  startAt,
+  canceled,
+  onChanged,
+}: {
+  sessionId: string;
+  startAt: number;
+  canceled: boolean;
+  onChanged: () => void;
+}) {
+  const [rescheduling, setRescheduling] = useState(false);
+  const [draftDate, setDraftDate] = useState(() => etDateStrFromStartAt(startAt));
+  const [draftTime, setDraftTime] = useState(() => etTimeStrFromStartAt(startAt));
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  if (canceled) {
+    return (
+      <View style={styles.canceledBadge} testID={`roster-canceled-${sessionId}`}>
+        <Ionicons name="close-circle" size={14} color={colors.playingCardRed} />
+        <Text style={styles.canceledBadgeText}>CLASS CANCELED</Text>
+      </View>
+    );
+  }
+
+  const doCancel = async () => {
+    setBusy(true);
+    setActionError(null);
+    const { error } = await supabase.rpc('admin_cancel_class_session', { p_session_id: sessionId });
+    setBusy(false);
+    if (error) {
+      setActionError(error.message);
+      return;
+    }
+    onChanged();
+  };
+
+  const confirmCancel = (e: { stopPropagation: () => void }) => {
+    e.stopPropagation();
+    showAlert('Cancel This Class?', 'Everyone currently booked will be told right away.', [
+      { text: 'KEEP IT', style: 'cancel' },
+      { text: 'CANCEL CLASS', style: 'destructive', onPress: doCancel },
+    ]);
+  };
+
+  const saveReschedule = async (e: { stopPropagation: () => void }) => {
+    e.stopPropagation();
+    const newDate = parseAdminDateStr(draftDate);
+    const newTime = parseAdminTimeStrTo24h(draftTime);
+    if (!newDate || !newTime) {
+      setActionError('Enter the date as YYYY-MM-DD and the time as H:MM AM or H:MM PM.');
+      return;
+    }
+    setBusy(true);
+    setActionError(null);
+    const { error } = await supabase.rpc('admin_reschedule_class_session', {
+      p_session_id: sessionId,
+      p_new_date: newDate,
+      p_new_time: newTime,
+    });
+    setBusy(false);
+    if (error) {
+      setActionError(error.message);
+      return;
+    }
+    setRescheduling(false);
+    onChanged();
+  };
+
+  return (
+    <View style={styles.adminActions}>
+      {rescheduling ? (
+        <View style={styles.rescheduleForm}>
+          <Text style={styles.fieldHint}>DATE (YYYY-MM-DD)</Text>
+          <TextInput
+            value={draftDate}
+            onChangeText={setDraftDate}
+            style={styles.rescheduleInput}
+            placeholder="2026-01-15"
+            placeholderTextColor={colors.textMuted}
+            testID={`reschedule-date-${sessionId}`}
+          />
+          <Text style={styles.fieldHint}>TIME (H:MM AM OR PM)</Text>
+          <TextInput
+            value={draftTime}
+            onChangeText={setDraftTime}
+            style={styles.rescheduleInput}
+            placeholder="6:00 AM"
+            placeholderTextColor={colors.textMuted}
+            testID={`reschedule-time-${sessionId}`}
+          />
+          <View style={styles.adminButtonRow}>
+            <AppPressable
+              style={styles.adminButtonSecondary}
+              onPress={(e) => {
+                e.stopPropagation();
+                setRescheduling(false);
+                setActionError(null);
+              }}
+              testID={`reschedule-cancel-${sessionId}`}
+            >
+              <Text style={styles.adminButtonSecondaryText}>CANCEL</Text>
+            </AppPressable>
+            <AppPressable
+              style={[styles.adminButtonPrimary, busy && styles.disabled]}
+              disabled={busy}
+              onPress={saveReschedule}
+              testID={`reschedule-save-${sessionId}`}
+            >
+              <Text style={styles.adminButtonPrimaryText}>{busy ? 'SAVING...' : 'SAVE NEW TIME'}</Text>
+            </AppPressable>
+          </View>
+        </View>
+      ) : (
+        <View style={styles.adminButtonRow}>
+          <AppPressable
+            style={[styles.adminButtonSecondary, busy && styles.disabled]}
+            disabled={busy}
+            onPress={(e) => {
+              e.stopPropagation();
+              setRescheduling(true);
+            }}
+            testID={`reschedule-open-${sessionId}`}
+          >
+            <Text style={styles.adminButtonSecondaryText}>CHANGE TIME</Text>
+          </AppPressable>
+          <AppPressable
+            style={[styles.adminButtonDanger, busy && styles.disabled]}
+            disabled={busy}
+            onPress={confirmCancel}
+            testID={`cancel-class-${sessionId}`}
+          >
+            <Text style={styles.adminButtonDangerText}>CANCEL CLASS</Text>
+          </AppPressable>
+        </View>
+      )}
+      {actionError ? (
+        <Text style={styles.actionError} testID={`roster-action-error-${sessionId}`}>
+          {actionError}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function ClassRosterCard({ sessionId, label, dateLabel, startAt, capacity, bookedCount }: {
   sessionId: string;
   label: string;
   dateLabel: string;
+  startAt: number;
   capacity: number | null;
   bookedCount: number;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [roster, setRoster] = useState<RosterRow[] | null>(null);
+  const [canceled, setCanceled] = useState(false);
+
+  const loadCanceledStatus = () => {
+    supabase
+      .from('class_sessions')
+      .select('canceled')
+      .eq('id', sessionId)
+      .maybeSingle()
+      .then(({ data }) => setCanceled(!!(data as { canceled?: boolean } | null)?.canceled));
+  };
 
   useEffect(() => {
-    if (!expanded || roster !== null) return;
-    supabase
-      .rpc('admin_class_roster', { p_session_id: sessionId })
-      .then(({ data }) => setRoster((data as RosterRow[] | null) ?? []));
+    if (!expanded) return;
+    if (roster === null) {
+      supabase
+        .rpc('admin_class_roster', { p_session_id: sessionId })
+        .then(({ data }) => setRoster((data as RosterRow[] | null) ?? []));
+    }
+    loadCanceledStatus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expanded]);
 
@@ -110,6 +328,12 @@ function ClassRosterCard({ sessionId, label, dateLabel, capacity, bookedCount }:
               </View>
             ))
           )}
+          <CancelRescheduleControls
+            sessionId={sessionId}
+            startAt={startAt}
+            canceled={canceled}
+            onChanged={loadCanceledStatus}
+          />
         </View>
       )}
     </AppPressable>
@@ -533,6 +757,7 @@ export function AdminRosterScreen({ visible, onClose }: Props) {
                 sessionId={session.id}
                 label={`${new Date(session.startAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })} · ${session.className} · ${session.classType}`}
                 dateLabel={new Date(session.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+                startAt={session.startAt}
                 capacity={session.capacity}
                 bookedCount={session.bookedCount}
               />
@@ -824,5 +1049,98 @@ const styles = StyleSheet.create({
   monthPickerOptionTextActive: {
     color: colors.green,
     fontFamily: fonts.bodyBold,
+  },
+  canceledBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 10,
+  },
+  canceledBadgeText: {
+    color: colors.playingCardRed,
+    fontFamily: fonts.labelBold,
+    fontSize: 12,
+    letterSpacing: 0.5,
+  },
+  adminActions: {
+    marginTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: colors.background,
+    paddingTop: 12,
+  },
+  adminButtonRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  adminButtonSecondary: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: colors.green,
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  adminButtonSecondaryText: {
+    color: colors.green,
+    fontFamily: fonts.labelBold,
+    fontSize: 12,
+    letterSpacing: 0.5,
+  },
+  adminButtonPrimary: {
+    flex: 1,
+    backgroundColor: colors.green,
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  adminButtonPrimaryText: {
+    color: colors.white,
+    fontFamily: fonts.labelBold,
+    fontSize: 12,
+    letterSpacing: 0.5,
+  },
+  adminButtonDanger: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: colors.playingCardRed,
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  adminButtonDangerText: {
+    color: colors.playingCardRed,
+    fontFamily: fonts.labelBold,
+    fontSize: 12,
+    letterSpacing: 0.5,
+  },
+  disabled: {
+    opacity: 0.6,
+  },
+  rescheduleForm: {
+    gap: 6,
+  },
+  fieldHint: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 10,
+    letterSpacing: 0.5,
+    marginTop: 6,
+  },
+  rescheduleInput: {
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    color: colors.text,
+    fontFamily: fonts.body,
+    fontSize: 13,
+  },
+  actionError: {
+    color: colors.playingCardRed,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12,
+    marginTop: 8,
   },
 });

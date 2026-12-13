@@ -1,0 +1,38 @@
+import { APP_URL } from './emailLayout.ts';
+
+// CHECKPOINT 3, item 1a: turns the short, internal "where this points"
+// code every enqueue_push() call in migration_054.sql already carries
+// (see that file's own section 8 comment) into the real, absolute URL a
+// tapped notification actually opens. This is the one place that
+// translation happens -- send-push builds the real URL once, here, and
+// hands the finished string straight to the browser inside the encrypted
+// payload, so public/sw.js's own notificationclick handler never has to
+// know this internal shorthand exists at all, only how to open a URL.
+//
+// src/lib/notificationDeepLink.ts is this file's own client-side mirror --
+// it reads the SAME query-param shape (?notif=<kind>&id=<id>) back out
+// once the app actually loads, the identical module-load-time-read
+// pattern src/lib/pilatesDeepLink.ts already established for a different
+// deep link. Kept in sync by hand across this Deno/React-Native boundary,
+// the same documented reason APP_URL itself is a hand-kept literal rather
+// than a shared import.
+export function buildPushDeepLinkUrl(code: string | null | undefined): string {
+  if (!code) return APP_URL;
+  const [kind, id] = code.split(':');
+  switch (kind) {
+    case 'community':
+      return `${APP_URL}/?notif=community`;
+    case 'cow':
+      return `${APP_URL}/?notif=cow`;
+    case 'class':
+      return `${APP_URL}/?notif=class`;
+    case 'memberships':
+      return `${APP_URL}/?notif=memberships`;
+    case 'post':
+      return id ? `${APP_URL}/?notif=post&id=${encodeURIComponent(id)}` : `${APP_URL}/?notif=community`;
+    case 'announcement':
+      return id ? `${APP_URL}/?notif=announcement&id=${encodeURIComponent(id)}` : `${APP_URL}/?notif=community`;
+    default:
+      return APP_URL;
+  }
+}

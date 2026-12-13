@@ -3,6 +3,7 @@ import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from './AppPressable';
 import { ScreenOverlay } from './ScreenOverlay';
+import { useAuth } from '../context/AuthContext';
 import { APP_SHARE_URL } from '../lib/links';
 import {
   detectHomeScreenGuidePlatform,
@@ -12,6 +13,7 @@ import {
   setRemindLater,
   useBeforeInstallPromptEvent,
 } from '../lib/homeScreenGuideGate';
+import { maybeShowPushPermissionPrompt } from '../lib/pushPermissionPrompt';
 import { colors, fonts } from '../theme';
 
 // CHECKPOINT 2: ADD TO HOME SCREEN GUIDE.
@@ -53,6 +55,7 @@ type Props = {
 export function AddToHomeScreenGuideOverlay({ manualOpen, onCloseManual, onRequestOpen, onFullVisibleChange }: Props) {
   const [autoDismissed, setAutoDismissed] = useState(false);
   const platform = useMemo(() => detectHomeScreenGuidePlatform(), []);
+  const { user } = useAuth();
 
   // A plain exported constant from the gate module, not a hook -- see
   // that file's own top comment for why: it genuinely never changes for
@@ -81,6 +84,19 @@ export function AddToHomeScreenGuideOverlay({ manualOpen, onCloseManual, onReque
     resolveHomeScreenGuideTourBlock();
     setAutoDismissed(true);
     onCloseManual();
+    // CHECKPOINT 3, item 8b: ask right after I DID IT specifically, never
+    // after REMIND ME LATER — a member who just said "not yet" plainly
+    // isn't ready for a second ask in the same breath.
+    // maybeShowPushPermissionPrompt's own isPushSupported() guard safely
+    // no-ops wherever push genuinely isn't available yet (the common
+    // case right here: still in the same iOS Safari tab, not yet
+    // relaunched from the real home screen icon, where there's no
+    // PushManager at all until that happens) rather than firing a browser
+    // permission prompt that could never actually succeed there. On
+    // Android, or when this guide is reopened from the hamburger menu
+    // while already running standalone, push is already available the
+    // instant this fires and the real prompt shows right away.
+    if (!remindLater && user) maybeShowPushPermissionPrompt(user.id);
   };
 
   return (

@@ -38,6 +38,7 @@ import { DeckProgressProvider, useDeckProgress } from './src/context/DeckProgres
 import { ChallengeProvider } from './src/context/ChallengeContext';
 import { BadgeProvider } from './src/context/BadgeContext';
 import { EmailProvider } from './src/context/EmailContext';
+import { PushProvider } from './src/context/PushContext';
 import { FoundingFiftyProvider } from './src/context/FoundingFiftyContext';
 import { DocsInboxProvider } from './src/context/DocsInboxContext';
 import { ClassBookingProvider, useClassBookingData } from './src/context/ClassBookingContext';
@@ -73,7 +74,7 @@ import { useScheduleModalState } from './src/lib/scheduleModal';
 import { useMovementVaultModalState } from './src/lib/movementVaultModal';
 import { useDeckCardModalState } from './src/lib/deckCardModal';
 import { openCompletionShareCard } from './src/lib/completionShareCard';
-import { usePostDetailModalState } from './src/lib/postDetailModal';
+import { openPostDetail, usePostDetailModalState } from './src/lib/postDetailModal';
 import { useMemberProfileModalState } from './src/lib/memberProfileModal';
 import { openMemberships, useMembershipsModalState } from './src/lib/membershipsModal';
 import { useCheckoutRedirect } from './src/lib/checkoutRedirect';
@@ -91,6 +92,11 @@ import { useTabBarHeight } from './src/lib/tabBarHeight';
 import { useWebDocumentScroll } from './src/lib/webDocumentScroll';
 import { injectWebFocusStyles } from './src/lib/webFocusReset';
 import { navigateToTab, navigationRef } from './src/lib/navigationRef';
+import {
+  consumePushNotificationIntent,
+  hasPushNotificationIntent,
+  setPushNotificationLiveListener,
+} from './src/lib/notificationDeepLink';
 import { registerAppReset } from './src/lib/appReset';
 import { colors, fonts, DESKTOP_BREAKPOINT, LARGE_DESKTOP_BREAKPOINT } from './src/theme';
 
@@ -112,7 +118,9 @@ import { MessagesScreen } from './src/screens/MessagesScreen';
 import { MyWorkoutsScreen } from './src/screens/MyWorkoutsScreen';
 import { MembershipsScreen } from './src/screens/MembershipsScreen';
 import { AdminRosterScreen } from './src/screens/AdminRosterScreen';
+import { AnnouncementsScreen } from './src/screens/AnnouncementsScreen';
 import { EmailAdminScreen } from './src/screens/EmailAdminScreen';
+import { PushSetupScreen } from './src/screens/PushSetupScreen';
 import { SwitchoverScreen } from './src/screens/SwitchoverScreen';
 import { FoundingFiftyAdminScreen } from './src/screens/FoundingFiftyAdminScreen';
 import { CloseFriendsScreen } from './src/screens/CloseFriendsScreen';
@@ -657,6 +665,8 @@ function MainApp({
   const [foundingFiftyAdminOpen, setFoundingFiftyAdminOpen] = useState(false);
   const [emailAdminOpen, setEmailAdminOpen] = useState(false);
   const [switchoverAdminOpen, setSwitchoverAdminOpen] = useState(false);
+  const [pushSetupOpen, setPushSetupOpen] = useState(false);
+  const [announcementsOpen, setAnnouncementsOpen] = useState(false);
   // CHECKPOINT 2: ADD TO HOME SCREEN GUIDE -- the one manual trigger
   // (the hamburger drawer's own row, and the small reminder banner's own
   // tap target) shares this single piece of state; the FIRST automatic
@@ -763,13 +773,69 @@ function MainApp({
     setDocsInboxOpen(false);
     setScheduleOpen(false);
     setMovementVaultOpen(false);
+    setPushSetupOpen(false);
+    setAnnouncementsOpen(false);
     setMessagesDraft(undefined);
     onCloseMessages();
   };
 
+  // CHECKPOINT 3, item 1a: "tapping a notification opens the app straight
+  // to the right screen." notificationDeepLink.ts's own top comment
+  // describes the two delivery paths this one function has to handle --
+  // a brand new tab (read once at module load, consumed here the instant
+  // NavigationContainer's own onReady fires, the one deterministic signal
+  // that navigateToTab's real navigate() calls will actually do something
+  // rather than silently no-op against a not-yet-mounted navigator) and an
+  // already-open tab (told via public/sw.js's own postMessage, handled by
+  // the live listener registered below). closeAllOverlays runs first either
+  // way, since an already-open tab could have anything on screen -- the
+  // hamburger drawer, Settings, a locked-content prompt -- at the moment
+  // the tap actually arrives.
+  const handlePushNotificationIntent = () => {
+    const intent = consumePushNotificationIntent();
+    if (!intent) return;
+    closeAllOverlays();
+    if (intent.kind === 'post') {
+      navigateToTab('Community');
+      if (intent.id) openPostDetail(intent.id);
+    } else if (intent.kind === 'cow') {
+      navigateToTab('DocsCows');
+    } else if (intent.kind === 'memberships') {
+      // openMemberships(), not navigateToTab + a local setter -- this is
+      // the one "open from anywhere" module ref already built for exactly
+      // this, mirrored from the identical "unlock" prompts elsewhere in
+      // this file, and it stacks over whichever tab is already active
+      // without forcing a tab change of its own (matching
+      // useCheckoutRedirect's own identical, unmodified behavior a few
+      // lines above).
+      openMemberships('all');
+    } else {
+      // 'class', 'community', and 'announcement' all land correctly on
+      // Community: a class reminder's own server-side url code
+      // deliberately carries no session id at all (see migration_054.sql's
+      // schedule_class_reminder/notify_class_session_change -- there's no
+      // more specific "right screen" to target without one, and Community's
+      // own rolling date strip already shows the real class card for
+      // whichever near-term day the reminder is actually about); and an
+      // announcement has no separate detail screen of its own to open --
+      // its real "right screen" is the banner already pinned to the top of
+      // Community (AnnouncementBanner.tsx), per item 5's own spec.
+      navigateToTab('Community');
+    }
+  };
+
+  useEffect(() => {
+    setPushNotificationLiveListener(handlePushNotificationIntent);
+    return () => setPushNotificationLiveListener(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   return (
     <NavigationContainer
       ref={navigationRef}
+      onReady={() => {
+        if (hasPushNotificationIntent()) handlePushNotificationIntent();
+      }}
       onStateChange={(state) => {
         const route = state?.routes[state.index ?? 0];
         if (route) setActiveTab(route.name);
@@ -873,6 +939,8 @@ function MainApp({
           onOpenFoundingFiftyAdmin={() => setFoundingFiftyAdminOpen(true)}
           onOpenEmailAdmin={() => setEmailAdminOpen(true)}
           onOpenSwitchoverAdmin={() => setSwitchoverAdminOpen(true)}
+          onOpenPushSetup={() => setPushSetupOpen(true)}
+          onOpenAnnouncements={() => setAnnouncementsOpen(true)}
           onOpenContentLibrary={() => setContentLibraryOpen(true)}
           onOpenDocsInbox={() => setDocsInboxOpen(true)}
           onOpenInvite={() => setInviteOpen(true)}
@@ -992,6 +1060,7 @@ function MainApp({
             setSettingsOpen(false);
             openMemberships('all');
           }}
+          onOpenAddToHomeScreen={() => setHomeScreenGuideManualOpen(true)}
         />
       </ScreenOverlay>
       <ScreenOverlay visible={memberManagerOpen} fullBleed={sidebarOpen} topBasePadding={60}>
@@ -1005,6 +1074,12 @@ function MainApp({
       </ScreenOverlay>
       <ScreenOverlay visible={switchoverAdminOpen} fullBleed={sidebarOpen} topBasePadding={60}>
         <SwitchoverScreen visible={switchoverAdminOpen} onClose={() => setSwitchoverAdminOpen(false)} />
+      </ScreenOverlay>
+      <ScreenOverlay visible={pushSetupOpen} fullBleed={sidebarOpen} topBasePadding={60}>
+        <PushSetupScreen visible={pushSetupOpen} onClose={() => setPushSetupOpen(false)} />
+      </ScreenOverlay>
+      <ScreenOverlay visible={announcementsOpen} fullBleed={sidebarOpen} topBasePadding={60}>
+        <AnnouncementsScreen visible={announcementsOpen} onClose={() => setAnnouncementsOpen(false)} />
       </ScreenOverlay>
       <ScreenOverlay visible={contentLibraryOpen} fullBleed={sidebarOpen} topBasePadding={60}>
         <ContentLibraryScreen visible={contentLibraryOpen} onClose={() => setContentLibraryOpen(false)} />
@@ -1571,6 +1646,7 @@ function AuthGatedProviders({ resetKey, onLayoutRootView }: AuthGatedProvidersPr
                       <BadgeProvider>
                         <FoundingFiftyProvider>
                           <EmailProvider>
+                          <PushProvider>
                           <DocsInboxProvider>
                               <ContentLibraryProvider>
                                 <GroupChatUnreadProvider>
@@ -1601,6 +1677,7 @@ function AuthGatedProviders({ resetKey, onLayoutRootView }: AuthGatedProvidersPr
                                 </GroupChatUnreadProvider>
                               </ContentLibraryProvider>
                           </DocsInboxProvider>
+                          </PushProvider>
                           </EmailProvider>
                         </FoundingFiftyProvider>
                       </BadgeProvider>
