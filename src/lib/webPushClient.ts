@@ -116,3 +116,31 @@ export async function isThisDeviceSubscribed(): Promise<boolean> {
     return false;
   }
 }
+
+// CHECKPOINT 3 TUNE UP 1, item 4: "when the member opens the app (or
+// brings it back to the front), reset their count to 0 on the server and
+// clear the badge." Called from App.tsx on sign in and on every real
+// visibilitychange -> visible. The server write (reset_unread_
+// notification_count, migration_055) and the local clearAppBadge() are
+// two independent, best-effort steps -- a failure in either one is never
+// surfaced to the member (there is nothing useful to show for "couldn't
+// clear a badge"), and neither can ever throw out of this function:
+// clearAppBadge is guarded by the exact same 'in navigator' + try/catch
+// shape sw.js's own setAppBadge call already uses, for the identical
+// "do nothing where unsupported, never throw" rule.
+export async function resetUnreadNotificationBadge(): Promise<void> {
+  try {
+    await supabase.rpc('reset_unread_notification_count');
+  } catch {
+    // Best effort -- the next real open/foreground tries again.
+  }
+
+  if (typeof navigator !== 'undefined' && 'clearAppBadge' in navigator) {
+    try {
+      await (navigator as unknown as { clearAppBadge: () => Promise<void> }).clearAppBadge();
+    } catch {
+      // Not every platform that declares the method actually honors it
+      // cleanly -- never let this bubble up either way.
+    }
+  }
+}

@@ -205,7 +205,14 @@ export async function sendWebPush(
   vapidSubject: string,
   vapidPublicKey: string,
   vapidPrivateKey: string,
-  payload: { title: string; body: string; url: string },
+  // CHECKPOINT 3 TUNE UP 1, item 1/3: `badge` is the real home screen app
+  // icon number for THIS subscription's own account, read live by the
+  // caller (send-push/index.ts) right before this call -- optional only
+  // because admin-send-test-push's own test notification deliberately
+  // never sets or counts toward it at all (see that function's own
+  // comment). public/sw.js reads it off the decrypted payload and calls
+  // navigator.setAppBadge, guarded, never throwing where unsupported.
+  payload: { title: string; body: string; url: string; badge?: number },
   ttlSeconds = 60 * 60 * 24
 ): Promise<SendWebPushResult> {
   const authHeader = await buildVapidAuthHeader(subscription.endpoint, vapidSubject, vapidPublicKey, vapidPrivateKey);

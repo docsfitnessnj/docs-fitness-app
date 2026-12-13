@@ -48,6 +48,7 @@ import { GroupChatUnreadProvider } from './src/context/GroupChatUnreadContext';
 import { prefetchGroupChat } from './src/lib/groupChatCache';
 import { prefetchMyThread, prefetchThreadSummaries } from './src/lib/docsInboxCache';
 import { claimSwitchoverClassPackOnSignIn } from './src/lib/switchoverClassPackClaim';
+import { resetUnreadNotificationBadge } from './src/lib/webPushClient';
 import { TourProvider, useTour } from './src/context/TourContext';
 import { AppTopBar } from './src/components/AppTopBar';
 import { DebugOverlay } from './src/components/DebugOverlay';
@@ -653,6 +654,28 @@ function MainApp({
     if (isDocsInboxAdmin) prefetchThreadSummaries();
     else prefetchMyThread(groupChatPrefetchUser.id);
   }, [sidebarOpen, groupChatPrefetchUser, isDocsInboxAdmin]);
+  // CHECKPOINT 3 TUNE UP 1, item 4 — "when the member opens the app (or
+  // brings it back to the front), reset their count to 0 on the server
+  // and clear the badge." Fires once on sign in (the real "app open"
+  // moment, the same groupChatPrefetchUser signal every other per-session
+  // effect above already keys on) and again on every real
+  // visibilitychange -> visible — the standard, cross-platform signal for
+  // "this tab/standalone window just came back to the front," including
+  // the exact home-screen-app-brought-forward case item 4 names directly.
+  // document is guarded since this whole mechanism is web-only (no
+  // service worker, no Badging API, on native) — resetUnreadNotification
+  // Badge itself never throws regardless, but there's no reason to add
+  // the listener at all where document doesn't exist.
+  useEffect(() => {
+    if (!groupChatPrefetchUser) return;
+    if (typeof document === 'undefined') return;
+    resetUnreadNotificationBadge();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') resetUnreadNotificationBadge();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [groupChatPrefetchUser]);
   const [profileOpen, setProfileOpen] = useState(false);
   const [membershipsOpen, setMembershipsOpen, membershipsMode] = useMembershipsModalState();
   const [myWorkoutsOpen, setMyWorkoutsOpen] = useState(false);
