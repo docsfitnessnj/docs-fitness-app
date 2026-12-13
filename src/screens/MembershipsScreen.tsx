@@ -173,7 +173,7 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false, on
     showAlert(title, body, [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Continue',
+        text: 'Go To Stripe',
         onPress: async () => {
           setCheckoutPendingKey(plan.key);
           const { error } = await startOnlineCheckout(plan.key);
@@ -204,7 +204,7 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false, on
 
   const showAlreadyHaveMembershipPopup = () => {
     showAlert(ALREADY_HAVE_MEMBERSHIP_POPUP.title, ALREADY_HAVE_MEMBERSHIP_POPUP.body, [
-      { text: 'Manage Billing', onPress: manageMembership },
+      { text: 'Manage Membership', onPress: manageMembership },
       { text: 'Got It' },
     ]);
   };
@@ -262,7 +262,7 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false, on
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Continue',
+          text: 'Go To Stripe',
           onPress: async () => {
             setCheckoutPendingKey(plan.key);
             const { error } = await startInPersonCheckout(checkoutPlan);

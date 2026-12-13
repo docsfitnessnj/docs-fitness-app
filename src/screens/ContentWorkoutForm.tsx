@@ -185,7 +185,7 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
     if (weekdayName) {
       const targetDow = type === 'steady_state' ? 6 : 0;
       if (new Date(releaseAt).getDay() !== targetDow) {
-        setDateError(`This is a ${weekdayName} entry — enter a date that actually falls on a ${weekdayName}.`);
+        setDateError(`This is a ${weekdayName} entry. Enter a date that actually falls on a ${weekdayName}.`);
         return;
       }
     }
@@ -279,7 +279,7 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
               ))}
             </View>
             {scoringType === null && (
-              <Text style={styles.hint}>Required for a Challenge — this decides which column(s) the leaderboard shows.</Text>
+              <Text style={styles.hint}>Required for a Challenge. This decides which column(s) the leaderboard shows.</Text>
             )}
           </>
         )}
@@ -305,7 +305,7 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
             <Text style={styles.videoCardHint}>
               {videoUrl.trim()
                 ? 'Members will see a WATCH VIDEO BREAKDOWN button on this workout.'
-                : "Leave blank for no video — members won't see a video button at all. Paste a YouTube link to turn one on."}
+                : "Leave blank for no video. Members won't see a video button at all. Paste a YouTube link to turn one on."}
             </Text>
           </View>
         )}
@@ -335,10 +335,10 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
           onChangeText={setFormatDescription}
           placeholder={
             isSaturday
-              ? 'What this week’s Zone 2 session is — distance, time, effort.'
+              ? 'What this week’s Zone 2 session is. Distance, time, effort.'
               : isSunday
                 ? 'A short prep note for the week ahead.'
-                : 'How the format is run — rounds, rest, scoring.'
+                : 'How the format is run. Rounds, rest, scoring.'
           }
           placeholderTextColor={colors.textMuted}
           multiline
@@ -377,7 +377,7 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
                         color={matched ? colors.green : colors.textMuted}
                       />
                       <Text style={styles.movementCheckText} numberOfLines={1}>
-                        {matched ? `${line} — matches "${matched.name}"` : `${line} — no Movement Vault match`}
+                        {matched ? `${line} · matches "${matched.name}"` : `${line} · no Movement Vault match`}
                       </Text>
                     </View>
                   );
@@ -396,7 +396,7 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
               testID="content-form-quote-default"
             >
               <Text style={[styles.quoteDefaultRowText, quoteOverrideIndex === null && styles.quoteRowTextActive]}>
-                USE THIS WEEK'S DEFAULT — #{upcomingSundayDefaultIndex + 1}: "{SUNDAY_QUOTES[upcomingSundayDefaultIndex].text}"
+                USE THIS WEEK'S DEFAULT · #{upcomingSundayDefaultIndex + 1}: "{SUNDAY_QUOTES[upcomingSundayDefaultIndex].text}"
               </Text>
             </Pressable>
             <View style={styles.quoteList}>
@@ -418,14 +418,14 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
               ))}
             </View>
             <Text style={styles.hint}>
-              Overriding here only changes this one week's quote — the cycle keeps its place for every other week.
+              Overriding here only changes this one week's quote. The cycle keeps its place for every other week.
             </Text>
           </>
         )}
 
         {type === 'cow' && (
           <>
-            <Text style={styles.label}>DOC'S PRESCRIBED KETTLEBELLS — DUDES (RX / SCALED / MODIFIED)</Text>
+            <Text style={styles.label}>DOC'S PRESCRIBED KETTLEBELLS · DUDES (RX / SCALED / MODIFIED)</Text>
             <TextInput
               style={styles.input}
               value={kettlebellsDudesStr}
@@ -438,7 +438,7 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
               aria-label="Dudes kettlebell levels"
               testID="content-form-kettlebells-dudes"
             />
-            <Text style={styles.label}>DOC'S PRESCRIBED KETTLEBELLS — FEMALES (RX / SCALED / MODIFIED)</Text>
+            <Text style={styles.label}>DOC'S PRESCRIBED KETTLEBELLS · FEMALES (RX / SCALED / MODIFIED)</Text>
             <TextInput
               style={styles.input}
               value={kettlebellsFemalesStr}

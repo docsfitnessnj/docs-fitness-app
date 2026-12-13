@@ -133,7 +133,7 @@ export const ALREADY_COVERED_POPUP = {
 // products/prices members may switch between added to that same section,
 // up to Stripe's own 10-product cap on the list). This sandbox has no
 // credentials to check the live Dashboard directly, so this stays `false`
-// -- the safer default, since showing the "tap Manage Billing to switch"
+// -- the safer default, since showing the "tap Manage Membership to switch"
 // copy when the portal might not actually offer a switch option would be a
 // real dead end, while the fallback copy below is only ever overly
 // cautious, never wrong. Flip to `true` once Doc confirms that setting is
@@ -147,8 +147,8 @@ export const BILLING_PORTAL_SUPPORTS_PLAN_SWITCH = false;
 export const ALREADY_HAVE_MEMBERSHIP_POPUP = {
   title: 'You already have a membership.',
   body: BILLING_PORTAL_SUPPORTS_PLAN_SWITCH
-    ? 'To switch plans, tap Manage Billing.'
-    : 'To switch plans, cancel your current one in Manage Billing first, or message Doc.',
+    ? 'To switch plans, tap Manage Membership.'
+    : 'To switch plans, cancel your current one in Manage Membership first, or message Doc.',
 };
 
 export type InPersonPlanCard = {
