@@ -94,7 +94,7 @@ export function TrialExpiryModal() {
           </View>
 
           <Pressable style={styles.manageButton} onPress={managePlan} disabled={opening} testID="trial-manage-plan">
-            {opening ? <ActivityIndicator color={colors.white} /> : <Text style={styles.manageButtonText}>MANAGE MY PLAN</Text>}
+            {opening ? <ActivityIndicator color={colors.white} /> : <Text style={styles.manageButtonText}>MANAGE MEMBERSHIP</Text>}
           </Pressable>
 
           <Pressable onPress={dismissTrialWarning} hitSlop={8} style={styles.laterLink}>

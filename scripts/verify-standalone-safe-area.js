@@ -29023,19 +29023,22 @@ async function run() {
     await page.waitForTimeout(400);
     const popup3TitleVisible = await page.getByText('You already have a membership.', { exact: true }).isVisible().catch(() => false);
     const popup3BodyVisible = await page
-      .getByText('To switch plans, cancel your current one in Manage Billing first, or message Doc.', { exact: false })
+      .getByText('To switch plans, cancel your current one in Manage Membership first, or message Doc.', { exact: false })
       .isVisible()
       .catch(() => false);
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tune-up-already-have-membership-popup.png') }).catch(() => {});
+    // CHECKPOINT 4: this button's own label was renamed from "Manage
+    // Billing" to "Manage Membership" (one consistent name for the real
+    // Stripe billing portal action, everywhere a member can reach it).
     // .last(), not .first(): this pop up's own BODY text ("...cancel your
-    // current one in Manage Billing first, or message Doc.") also
-    // contains the literal substring "Manage Billing", and AlertHost
+    // current one in Manage Membership first, or message Doc.") also
+    // contains the literal substring "Manage Membership", and AlertHost
     // renders the message ABOVE the button row -- the real button is
     // reliably the LAST match, never the first.
-    await page.getByText('Manage Billing', { exact: false }).last().click({ timeout: 5000 }).catch(() => {});
+    await page.getByText('Manage Membership', { exact: false }).last().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
     record(
-      '[tune-up/online-monthly-taps-annual-sees-popup] a member already on online Monthly tapping a DIFFERENT recurring plan (Annual) sees the "You already have a membership" pop up, MANAGE BILLING calls the real billing portal function, and no checkout is ever started',
+      '[tune-up/online-monthly-taps-annual-sees-popup] a member already on online Monthly tapping a DIFFERENT recurring plan (Annual) sees the "You already have a membership" pop up, MANAGE MEMBERSHIP calls the real billing portal function, and no checkout is ever started',
       popup3TitleVisible && popup3BodyVisible && tuneUpPortalCalls === 1 && tuneUpCheckoutCalls2 === 0,
       JSON.stringify({ popup3TitleVisible, popup3BodyVisible, tuneUpPortalCalls, tuneUpCheckoutCalls2 })
     );
@@ -29093,7 +29096,7 @@ async function run() {
     // case, not accidentally re-triggering the client guard a different
     // way.
     const ordinaryDialogShown = await page.getByText('Start Checkout For MONTHLY (ONLINE)?', { exact: true }).isVisible().catch(() => false);
-    await page.getByText('Continue', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByText('Go To Stripe', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     const serverRefusalShown = await page.getByText('already have a membership', { exact: false }).isVisible().catch(() => false);
     const noRealRedirect = page.url().startsWith(BASE);
@@ -29140,7 +29143,7 @@ async function run() {
     const neitherPopupShown =
       (await page.getByText("You're already covered.", { exact: true }).count().catch(() => -1)) === 0 &&
       (await page.getByText('You already have a membership.', { exact: true }).count().catch(() => -1)) === 0;
-    await page.getByText('Continue', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByText('Go To Stripe', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     let planRequested = null;
     try {
@@ -29199,7 +29202,7 @@ async function run() {
     const neitherPopupShown2 =
       (await page.getByText("You're already covered.", { exact: true }).count().catch(() => -1)) === 0 &&
       (await page.getByText('You already have a membership.', { exact: true }).count().catch(() => -1)) === 0;
-    await page.getByText('Continue', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByText('Go To Stripe', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     let tenPackPlanRequested = null;
     try {
@@ -31569,6 +31572,129 @@ async function run() {
 
       await context.close();
     }
+  }
+
+  // CHECKPOINT 4 -- USABILITY PASS. A full walkthrough of all six personas
+  // (brand new visitor, in-person Somble switchover member, online
+  // member, 10 Class Pack holder, trial ending soon, Doc as admin) found
+  // three real, fixable issues -- one naming inconsistency (the exact
+  // same real action, opening Stripe's hosted billing portal, called
+  // three different things across the app), one vague-verb pattern
+  // ("Continue" on a dialog whose own body already says "You'll go to
+  // Stripe", with no verb telling the member what tapping it actually
+  // does), and a direct RULE violation (nine em dashes in on-screen admin
+  // copy, found via Persona F's own real screenshot of the NEW WORKOUT
+  // form). Every other screen in every persona's own flow was already
+  // clear, with plain verbs and no dead ends -- see the PR description's
+  // own full, ranked findings list for the complete walkthrough.
+
+  // [checkpoint4/manage-membership-naming-consistent]: the same real
+  // action (openBillingPortal(), MembershipsScreen's own manageMembership)
+  // is now called "MANAGE MEMBERSHIP" everywhere a member can reach it --
+  // confirmed directly against the real source, since this is a label
+  // consistency claim across three separate files, not a single screen's
+  // own behavior.
+  {
+    const membershipsSrcC4 = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'MembershipsScreen.tsx'), 'utf8');
+    const trialModalSrcC4 = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'TrialExpiryModal.tsx'), 'utf8');
+    const rowStillReadsManageMembership = membershipsSrcC4.includes('testID="manage-membership-row"') && membershipsSrcC4.includes('MANAGE MEMBERSHIP');
+    const popupButtonRenamed = membershipsSrcC4.includes("{ text: 'Manage Membership', onPress: manageMembership }");
+    const trialModalButtonRenamed = trialModalSrcC4.includes('>MANAGE MEMBERSHIP</Text>');
+    const noStaleLabelsAnywhere =
+      !membershipsSrcC4.includes('Manage Billing') &&
+      !membershipsSrcC4.includes('MANAGE MY PLAN') &&
+      !trialModalSrcC4.includes('MANAGE MY PLAN') &&
+      !trialModalSrcC4.includes('Manage Billing');
+    record(
+      '[checkpoint4/manage-membership-naming-consistent] the real Stripe billing portal action reads MANAGE MEMBERSHIP everywhere a member can reach it (the Memberships row, the already-have-a-membership pop up, and the trial-ending modal) -- never MANAGE MY PLAN or Manage Billing anywhere in either file',
+      rowStillReadsManageMembership && popupButtonRenamed && trialModalButtonRenamed && noStaleLabelsAnywhere,
+      JSON.stringify({ rowStillReadsManageMembership, popupButtonRenamed, trialModalButtonRenamed, noStaleLabelsAnywhere })
+    );
+  }
+
+  // [checkpoint4/plans-body-mentions-manage-membership]: plans.ts's own
+  // shared ALREADY_HAVE_MEMBERSHIP_POPUP body text (the actual body copy
+  // MembershipsScreen renders, read from this one shared constant rather
+  // than a literal string of its own) -- updated in lockstep with the
+  // button rename above, so the body copy never tells a member to tap a
+  // button that reads something else. A stray, now-stale code comment
+  // elsewhere in this same file (describing what the body text USED to
+  // say, before this round's own rename) is deliberately excluded from
+  // the no-stale-wording check below -- it was corrected directly, but
+  // asserting against developer-comment prose would make this check
+  // fragile for no real benefit.
+  {
+    const plansSrcC4 = fs.readFileSync(path.join(__dirname, '..', 'src', 'data', 'plans.ts'), 'utf8');
+    const bothBranchesUpdated =
+      plansSrcC4.includes("'To switch plans, tap Manage Membership.'") &&
+      plansSrcC4.includes("'To switch plans, cancel your current one in Manage Membership first, or message Doc.'");
+    const plansWithoutComments = plansSrcC4
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('//'))
+      .join('\n');
+    const noStaleManageBilling = !plansWithoutComments.includes('Manage Billing');
+    record(
+      '[checkpoint4/plans-body-mentions-manage-membership] plans.ts\'s own ALREADY_HAVE_MEMBERSHIP_POPUP body text names Manage Membership in both its plan-switch-supported and plan-switch-unsupported branches, never the old Manage Billing wording',
+      bothBranchesUpdated && noStaleManageBilling,
+      JSON.stringify({ bothBranchesUpdated, noStaleManageBilling })
+    );
+  }
+
+  // [checkpoint4/go-to-stripe-plain-verb]: every real Stripe-launching
+  // confirm dialog's own confirm button now reads "Go To Stripe" -- a
+  // plain verb matching the body copy's own "You'll go to Stripe..."
+  // line exactly -- across all 3 files/4 call sites this round touched.
+  // The one deliberately UNCHANGED case (InPersonPlansScreen's drop-in
+  // branch, which never reaches Stripe at all -- it calls enterFreeTier()
+  // locally) is confirmed to still read plain "Continue", proving this
+  // check can tell the two apart rather than a blanket find-and-replace.
+  {
+    const pricingSrcC4 = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'PricingScreen.tsx'), 'utf8');
+    const inPersonSrcC4 = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'InPersonPlansScreen.tsx'), 'utf8');
+    const membershipsSrcC4b = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'MembershipsScreen.tsx'), 'utf8');
+    const pricingRenamed = pricingSrcC4.includes("text: 'Go To Stripe',");
+    const inPersonStripeRenamed = (inPersonSrcC4.match(/text: 'Go To Stripe',/g) || []).length === 1;
+    const inPersonDropInStillContinue = inPersonSrcC4.includes("{ text: 'Continue', onPress: () => onSelectPlan(plan.key) }");
+    const membershipsBothRenamed = (membershipsSrcC4b.match(/text: 'Go To Stripe',/g) || []).length === 2;
+    const noStaleContinueOnStripeDialogs =
+      !pricingSrcC4.includes("text: 'Continue',") &&
+      (membershipsSrcC4b.match(/text: 'Continue',/g) || []).length === 0;
+    record(
+      '[checkpoint4/go-to-stripe-plain-verb] every real Stripe-launching confirm dialog (PricingScreen\'s choosePlan, InPersonPlansScreen\'s non-drop-in confirmPlan, MembershipsScreen\'s chooseOnline and chooseInPerson) now reads the plain verb "Go To Stripe" instead of vague "Continue" -- and the one branch that never reaches Stripe (drop-in, which calls enterFreeTier() locally) deliberately still reads plain Continue',
+      pricingRenamed && inPersonStripeRenamed && inPersonDropInStillContinue && membershipsBothRenamed && noStaleContinueOnStripeDialogs,
+      JSON.stringify({ pricingRenamed, inPersonStripeRenamed, inPersonDropInStillContinue, membershipsBothRenamed, noStaleContinueOnStripeDialogs })
+    );
+  }
+
+  // [checkpoint4/content-workout-form-no-dashes]: the direct RULE
+  // violation found via Persona F's own real screenshot of the NEW
+  // WORKOUT admin form -- confirmed fixed both in the real source (no em
+  // or en dash remains in any JSX string literal) and that the specific
+  // corrected strings this round wrote actually shipped.
+  {
+    const workoutFormSrcC4 = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'ContentWorkoutForm.tsx'), 'utf8');
+    const emDash = String.fromCharCode(0x2014);
+    const enDash = String.fromCharCode(0x2013);
+    // Strip // line comments and /* */ block comments the same way this
+    // file's own dash-sweep rounds always have, so a developer-only
+    // comment (which can legitimately use real prose punctuation) is
+    // never mistaken for an on-screen string.
+    const withoutBlockComments = workoutFormSrcC4.replace(/\/\*[\s\S]*?\*\//g, '');
+    const withoutLineComments = withoutBlockComments
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('//'))
+      .join('\n');
+    const noDashesOutsideComments = !withoutLineComments.includes(emDash) && !withoutLineComments.includes(enDash);
+    const correctedStringsShipped =
+      workoutFormSrcC4.includes("Leave blank for no video. Members won't see a video button at all.") &&
+      workoutFormSrcC4.includes("How the format is run. Rounds, rest, scoring.") &&
+      workoutFormSrcC4.includes("DOC'S PRESCRIBED KETTLEBELLS · DUDES") &&
+      workoutFormSrcC4.includes("DOC'S PRESCRIBED KETTLEBELLS · FEMALES");
+    record(
+      '[checkpoint4/content-workout-form-no-dashes] ContentWorkoutForm.tsx\'s own on-screen hint text and field labels carry zero em or en dashes outside developer comments (the direct RULE violation this round found via a real walkthrough screenshot), and the specific corrected strings actually shipped',
+      noDashesOutsideComments && correctedStringsShipped,
+      JSON.stringify({ noDashesOutsideComments, correctedStringsShipped })
+    );
   }
 
   await browser.close();
