@@ -58,25 +58,53 @@ export function GroupChatUnreadProvider({ children }: { children: React.ReactNod
       return;
     }
     let cancelled = false;
-    supabase
-      .from('group_chat_reads')
-      .select('last_read_at')
-      .eq('member_id', userId)
-      .maybeSingle()
-      .then(({ data }) => {
+    (async () => {
+      try {
+        // CHECKPOINT 5: this chain originally had zero error handling at
+        // all -- a failed fetch silently left the badge at its initial 0
+        // with no trace anywhere. A first fix attempt added a rejection
+        // handler, which turned out to miss the real, common failure
+        // shape entirely: postgrest-js's own processResponse() only ever
+        // throws/rejects when .throwOnError() was explicitly called
+        // (confirmed directly by reading its source) -- an ordinary HTTP
+        // error status (a 500, a 403 from a misconfigured policy) instead
+        // RESOLVES successfully as { data: null, error: {...} }, which a
+        // bare rejection handler never sees at all. The correct fix is
+        // the same await-and-check-the-error-field idiom every other
+        // already-correct context in this app already uses
+        // (ClassPackContext/SubscriptionContext's own `const { data, error
+        // } = await ...; if (error) {...}`), not a .catch()-shaped one.
+        const { data, error: readsError } = await supabase
+          .from('group_chat_reads')
+          .select('last_read_at')
+          .eq('member_id', userId)
+          .maybeSingle();
         if (cancelled) return;
+        if (readsError) {
+          console.error('[groupChatUnread] initial unread count fetch failed', readsError);
+          return;
+        }
         const since = (data as { last_read_at: string } | null)?.last_read_at ?? EPOCH_ISO;
-        return supabase
+        const { count, error: countError } = await supabase
           .from('group_chat_messages')
           .select('id', { count: 'exact', head: true })
           .eq('deleted', false)
           .neq('sender_id', userId)
           .gt('created_at', since);
-      })
-      .then((res) => {
-        if (cancelled || !res) return;
-        setUnreadCount(res.count ?? 0);
-      });
+        if (cancelled) return;
+        if (countError) {
+          console.error('[groupChatUnread] initial unread count fetch failed', countError);
+          return;
+        }
+        setUnreadCount(count ?? 0);
+      } catch (err) {
+        // A genuine network-level failure (fetch() itself rejecting --
+        // DNS, connection refused, an aborted request) rather than an
+        // HTTP error status, kept as a defensive backstop even though
+        // it's not the shape this file's own regression check exercises.
+        if (!cancelled) console.error('[groupChatUnread] initial unread count fetch failed', err);
+      }
+    })();
     return () => {
       cancelled = true;
     };

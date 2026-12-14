@@ -55,7 +55,7 @@ export default function InPersonPlansScreen({ onBack, onSelectPlan }: Props) {
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Go To Stripe',
+          text: 'GO TO CHECKOUT',
           onPress: async () => {
             setPendingKey(plan.key);
             const result = await onSelectPlan(plan.key);

@@ -969,7 +969,14 @@ begin
       on conflict (user_id, badge_id, period_key) do nothing;
     end if;
 
-    update public.challenges set champion_awarded_at = now() where id = c.id;
+    -- CHECKPOINT 5: the same guarded-claim fix as
+    -- release_scheduled_weeks_if_due/post_last_call_if_due, for
+    -- consistency -- lower severity here since the badge grant's own
+    -- "on conflict ... do nothing" above already makes a double run
+    -- self-correcting, but a future round that ever adds a real side
+    -- effect here (a "you won" push, say) should not have to
+    -- rediscover this same class of bug from scratch.
+    update public.challenges set champion_awarded_at = now() where id = c.id and champion_awarded_at is null;
   end loop;
 end;
 $$;
@@ -1378,6 +1385,16 @@ begin
       and now() >= week_end - interval '4 hours'
       and now() < week_end
   loop
+    -- CHECKPOINT 5: claim first, atomically, checked with FOUND -- the
+    -- old order posted the real LAST CALL community post FIRST, then
+    -- claimed the row at the very end, so a second, overlapping cron
+    -- tick over the same still-unclaimed row could post the identical
+    -- LAST CALL a second time before either tick's own claim committed.
+    update public.challenges set last_call_posted_at = now() where id = c.id and last_call_posted_at is null;
+    if not found then
+      continue;
+    end if;
+
     insert into public.community_posts (author_id, title, body, kind, pinned)
     values (
       admin_id,
@@ -1386,7 +1403,6 @@ begin
       'text',
       false
     );
-    update public.challenges set last_call_posted_at = now() where id = c.id;
   end loop;
 end;
 $$;
@@ -2072,7 +2088,8 @@ begin
     and cp.credits_remaining > 0
     and cp.expires_at > now()
   order by cp.expires_at asc
-  limit 1;
+  limit 1
+  for update;
 
   if target_pack_id is null then
     raise exception 'No active class pack with credits remaining.';
@@ -2083,10 +2100,21 @@ begin
   -- expires_at) declares OUT parameters of those exact names, which would
   -- otherwise shadow the bare column names in the SET/RETURNING clauses
   -- below and fail with "column reference is ambiguous".
+  --
+  -- CHECKPOINT 5: the SELECT above now locks the row (for update) --
+  -- the real fix, closing a genuine race where two concurrent callers
+  -- (two open tabs, a double tap) could both pass the SELECT's own
+  -- credits_remaining > 0 check against the same stale row before
+  -- either UPDATE ran, then both decrement unconditionally, driving the
+  -- real balance negative. book_class() already uses this identical
+  -- for-update lock on class_sessions for the same class of problem.
+  -- The WHERE clause's own credits_remaining > 0 re-check is defense in
+  -- depth on top of the lock, not the primary fix.
   return query
     update public.class_packs cp
     set credits_remaining = cp.credits_remaining - 1
     where cp.id = target_pack_id
+      and cp.credits_remaining > 0
     returning cp.credits_remaining, cp.expires_at;
 end;
 $$;
@@ -2314,9 +2342,18 @@ declare
   v_active_pack_id uuid;
   v_new_expires_at timestamptz := now() + interval '1 year';
 begin
-  select credits into v_credits
-  from public.switchover_list
-  where id = p_row_id and type = 'class_pack' and done = false;
+  -- CHECKPOINT 5: claim the row FIRST, atomically, before granting any
+  -- credit -- the old order (check done = false, THEN grant credits,
+  -- THEN mark done = true at the very end) let two concurrent calls for
+  -- the same row both pass the initial check and both grant a free
+  -- class pack before either one's own final claim update ran. This one
+  -- guarded UPDATE is both the check and the claim -- only the call that
+  -- actually flips done false -> true (confirmed by v_credits coming
+  -- back non-null) ever touches class_packs at all.
+  update public.switchover_list
+  set done = true, done_at = now(), linked_user_id = p_target_user_id, updated_at = now()
+  where id = p_row_id and type = 'class_pack' and done = false
+  returning credits into v_credits;
 
   if v_credits is null then
     return;
@@ -2328,7 +2365,8 @@ begin
     and cp.credits_remaining > 0
     and cp.expires_at > now()
   order by cp.expires_at asc
-  limit 1;
+  limit 1
+  for update;
 
   if v_active_pack_id is not null then
     update public.class_packs
@@ -2339,10 +2377,6 @@ begin
     insert into public.class_packs (user_id, total_credits, credits_remaining, purchased_at, expires_at, stripe_checkout_session_id)
     values (p_target_user_id, v_credits, v_credits, now(), v_new_expires_at, null);
   end if;
-
-  update public.switchover_list
-  set done = true, done_at = now(), linked_user_id = p_target_user_id, updated_at = now()
-  where id = p_row_id and done = false;
 end;
 $$;
 
@@ -3231,15 +3265,22 @@ begin
     and cp.credits_remaining > 0
     and cp.expires_at > now()
   order by cp.expires_at asc
-  limit 1;
+  limit 1
+  for update;
 
   if target_pack_id is null then
     return false;
   end if;
 
+  -- CHECKPOINT 5: the identical missing-lock race as
+  -- use_class_pack_credit() above -- a member waitlisted on more than
+  -- one session could be promoted by two concurrent cancellations at
+  -- once. Same fix: the SELECT's own for update lock, plus a defensive
+  -- credits_remaining > 0 re-check on the UPDATE.
   update public.class_packs cp
   set credits_remaining = cp.credits_remaining - 1
-  where cp.id = target_pack_id;
+  where cp.id = target_pack_id
+    and cp.credits_remaining > 0;
 
   return true;
 end;
@@ -4581,7 +4622,19 @@ begin
 end;
 $$;
 
-grant execute on function public.enqueue_push(uuid, text, text, text, text, text, text, boolean, uuid, timestamptz) to authenticated, service_role;
+-- CHECKPOINT 5: "authenticated" is deliberately NOT granted here -- this
+-- function has zero internal check of its own (no is_admin, no
+-- auth.uid() = p_user_id), and confirmed by grep that no RLS policy
+-- anywhere references it, so there is no legitimate reason for an
+-- ordinary member's own session to ever call it directly. Every real
+-- call site is either another security definer function's own body
+-- (which runs under that function's owner privileges, needing no grant
+-- at all) or stripe-webhook's own service-role admin client. Granting
+-- "authenticated" here would let any signed-in member push a fake
+-- notification -- bypassing another member's own preference, quiet
+-- hours, and even suppressing a real future notification via a
+-- dedupe_key collision -- straight to that member's real device.
+grant execute on function public.enqueue_push(uuid, text, text, text, text, text, text, boolean, uuid, timestamptz) to service_role;
 
 -- ----------------------------------------------------------------------------
 -- 9. process_push_outbox_if_due -- the one real sender, run on a 5-minute
@@ -5234,7 +5287,10 @@ begin
 end;
 $$;
 
-grant execute on function public.enqueue_trial_ending_push(uuid) to authenticated, service_role;
+-- CHECKPOINT 5: same reasoning as enqueue_push's own grant above --
+-- "authenticated" is deliberately not granted; the only real caller is
+-- stripe-webhook's own service-role admin client.
+grant execute on function public.enqueue_trial_ending_push(uuid) to service_role;
 
 create or replace function public.send_trial_ending_reminders_if_due()
 returns void
@@ -5336,7 +5392,16 @@ begin
       'New week, clean slate. Badges reset Monday. Earn them again.'
     ])[(closer_idx % 6) + 1];
 
-    update public.scheduled_weeks set released_at = now() where id = w.id;
+    -- CHECKPOINT 5: the real fix -- a guarded claim, checked with
+    -- FOUND, before any real side effect below runs. A second,
+    -- overlapping cron tick that opened its own cursor over this same
+    -- row before this UPDATE committed now affects zero rows here and
+    -- skips the rest of this iteration entirely, instead of
+    -- posting/emailing the same week's release a second time.
+    update public.scheduled_weeks set released_at = now() where id = w.id and released_at is null;
+    if not found then
+      continue;
+    end if;
 
     select * into cow from public.scheduled_cows where week_id = w.id;
     if cow.id is not null then

@@ -49,7 +49,7 @@ export default function PricingScreen({ onBack }: Props) {
     showAlert(title, body, [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Go To Stripe',
+        text: 'GO TO CHECKOUT',
         onPress: async () => {
           setCheckoutPendingKey(plan.key);
           const { error } = await startOnlineCheckout(plan.key);

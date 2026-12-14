@@ -27463,21 +27463,35 @@ async function run() {
   // such filter, and would have genuinely gotten every booking back, the
   // same way real Postgres RLS would legitimately hand an admin session).
   {
-    // offsetToWeekday(1) || 7 -- the exact SATURDAY_OFFSET-style fallback
-    // this file already established elsewhere: a plain offsetToWeekday(1)
-    // can resolve to 0 (today) if the suite happens to run ON a real
-    // Monday, and this fixture's own fixed 5:30am clock time then falls
-    // outside AdminRosterScreen's own "upcoming" window the moment "now"
-    // (whatever time of day the suite actually runs) is past 6:30am --
-    // confirmed directly: a real Monday-afternoon run of this exact block
-    // put the session roughly 12 hours in the past, which the roster's
-    // own `startAt >= now - 1hr` filter correctly excludes, and
-    // roster-class-sess-admin-view was never rendered at all. Pushing a
-    // full week out whenever today already IS the target weekday removes
-    // the whole class of flakiness -- DayPanel's own date-strip half of
-    // this check has no such "not in the past" requirement and is
-    // unaffected either way.
-    const sharedOffset = offsetToWeekday(1) || 7;
+    // offsetToWeekday(1) -- a plain "days until next Monday" can resolve to
+    // 0 (today) if the suite happens to run ON a real Monday, and this
+    // fixture's own fixed 5:30am clock time then falls outside
+    // AdminRosterScreen's own "upcoming" window the moment "now" (whatever
+    // time of day the suite actually runs) is past 6:30am -- confirmed
+    // directly: a real Monday-afternoon run of this exact block put the
+    // session roughly 12 hours in the past, which the roster's own
+    // `startAt >= now - 1hr` filter correctly excludes, and
+    // roster-class-sess-admin-view was never rendered at all. A first fix
+    // attempt pushed a flat 7 days out whenever today already IS the
+    // target weekday (the SATURDAY_OFFSET-style fallback this file already
+    // established elsewhere) -- but `dateAtOffsetDays(7, 5, 30)` forces the
+    // clock to exactly 5:30am on day+7, and when "now" (the real run time)
+    // is itself earlier than 5:30am, the elapsed interval from now to that
+    // forced timestamp is MORE than a flat 7*24h, tipping it just past
+    // AdminRosterScreen's own exact 168-hour ROSTER_DAYS_AHEAD_MS cutoff --
+    // confirmed directly: a run at 00:54am landed the session 172.6 hours
+    // out, past the 168-hour window, and the roster card never rendered
+    // ("No classes scheduled in the next 7 days."). A flat `|| 6` fixes
+    // that margin but lands on a Sunday, which schedule.ts's own
+    // rowsForWeekdayIndex() never returns MWF_ROWS for -- breaking
+    // DayPanel's own sign-up button for the mwf-530a class entirely.
+    // offsetToWeekday(3) (the next real Wednesday) is the fallback that
+    // satisfies both constraints at once: it's always a genuine Mon/Wed/Fri
+    // day (so the schedule half's own sign-up button still renders), and
+    // at most 2 days out plus a 5:30am forced clock gives well over 100
+    // hours of margin against the 168-hour roster cutoff regardless of
+    // what time of day the suite runs.
+    const sharedOffset = offsetToWeekday(1) || offsetToWeekday(3);
     const sharedSession = makeSessionFixture({
       id: 'sess-admin-view',
       classKey: 'mwf-530a',
@@ -29096,7 +29110,7 @@ async function run() {
     // case, not accidentally re-triggering the client guard a different
     // way.
     const ordinaryDialogShown = await page.getByText('Start Checkout For MONTHLY (ONLINE)?', { exact: true }).isVisible().catch(() => false);
-    await page.getByText('Go To Stripe', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByText('GO TO CHECKOUT', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     const serverRefusalShown = await page.getByText('already have a membership', { exact: false }).isVisible().catch(() => false);
     const noRealRedirect = page.url().startsWith(BASE);
@@ -29143,7 +29157,7 @@ async function run() {
     const neitherPopupShown =
       (await page.getByText("You're already covered.", { exact: true }).count().catch(() => -1)) === 0 &&
       (await page.getByText('You already have a membership.', { exact: true }).count().catch(() => -1)) === 0;
-    await page.getByText('Go To Stripe', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByText('GO TO CHECKOUT', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     let planRequested = null;
     try {
@@ -29202,7 +29216,7 @@ async function run() {
     const neitherPopupShown2 =
       (await page.getByText("You're already covered.", { exact: true }).count().catch(() => -1)) === 0 &&
       (await page.getByText('You already have a membership.', { exact: true }).count().catch(() => -1)) === 0;
-    await page.getByText('Go To Stripe', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByText('GO TO CHECKOUT', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     let tenPackPlanRequested = null;
     try {
@@ -31640,11 +31654,12 @@ async function run() {
     );
   }
 
-  // [checkpoint4/go-to-stripe-plain-verb]: every real Stripe-launching
-  // confirm dialog's own confirm button now reads "Go To Stripe" -- a
-  // plain verb matching the body copy's own "You'll go to Stripe..."
-  // line exactly -- across all 3 files/4 call sites this round touched.
-  // The one deliberately UNCHANGED case (InPersonPlansScreen's drop-in
+  // [checkpoint5/go-to-checkout-plain-verb]: every real Stripe-launching
+  // confirm dialog's own confirm button now reads "GO TO CHECKOUT" --
+  // Checkpoint 4's own "Go To Stripe" rename is retired outright, since
+  // Doc's own Checkpoint 5 brief named it directly: members may not know
+  // what Stripe is at all. Checked across all 3 files/4 call sites. The
+  // one deliberately UNCHANGED case (InPersonPlansScreen's drop-in
   // branch, which never reaches Stripe at all -- it calls enterFreeTier()
   // locally) is confirmed to still read plain "Continue", proving this
   // check can tell the two apart rather than a blanket find-and-replace.
@@ -31652,17 +31667,19 @@ async function run() {
     const pricingSrcC4 = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'PricingScreen.tsx'), 'utf8');
     const inPersonSrcC4 = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'InPersonPlansScreen.tsx'), 'utf8');
     const membershipsSrcC4b = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'MembershipsScreen.tsx'), 'utf8');
-    const pricingRenamed = pricingSrcC4.includes("text: 'Go To Stripe',");
-    const inPersonStripeRenamed = (inPersonSrcC4.match(/text: 'Go To Stripe',/g) || []).length === 1;
+    const pricingRenamed = pricingSrcC4.includes("text: 'GO TO CHECKOUT',");
+    const inPersonStripeRenamed = (inPersonSrcC4.match(/text: 'GO TO CHECKOUT',/g) || []).length === 1;
     const inPersonDropInStillContinue = inPersonSrcC4.includes("{ text: 'Continue', onPress: () => onSelectPlan(plan.key) }");
-    const membershipsBothRenamed = (membershipsSrcC4b.match(/text: 'Go To Stripe',/g) || []).length === 2;
+    const membershipsBothRenamed = (membershipsSrcC4b.match(/text: 'GO TO CHECKOUT',/g) || []).length === 2;
+    const noStaleGoToStripeAnywhere =
+      !pricingSrcC4.includes('Go To Stripe') && !inPersonSrcC4.includes('Go To Stripe') && !membershipsSrcC4b.includes('Go To Stripe');
     const noStaleContinueOnStripeDialogs =
       !pricingSrcC4.includes("text: 'Continue',") &&
       (membershipsSrcC4b.match(/text: 'Continue',/g) || []).length === 0;
     record(
-      '[checkpoint4/go-to-stripe-plain-verb] every real Stripe-launching confirm dialog (PricingScreen\'s choosePlan, InPersonPlansScreen\'s non-drop-in confirmPlan, MembershipsScreen\'s chooseOnline and chooseInPerson) now reads the plain verb "Go To Stripe" instead of vague "Continue" -- and the one branch that never reaches Stripe (drop-in, which calls enterFreeTier() locally) deliberately still reads plain Continue',
-      pricingRenamed && inPersonStripeRenamed && inPersonDropInStillContinue && membershipsBothRenamed && noStaleContinueOnStripeDialogs,
-      JSON.stringify({ pricingRenamed, inPersonStripeRenamed, inPersonDropInStillContinue, membershipsBothRenamed, noStaleContinueOnStripeDialogs })
+      '[checkpoint5/go-to-checkout-plain-verb] every real Stripe-launching confirm dialog (PricingScreen\'s choosePlan, InPersonPlansScreen\'s non-drop-in confirmPlan, MembershipsScreen\'s chooseOnline and chooseInPerson) now reads "GO TO CHECKOUT", never Checkpoint 4\'s own retired "Go To Stripe" wording -- and the one branch that never reaches Stripe (drop-in, which calls enterFreeTier() locally) deliberately still reads plain Continue',
+      pricingRenamed && inPersonStripeRenamed && inPersonDropInStillContinue && membershipsBothRenamed && noStaleGoToStripeAnywhere && noStaleContinueOnStripeDialogs,
+      JSON.stringify({ pricingRenamed, inPersonStripeRenamed, inPersonDropInStillContinue, membershipsBothRenamed, noStaleGoToStripeAnywhere, noStaleContinueOnStripeDialogs })
     );
   }
 
@@ -31695,6 +31712,235 @@ async function run() {
       noDashesOutsideComments && correctedStringsShipped,
       JSON.stringify({ noDashesOutsideComments, correctedStringsShipped })
     );
+  }
+
+  // CHECKPOINT 5: THE SENIOR ENGINEER CODE REVIEW. The real, ground-truth
+  // proof for every security/money/data-reliability fix this round found
+  // already happened against a real local Postgres 16 instance -- two
+  // genuine concurrent-process races (a class pack credit spent twice, a
+  // switchover pack granted twice), three sequential double-calls
+  // simulating an overlapping cron tick, and a real permission-denied
+  // call attempt for the critical grant fix, all documented in this
+  // round's own AGENTS.md entry. These checks are the browser-side static
+  // backstop -- the real mechanism for every one of them (a Postgres
+  // function's own body, a GRANT/REVOKE statement) has no browser-
+  // reachable entry point from this harness at all, the same documented
+  // gap every other trigger/cron/RPC-only fix in this file already has.
+
+  // [checkpoint5/enqueue-push-grant-revoked]: the #1 finding of this
+  // review -- enqueue_push() and enqueue_trial_ending_push() were granted
+  // to "authenticated" with zero internal ownership/admin check, meaning
+  // any signed-in member could call either one directly from their own
+  // browser session with an arbitrary p_user_id and push a fake,
+  // preference-bypassing, quiet-hours-bypassing notification straight to
+  // a DIFFERENT member's real device. Confirmed by direct psql call
+  // (set role authenticated; select public.enqueue_push(...) -> ERROR:
+  // permission denied) that the real fix works, against a harness that
+  // correctly replicates the real Supabase platform's own default of
+  // never granting a new function implicit PUBLIC execute (plain local
+  // Postgres does, which is why this round's own first attempt at that
+  // same check, read via has_function_privilege() against a stub that
+  // never corrected for that gap, looked misleadingly permissive until
+  // re-checked with a real call attempt instead).
+  {
+    const setupSqlC5a = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    const migration057Src = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_057.sql'), 'utf8');
+    const enqueuePushGrantServiceRoleOnly = /grant execute on function public\.enqueue_push\([^)]*\) to service_role;/.test(setupSqlC5a);
+    const enqueueTrialPushGrantServiceRoleOnly = /grant execute on function public\.enqueue_trial_ending_push\(uuid\) to service_role;/.test(setupSqlC5a);
+    const noStaleAuthenticatedGrant =
+      !setupSqlC5a.includes('grant execute on function public.enqueue_push(uuid, text, text, text, text, text, text, boolean, uuid, timestamptz) to authenticated') &&
+      !setupSqlC5a.includes('grant execute on function public.enqueue_trial_ending_push(uuid) to authenticated');
+    const migrationRevokesEnqueuePush = migration057Src.includes('revoke execute on function public.enqueue_push(uuid, text, text, text, text, text, text, boolean, uuid, timestamptz) from authenticated;');
+    const migrationRevokesTrialPush = migration057Src.includes('revoke execute on function public.enqueue_trial_ending_push(uuid) from authenticated;');
+    record(
+      '[checkpoint5/enqueue-push-grant-revoked] enqueue_push() and enqueue_trial_ending_push() are now granted to service_role only -- a signed-in member can no longer call either one directly to push a fake notification, or suppress a real one, to a different member\'s own device -- and migration_057.sql carries the explicit revoke statements a plain create-or-replace alone could never achieve (grants are additive, never removed by redefining a function body)',
+      enqueuePushGrantServiceRoleOnly && enqueueTrialPushGrantServiceRoleOnly && noStaleAuthenticatedGrant && migrationRevokesEnqueuePush && migrationRevokesTrialPush,
+      JSON.stringify({ enqueuePushGrantServiceRoleOnly, enqueueTrialPushGrantServiceRoleOnly, noStaleAuthenticatedGrant, migrationRevokesEnqueuePush, migrationRevokesTrialPush })
+    );
+  }
+
+  // [checkpoint5/class-pack-credit-race-fixed]: use_class_pack_credit()
+  // and the internal waitlist-promotion helper both read a target pack's
+  // own id with a plain, unlocked SELECT, then updated credits_remaining
+  // unconditionally -- two concurrent calls (a double tap, two open tabs)
+  // could both pass the SELECT's own check against the same stale row
+  // before either UPDATE ran, then both decrement, driving the real
+  // balance negative. Confirmed directly against a real local Postgres
+  // instance: a genuinely concurrent pair of calls against the OLD,
+  // unlocked body drove a 1-credit pack to -1; the identical pair against
+  // the FIXED body (the real "for update" row lock below, book_class()'s
+  // own already-established pattern for the identical class of problem on
+  // class_sessions) landed correctly at exactly 0, the second caller
+  // refused with a plain "No active class pack with credits remaining."
+  {
+    const setupSqlC5b = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    const useClassPackCreditBody = (setupSqlC5b.match(/create or replace function public\.use_class_pack_credit\(\)[\s\S]*?\n\$\$;/) || [''])[0];
+    const promoteWaitlistBody = (setupSqlC5b.match(/create or replace function public\._promote_waitlist_spend_pack_credit\(target_user_id uuid\)[\s\S]*?\n\$\$;/) || [''])[0];
+    const useClassPackCreditLocksRow = /select cp\.id into target_pack_id[\s\S]*?for update;/.test(useClassPackCreditBody);
+    const promoteWaitlistLocksRow = /select cp\.id into target_pack_id[\s\S]*?for update;/.test(promoteWaitlistBody);
+    const useClassPackCreditReChecksOnUpdate = /where cp\.id = target_pack_id\s+and cp\.credits_remaining > 0/.test(useClassPackCreditBody);
+    const promoteWaitlistReChecksOnUpdate = /where cp\.id = target_pack_id\s+and cp\.credits_remaining > 0/.test(promoteWaitlistBody);
+    record(
+      '[checkpoint5/class-pack-credit-race-fixed] use_class_pack_credit() and _promote_waitlist_spend_pack_credit() both now lock the target pack\'s own row (for update) before spending a credit, closing a real, directly-reproduced double-spend race -- confirmed against a real local Postgres instance, not assumed',
+      useClassPackCreditLocksRow && promoteWaitlistLocksRow && useClassPackCreditReChecksOnUpdate && promoteWaitlistReChecksOnUpdate,
+      JSON.stringify({ useClassPackCreditLocksRow, promoteWaitlistLocksRow, useClassPackCreditReChecksOnUpdate, promoteWaitlistReChecksOnUpdate })
+    );
+  }
+
+  // [checkpoint5/switchover-grant-claims-row-first]: the old
+  // _switchover_grant_class_pack() body checked switchover_list.done =
+  // false, THEN granted the real credits, THEN only at the very end
+  // claimed the row by setting done = true -- two concurrent calls for
+  // the SAME row (a member's own switchover_claim_class_pack_for_me()
+  // racing Doc's own admin_switchover_link() for that identical row, or
+  // two tabs either way) could both pass the initial check and both grant
+  // a free class pack. Confirmed directly against a real local Postgres
+  // instance: a genuinely concurrent pair of calls against the fixed body
+  // landed at exactly one class_packs row, credits granted exactly once,
+  // never two rows or a doubled balance.
+  {
+    const setupSqlC5c = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    const switchoverGrantBody = (setupSqlC5c.match(/create or replace function public\._switchover_grant_class_pack\([\s\S]*?\n\$\$;/) || [''])[0];
+    const claimsRowBeforeAnyGrant =
+      /update public\.switchover_list[\s\S]*?returning credits into v_credits;[\s\S]*?if v_credits is null then\s+return;\s+end if;/.test(switchoverGrantBody) &&
+      switchoverGrantBody.indexOf('update public.switchover_list') < switchoverGrantBody.indexOf('insert into public.class_packs');
+    const activePackLookupLocksRow = /select cp\.id into v_active_pack_id[\s\S]*?for update;/.test(switchoverGrantBody);
+    record(
+      '[checkpoint5/switchover-grant-claims-row-first] _switchover_grant_class_pack() now claims the switchover_list row atomically (an UPDATE with RETURNING, checked for null) before ever touching class_packs -- confirmed against a real local Postgres instance that a genuinely concurrent pair of calls for the same row lands at exactly one class pack, credits granted exactly once',
+      claimsRowBeforeAnyGrant && activePackLookupLocksRow,
+      JSON.stringify({ claimsRowBeforeAnyGrant, activePackLookupLocksRow })
+    );
+  }
+
+  // [checkpoint5/scheduled-jobs-guarded-claim]: three scheduled jobs could
+  // double-fire on a real cron-tick overlap -- each one opened a loop over
+  // "not yet done" rows, then claimed each one with a plain, unguarded
+  // UPDATE at the end, so a second overlapping tick could open its own
+  // cursor over the same still-unclaimed row before the first tick's
+  // claim committed, running every real side effect (a Community post, a
+  // weekly-release email, a LAST CALL post, a champion badge grant) a
+  // second time for the same week/challenge. Confirmed directly against a
+  // real local Postgres instance: two sequential calls simulating an
+  // overlapping tick each landed at exactly one real side effect, never
+  // two. release_scheduled_weeks_if_due() has two definitions in this
+  // file (an early, historical one and a later one that actually wins,
+  // per this schema's own standing create-or-replace convention) -- this
+  // check only needs the fix to exist anywhere, since Postgres always
+  // installs whichever CREATE FUNCTION ran last.
+  {
+    const setupSqlC5d = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    const releaseWeeksGuardedClaim = /update public\.scheduled_weeks set released_at = now\(\) where id = w\.id and released_at is null;\s*\n\s*if not found then\s*\n\s*continue;/.test(setupSqlC5d);
+    const lastCallGuardedClaim = /update public\.challenges set last_call_posted_at = now\(\) where id = c\.id and last_call_posted_at is null;\s*\n\s*if not found then\s*\n\s*continue;/.test(setupSqlC5d);
+    const cowChampGuardedClaim = /update public\.challenges set champion_awarded_at = now\(\) where id = c\.id and champion_awarded_at is null;/.test(setupSqlC5d);
+    const migration057HasAllThree =
+      migration057SrcHelper().includes('and released_at is null') &&
+      migration057SrcHelper().includes('and last_call_posted_at is null') &&
+      migration057SrcHelper().includes('and champion_awarded_at is null');
+    function migration057SrcHelper() {
+      return fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_057.sql'), 'utf8');
+    }
+    record(
+      '[checkpoint5/scheduled-jobs-guarded-claim] release_scheduled_weeks_if_due(), post_last_call_if_due(), and award_cow_champ_for_closed_challenges() all now claim their own row with a guarded UPDATE (checked with FOUND where a real side effect follows) before running anything a real cron-tick overlap could otherwise duplicate -- confirmed against a real local Postgres instance that two sequential calls simulating an overlapping tick each land at exactly one real side effect',
+      releaseWeeksGuardedClaim && lastCallGuardedClaim && cowChampGuardedClaim && migration057HasAllThree,
+      JSON.stringify({ releaseWeeksGuardedClaim, lastCallGuardedClaim, cowChampGuardedClaim, migration057HasAllThree })
+    );
+  }
+
+  // [checkpoint5/webhook-secret-timing-safe]: webhookAuth.ts's own shared-
+  // secret comparison used a plain === (leaks a timing signal -- an
+  // earlier mismatched byte returns faster than a later one), unlike
+  // svixVerify.ts's own already-established timingSafeEqual(). Hardened
+  // for consistency between the two webhook-verification mechanisms this
+  // app has -- a very low severity nit (trivial to exploit remotely
+  // against a serverless function with a high-entropy secret), never a
+  // behavior change: a correct secret still verifies, a wrong or missing
+  // one is still refused.
+  {
+    const webhookAuthSrcC5 = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', '_shared', 'webhookAuth.ts'), 'utf8');
+    const usesTimingSafeCompare = webhookAuthSrcC5.includes('function timingSafeEqual(') && webhookAuthSrcC5.includes('return timingSafeEqual(provided, secret);');
+    const noPlainTripleEqualsOnSecret = !webhookAuthSrcC5.includes("=== secret");
+    const stillRefusesMissingSecretOrHeader =
+      webhookAuthSrcC5.includes('if (!secret) return false;') && webhookAuthSrcC5.includes('if (!provided) return false;');
+    record(
+      '[checkpoint5/webhook-secret-timing-safe] webhookAuth.ts\'s own shared-secret check now uses a timing-safe comparison, matching svixVerify.ts\'s already-established pattern, with no change to what actually passes or fails: a missing secret or header, or a mismatched value, is still refused',
+      usesTimingSafeCompare && noPlainTripleEqualsOnSecret && stillRefusesMissingSecretOrHeader,
+      JSON.stringify({ usesTimingSafeCompare, noPlainTripleEqualsOnSecret, stillRefusesMissingSecretOrHeader })
+    );
+  }
+
+  // [checkpoint5/refund-booking-config-toml-entry]: refund-booking was
+  // already correctly defaulting to verify_jwt = true (Supabase's own
+  // platform default for any function with no entry in config.toml at
+  // all) and separately does its own explicit auth + ownership check --
+  // this is a pure documentation/consistency fix, never a behavior
+  // change, confirming the entry now exists alongside every other
+  // member-called function's own explicit entry.
+  {
+    const configTomlSrcC5 = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'config.toml'), 'utf8');
+    const hasRefundBookingEntry = /\[functions\.refund-booking\]\s*\nverify_jwt = true/.test(configTomlSrcC5);
+    record(
+      '[checkpoint5/refund-booking-config-toml-entry] config.toml now carries an explicit [functions.refund-booking] verify_jwt = true entry, for consistency with every other member-called function in this file -- refund-booking was already behaving this way by Supabase\'s own platform default, so this changes documentation only, never behavior',
+      hasRefundBookingEntry,
+      JSON.stringify({ hasRefundBookingEntry })
+    );
+  }
+
+  // [checkpoint5/dead-stripe-prices-file-removed]: src/data/stripePrices.ts
+  // was confirmed, via exhaustive grep, to have zero real references
+  // anywhere in the codebase -- there is no client-side Stripe SDK of any
+  // kind in this app at all, checkout is entirely server-driven (the
+  // client only ever sends a plain plan-label string). Deleted outright,
+  // along with the stale comment in _shared/prices.ts that used to point
+  // at it as a thing needing hand-syncing.
+  {
+    const stripePricesExists = fs.existsSync(path.join(__dirname, '..', 'src', 'data', 'stripePrices.ts'));
+    const pricesSharedSrcC5 = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', '_shared', 'prices.ts'), 'utf8');
+    const staleCommentGone = !pricesSharedSrcC5.includes('Kept in sync by hand with');
+    record(
+      '[checkpoint5/dead-stripe-prices-file-removed] the dead src/data/stripePrices.ts file (zero real references anywhere -- this app has no client-side Stripe SDK at all) is deleted, and the stale _shared/prices.ts comment that used to describe it as needing hand-syncing is corrected',
+      !stripePricesExists && staleCommentGone,
+      JSON.stringify({ stripePricesExists, staleCommentGone })
+    );
+  }
+
+  // [checkpoint5/group-chat-unread-fetch-failure-handled]: the initial
+  // unread-count fetch chain in GroupChatUnreadContext.tsx had zero error
+  // handling of any kind -- a failed fetch silently left the badge at its
+  // initial value of 0 with no trace anywhere. Forces the real fetch to
+  // genuinely fail (a 500 on group_chat_reads) and confirms the app shell
+  // still renders correctly, the badge still reads a plain, sane 0 rather
+  // than a crash or a stuck/undefined state, and the failure is now
+  // actually logged to the console rather than silently swallowed.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    const pageErrorsC5 = [];
+    const consoleErrorsC5 = [];
+    page.on('pageerror', (e) => pageErrorsC5.push(String(e)));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrorsC5.push(msg.text());
+    });
+    await setupMocks(page, USER_ID);
+    // Registered AFTER setupMocks, not before -- Playwright tries the
+    // LAST-registered matching route first, so this is what actually
+    // overrides setupMocks's own generic catch-all 200 for this one path
+    // (the exact ordering convention this file already established
+    // elsewhere, e.g. the subscriptions-fetch-failure check above).
+    await page.route('**/rest/v1/group_chat_reads*', (route) =>
+      route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: 'simulated failure' }) })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const appShellRendered = await page.getByTestId('app-wordmark').isVisible().catch(() => false);
+    const noUncaughtPageError = pageErrorsC5.length === 0;
+    const failureLogged = consoleErrorsC5.some((e) => e.includes('[groupChatUnread]'));
+    record(
+      '[checkpoint5/group-chat-unread-fetch-failure-handled] a genuinely failed initial unread-count fetch never crashes the app shell and is now actually logged to the console, rather than silently leaving the badge at 0 with zero trace',
+      appShellRendered && noUncaughtPageError && failureLogged,
+      JSON.stringify({ appShellRendered, noUncaughtPageError, failureLogged })
+    );
+    await context.close();
   }
 
   await browser.close();
