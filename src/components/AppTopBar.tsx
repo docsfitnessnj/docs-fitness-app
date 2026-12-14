@@ -6,7 +6,9 @@ import { AppPressable } from './AppPressable';
 import { KettlewaveMark } from './brand/KettlewaveMark';
 import { SafeAreaTopFill } from './SafeAreaTopFill';
 import { UnreadCountBadge } from './UnreadCountBadge';
+import { NotificationBellBadge } from './NotificationBellBadge';
 import { useGroupChatUnread } from '../context/GroupChatUnreadContext';
+import { useNotifications } from '../context/NotificationsContext';
 import { colors, fonts } from '../theme';
 
 // Matches the "DOC'S FITNESS" title's own cap height, not the title plus
@@ -26,6 +28,12 @@ type Props = {
   // undefined and the icon simply doesn't render. Opens the same DOC'S
   // GROUP CHAT screen as the hamburger drawer row and the desktop sidebar.
   onOpenGroupChat?: () => void;
+  // CHECKPOINT 3 TUNE UP 3, item 1 -- unlike the chat icon, the bell shows
+  // on every tab (a required prop, never optional): a class reminder, a
+  // reply, an announcement, and the rest can land regardless of which tab
+  // a member happens to be looking at, so there's no tab it would ever be
+  // correct to hide this on.
+  onOpenNotifications: () => void;
   // Web-only hidden diagnostic tool (see DebugOverlay.web.tsx). Undefined
   // on native, where the wordmark press handler below simply no-ops.
   onOpenDebugOverlay?: () => void;
@@ -39,8 +47,16 @@ type Props = {
 const DEBUG_TAP_COUNT = 5;
 const DEBUG_TAP_WINDOW_MS = 2000;
 
-export function AppTopBar({ subtitle, onOpenSidebar, onOpenSearch, onOpenGroupChat, onOpenDebugOverlay }: Props) {
+export function AppTopBar({
+  subtitle,
+  onOpenSidebar,
+  onOpenSearch,
+  onOpenGroupChat,
+  onOpenNotifications,
+  onOpenDebugOverlay,
+}: Props) {
   const { unreadCount } = useGroupChatUnread();
+  const { unreadCount: notificationUnreadCount } = useNotifications();
   const tapTimestamps = useRef<number[]>([]);
 
   const handleWordmarkPress = () => {
@@ -91,7 +107,7 @@ export function AppTopBar({ subtitle, onOpenSidebar, onOpenSearch, onOpenGroupCh
           {onOpenGroupChat ? (
             <AppPressable onPress={onOpenGroupChat} hitSlop={8} style={styles.iconButton} testID="open-group-chat">
               <Ionicons name="chatbubbles-outline" size={22} color={colors.text} />
-              <UnreadCountBadge count={unreadCount} style={styles.groupChatBadge} />
+              <UnreadCountBadge count={unreadCount} style={styles.topBarIconBadge} />
             </AppPressable>
           ) : (
             // A same-sized, invisible stand-in for the group-chat icon that
@@ -101,6 +117,12 @@ export function AppTopBar({ subtitle, onOpenSidebar, onOpenSearch, onOpenGroupCh
             // mark + wordmark lockup visibly moves tab to tab.
             <View style={styles.iconButton} />
           )}
+          {/* CHECKPOINT 3 TUNE UP 3, item 1 -- the bell, next to chat and
+              search, on every tab. */}
+          <AppPressable onPress={onOpenNotifications} hitSlop={8} style={styles.iconButton} testID="open-notifications">
+            <Ionicons name="notifications-outline" size={22} color={colors.text} />
+            <NotificationBellBadge count={notificationUnreadCount} style={styles.topBarIconBadge} />
+          </AppPressable>
           <AppPressable onPress={onOpenSearch} hitSlop={8} style={styles.iconButton} testID="open-search">
             <Ionicons name="search-outline" size={22} color={colors.text} />
           </AppPressable>
@@ -128,7 +150,7 @@ const styles = StyleSheet.create({
     width: 32,
     alignItems: 'center',
   },
-  groupChatBadge: {
+  topBarIconBadge: {
     position: 'absolute',
     top: -2,
     right: -2,

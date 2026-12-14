@@ -38,11 +38,16 @@ function json(body: unknown, status = 200) {
 // happened above -- a borrowed badge computed for the ORIGINAL target
 // user_id would be flatly wrong the instant TEST mode reroutes to a
 // different admin's own device; reading each recipient's own current
-// unread_notification_count here, right before encrypting their own
-// payload, means a TEST-mode admin device always shows its OWN real
-// badge number, and a real LIVE-mode member always sees the exact same
-// thing this computation would have produced for them directly either
-// way.
+// unread count here, right before encrypting their own payload, means a
+// TEST-mode admin device always shows its OWN real badge number, and a
+// real LIVE-mode member always sees the exact same thing this
+// computation would have produced for them directly either way.
+//
+// CHECKPOINT 3 TUNE UP 3: the badge itself is now a live count against
+// the real notifications table (migration_058), read through the
+// dedicated, service-role-only unread_notification_counts_for RPC --
+// never profiles.unread_notification_count, which that same migration
+// drops outright in favor of this single source of truth.
 //
 // CHECKPOINT 3 TUNE UP 2, items 1 and 3: an announcement (or a new WOD/
 // COW) is one real event with MANY recipients -- process_push_outbox_
@@ -164,17 +169,15 @@ Deno.serve(async (req) => {
     return json({ received: true, skipped: 'no_devices' });
   }
 
-  // CHECKPOINT 3 TUNE UP 1: each real, final recipient's own live badge
+  // CHECKPOINT 3 TUNE UP 1/3: each real, final recipient's own live badge
   // number -- see this file's own top comment. `recipientIds` is already
   // the POST-reroute list, so this is always the account whose device is
   // actually about to receive the push, never the one the notification
-  // was originally about.
-  const { data: recipientProfiles } = await admin
-    .from('profiles')
-    .select('id, unread_notification_count')
-    .in('id', recipientIds);
+  // was originally about. Reads the real notifications table itself
+  // (migration_058) via the one RPC granted only to service_role.
+  const { data: badgeRows } = await admin.rpc('unread_notification_counts_for', { p_user_ids: recipientIds });
   const badgeByUserId = new Map<string, number>(
-    (recipientProfiles ?? []).map((p) => [p.id as string, (p.unread_notification_count as number | null) ?? 0])
+    ((badgeRows ?? []) as { user_id: string; unread_count: number | null }[]).map((r) => [r.user_id, r.unread_count ?? 0])
   );
 
   const deepLinkUrl = buildPushDeepLinkUrl(urlCode);
