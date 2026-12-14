@@ -94,6 +94,13 @@ import { useWebDocumentScroll } from './src/lib/webDocumentScroll';
 import { injectWebFocusStyles } from './src/lib/webFocusReset';
 import { navigateToTab, navigationRef } from './src/lib/navigationRef';
 import {
+  recordDirectTabPress,
+  recordActiveRouteChange,
+  useDocsCowsBackTarget,
+  goBackFromDocsCows,
+} from './src/lib/docsCowsBackOrigin';
+import { useScreenUrlSync } from './src/lib/screenUrlSync';
+import {
   consumePushNotificationIntent,
   hasPushNotificationIntent,
   setPushNotificationLiveListener,
@@ -278,8 +285,11 @@ type RootNavigatorProps = {
   // a real device reported: Movement Vault open, tapping the tab it was
   // opened from lit the tab gold with no visible change, because nothing
   // closed the overlay still covering that tab's own content). See
-  // `closeAllOverlays` in MainApp for what this actually does.
-  onTabPress: () => void;
+  // `closeAllOverlays` in MainApp for what this actually does. The real
+  // event's own `target` (a route key, "<name>-<nanoid>") is also used by
+  // docsCowsBackOrigin.ts, which is why this takes the event rather than
+  // staying a plain `() => void`.
+  onTabPress: (event: { target?: string }) => void;
 };
 
 function RootNavigator({ tabBarHidden, onTabPress }: RootNavigatorProps) {
@@ -835,6 +845,90 @@ function MainApp({
     onCloseMessages();
   };
 
+  // CHECKPOINT 6, item 5: the one extra line docsCowsBackOrigin.ts needs on
+  // top of what tabPress already does -- recording which tab's own button
+  // was just tapped, so a direct tap on DOC'S COWS itself never shows a
+  // back button, only ever a navigateToTab('DocsCows') call made from
+  // code (the calendar, a notification, Community). Route keys are always
+  // "<name>-<nanoid>" (see createRouteFromAction.js) and none of this
+  // app's own route names contain a hyphen, so the first one is always the
+  // real boundary regardless of what nanoid's own alphabet produces after
+  // it.
+  const handleTabPress = (event: { target?: string }) => {
+    closeAllOverlays();
+    const target = event?.target;
+    if (target) {
+      const dash = target.indexOf('-');
+      if (dash > 0) recordDirectTabPress(target.slice(0, dash));
+    }
+  };
+
+  const docsCowsBackTarget = useDocsCowsBackTarget();
+
+  // CHECKPOINT 6, item 6: every one of this screen's own overlay booleans,
+  // mirrored into the real address bar -- see screenUrlSync.ts's own top
+  // comment for the full design. Deliberately NOT given to closeAllOverlays
+  // itself (that function exists for a different, narrower reason -- what
+  // a real tab-bar press should close, which correctly never touches
+  // sidebarOpen/groupChatOpen at all, see its own history) -- this instead
+  // reaches every one of them, since restoring an arbitrary URL has to be
+  // able to land on any of them.
+  useScreenUrlSync(
+    {
+      activeTab,
+      sidebarOpen,
+      searchOpen,
+      notificationsOpen,
+      searchMemberId,
+      messagesOpen,
+      groupChatOpen,
+      profileOpen,
+      membershipsOpen,
+      myWorkoutsOpen,
+      closeFriendsOpen,
+      adminRosterOpen,
+      settingsOpen,
+      trophyCaseOpen,
+      memberManagerOpen,
+      foundingFiftyAdminOpen,
+      emailAdminOpen,
+      switchoverAdminOpen,
+      pushSetupOpen,
+      announcementsOpen,
+      contentLibraryOpen,
+      docsInboxOpen,
+      scheduleOpen,
+      movementVaultOpen,
+    },
+    {
+      setSidebarOpen,
+      setSearchOpen,
+      setNotificationsOpen,
+      setSearchMemberId,
+      onOpenMessages,
+      onCloseMessages,
+      onOpenGroupChat,
+      onCloseGroupChat,
+      setProfileOpen,
+      setMembershipsOpen,
+      setMyWorkoutsOpen,
+      setCloseFriendsOpen,
+      setAdminRosterOpen,
+      setSettingsOpen,
+      setTrophyCaseOpen,
+      setMemberManagerOpen,
+      setFoundingFiftyAdminOpen,
+      setEmailAdminOpen,
+      setSwitchoverAdminOpen,
+      setPushSetupOpen,
+      setAnnouncementsOpen,
+      setContentLibraryOpen,
+      setDocsInboxOpen,
+      setScheduleOpen,
+      setMovementVaultOpen,
+    }
+  );
+
   // CHECKPOINT 3, item 1a: "tapping a notification opens the app straight
   // to the right screen." notificationDeepLink.ts's own top comment
   // describes the two delivery paths a REAL push notification tap has to
@@ -917,7 +1011,10 @@ function MainApp({
       }}
       onStateChange={(state) => {
         const route = state?.routes[state.index ?? 0];
-        if (route) setActiveTab(route.name);
+        if (route) {
+          setActiveTab(route.name);
+          recordActiveRouteChange(route.name);
+        }
       }}
     >
       <View style={styles.mainAppRoot}>
@@ -928,10 +1025,12 @@ function MainApp({
           onOpenGroupChat={activeTab === 'Community' ? onOpenGroupChat : undefined}
           onOpenNotifications={() => setNotificationsOpen(true)}
           onOpenDebugOverlay={Platform.OS === 'web' ? () => setDebugOverlayOpen(true) : undefined}
+          showBackButton={activeTab === 'DocsCows' && !!docsCowsBackTarget}
+          onBackPress={goBackFromDocsCows}
         />
         <RootNavigator
           tabBarHidden={sidebarOpen || keyboardVisible || groupChatOpen || homeScreenGuideFullVisible}
-          onTabPress={closeAllOverlays}
+          onTabPress={handleTabPress}
         />
         {!(sidebarOpen || keyboardVisible || groupChatOpen || homeScreenGuideFullVisible) && (
           <SafeAreaBottomFill nativeID="tab-bar-safe-area-fill" backgroundColor={colors.card} />

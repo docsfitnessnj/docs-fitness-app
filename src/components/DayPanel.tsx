@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
@@ -6,14 +6,14 @@ import { LockedDayCard } from './LockedDayCard';
 import { LogResultsModal } from './LogResultsModal';
 import { ScheduleStrip } from './ScheduleStrip';
 import { WorkoutVideoBreakdown } from './WorkoutVideoBreakdown';
-import { TappableMovementText } from './movement/TappableMovementText';
+import { MovementLookupList } from './movement/MovementLookupList';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { useMembership } from '../context/MembershipContext';
 import { useWorkoutLog } from '../context/WorkoutLogContext';
 import {
+  filterWodNotesForMembers,
   formatDateKey,
   formatFullDate,
-  parseMoveRow,
   STEADY_STATE_SATURDAY_KEY,
   STEADY_STATE_SATURDAY_NAME,
   SUNDAY_SETUP_NAME,
@@ -24,7 +24,6 @@ import { LOCATION_MAPS_URL } from '../lib/links';
 import { ExternalLinkPressable } from './ExternalLinkPressable';
 import { openCompletionShareCard } from '../lib/completionShareCard';
 import { navigateToTab } from '../lib/navigationRef';
-import { openMovementVault } from '../lib/movementVaultModal';
 import { useIsDesktop } from '../lib/responsive';
 import { openFullSchedule } from '../lib/scheduleModal';
 import { useClassBooking } from '../lib/useClassBooking';
@@ -86,6 +85,18 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
   const revealedTomorrow = useTomorrowsWorkoutHidden(day);
   const isSaturday = day.weekendKind === 'saturday';
   const isSunday = day.weekendKind === 'sunday';
+
+  // CHECKPOINT 6, item 4: COW day goes straight to the DOC'S COWS tab --
+  // never the in-between "IT'S COW DAY" card. Tapping the date strip's own
+  // COW cell already intercepts the tap before this component ever sees it
+  // (CommunityScreen's own onSelect), but this card could still be reached
+  // by a day simply defaulting to COW day (e.g. "today" is Wednesday) --
+  // this effect closes that path too, so the card is unreachable either way.
+  useEffect(() => {
+    if (!hideWodBar && wodExpanded && isCowDay && cowsAccess) {
+      navigateToTab('DocsCows');
+    }
+  }, [hideWodBar, wodExpanded, isCowDay, cowsAccess]);
   const dayKey = wod?.key ?? (isSaturday ? STEADY_STATE_SATURDAY_KEY : `rest-${day.label}`);
   const isComplete = wod ? isCompleted(dayKey) : isSaturday ? isCompleted(STEADY_STATE_SATURDAY_KEY) : false;
   const dateKey = formatDateKey(day.date);
@@ -282,17 +293,7 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
 
       {!hideWodBar && wodExpanded &&
         (isCowDay ? (
-          cowsAccess ? (
-            <View style={styles.card}>
-              <Text style={styles.cowDayLabel}>IT'S COW DAY</Text>
-              <Text style={styles.cowDayText}>
-                This week's Challenge of the Week is open all week. Drop in and post your score.
-              </Text>
-              <AppPressable style={styles.completeButton} onPress={() => navigateToTab('DocsCows')} testID="day-panel-go-to-cow">
-                <Text style={styles.completeButtonText}>GO TO THIS WEEK'S COW</Text>
-              </AppPressable>
-            </View>
-          ) : (
+          cowsAccess ? null : (
             <LockedDayCard
               line="WEDNESDAY · DOC'S COW"
               body="One challenge. One leaderboard. Every week."
@@ -316,19 +317,33 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
                   {wod.title}
                 </Text>
                 <View style={styles.moveListDivider} />
-                {wod.moves.map((move, index) => {
-                  const parsed = parseMoveRow(move);
-                  return (
-                    <View key={index} style={styles.moveRow}>
-                      <TappableMovementText
-                        style={styles.moveName}
-                        text={parsed.name}
-                        onOpenMovement={(movementId) => openMovementVault(movementId, 'WORKOUT')}
-                      />
-                      {parsed.reps ? <Text style={styles.moveReps}>{parsed.reps}</Text> : null}
-                    </View>
-                  );
-                })}
+
+                {(!!wod.format || !!wod.formatDescription || wod.moves.length > 0) && (
+                  <View style={styles.bodySection}>
+                    <Text style={styles.sectionHeading}>WORKOUT</Text>
+                    {!!wod.format && <Text style={[styles.bodyText, styles.bodyTextBold]}>{wod.format}</Text>}
+                    {!!wod.formatDescription && (
+                      <Text style={[styles.bodyText, !!wod.format && styles.bodyTextSpaced]}>{wod.formatDescription}</Text>
+                    )}
+                    {wod.moves.length > 0 && (
+                      <View style={styles.moveList}>
+                        {wod.moves.map((move, index) => (
+                          <View key={index} style={styles.moveLineRow}>
+                            <View style={styles.moveLineDot} />
+                            <Text style={styles.moveLineText}>{move}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    )}
+                  </View>
+                )}
+
+                {!!filterWodNotesForMembers(wod.notes) && (
+                  <View style={styles.bodySection}>
+                    <Text style={styles.sectionHeading}>HOW TO DO IT</Text>
+                    <Text style={styles.bodyText}>{filterWodNotesForMembers(wod.notes)}</Text>
+                  </View>
+                )}
 
                 <View style={styles.buttonRow}>
                   <AppPressable
@@ -344,6 +359,8 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
                     <Text style={styles.logButtonText}>LOG RESULTS</Text>
                   </AppPressable>
                 </View>
+
+                <MovementLookupList movements={wod.moves} returnLabel="WORKOUT" testIDPrefix="day-panel-lookup" />
               </View>
               )
             ) : isSaturday ? (
@@ -362,21 +379,39 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
                     <Text style={[styles.wodCardHeading, isDesktop && styles.cardHeadingDesktop]}>
                       {saturdayContent.title}
                     </Text>
-                    <Text style={styles.weekendDescription}>{saturdayContent.description}</Text>
                     <View style={styles.moveListDivider} />
-                    {saturdayContent.movements.map((move, index) => {
-                      const parsed = parseMoveRow(move);
-                      return (
-                        <View key={index} style={styles.moveRow}>
-                          <TappableMovementText
-                            style={styles.moveName}
-                            text={parsed.name}
-                            onOpenMovement={(movementId) => openMovementVault(movementId, 'WORKOUT')}
-                          />
-                          {parsed.reps ? <Text style={styles.moveReps}>{parsed.reps}</Text> : null}
-                        </View>
-                      );
-                    })}
+
+                    {(!!saturdayContent.format || !!saturdayContent.description || saturdayContent.movements.length > 0) && (
+                      <View style={styles.bodySection}>
+                        <Text style={styles.sectionHeading}>WORKOUT</Text>
+                        {!!saturdayContent.format && (
+                          <Text style={[styles.bodyText, styles.bodyTextBold]}>{saturdayContent.format}</Text>
+                        )}
+                        {!!saturdayContent.description && (
+                          <Text style={[styles.bodyText, !!saturdayContent.format && styles.bodyTextSpaced]}>
+                            {saturdayContent.description}
+                          </Text>
+                        )}
+                        {saturdayContent.movements.length > 0 && (
+                          <View style={styles.moveList}>
+                            {saturdayContent.movements.map((move, index) => (
+                              <View key={index} style={styles.moveLineRow}>
+                                <View style={styles.moveLineDot} />
+                                <Text style={styles.moveLineText}>{move}</Text>
+                              </View>
+                            ))}
+                          </View>
+                        )}
+                      </View>
+                    )}
+
+                    {!!filterWodNotesForMembers(saturdayContent.notes) && (
+                      <View style={styles.bodySection}>
+                        <Text style={styles.sectionHeading}>HOW TO DO IT</Text>
+                        <Text style={styles.bodyText}>{filterWodNotesForMembers(saturdayContent.notes)}</Text>
+                      </View>
+                    )}
+
                     <View style={styles.buttonRow}>
                       <AppPressable
                         style={[styles.completeButton, isComplete && styles.completeButtonDone]}
@@ -391,6 +426,12 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
                         <Text style={styles.logButtonText}>LOG RESULTS</Text>
                       </AppPressable>
                     </View>
+
+                    <MovementLookupList
+                      movements={saturdayContent.movements}
+                      returnLabel="WORKOUT"
+                      testIDPrefix="day-panel-lookup"
+                    />
                   </>
                 ) : (
                   <Text style={styles.comingSoonText}>Coming this week.</Text>
@@ -579,26 +620,54 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
     marginTop: 8,
   },
-  moveRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.hairline,
+  // CHECKPOINT 6: the WORKOUT/HOW TO DO IT body sections, matching the COW
+  // card's own sectionHeading/bodyText visual language exactly (see
+  // DocsCowsScreen's ChallengeHero) -- a bold caps green label, then plain
+  // body text, no right side reps column and no inline tappable links.
+  bodySection: {
+    marginTop: 16,
   },
-  moveName: {
+  sectionHeading: {
+    color: colors.greenDeep,
+    fontFamily: fonts.labelBold,
+    fontSize: 13,
+    letterSpacing: 1,
+    marginBottom: 8,
+  },
+  bodyText: {
+    color: colors.text,
+    fontFamily: fonts.body,
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  bodyTextBold: {
+    fontFamily: fonts.bodyBold,
+  },
+  bodyTextSpaced: {
+    marginTop: 4,
+  },
+  moveList: {
+    marginTop: 10,
+    gap: 6,
+  },
+  moveLineRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  moveLineDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    marginTop: 8,
+    backgroundColor: colors.textMuted,
+  },
+  moveLineText: {
     flex: 1,
     color: colors.text,
     fontFamily: fonts.bodyMedium,
     fontSize: 15,
-  },
-  moveReps: {
-    color: colors.green,
-    fontFamily: fonts.labelBold,
-    fontSize: 14,
-    letterSpacing: 0.5,
-    marginLeft: 12,
+    lineHeight: 21,
   },
   buttonRow: {
     flexDirection: 'row',
@@ -759,19 +828,5 @@ const styles = StyleSheet.create({
     fontSize: 11,
     letterSpacing: 1,
     textDecorationLine: 'underline',
-  },
-  cowDayLabel: {
-    color: colors.gold,
-    fontFamily: fonts.labelSemiBold,
-    fontSize: 12,
-    letterSpacing: 1,
-    marginBottom: 6,
-  },
-  cowDayText: {
-    color: colors.text,
-    fontFamily: fonts.body,
-    fontSize: 15,
-    lineHeight: 21,
-    marginBottom: 14,
   },
 });

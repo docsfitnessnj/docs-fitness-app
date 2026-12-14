@@ -10,6 +10,10 @@ export type SteadyStateSaturdayContent = {
   description: string;
   movements: string[];
   videoUrl: string;
+  // CHECKPOINT 6: entry.format/entry.notes, carried through the same way
+  // useWeekdayWod carries them -- previously dropped here too.
+  format?: string;
+  notes?: string;
 };
 
 export type SundaySetupContent = {
@@ -40,6 +44,8 @@ export function useSteadyStateSaturday(date: Date): SteadyStateSaturdayContent |
     description: entry.formatDescription,
     movements: entry.movements,
     videoUrl: entry.videoUrl,
+    format: entry.format || undefined,
+    notes: entry.notes || undefined,
   };
 }
 
@@ -115,6 +121,9 @@ export function useWeekdayWod(day: WeekDay): DayWod | undefined {
         title: match.name,
         moves: match.movements,
         videoUrl: match.videoUrl || undefined,
+        format: match.format || undefined,
+        formatDescription: match.formatDescription || undefined,
+        notes: match.notes || undefined,
       };
     }
   }
@@ -126,6 +135,9 @@ export function useWeekdayWod(day: WeekDay): DayWod | undefined {
     title: override.name,
     moves: override.movements,
     videoUrl: override.videoUrl || undefined,
+    format: override.format || undefined,
+    formatDescription: override.formatDescription || undefined,
+    notes: override.notes || undefined,
   };
 }
 

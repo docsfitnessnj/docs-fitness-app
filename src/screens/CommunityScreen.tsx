@@ -33,6 +33,7 @@ import { useClassBooking } from '../lib/useClassBooking';
 import { openMemberships } from '../lib/membershipsModal';
 import { consumePilatesBookingIntent, hasPilatesBookingIntent } from '../lib/pilatesDeepLink';
 import { isCowDayFor } from '../lib/weekendContent';
+import { navigateToTab } from '../lib/navigationRef';
 import { useIsDesktop } from '../lib/responsive';
 import { colors, fonts } from '../theme';
 
@@ -610,6 +611,23 @@ export default function CommunityScreen() {
   const isUnlocked = (index: number) => isDayWodUnlocked(days[index], wodAccessLevel);
   const { currentWeek: scheduledCurrentWeek, refetch: refetchScheduledContent } = useScheduledContent();
 
+  // CHECKPOINT 6, item 4: tapping the COW day cell in the date strip goes
+  // straight to the DOC'S COWS tab instead of ever selecting it here -- the
+  // in between "IT'S COW DAY" card is gone, so there is no reason to select
+  // a day this screen would otherwise just bounce away from a moment later.
+  // Only for an account that actually has COW access (fullContentAccess,
+  // the same value cowsAccess is defined as) -- a Dockside account still
+  // needs to select the day so DayPanel's own existing locked-day card
+  // (gated on cowsAccess, ACCESS ROUND) renders in place instead of being
+  // bypassed by navigating away.
+  const handleSelectDay = (index: number) => {
+    if (isCowDayFor(days[index], scheduledCurrentWeek) && fullContentAccess) {
+      navigateToTab('DocsCows');
+      return;
+    }
+    setSelectedIndex(index);
+  };
+
   // Round 69: THE WAVE FILLS THE BELL -- "a real refetch of what the
   // Community screen already shows, through the contexts' existing
   // refetch mechanisms only." Deliberately excludes membership/profile
@@ -641,7 +659,7 @@ export default function CommunityScreen() {
       <DateStrip
         week={days}
         selectedIndex={selectedIndex}
-        onSelect={setSelectedIndex}
+        onSelect={handleSelectDay}
         isUnlocked={isUnlocked}
         isCompleted={() => false}
         isCowDayAt={(index) => isCowDayFor(days[index], scheduledCurrentWeek)}

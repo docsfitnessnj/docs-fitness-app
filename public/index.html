@@ -3,6 +3,31 @@
   <head>
     <meta charset="utf-8" />
     <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
+    <!-- CHECKPOINT 6, item 6 -- the matching decode half of the
+         spa-github-pages fix in public/404.html. This has to be the very
+         FIRST script in the document, before anything else (including the
+         viewport-lock script right below it) ever reads location.pathname --
+         a cold load or a refresh on a real deep link (e.g. /trophy-case)
+         was redirected by 404.html into
+         /docs-fitness-app/?/trophy-case&query=string, and this turns that
+         back into the real /docs-fitness-app/trophy-case?query=string via
+         history.replaceState before React (or this file's own later
+         scripts) ever sees it. A normal load with no encoded path (l.search[1]
+         is never '/') is a complete no-op. -->
+    <script type="text/javascript">
+      (function (l) {
+        if (l.search[1] === '/') {
+          var decoded = l.search.slice(1).split('&').map(function (s) {
+            return s.replace(/~and~/g, '&');
+          }).join('?');
+          window.history.replaceState(
+            null,
+            null,
+            l.pathname.slice(0, -1) + decoded + l.hash
+          );
+        }
+      }(window.location));
+    </script>
     <!-- maximum-scale=1, user-scalable=no: locks pinch/double-tap zoom out
          entirely, matching Skool/native-app behavior. iOS Safari respects
          this most reliably in home-screen standalone mode (our actual

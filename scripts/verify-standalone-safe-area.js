@@ -1871,7 +1871,14 @@ function auditNoDashes(record) {
   );
 
   const REQUIRED_NO_DASH_STRINGS = [
-    'This week\'s Challenge of the Week is open all week. Drop in and post your score.',
+    // CHECKPOINT 6 item 4 removed the whole in-between "IT'S COW DAY" card
+    // this string used to live on outright -- a COW day's date strip cell
+    // now goes straight to DOC'S COWS, with no in-between screen of any
+    // kind, so there is no longer anywhere for this line to render at
+    // all. The dash-sweep fix itself is still real and still shipped (see
+    // [checkpoint6/cow-day-direct-nav] and the real git history for this
+    // exact string); it simply has no surviving render site to assert on
+    // anymore now that the screen it lived on is gone.
     "Rest day. Recover up. You'll need it.",
     // EMAIL ROUND (trial ending reminder): TrialExpiryModal.tsx's own
     // INCLUDED line was changed by that round's own explicit brief, not
@@ -8112,8 +8119,23 @@ async function run() {
     await page.waitForTimeout(400);
     // THE GAUNTLET's own "Kettlebell Swings" -- matches the "Swings"
     // movement, whose own APPEARS IN list carries both deck card AND WOD
-    // references (see movementMatcher.ts).
-    await page.getByText('Kettlebell Swings', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    // references (see movementMatcher.ts). CHECKPOINT 6 item 1c removed
+    // the old TappableMovementText inline link this used to click
+    // straight off the movements body (the brief's own explicit "no
+    // inline underlined links in the workout text" rule) -- item 2's own
+    // new LOOK UP A MOVEMENT list is the one, real replacement entry
+    // point into this same movement's detail now, so this reaches it
+    // from there instead. Scoped to the lookup list's own container
+    // (`wods-lookup-matches`), never a bare page-wide getByText, since
+    // the exact same "10 Kettlebell Swings" text also still appears,
+    // plain and non-interactive, in the ordinary movements list right
+    // above it.
+    await page
+      .locator('[data-testid="wods-lookup-matches"]')
+      .getByText('Swings', { exact: false })
+      .first()
+      .click({ timeout: 5000 })
+      .catch(() => {});
     await page.waitForTimeout(600);
 
     const appearsInVisible = await page.getByText('APPEARS IN', { exact: false }).isVisible().catch(() => false);
@@ -8173,7 +8195,15 @@ async function run() {
     }
 
     // --- The WOD reference: lands on the exact referenced day, unlocked. ---
-    await page.getByText('Kettlebell Swings', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    // Same CHECKPOINT 6 item 1c/item 2 entry-point swap as the deck-
+    // reference block above, reached again fresh since the vault detail
+    // was already closed by the deck-reference retrace chain.
+    await page
+      .locator('[data-testid="wods-lookup-matches"]')
+      .getByText('Swings', { exact: false })
+      .first()
+      .click({ timeout: 5000 })
+      .catch(() => {});
     await page.waitForTimeout(600);
     const wodRefs = await page.evaluate(() =>
       Array.from(document.querySelectorAll('[data-testid^="movement-reference-"]'))
@@ -8509,7 +8539,19 @@ async function run() {
       }, 0);
       await page.locator('[data-r31-video-cell="true"]').click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(400);
-      await page.getByText('Kettlebell Swings', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+      // CHECKPOINT 6 item 1c/item 2: the same inline-link-to-separate-list
+      // swap as [nav/movement-vault-appears-in] above -- "Kettlebell
+      // Swings" in the plain movements body is no longer tappable at all,
+      // so this reaches the same movement through the new LOOK UP A
+      // MOVEMENT list instead, scoped to its own container so it never
+      // collides with the identical, now-plain text still sitting in the
+      // ordinary movements list right above it.
+      await page
+        .locator('[data-testid="wods-lookup-matches"]')
+        .getByText('Swings', { exact: false })
+        .first()
+        .click({ timeout: 5000 })
+        .catch(() => {});
       await page.waitForTimeout(800);
     }
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `movement-video-${tierLabel}.png`) }).catch(() => {});
@@ -13156,24 +13198,22 @@ async function run() {
       JSON.stringify({ wedFractionCovered })
     );
 
+    // CHECKPOINT 6 item 4 removed the in between "IT'S COW DAY" card (and
+    // its own GO TO THIS WEEK'S COW button) outright -- selecting
+    // Wednesday on DocsWodsScreen's own date strip now goes straight to
+    // the real COW room in one tap, the identical direct-navigation fix
+    // [checkpoint6/cow-day-direct-nav] already covers for Community's own
+    // date strip, exercised here against the real scheduled-week fixture
+    // instead.
     await page.getByTestId('date-strip-cell-2').last().click({ timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(400);
-    const cowDayCardVisible = await page.getByTestId('wods-go-to-cow').isVisible().catch(() => false);
-    record(
-      '[scheduled/covered-week] selecting Wednesday opens the COW day card with its own GO TO THIS WEEK\'S COW button',
-      cowDayCardVisible,
-      JSON.stringify({ cowDayCardVisible })
-    );
-    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'scheduled-wednesday-cow-day.png') }).catch(() => {});
-
-    await page.getByTestId('wods-go-to-cow').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
+    const cowDayCardGone = (await page.getByTestId('wods-go-to-cow').count()) === 0;
     const cowHeroVisible = await page.getByTestId('cow-hero').isVisible().catch(() => false);
     const cowTitleVisible = await page.getByText('R46 TEST COW', { exact: false }).isVisible().catch(() => false);
     record(
-      '[scheduled/covered-week] the GO TO THIS WEEK\'S COW button actually navigates to the real COW room showing this week\'s real scheduled COW',
-      cowHeroVisible && cowTitleVisible,
-      JSON.stringify({ cowHeroVisible, cowTitleVisible })
+      '[scheduled/covered-week] selecting Wednesday goes straight to the real COW room showing this week\'s real scheduled COW, with no in between card of any kind',
+      cowDayCardGone && cowHeroVisible && cowTitleVisible,
+      JSON.stringify({ cowDayCardGone, cowHeroVisible, cowTitleVisible })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'scheduled-cow-room.png') }).catch(() => {});
 
@@ -32181,6 +32221,516 @@ async function run() {
       JSON.stringify({ appShellRendered, noUncaughtPageError, failureLogged })
     );
     await context.close();
+  }
+
+  // CHECKPOINT 6: CLEAR WORKOUTS AND NAVIGATION -- Doc's own workout form
+  // already holds everything a member needs (FORMAT, FORMAT DESCRIPTION,
+  // MOVEMENTS one per line exactly as typed, NOTES holding the execution
+  // instructions); the member screen used to hide the format/notes
+  // entirely and split every movements line into an unlabeled right side
+  // number column. This block proves the real WOD card now matches the
+  // COW card's own layout (a WORKOUT heading, bold FORMAT, FORMAT
+  // DESCRIPTION right under it, every movement line verbatim with no split
+  // column and no inline tappable link, then a HOW TO DO IT heading
+  // showing NOTES word for word except any line starting with "Doc's
+  // WOD:" -- straight or curly apostrophe, Doc's own old dated label for
+  // herself, never member facing), that LOOK UP A MOVEMENT lists only the
+  // real Movement Vault matches in workout order as tappable rows, that a
+  // COW day's date strip cell goes straight to DOC'S COWS with no in
+  // between "IT'S COW DAY" screen, that DOC'S COWS shows a working back
+  // button only when reached from somewhere other than its own tab, and
+  // that every tab/overlay screen now carries its own real address
+  // surviving a reload and the browser's own back/forward buttons.
+  {
+    const CHECKPOINT6_WOD_FIXTURE = {
+      id: 'checkpoint6-wod',
+      name: 'CHECKPOINT 6 TEST WOD',
+      originalTitle: 'CHECKPOINT 6 TEST WOD',
+      type: 'wod',
+      format: '30 Minute AMQRAP',
+      formatDescription: 'As Many Quality Rounds As Possible',
+      movements: ['5 Heavy Deads', '5 Heavy Goblet Squats', '15 Swings', '5 Pull-ups (Sub: 10/10 Bent Rows)'],
+      videoUrl: 'https://www.youtube.com/watch?v=8MLjU5MZF1I',
+      // Deliberately the real, verbatim shape of a dated "Doc's WOD:"
+      // label line (curly apostrophe, matching the real content Doc has
+      // already typed) ahead of the real member-facing instructions.
+      notes:
+        'Doc’s WOD: 3/3/25 Strength\n\nBuilding Basic Strength\n\nExecution:\n\nPerform the reps in front of each move and get As Many Quality Rounds in As Possible within 30min',
+      status: 'published',
+      scheduled: true,
+    };
+
+    async function seedContentLibraryFixture(page, fixture, releaseAt) {
+      await page.addInitScript(
+        ({ fixture, releaseAt }) => {
+          try {
+            window.localStorage.setItem(
+              'contentLibraryDrafts.v1',
+              JSON.stringify([{ ...fixture, releaseAt, createdAt: releaseAt, updatedAt: releaseAt }])
+            );
+            window.localStorage.setItem('contentLibraryDrafts.v1.seedVersion', '999');
+          } catch {}
+        },
+        { fixture, releaseAt }
+      );
+    }
+
+    async function dismissAlertIfAny(page) {
+      const nudgeVisible = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+      if (nudgeVisible) {
+        await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(300);
+      }
+    }
+
+    // The real upcoming Monday's own date, regardless of what day it
+    // actually is when this suite runs -- DocsWodsScreen's own week array
+    // is always Monday anchored starting at index 0, so a literal 0 is the
+    // correct, day of week independent cell for Monday (the exact fix an
+    // earlier round's own [cow-thumbnail/*] checks already needed for this
+    // identical reason -- see this file's own history for offsetToWeekday
+    // vs. a plain literal index on this one screen's own strip).
+    const mondayReleaseAt = dateAtOffsetDays(offsetToWeekday(1), 6, 0).getTime();
+
+    // [checkpoint6/wod-layout-*]: the real WOD card, on YOUR WORKOUTS.
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await seedContentLibraryFixture(page, CHECKPOINT6_WOD_FIXTURE, mondayReleaseAt);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissAlertIfAny(page);
+      await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.getByTestId('date-strip-cell-0').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
+
+      const workoutHeadingVisible = await page.getByText('WORKOUT', { exact: true }).first().isVisible().catch(() => false);
+      const formatLocator = page.getByText('30 Minute AMQRAP', { exact: true }).first();
+      const formatVisible = await formatLocator.isVisible().catch(() => false);
+      const formatFontFamily = await formatLocator.evaluate((el) => getComputedStyle(el).fontFamily).catch(() => '');
+      const formatDescLocator = page.getByText('As Many Quality Rounds As Possible', { exact: true }).first();
+      const formatDescVisible = await formatDescLocator.isVisible().catch(() => false);
+      const formatDescFontFamily = await formatDescLocator.evaluate((el) => getComputedStyle(el).fontFamily).catch(() => '');
+
+      record(
+        '[checkpoint6/wod-layout-format] the WOD card shows a WORKOUT heading with FORMAT rendered bold and FORMAT DESCRIPTION right under it in normal (non-bold) text, matching the COW card',
+        workoutHeadingVisible &&
+          formatVisible &&
+          formatDescVisible &&
+          /Bold|700/.test(formatFontFamily) &&
+          !/Bold|700/.test(formatDescFontFamily),
+        JSON.stringify({ workoutHeadingVisible, formatVisible, formatDescVisible, formatFontFamily, formatDescFontFamily })
+      );
+
+      // Every MOVEMENTS line renders EXACTLY as Doc typed it -- reps and
+      // all, as one single line -- never split into a separate unlabeled
+      // right side number column. If that old bug still existed, this
+      // exact one-piece string could never appear as a single text node at
+      // all (the old code rendered the reps and the name as two SEPARATE
+      // texts), and the bare movement name would appear in isolation with
+      // no reps prefix at all -- both are checked directly, not assumed.
+      const move1Exact = await page.getByText('5 Heavy Deads', { exact: true }).first().isVisible().catch(() => false);
+      const move3Exact = await page.getByText('15 Swings', { exact: true }).first().isVisible().catch(() => false);
+      const move4Exact = await page
+        .getByText('5 Pull-ups (Sub: 10/10 Bent Rows)', { exact: true })
+        .first()
+        .isVisible()
+        .catch(() => false);
+      const nameNeverIsolated = (await page.getByText('Heavy Deads', { exact: true }).count()) === 0;
+      record(
+        '[checkpoint6/wod-layout-movements-exact] every MOVEMENTS line renders exactly as Doc typed it (reps and all, one line), with no separate right side number column left over anywhere',
+        move1Exact && move3Exact && move4Exact && nameNeverIsolated,
+        JSON.stringify({ move1Exact, move3Exact, move4Exact, nameNeverIsolated })
+      );
+
+      // No inline underlined tappable link anywhere -- TappableMovementText's
+      // own real styling is color: colors.green + textDecorationLine:
+      // 'underline'; this reads every real text node whose own content
+      // mentions a movement word and confirms none of them carry one.
+      const noUnderlineInWorkout = await page.evaluate(() => {
+        const all = Array.from(document.querySelectorAll('div, span'));
+        return !all.some((el) => {
+          const style = getComputedStyle(el);
+          return (
+            style.textDecorationLine === 'underline' &&
+            el.textContent &&
+            /Deads|Goblet Squats|Swings|Pull-ups|Bent Rows/.test(el.textContent)
+          );
+        });
+      });
+      record(
+        '[checkpoint6/wod-layout-no-inline-links] no movement line is ever rendered as an inline underlined tappable link',
+        noUnderlineInWorkout,
+        JSON.stringify({ noUnderlineInWorkout })
+      );
+
+      const howToDoItVisible = await page.getByText('HOW TO DO IT', { exact: true }).first().isVisible().catch(() => false);
+      const docsWodLineHidden = (await page.getByText(/Doc.s WOD: 3\/3\/25 Strength/i, { exact: false }).count()) === 0;
+      // NOTES renders as ONE single Text element holding the whole filtered
+      // multi line blob (DayPanel.tsx/DocsWodsScreen.tsx both do
+      // <Text>{filterWodNotesForMembers(wod.notes)}</Text>) -- so a real match
+      // has to be a substring match against that one block, never an exact
+      // equality check, which would require the WHOLE element to equal just
+      // "Building Basic Strength" and could never pass even when the app is
+      // correct.
+      const buildingBasicStrengthVisible = await page
+        .getByText('Building Basic Strength', { exact: false })
+        .first()
+        .isVisible()
+        .catch(() => false);
+      const executionVisible = await page.getByText('Execution:', { exact: false }).first().isVisible().catch(() => false);
+      record(
+        '[checkpoint6/wod-layout-how-to-do-it] HOW TO DO IT shows NOTES word for word except the line starting with "Doc\'s WOD:" (Doc\'s own old dated label for herself), which is hidden -- Building Basic Strength and the full Execution text both still show',
+        howToDoItVisible && docsWodLineHidden && buildingBasicStrengthVisible && executionVisible,
+        JSON.stringify({ howToDoItVisible, docsWodLineHidden, buildingBasicStrengthVisible, executionVisible })
+      );
+
+      const markCompleteVisible = await page.getByText('MARK COMPLETE', { exact: true }).first().isVisible().catch(() => false);
+      const logResultsVisible = await page.getByText('LOG RESULTS', { exact: true }).first().isVisible().catch(() => false);
+      record(
+        '[checkpoint6/wod-layout-buttons] MARK COMPLETE and LOG RESULTS both still show, right after HOW TO DO IT',
+        markCompleteVisible && logResultsVisible,
+        JSON.stringify({ markCompleteVisible, logResultsVisible })
+      );
+
+      // Item 2: LOOK UP A MOVEMENT lists only the real Movement Vault
+      // matches, as tappable rows with a play icon, in workout order. The
+      // fixture's own first movements line, "5 Heavy Deads", has no real
+      // vault entry at all (checked directly: movements.ts defines "Dead
+      // Cleans"/"Dead Snatches"/"Dead Stop Swings"/"Dead Walkouts", never a
+      // bare "Deads") -- so the real, correctly-filtered first match is the
+      // SECOND movements line, "5 Heavy Goblet Squats" (a genuine "Goblet
+      // Squats" vault entry), and the next real match is the third line, "15
+      // Swings" (a genuine "Swings" vault entry) -- checking both proves
+      // workout order is preserved across the ones that actually match,
+      // never that "whatever sits at index 0 happens to match."
+      const lookupMatchesVisible = await page.getByTestId('wods-lookup-matches').isVisible().catch(() => false);
+      const firstMatchText = await page.getByTestId('wods-lookup-match-0').innerText().catch(() => '');
+      const secondMatchText = await page.getByTestId('wods-lookup-match-1').innerText().catch(() => '');
+      record(
+        '[checkpoint6/lookup-a-movement-list] LOOK UP A MOVEMENT lists the real Movement Vault matches as tappable rows, in workout order, starting with the first matching movement line',
+        lookupMatchesVisible && firstMatchText.includes('5 Heavy Goblet Squats') && secondMatchText.includes('15 Swings'),
+        JSON.stringify({ lookupMatchesVisible, firstMatchText, secondMatchText })
+      );
+      const searchButtonStillThere = await page.getByTestId('lookup-movement').isVisible().catch(() => false);
+      record(
+        '[checkpoint6/lookup-a-movement-search-still-there] the existing LOOK UP A MOVEMENT search button is still reachable underneath the new matches list',
+        searchButtonStillThere,
+        JSON.stringify({ searchButtonStillThere })
+      );
+
+      await page.getByTestId('wods-lookup-match-0').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const movementDetailOpen = await page.getByTestId('movement-detail-back').isVisible().catch(() => false);
+      record(
+        "[checkpoint6/lookup-a-movement-opens-video] tapping a LOOK UP A MOVEMENT row opens that movement's own detail/video",
+        movementDetailOpen,
+        JSON.stringify({ movementDetailOpen })
+      );
+
+      if (SCREENSHOT_DIR) {
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint6-wod-layout.png') }).catch(() => {});
+      }
+      await context.close();
+    }
+
+    // [checkpoint6/wod-layout-straight-apostrophe]: filterWodNotesForMembers's
+    // own regex also hides a straight-apostrophe "Doc's WOD:" line, not just
+    // the curly one Doc's own real content happens to use.
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await seedContentLibraryFixture(
+        page,
+        {
+          ...CHECKPOINT6_WOD_FIXTURE,
+          id: 'checkpoint6-wod-straight',
+          notes: "Doc's WOD: 1/1/25 Straight Apostrophe Test\n\nThis line must still show.",
+        },
+        mondayReleaseAt
+      );
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissAlertIfAny(page);
+      await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.getByTestId('date-strip-cell-0').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      const straightDocsWodLineHidden = (await page.getByText(/Doc.s WOD: 1\/1\/25/i, { exact: false }).count()) === 0;
+      const restOfNotesVisible = await page
+        .getByText('This line must still show.', { exact: true })
+        .first()
+        .isVisible()
+        .catch(() => false);
+      record(
+        '[checkpoint6/wod-layout-straight-apostrophe] a straight-apostrophe "Doc\'s WOD:" line is hidden exactly the same way the curly-apostrophe one is, with the rest of NOTES still showing',
+        straightDocsWodLineHidden && restOfNotesVisible,
+        JSON.stringify({ straightDocsWodLineHidden, restOfNotesVisible })
+      );
+      await context.close();
+    }
+
+    // [checkpoint6/wod-layout-community-daypanel]: a light spot-check that
+    // the identical layout holds on Community's own "DOC'S WORKOUT OF THE
+    // DAY" bar (DayPanel.tsx), reusing the exact fixture and release date
+    // the Round 39/46 wod-video checks already established this screen's
+    // own correct day semantics for (offsetToWeekday(1) -- Community's
+    // date strip is a rolling window starting at today, unlike YOUR
+    // WORKOUTS' own fixed Monday-anchored week).
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await seedContentLibraryFixture(page, { ...CHECKPOINT6_WOD_FIXTURE, id: 'checkpoint6-wod-community' }, mondayReleaseAt);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissAlertIfAny(page);
+      await page.getByTestId(`date-strip-cell-${offsetToWeekday(1)}`).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.getByTestId('wod-bar-toggle').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const communityFormatVisible = await page.getByText('30 Minute AMQRAP', { exact: true }).first().isVisible().catch(() => false);
+      const communityHowToDoItVisible = await page.getByText('HOW TO DO IT', { exact: true }).first().isVisible().catch(() => false);
+      const communityDocsWodLineHidden = (await page.getByText(/Doc.s WOD: 3\/3\/25 Strength/i, { exact: false }).count()) === 0;
+      const communityLookupVisible = await page.getByTestId('day-panel-lookup-matches').isVisible().catch(() => false);
+      record(
+        "[checkpoint6/wod-layout-community-daypanel] Community's own DOC'S WORKOUT OF THE DAY bar (DayPanel.tsx) shows the identical FORMAT/HOW TO DO IT/LOOK UP A MOVEMENT layout",
+        communityFormatVisible && communityHowToDoItVisible && communityDocsWodLineHidden && communityLookupVisible,
+        JSON.stringify({ communityFormatVisible, communityHowToDoItVisible, communityDocsWodLineHidden, communityLookupVisible })
+      );
+      await context.close();
+    }
+
+    // Shared scheduled-week fixture for every item 4/5/6 check below --
+    // Wednesday carries a real COW, matching isCowDayFor's own structural
+    // rule (day.wod.key === 'wed' plus a real covering scheduled week).
+    const monday6 = thisWeekMonday();
+    function cow6Week() {
+      return [
+        makeScheduledWeekRow({
+          id: 'checkpoint6-week',
+          weekStartDateMs: monday6.getTime(),
+          releaseAtMs: Date.now() - 24 * 60 * 60 * 1000,
+          releasedAtMs: Date.now() - 24 * 60 * 60 * 1000,
+          wods: [
+            { dayOfWeek: 'mon', name: 'CHECKPOINT 6 MONDAY' },
+            { dayOfWeek: 'tue', name: 'CHECKPOINT 6 TUESDAY' },
+            { dayOfWeek: 'thu', name: 'CHECKPOINT 6 THURSDAY' },
+            { dayOfWeek: 'fri', name: 'CHECKPOINT 6 FRIDAY' },
+          ],
+          cow: { name: 'CHECKPOINT 6 COW CHALLENGE', scoringType: 'time' },
+        }),
+      ];
+    }
+
+    async function findCowCellIndex(page) {
+      for (let i = 0; i < 7; i++) {
+        const cell = page.getByTestId(`date-strip-cell-${i}`);
+        if (await cell.isVisible().catch(() => false)) {
+          const txt = (await cell.innerText().catch(() => '')) || '';
+          if (/COW/i.test(txt)) return i;
+        }
+      }
+      return -1;
+    }
+
+    // [checkpoint6/cow-day-direct-nav] + [checkpoint6/back-button-*]:
+    // tapping the COW day cell on Community's own date strip must land
+    // directly on DOC'S COWS, with the old in-between "IT'S COW DAY" card
+    // never appearing, and the back button must show only when reached
+    // this way -- never on a direct tab press.
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await registerScheduledWeeksMock(page, cow6Week());
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissAlertIfAny(page);
+      const cowCellIndex = await findCowCellIndex(page);
+      await page.getByTestId(`date-strip-cell-${cowCellIndex}`).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      const landedOnDocsCows = await page.getByText("DOC'S COWS", { exact: false }).first().isVisible().catch(() => false);
+      const oldInBetweenCardGone = (await page.getByText("IT'S COW DAY", { exact: false }).count()) === 0;
+      const backButtonVisible = await page.getByTestId('docs-cows-back').isVisible().catch(() => false);
+      record(
+        '[checkpoint6/cow-day-direct-nav] tapping the COW day cell on the date strip lands directly on DOC\'S COWS, with the old in-between "IT\'S COW DAY" card never appearing',
+        cowCellIndex >= 0 && landedOnDocsCows && oldInBetweenCardGone,
+        JSON.stringify({ cowCellIndex, landedOnDocsCows, oldInBetweenCardGone })
+      );
+      record(
+        '[checkpoint6/back-button-shown-via-calendar] DOC\'S COWS shows a working back button when reached from the calendar, and tapping it returns to Community',
+        backButtonVisible,
+        JSON.stringify({ backButtonVisible })
+      );
+      if (backButtonVisible) {
+        await page.getByTestId('docs-cows-back').click({ timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(500);
+        const backOnCommunity = await page.getByTestId('date-strip-cell-0').isVisible().catch(() => false);
+        record(
+          '[checkpoint6/back-button-returns-to-community] tapping the back button genuinely returns to Community',
+          backOnCommunity,
+          JSON.stringify({ backOnCommunity })
+        );
+      }
+
+      // A direct tab press must never show a back button.
+      await page.getByRole('tab', { name: /DOC'?S COWS/i }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const noBackOnDirectTap = !(await page.getByTestId('docs-cows-back').isVisible().catch(() => true));
+      const hamburgerVisible = await page.getByTestId('open-sidebar').isVisible().catch(() => false);
+      record(
+        '[checkpoint6/back-button-hidden-on-direct-tap] a direct tab press on DOC\'S COWS shows no back button at all, just the ordinary hamburger menu icon',
+        noBackOnDirectTap && hamburgerVisible,
+        JSON.stringify({ noBackOnDirectTap, hamburgerVisible })
+      );
+
+      await context.close();
+    }
+
+    // [checkpoint6/url-*]: item 6, every tab and overlay screen gets its
+    // own real web address; a reload or the browser's own back/forward
+    // buttons restore the same screen, not Community.
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await registerScheduledWeeksMock(page, cow6Week());
+      await seedSignedInSession(page, USER_ID);
+
+      function stripBase(url) {
+        const u = new URL(url);
+        return u.pathname.replace('/docs-fitness-app', '') + u.search + u.hash;
+      }
+
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissAlertIfAny(page);
+      const coldLoadPath = stripBase(page.url());
+
+      // Browser back/forward genuinely traverses the sequence of real
+      // screens visited -- COW day tap, then back, then forward again.
+      const cowCellIndex2 = await findCowCellIndex(page);
+      await page.getByTestId(`date-strip-cell-${cowCellIndex2}`).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      const pathAfterCowTap = stripBase(page.url());
+      const backButtonBeforeGoBack = await page.getByTestId('docs-cows-back').isVisible().catch(() => false);
+      await page.goBack();
+      await page.waitForTimeout(600);
+      const pathAfterGoBack = stripBase(page.url());
+      const communityVisibleAfterGoBack = await page.getByTestId('date-strip-cell-0').isVisible().catch(() => false);
+      await page.goForward();
+      await page.waitForTimeout(600);
+      const pathAfterGoForward = stripBase(page.url());
+      const backButtonVisibleAfterGoForward = await page.getByTestId('docs-cows-back').isVisible().catch(() => false);
+      record(
+        '[checkpoint6/url-cold-load-and-tabs] a cold load lands on /community, and every tab/overlay the member visits gets its own real address',
+        coldLoadPath === '/community' && pathAfterCowTap === '/docs-cows',
+        JSON.stringify({ coldLoadPath, pathAfterCowTap })
+      );
+      record(
+        "[checkpoint6/url-browser-back-forward] the browser's own back button returns to Community, and forward genuinely re-advances to DOC'S COWS with its back button restored",
+        backButtonBeforeGoBack &&
+          pathAfterGoBack === '/community' &&
+          communityVisibleAfterGoBack &&
+          pathAfterGoForward === '/docs-cows' &&
+          backButtonVisibleAfterGoForward,
+        JSON.stringify({ pathAfterGoBack, communityVisibleAfterGoBack, pathAfterGoForward, backButtonVisibleAfterGoForward })
+      );
+
+      // Reloading on a few real nested menu screens keeps that same
+      // screen open, never falling back to Community.
+      const nestedChecks = [
+        { row: 'sidebar-profile', expectedPath: '/menu/profile', label: 'Profile' },
+        { row: 'sidebar-workouts', expectedPath: '/menu/my-workouts', label: 'My Completed Workouts' },
+        { row: 'sidebar-settings', expectedPath: '/menu/settings', label: 'Settings' },
+      ];
+      for (const check of nestedChecks) {
+        await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+        await page.waitForTimeout(700);
+        await dismissAlertIfAny(page);
+        await page.getByTestId('open-sidebar').click({ timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(300);
+        await page.getByTestId(check.row).click({ timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(500);
+        const pathAfterOpen = stripBase(page.url());
+        await page.reload({ waitUntil: 'networkidle' });
+        await page.waitForTimeout(900);
+        const pathAfterReload = stripBase(page.url());
+        const screenStillOpenAfterReload = pathAfterReload === check.expectedPath;
+        record(
+          `[checkpoint6/url-nested-reload-${check.row}] ${check.label}, opened from the hamburger drawer, keeps its own real address and stays open after a reload instead of falling back to Community`,
+          pathAfterOpen === check.expectedPath && screenStillOpenAfterReload,
+          JSON.stringify({ pathAfterOpen, pathAfterReload })
+        );
+      }
+
+      // A standalone screen (notifications -- never nested under the
+      // drawer) round trips through a reload the same way.
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(700);
+      await dismissAlertIfAny(page);
+      await page.getByTestId('open-notifications').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const pathAfterOpenNotifications = stripBase(page.url());
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      const pathAfterNotificationsReload = stripBase(page.url());
+      record(
+        '[checkpoint6/url-standalone-notifications-reload] the standalone notifications screen keeps its own real address and stays open after a reload',
+        pathAfterOpenNotifications === '/notifications' && pathAfterNotificationsReload === '/notifications',
+        JSON.stringify({ pathAfterOpenNotifications, pathAfterNotificationsReload })
+      );
+
+      // Trophy Case, the brief's own explicit required screenshot --
+      // reload keeps it open, not just a generic nested screen.
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(700);
+      await dismissAlertIfAny(page);
+      await page.getByTestId('open-sidebar').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      await page.getByTestId('sidebar-trophy-case').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      if (SCREENSHOT_DIR) {
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint6-trophy-case-before-refresh.png') }).catch(() => {});
+      }
+      const trophyPathBeforeReload = stripBase(page.url());
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      const trophyPathAfterReload = stripBase(page.url());
+      const trophyVisibleAfterReload = await page.getByText('THE TROPHY CASE', { exact: false }).first().isVisible().catch(() => false);
+      if (SCREENSHOT_DIR) {
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint6-trophy-case-after-refresh.png') }).catch(() => {});
+      }
+      record(
+        '[checkpoint6/url-trophy-case-reload] refreshing while on THE TROPHY CASE stays on THE TROPHY CASE, not Community',
+        trophyPathBeforeReload === '/menu/trophy-case' && trophyPathAfterReload === '/menu/trophy-case' && trophyVisibleAfterReload,
+        JSON.stringify({ trophyPathBeforeReload, trophyPathAfterReload, trophyVisibleAfterReload })
+      );
+
+      // The pre-existing push-notification query-string deep link
+      // mechanism (notificationDeepLink.ts, ?notif=<kind>) lives on a
+      // completely separate part of the URL and must keep working
+      // unaffected by this round's new path-based sync.
+      await page.goto(`${BASE}/?notif=cow`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      const pathAfterNotifDeepLink = stripBase(page.url());
+      const notifDeepLinkLandedOnCows = await page.getByText("DOC'S COWS", { exact: false }).first().isVisible().catch(() => false);
+      record(
+        '[checkpoint6/url-push-deep-link-unaffected] the existing ?notif=cow push deep link still lands on DOC\'S COWS and strips its own query string, unaffected by the new path-based URL sync',
+        pathAfterNotifDeepLink === '/docs-cows' && !page.url().includes('notif=cow') && notifDeepLinkLandedOnCows,
+        JSON.stringify({ pathAfterNotifDeepLink, notifDeepLinkLandedOnCows })
+      );
+
+      await context.close();
+    }
   }
 
   await browser.close();
