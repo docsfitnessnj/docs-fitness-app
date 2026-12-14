@@ -15,7 +15,43 @@ export type DayWod = {
   format?: string;
   formatDescription?: string;
   notes?: string;
+  // CHECKPOINT 6 TUNE UP 1: Doc's own manual override for the numbered vs
+  // bulleted movements list -- true forces numbers on, false forces them
+  // off, undefined/null lets shouldNumberMovements() decide automatically
+  // from the format text. None of the 5 legacy WEEKDAY_WODS entries set
+  // this, so the automatic rule always applies to them.
+  numberedList?: boolean | null;
 };
+
+// CHECKPOINT 6 TUNE UP 1: a WOD is a timed interval workout when its own
+// FORMAT text names one of these shapes -- "45sec On 15sec Off" style
+// interval timing, or EMOM / Tabata / Interval by name. Checked on the
+// format text alone, never the movements or notes, and matched loosely on
+// casing/spacing since Doc types this by hand. Doc's own numberedList
+// switch always wins over this automatic guess when it is set either way.
+export function shouldNumberMovements(format: string | undefined | null, override: boolean | null | undefined): boolean {
+  if (override === true) return true;
+  if (override === false) return false;
+  const text = (format ?? '').toLowerCase();
+  if (!text) return false;
+  const hasOnOff = /\bon\b/.test(text) && /\boff\b/.test(text);
+  const hasNamedInterval = /\b(emom|tabata|interval)\b/.test(text);
+  return hasOnOff || hasNamedInterval;
+}
+
+// CHECKPOINT 6 TUNE UP 1: several of Doc's own real timed interval WODs
+// already have her OWN hand typed "1. ", "2. " etc. at the start of each
+// movements line (a personal habit, typed before this app ever rendered
+// numbers for her) -- rendering our own generated number marker on top of
+// a line that's already numbered would show two numbers in a row ("1.
+// 1. FLOW Right: ..."), which the brief's own worked example never shows.
+// shouldNumberMovements/this function together are what make the switch
+// from bullets to numbers never touch, rewrite, or duplicate a single
+// character of Doc's own movements text -- when a line already carries its
+// own number, no separate marker is rendered for that one line at all.
+export function movementAlreadyNumbered(move: string): boolean {
+  return /^\s*\d+\.\s/.test(move);
+}
 
 // Monday-Friday workouts only — Saturday (Steady State Saturday) and Sunday
 // (Sunday Setup) have their own admin-managed content instead, see

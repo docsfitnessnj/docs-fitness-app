@@ -14,6 +14,7 @@ export type SteadyStateSaturdayContent = {
   // useWeekdayWod carries them -- previously dropped here too.
   format?: string;
   notes?: string;
+  numberedList?: boolean | null;
 };
 
 export type SundaySetupContent = {
@@ -46,6 +47,7 @@ export function useSteadyStateSaturday(date: Date): SteadyStateSaturdayContent |
     videoUrl: entry.videoUrl,
     format: entry.format || undefined,
     notes: entry.notes || undefined,
+    numberedList: entry.numberedList ?? null,
   };
 }
 
@@ -124,6 +126,7 @@ export function useWeekdayWod(day: WeekDay): DayWod | undefined {
         format: match.format || undefined,
         formatDescription: match.formatDescription || undefined,
         notes: match.notes || undefined,
+        numberedList: match.numberedList ?? null,
       };
     }
   }
@@ -138,6 +141,7 @@ export function useWeekdayWod(day: WeekDay): DayWod | undefined {
     format: override.format || undefined,
     formatDescription: override.formatDescription || undefined,
     notes: override.notes || undefined,
+    numberedList: override.numberedList ?? null,
   };
 }
 

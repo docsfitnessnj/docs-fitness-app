@@ -1065,6 +1065,10 @@ create table if not exists public.scheduled_wods (
   movements text[] not null default '{}',
   video_url text not null default '',
   notes text not null default '',
+  -- CHECKPOINT 6 TUNE UP 1 (migration_059.sql): null lets the client's own
+  -- automatic On/Off/EMOM/Tabata/Interval rule decide from `format`;
+  -- true/false is Doc's own manual override, always winning over it.
+  numbered_list boolean,
   created_at timestamptz not null default now(),
   unique (week_id, day_of_week)
 );

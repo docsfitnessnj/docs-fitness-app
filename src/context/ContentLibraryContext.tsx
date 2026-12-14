@@ -76,6 +76,14 @@ export type ContentWorkout = {
   movements: string[];
   videoUrl: string;
   notes: string;
+  // CHECKPOINT 6 TUNE UP 1: null/undefined lets shouldNumberMovements()
+  // decide automatically from `format`; true/false always wins. No form
+  // writes this today (only the server-side scheduled system's own
+  // WodEditor does -- see ScheduledWeeksScreen.tsx -- since that's where
+  // Doc's real, going-forward WOD content actually lives), but the field
+  // is here so a 'wod'/'steady_state' entry's own render stays consistent
+  // if a future round ever adds a matching switch to this form too.
+  numberedList?: boolean | null;
   scoringType?: ContentCowScoringType;
   // Round 39: THE COW's own structured body — DOC'S PRESCRIBED
   // KETTLEBELLS, THE WORK, and THE CATCH, as rendered sections rather than

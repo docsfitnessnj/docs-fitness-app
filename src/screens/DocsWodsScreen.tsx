@@ -18,6 +18,8 @@ import {
   getWeekFromMonday,
   isDayWodUnlocked,
   isSameDay,
+  movementAlreadyNumbered,
+  shouldNumberMovements,
   STEADY_STATE_SATURDAY_KEY,
   STEADY_STATE_SATURDAY_NAME,
   SUNDAY_SETUP_NAME,
@@ -232,30 +234,43 @@ export default function DocsWodsScreen() {
 
                 <View style={styles.divider} />
 
-                {(!!wod.format || !!wod.formatDescription || wod.moves.length > 0) && (
+                {(!!wod.format || wod.moves.length > 0) && (
                   <View style={styles.bodySection}>
                     <Text style={styles.sectionHeading}>WORKOUT</Text>
                     {!!wod.format && <Text style={[styles.bodyText, styles.bodyTextBold]}>{wod.format}</Text>}
-                    {!!wod.formatDescription && (
-                      <Text style={[styles.bodyText, !!wod.format && styles.bodyTextSpaced]}>{wod.formatDescription}</Text>
-                    )}
                     {wod.moves.length > 0 && (
                       <View style={styles.moveList}>
-                        {wod.moves.map((move, index) => (
-                          <View key={index} style={styles.moveLineRow}>
-                            <View style={styles.moveLineDot} />
-                            <Text style={styles.moveLineText}>{move}</Text>
-                          </View>
-                        ))}
+                        {wod.moves.map((move, index) => {
+                          const numbered = shouldNumberMovements(wod.format, wod.numberedList);
+                          return (
+                            <View key={index} style={styles.moveLineRow} testID={`move-line-${index}`}>
+                              {numbered ? (
+                                movementAlreadyNumbered(move) ? (
+                                  <Text style={styles.moveLineNumber} testID={`move-marker-${index}`} />
+                                ) : (
+                                  <Text style={styles.moveLineNumber} testID={`move-marker-${index}`}>{index + 1}.</Text>
+                                )
+                              ) : (
+                                <View style={styles.moveLineDot} testID={`move-marker-${index}`} />
+                              )}
+                              <Text style={styles.moveLineText}>{move}</Text>
+                            </View>
+                          );
+                        })}
                       </View>
                     )}
                   </View>
                 )}
 
-                {!!filterWodNotesForMembers(wod.notes) && (
+                {(!!wod.formatDescription || !!filterWodNotesForMembers(wod.notes)) && (
                   <View style={styles.bodySection}>
                     <Text style={styles.sectionHeading}>HOW TO DO IT</Text>
-                    <Text style={styles.bodyText}>{filterWodNotesForMembers(wod.notes)}</Text>
+                    {!!wod.formatDescription && <Text style={styles.bodyText}>{wod.formatDescription}</Text>}
+                    {!!filterWodNotesForMembers(wod.notes) && (
+                      <Text style={[styles.bodyText, !!wod.formatDescription && styles.bodyTextSpaced]}>
+                        {filterWodNotesForMembers(wod.notes)}
+                      </Text>
+                    )}
                   </View>
                 )}
 
@@ -303,34 +318,45 @@ export default function DocsWodsScreen() {
                 <Text style={styles.cardHeadline}>{saturdayContent.title}</Text>
                 <View style={styles.divider} />
 
-                {(!!saturdayContent.format || !!saturdayContent.description || saturdayContent.movements.length > 0) && (
+                {(!!saturdayContent.format || saturdayContent.movements.length > 0) && (
                   <View style={styles.bodySection}>
                     <Text style={styles.sectionHeading}>WORKOUT</Text>
                     {!!saturdayContent.format && (
                       <Text style={[styles.bodyText, styles.bodyTextBold]}>{saturdayContent.format}</Text>
                     )}
-                    {!!saturdayContent.description && (
-                      <Text style={[styles.bodyText, !!saturdayContent.format && styles.bodyTextSpaced]}>
-                        {saturdayContent.description}
-                      </Text>
-                    )}
                     {saturdayContent.movements.length > 0 && (
                       <View style={styles.moveList}>
-                        {saturdayContent.movements.map((move, index) => (
-                          <View key={index} style={styles.moveLineRow}>
-                            <View style={styles.moveLineDot} />
-                            <Text style={styles.moveLineText}>{move}</Text>
-                          </View>
-                        ))}
+                        {saturdayContent.movements.map((move, index) => {
+                          const numbered = shouldNumberMovements(saturdayContent.format, saturdayContent.numberedList);
+                          return (
+                            <View key={index} style={styles.moveLineRow} testID={`move-line-${index}`}>
+                              {numbered ? (
+                                movementAlreadyNumbered(move) ? (
+                                  <Text style={styles.moveLineNumber} testID={`move-marker-${index}`} />
+                                ) : (
+                                  <Text style={styles.moveLineNumber} testID={`move-marker-${index}`}>{index + 1}.</Text>
+                                )
+                              ) : (
+                                <View style={styles.moveLineDot} testID={`move-marker-${index}`} />
+                              )}
+                              <Text style={styles.moveLineText}>{move}</Text>
+                            </View>
+                          );
+                        })}
                       </View>
                     )}
                   </View>
                 )}
 
-                {!!filterWodNotesForMembers(saturdayContent.notes) && (
+                {(!!saturdayContent.description || !!filterWodNotesForMembers(saturdayContent.notes)) && (
                   <View style={styles.bodySection}>
                     <Text style={styles.sectionHeading}>HOW TO DO IT</Text>
-                    <Text style={styles.bodyText}>{filterWodNotesForMembers(saturdayContent.notes)}</Text>
+                    {!!saturdayContent.description && <Text style={styles.bodyText}>{saturdayContent.description}</Text>}
+                    {!!filterWodNotesForMembers(saturdayContent.notes) && (
+                      <Text style={[styles.bodyText, !!saturdayContent.description && styles.bodyTextSpaced]}>
+                        {filterWodNotesForMembers(saturdayContent.notes)}
+                      </Text>
+                    )}
                   </View>
                 )}
 
@@ -533,6 +559,16 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     marginTop: 9,
     backgroundColor: colors.textMuted,
+  },
+  // CHECKPOINT 6 TUNE UP 1: a plain "1." style number, same column width
+  // regardless of digit count, replacing the bullet dot for a timed
+  // interval workout (see shouldNumberMovements()).
+  moveLineNumber: {
+    width: 22,
+    color: colors.textMuted,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 16,
+    lineHeight: 22,
   },
   moveLineText: {
     flex: 1,
