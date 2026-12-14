@@ -117,30 +117,35 @@ export async function isThisDeviceSubscribed(): Promise<boolean> {
   }
 }
 
-// CHECKPOINT 3 TUNE UP 1, item 4: "when the member opens the app (or
-// brings it back to the front), reset their count to 0 on the server and
-// clear the badge." Called from App.tsx on sign in and on every real
-// visibilitychange -> visible. The server write (reset_unread_
-// notification_count, migration_055) and the local clearAppBadge() are
-// two independent, best-effort steps -- a failure in either one is never
-// surfaced to the member (there is nothing useful to show for "couldn't
-// clear a badge"), and neither can ever throw out of this function:
-// clearAppBadge is guarded by the exact same 'in navigator' + try/catch
-// shape sw.js's own setAppBadge call already uses, for the identical
-// "do nothing where unsupported, never throw" rule.
-export async function resetUnreadNotificationBadge(): Promise<void> {
-  try {
-    await supabase.rpc('reset_unread_notification_count');
-  } catch {
-    // Best effort -- the next real open/foreground tries again.
-  }
+// CHECKPOINT 3 TUNE UP 3, item 3: the device badge is never reset by
+// itself on open or on foreground anymore -- it always equals the real
+// notification inbox's own live unread count (NotificationsContext),
+// which only ever goes down from an actual read action (a tapped row,
+// MARK ALL READ, or opening a tab that clears its own type). Called from
+// NotificationsContext every time that real count changes, with the
+// exact count to show, never a blind reset to 0. Guarded by the same
+// 'in navigator' + try/catch shape sw.js's own setAppBadge call already
+// uses, for the identical "do nothing where unsupported, never throw"
+// rule -- there is nothing useful to show a member for "couldn't update
+// a badge."
+export async function syncAppBadge(count: number): Promise<void> {
+  if (typeof navigator === 'undefined') return;
 
-  if (typeof navigator !== 'undefined' && 'clearAppBadge' in navigator) {
+  if (count > 0) {
+    if (!('setAppBadge' in navigator)) return;
     try {
-      await (navigator as unknown as { clearAppBadge: () => Promise<void> }).clearAppBadge();
+      await (navigator as unknown as { setAppBadge: (n: number) => Promise<void> }).setAppBadge(count);
     } catch {
       // Not every platform that declares the method actually honors it
       // cleanly -- never let this bubble up either way.
     }
+    return;
+  }
+
+  if (!('clearAppBadge' in navigator)) return;
+  try {
+    await (navigator as unknown as { clearAppBadge: () => Promise<void> }).clearAppBadge();
+  } catch {
+    // Same as above -- never throw.
   }
 }

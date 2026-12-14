@@ -45,10 +45,10 @@ import { ClassBookingProvider, useClassBookingData } from './src/context/ClassBo
 import { ContentLibraryProvider } from './src/context/ContentLibraryContext';
 import { ScheduledContentProvider } from './src/context/ScheduledContentContext';
 import { GroupChatUnreadProvider } from './src/context/GroupChatUnreadContext';
+import { NotificationsProvider, useNotifications, NotificationRow } from './src/context/NotificationsContext';
 import { prefetchGroupChat } from './src/lib/groupChatCache';
 import { prefetchMyThread, prefetchThreadSummaries } from './src/lib/docsInboxCache';
 import { claimSwitchoverClassPackOnSignIn } from './src/lib/switchoverClassPackClaim';
-import { resetUnreadNotificationBadge } from './src/lib/webPushClient';
 import { TourProvider, useTour } from './src/context/TourContext';
 import { AppTopBar } from './src/components/AppTopBar';
 import { DebugOverlay } from './src/components/DebugOverlay';
@@ -97,6 +97,8 @@ import {
   consumePushNotificationIntent,
   hasPushNotificationIntent,
   setPushNotificationLiveListener,
+  parsePushUrlCode,
+  PushNotificationIntent,
 } from './src/lib/notificationDeepLink';
 import { registerAppReset } from './src/lib/appReset';
 import { colors, fonts, DESKTOP_BREAKPOINT, LARGE_DESKTOP_BREAKPOINT } from './src/theme';
@@ -133,7 +135,9 @@ import { MemberManagerScreen } from './src/screens/MemberManagerScreen';
 import { ContentLibraryScreen } from './src/screens/ContentLibraryScreen';
 import { DocsInboxScreen } from './src/screens/DocsInboxScreen';
 import { DocsGroupChatScreen } from './src/screens/DocsGroupChatScreen';
+import { NotificationsScreen } from './src/screens/NotificationsScreen';
 import { ScreenErrorBoundary } from './src/components/ScreenErrorBoundary';
+import { UnreadDot } from './src/components/UnreadDot';
 
 const PHONE_FRAME_MAX_WIDTH = 480;
 const MAIN_COLUMN_DESKTOP_WIDTH = 840;
@@ -158,6 +162,12 @@ type TabConfig = {
   // Community handles its own full / read-only / closed states inline, so its
   // tab icon never shows a lock — everything else is locked per its own flag.
   isLocked: (m: ReturnType<typeof useMembership>) => boolean;
+  // CHECKPOINT 3 TUNE UP 3, item 4 -- the one notification type (if any)
+  // whose own unread state shows a small dot on this tab, cleared the
+  // instant the member opens it (see MainApp's own activeTab effect) or
+  // reads the matching inbox row (both converge on the same real
+  // read_at -- see mark_notifications_of_type_read, migration_058).
+  unreadType?: string;
 };
 
 const TABS: TabConfig[] = [
@@ -176,6 +186,7 @@ const TABS: TabConfig[] = [
     renderIcon: ({ color, size }) => <Ionicons name="flame-outline" size={size} color={color} />,
     component: DocsWodsScreen,
     isLocked: (m) => m.wodAccessLevel === 'none',
+    unreadType: 'new_wod',
   },
   {
     name: 'DocsCows',
@@ -184,6 +195,7 @@ const TABS: TabConfig[] = [
     renderIcon: ({ color, size }) => <Ionicons name="trophy-outline" size={size} color={color} />,
     component: DocsCowsScreen,
     isLocked: (m) => !m.cowsAccess,
+    unreadType: 'new_cow',
   },
   {
     name: 'Deck',
@@ -206,11 +218,13 @@ function TabIcon({
   renderIcon,
   color,
   locked,
+  hasUnread,
   tabName,
 }: {
   renderIcon: IconRenderer;
   color: string;
   locked: boolean;
+  hasUnread: boolean;
   tabName: string;
 }) {
   return (
@@ -225,6 +239,15 @@ function TabIcon({
         // own unscoped presence.
         <View style={styles.lockBadge} testID={`tab-lock-badge-${tabName}`}>
           <Ionicons name="lock-closed" size={9} color={colors.white} />
+        </View>
+      )}
+      {/* CHECKPOINT 3 TUNE UP 3, item 4 -- a small gold dot on DOC'S COWS/
+          YOUR WORKOUTS while that tab's own unreadType has something
+          unread, top-right so it never collides with the lock badge's own
+          bottom-right corner on a tab that happens to be both. */}
+      {hasUnread && (
+        <View style={styles.tabUnreadDotWrap} testID={`tab-unread-dot-${tabName}`}>
+          <UnreadDot />
         </View>
       )}
     </View>
@@ -261,6 +284,7 @@ type RootNavigatorProps = {
 
 function RootNavigator({ tabBarHidden, onTabPress }: RootNavigatorProps) {
   const membership = useMembership();
+  const { hasUnreadOfType } = useNotifications();
   const insets = useSafeAreaInsets();
   const tabBarHeight = useTabBarHeight();
 
@@ -283,8 +307,9 @@ function RootNavigator({ tabBarHidden, onTabPress }: RootNavigatorProps) {
       }}
       screenListeners={{ tabPress: onTabPress }}
     >
-      {TABS.map(({ name, navLabel, renderIcon, component, isLocked }) => {
+      {TABS.map(({ name, navLabel, renderIcon, component, isLocked, unreadType }) => {
         const locked = isLocked(membership);
+        const hasUnread = !!unreadType && hasUnreadOfType(unreadType);
         return (
           <Tab.Screen
             key={name}
@@ -292,7 +317,9 @@ function RootNavigator({ tabBarHidden, onTabPress }: RootNavigatorProps) {
             component={component}
             options={{
               title: navLabel,
-              tabBarIcon: ({ color }) => <TabIcon renderIcon={renderIcon} color={color} locked={locked} tabName={name} />,
+              tabBarIcon: ({ color }) => (
+                <TabIcon renderIcon={renderIcon} color={color} locked={locked} hasUnread={hasUnread} tabName={name} />
+              ),
               tabBarLabel: ({ color }) => <TabLabel label={navLabel} color={color} />,
             }}
           />
@@ -654,28 +681,16 @@ function MainApp({
     if (isDocsInboxAdmin) prefetchThreadSummaries();
     else prefetchMyThread(groupChatPrefetchUser.id);
   }, [sidebarOpen, groupChatPrefetchUser, isDocsInboxAdmin]);
-  // CHECKPOINT 3 TUNE UP 1, item 4 — "when the member opens the app (or
-  // brings it back to the front), reset their count to 0 on the server
-  // and clear the badge." Fires once on sign in (the real "app open"
-  // moment, the same groupChatPrefetchUser signal every other per-session
-  // effect above already keys on) and again on every real
-  // visibilitychange -> visible — the standard, cross-platform signal for
-  // "this tab/standalone window just came back to the front," including
-  // the exact home-screen-app-brought-forward case item 4 names directly.
-  // document is guarded since this whole mechanism is web-only (no
-  // service worker, no Badging API, on native) — resetUnreadNotification
-  // Badge itself never throws regardless, but there's no reason to add
-  // the listener at all where document doesn't exist.
-  useEffect(() => {
-    if (!groupChatPrefetchUser) return;
-    if (typeof document === 'undefined') return;
-    resetUnreadNotificationBadge();
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') resetUnreadNotificationBadge();
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-  }, [groupChatPrefetchUser]);
+  // CHECKPOINT 3 TUNE UP 3, item 3 — the old "reset the count to 0 on open
+  // or foreground" mechanism this block used to run is gone outright, not
+  // adapted: opening the app (or bringing it back to the front) no longer
+  // clears anything by itself, only a real read action does (see
+  // NotificationsContext's own markRead/markAllRead/markTypeRead and its
+  // own visibilitychange -> refetch effect, which re-syncs with whatever
+  // happened elsewhere without ever resetting the real count to 0 on its
+  // own). The device badge itself now follows that real count live, via
+  // NotificationsContext's own syncAppBadge effect -- there's nothing left
+  // for this file to drive directly.
   const [profileOpen, setProfileOpen] = useState(false);
   const [membershipsOpen, setMembershipsOpen, membershipsMode] = useMembershipsModalState();
   const [myWorkoutsOpen, setMyWorkoutsOpen] = useState(false);
@@ -705,6 +720,11 @@ function MainApp({
   const [homeScreenGuideFullVisible, setHomeScreenGuideFullVisible] = useState(false);
   const [contentLibraryOpen, setContentLibraryOpen] = useState(false);
   const [docsInboxOpen, setDocsInboxOpen] = useState(false);
+  // CHECKPOINT 3 TUNE UP 3, item 2 -- the bell's own inbox, opened from
+  // AppTopBar on every tab (never nested under the hamburger drawer, so
+  // there's no "which screen am I backing out of" ambiguity the way
+  // sidebarOpen's own nested screens have).
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [messagesDraft, setMessagesDraft] = useState<string | undefined>(undefined);
   const [scheduleOpen, setScheduleOpen] = useScheduleModalState();
   const [movementVaultOpen, setMovementVaultOpen, movementVaultInitialId, movementVaultReturnLabel] =
@@ -716,6 +736,18 @@ function MainApp({
   // device geometry reports (see AGENTS.md's safe-area writeup) that
   // Playwright can't reproduce (no real home indicator/notch).
   const [debugOverlayOpen, setDebugOverlayOpen] = useState(false);
+
+  const { markRead, markTypeRead } = useNotifications();
+  // CHECKPOINT 3 TUNE UP 3, item 4 -- "until the member opens that tab or
+  // reads the item." activeTab is already the one real signal this file
+  // tracks for which tab is actually showing (see NavigationContainer's
+  // own onStateChange below) -- this fires every time it changes, and is
+  // a genuine no-op for a tab with no unreadType at all, or one that's
+  // already read.
+  useEffect(() => {
+    const tab = TABS.find((t) => t.name === activeTab);
+    if (tab?.unreadType) markTypeRead(tab.unreadType);
+  }, [activeTab, markTypeRead]);
 
   // Reopens Memberships (and, on a real success, polls for the webhook then
   // celebrates) after Stripe Checkout / the billing portal redirects back.
@@ -798,25 +830,31 @@ function MainApp({
     setMovementVaultOpen(false);
     setPushSetupOpen(false);
     setAnnouncementsOpen(false);
+    setNotificationsOpen(false);
     setMessagesDraft(undefined);
     onCloseMessages();
   };
 
   // CHECKPOINT 3, item 1a: "tapping a notification opens the app straight
   // to the right screen." notificationDeepLink.ts's own top comment
-  // describes the two delivery paths this one function has to handle --
-  // a brand new tab (read once at module load, consumed here the instant
-  // NavigationContainer's own onReady fires, the one deterministic signal
-  // that navigateToTab's real navigate() calls will actually do something
-  // rather than silently no-op against a not-yet-mounted navigator) and an
-  // already-open tab (told via public/sw.js's own postMessage, handled by
-  // the live listener registered below). closeAllOverlays runs first either
-  // way, since an already-open tab could have anything on screen -- the
-  // hamburger drawer, Settings, a locked-content prompt -- at the moment
-  // the tap actually arrives.
-  const handlePushNotificationIntent = () => {
-    const intent = consumePushNotificationIntent();
-    if (!intent) return;
+  // describes the two delivery paths a REAL push notification tap has to
+  // handle -- a brand new tab (read once at module load, consumed the
+  // instant NavigationContainer's own onReady fires, the one deterministic
+  // signal that navigateToTab's real navigate() calls will actually do
+  // something rather than silently no-op against a not-yet-mounted
+  // navigator) and an already-open tab (told via public/sw.js's own
+  // postMessage, handled by the live listener registered below).
+  // closeAllOverlays runs first either way, since an already-open tab
+  // could have anything on screen -- the hamburger drawer, Settings, a
+  // locked-content prompt -- at the moment the tap actually arrives.
+  //
+  // CHECKPOINT 3 TUNE UP 3, item 2: the NOTIFICATIONS inbox's own row tap
+  // needs this exact same "given an intent, open the right screen" logic
+  // -- "tapping a row... opens the exact screen the push would have
+  // opened" -- so it's pulled out into its own function, openPushIntent
+  // Destination, taking an already-known intent directly rather than
+  // consuming one from notificationDeepLink.ts's own URL-based mechanism.
+  const openPushIntentDestination = (intent: PushNotificationIntent) => {
     closeAllOverlays();
     if (intent.kind === 'post') {
       navigateToTab('Community');
@@ -847,11 +885,29 @@ function MainApp({
     }
   };
 
+  const handlePushNotificationIntent = () => {
+    const intent = consumePushNotificationIntent();
+    if (!intent) return;
+    openPushIntentDestination(intent);
+  };
+
   useEffect(() => {
     setPushNotificationLiveListener(handlePushNotificationIntent);
     return () => setPushNotificationLiveListener(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // CHECKPOINT 3 TUNE UP 3, item 2: "tapping a row marks it read and opens
+  // the exact screen the push would have opened." notifications.url (the
+  // real row's own short code, the identical one send-push's payload was
+  // built from) is read back through parsePushUrlCode -- this file's own
+  // client-side mirror of the server's buildPushDeepLinkUrl switch -- and
+  // handed straight to openPushIntentDestination above, no URL round trip
+  // needed at all.
+  const handleNotificationRowOpen = (item: NotificationRow) => {
+    markRead(item.id);
+    openPushIntentDestination(parsePushUrlCode(item.url));
+  };
 
   return (
     <NavigationContainer
@@ -870,6 +926,7 @@ function MainApp({
           onOpenSidebar={() => setSidebarOpen(true)}
           onOpenSearch={() => setSearchOpen(true)}
           onOpenGroupChat={activeTab === 'Community' ? onOpenGroupChat : undefined}
+          onOpenNotifications={() => setNotificationsOpen(true)}
           onOpenDebugOverlay={Platform.OS === 'web' ? () => setDebugOverlayOpen(true) : undefined}
         />
         <RootNavigator
@@ -895,6 +952,18 @@ function MainApp({
           alone already covers the one case that actually needs hiding. */}
       <ScreenOverlay visible={searchOpen} fullBleed={keyboardVisible} topBasePadding={60}>
         <SearchModal visible={searchOpen} onClose={() => setSearchOpen(false)} query={searchQuery} onQueryChange={setSearchQuery} />
+      </ScreenOverlay>
+      {/* CHECKPOINT 3 TUNE UP 3, item 2 -- the bell's own inbox. Reached
+          only from AppTopBar's bell icon, never nested under the hamburger
+          drawer, so a plain non-fullBleed overlay (same shape as the
+          member-profile-from-search screen right below) is all this ever
+          needs -- the tab bar stays visible and tappable underneath. */}
+      <ScreenOverlay visible={notificationsOpen} topBasePadding={60}>
+        <NotificationsScreen
+          visible={notificationsOpen}
+          onClose={() => setNotificationsOpen(false)}
+          onOpenItem={handleNotificationRowOpen}
+        />
       </ScreenOverlay>
       {/* Global, App.tsx-level singletons a search result opens straight
           into (see deckCardModal.ts / postDetailModal.ts /
@@ -1673,6 +1742,7 @@ function AuthGatedProviders({ resetKey, onLayoutRootView }: AuthGatedProvidersPr
                           <DocsInboxProvider>
                               <ContentLibraryProvider>
                                 <GroupChatUnreadProvider>
+                                <NotificationsProvider>
                                 <TourProvider>
                                   {/* Round 63 Part 2: styles.webSurround and
                                       ScreenErrorBoundary used to wrap
@@ -1697,6 +1767,7 @@ function AuthGatedProviders({ resetKey, onLayoutRootView }: AuthGatedProvidersPr
                                       all until that gate passes. */}
                                   <ResponsiveShell onLayoutRootView={onLayoutRootView} />
                                 </TourProvider>
+                                </NotificationsProvider>
                                 </GroupChatUnreadProvider>
                               </ContentLibraryProvider>
                           </DocsInboxProvider>
@@ -1817,5 +1888,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.gold,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  tabUnreadDotWrap: {
+    position: 'absolute',
+    top: -2,
+    right: -6,
   },
 });

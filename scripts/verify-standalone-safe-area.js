@@ -31079,163 +31079,184 @@ async function run() {
   // new copy.
   // =========================================================================
 
-  // --- Static: migration_055.sql's own enqueue_push -- the exact counted
-  // list, and "only on a genuine insert." setup.sql mirrors both.
+  // =========================================================================
+  // CHECKPOINT 3 TUNE UP 3: NOTIFICATION INBOX. Doc got a real push and a
+  // real red badge (TUNE UP 1) but had no way to tell what it was about --
+  // this round adds a real inbox: a bell icon with an unread count, a full
+  // NOTIFICATIONS screen grouped TODAY/THIS WEEK/EARLIER, a device badge
+  // that always equals the inbox's own real unread count (never a
+  // separately maintained column, which migration_058 drops outright), and
+  // small dots on the DOC'S COWS/YOUR WORKOUTS tabs that clear on either a
+  // real tab visit or a real read. Every one of the migration_055-era
+  // checks this section used to hold (the dropped unread_notification_count
+  // column, the dropped reset RPC, send-push's old per-profile badge
+  // lookup) is replaced below with checks against the real, current
+  // mechanism -- never left stale asserting a shape the app no longer has.
+  // =========================================================================
+
+  // --- Static: migration_058.sql's own notifications table -- the exact
+  // columns, the unique (user_id, dedupe_key) pair that makes a retry
+  // impossible to duplicate, and a plain select-only RLS policy with no
+  // insert/update/delete of any kind for authenticated/anon (every write
+  // is enqueue_push or one of the three mark-read RPCs, both security
+  // definer). setup.sql mirrors the same shape for a fresh install.
   {
-    const migrationText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_055.sql'), 'utf8');
+    const migrationText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_058.sql'), 'utf8');
     const setupText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
 
-    const exactCountedListRegex =
-      /p_type in \('reply', 'mention', 'announcement', 'class_canceled', 'class_changed', 'new_cow', 'new_wod'\)/;
-    const neverCountsReminderOrTrial = !/'class_reminder'[\s\S]{0,40}unread_notification_count/.test(migrationText) &&
-      !/'trial_ending'[\s\S]{0,40}unread_notification_count/.test(migrationText);
-    const onlyOnGenuineInsert =
-      /returning id into v_inserted_id/.test(migrationText) && /if v_inserted_id is not null/.test(migrationText);
-    const migrationHasAllOf = exactCountedListRegex.test(migrationText) && neverCountsReminderOrTrial && onlyOnGenuineInsert;
-    const setupHasAllOf = exactCountedListRegex.test(setupText) && onlyOnGenuineInsert;
+    const tableShapeRegex =
+      /create table if not exists public\.notifications[\s\S]{0,400}unique \(user_id, dedupe_key\)/;
+    const selectPolicyRegex =
+      /create policy "a member reads only their own notifications"\s*\n\s*on public\.notifications for select\s*\n\s*to authenticated\s*\n\s*using \(user_id = auth\.uid\(\)\)/;
+    const migrationHasShape = tableShapeRegex.test(migrationText) && selectPolicyRegex.test(migrationText);
+    const setupHasShape = tableShapeRegex.test(setupText) && selectPolicyRegex.test(setupText);
+    // No insert/update/delete policy for authenticated/anon anywhere near
+    // this table's own creation block, in either file.
+    const migrationTableBlock = (migrationText.match(/create table if not exists public\.notifications[\s\S]*?(?=-{10,}\n-- 2\.)/) || [''])[0];
+    const setupTableBlock = (setupText.match(/create table if not exists public\.notifications[\s\S]{0,2500}/) || [''])[0];
+    const migrationNeverWritesPolicy = !/for (insert|update|delete)\s*\n\s*to authenticated/.test(migrationTableBlock);
+    const setupNeverWritesPolicy = !/for (insert|update|delete)\s*\n\s*to authenticated/.test(setupTableBlock);
     record(
-      '[push/badge-countable-types-static] migration_055.sql (and its setup.sql mirror) increments the counter for exactly replies, mentions, announcements, class canceled/changed, new COW, new WOD -- only on a genuine insert, never class_reminder or trial_ending',
-      migrationHasAllOf && setupHasAllOf,
-      JSON.stringify({ migrationHasAllOf, setupHasAllOf })
-    );
-
-    const checkConstraint = /unread_notification_count integer not null default 0 check \(unread_notification_count >= 0\)/.test(migrationText) &&
-      /unread_notification_count integer not null default 0 check \(unread_notification_count >= 0\)/.test(setupText);
-    record(
-      '[push/badge-column-static] profiles.unread_notification_count exists, defaults to 0, and can never go negative, in both migration_055.sql and setup.sql',
-      checkConstraint,
-      JSON.stringify({ checkConstraint })
-    );
-
-    const resetRpcScopedToCaller =
-      /function public\.reset_unread_notification_count[\s\S]{0,200}update public\.profiles set unread_notification_count = 0 where id = auth\.uid\(\)/.test(migrationText) &&
-      /grant execute on function public\.reset_unread_notification_count\(\) to authenticated/.test(migrationText);
-    const resetRpcInSetup =
-      /function public\.reset_unread_notification_count[\s\S]{0,200}update public\.profiles set unread_notification_count = 0 where id = auth\.uid\(\)/.test(setupText);
-    record(
-      '[push/badge-reset-rpc-static] reset_unread_notification_count is auth.uid()-scoped only (never a passed-in target), granted to authenticated, in both files',
-      resetRpcScopedToCaller && resetRpcInSetup,
-      JSON.stringify({ resetRpcScopedToCaller, resetRpcInSetup })
-    );
-
-    // process_push_outbox_if_due is DELIBERATELY untouched by this round
-    // (the badge is computed inside send-push itself, per final
-    // recipient, after any PUSH TEST MODE reroute -- see that function's
-    // own updated comment) -- confirmed directly rather than assumed, by
-    // checking no 'badge' literal was added to either of its two
-    // jsonb_build_object calls.
-    const processOutboxFnMatch = migrationText.match(/create or replace function public\.process_push_outbox_if_due[\s\S]*?\n\$\$;/);
-    const processOutboxUntouchedInMigration = !processOutboxFnMatch; // this migration never redefines it at all
-    const setupProcessOutboxFnMatch = setupText.match(/create or replace function public\.process_push_outbox_if_due[\s\S]*?\n\$\$;/);
-    const setupProcessOutboxNeverMentionsBadge = setupProcessOutboxFnMatch ? !/'badge'/.test(setupProcessOutboxFnMatch[0]) : false;
-    record(
-      '[push/badge-not-in-outbox-processor-static] process_push_outbox_if_due is never redefined by migration_055.sql at all, and setup.sql\'s own copy of it never mentions "badge" -- the badge is computed later, inside send-push, per final recipient',
-      processOutboxUntouchedInMigration && setupProcessOutboxNeverMentionsBadge,
-      JSON.stringify({ processOutboxUntouchedInMigration, setupProcessOutboxNeverMentionsBadge })
+      '[notifications/table-shape-static] public.notifications (migration_058.sql and setup.sql) carries id/user_id/type/title/body/url/dedupe_key/created_at/read_at, a unique(user_id, dedupe_key) pair, and a select-only policy scoped to the member\'s own rows -- no insert/update/delete policy at all',
+      migrationHasShape && setupHasShape && migrationNeverWritesPolicy && setupNeverWritesPolicy,
+      JSON.stringify({ migrationHasShape, setupHasShape, migrationNeverWritesPolicy, setupNeverWritesPolicy })
     );
   }
 
-  // --- Static: send-push/index.ts reads each FINAL recipient's own live
-  // badge count (post PUSH TEST MODE reroute), never a borrowed one --
-  // and _shared/webPush.ts's payload type carries it through.
+  // --- Static: enqueue_push's own notifications insert is unconditional --
+  // item 2's "a member who never turned on push still gets every item in
+  // their inbox" means this insert has to run BEFORE the push_prefs check,
+  // never gated by it, and the self-notify ("never notify yourself") check
+  // above it is completely untouched.
   {
+    const migrationText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_058.sql'), 'utf8');
+    const setupText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    const enqueuePushShapeRegex =
+      /if p_actor_user_id is not null and p_actor_user_id = p_user_id then\s*\n\s*return;\s*\n\s*end if;[\s\S]{0,80}insert into public\.notifications[\s\S]{0,250}on conflict \(user_id, dedupe_key\) do nothing;[\s\S]{0,250}if p_pref_key is not null then/;
+    const migrationEnqueuePushCorrect = enqueuePushShapeRegex.test(migrationText);
+    const setupEnqueuePushCorrect = enqueuePushShapeRegex.test(setupText);
+    // "enqueue_push stays the single, backend-only choke point" -- still
+    // revoked from authenticated, still granted only to service_role,
+    // exactly as Checkpoint 5 established and this round's own top
+    // comment re-states.
+    const stillNeverGrantedToAuthenticated =
+      /revoke execute on function public\.enqueue_push[\s\S]{0,40}from authenticated/.test(migrationText);
+    record(
+      '[notifications/enqueue-push-unconditional-static] enqueue_push (migration_058.sql and setup.sql) inserts into notifications right after the self-notify check and strictly before the push_prefs check -- a member\'s own switch for a type never hides it from their inbox, only from push itself -- and the function is still revoked from authenticated',
+      migrationEnqueuePushCorrect && setupEnqueuePushCorrect && stillNeverGrantedToAuthenticated,
+      JSON.stringify({ migrationEnqueuePushCorrect, setupEnqueuePushCorrect, stillNeverGrantedToAuthenticated })
+    );
+  }
+
+  // --- Static: the three mark-read RPCs -- every one auth.uid()-scoped
+  // only, never a passed-in target, granted to authenticated.
+  // mark_notifications_of_type_read is the one tab dots clear through
+  // (item 4), converging "opened the tab" and "read the item" onto the
+  // identical real read_at.
+  {
+    const migrationText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_058.sql'), 'utf8');
+    const setupText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    const markOneScopedToCaller = /update public\.notifications\s*\n\s*set read_at = now\(\)\s*\n\s*where id = p_notification_id and user_id = auth\.uid\(\) and read_at is null;/;
+    const markAllScopedToCaller = /update public\.notifications\s*\n\s*set read_at = now\(\)\s*\n\s*where user_id = auth\.uid\(\) and read_at is null;/;
+    const markTypeScopedToCaller = /update public\.notifications\s*\n\s*set read_at = now\(\)\s*\n\s*where user_id = auth\.uid\(\) and type = p_type and read_at is null;/;
+    const grantsToAuthenticated =
+      /grant execute on function public\.mark_notification_read\(uuid\) to authenticated/.test(migrationText) &&
+      /grant execute on function public\.mark_all_notifications_read\(\) to authenticated/.test(migrationText) &&
+      /grant execute on function public\.mark_notifications_of_type_read\(text\) to authenticated/.test(migrationText);
+    const migrationHasAll =
+      markOneScopedToCaller.test(migrationText) && markAllScopedToCaller.test(migrationText) && markTypeScopedToCaller.test(migrationText) && grantsToAuthenticated;
+    const setupHasAll =
+      markOneScopedToCaller.test(setupText) && markAllScopedToCaller.test(setupText) && markTypeScopedToCaller.test(setupText);
+    record(
+      '[notifications/mark-read-rpcs-static] mark_notification_read, mark_all_notifications_read, and mark_notifications_of_type_read are each auth.uid()-scoped only (never a passed-in target), granted to authenticated, in both migration_058.sql and setup.sql',
+      migrationHasAll && setupHasAll,
+      JSON.stringify({ migrationHasAll, setupHasAll })
+    );
+  }
+
+  // --- Static: the old, maintained-counter mechanism is genuinely gone,
+  // not merely left dormant -- profiles.unread_notification_count and
+  // reset_unread_notification_count() are both dropped outright
+  // (migration_058.sql), confirming item 3's "opening the app no longer
+  // clears it by itself" holds structurally, with no reset function left
+  // anywhere for a future caller to accidentally reach.
+  {
+    const migrationText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_058.sql'), 'utf8');
+    const setupText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    const columnDropped = /alter table public\.profiles drop column if exists unread_notification_count;/.test(migrationText);
+    const resetFnDropped = /drop function if exists public\.reset_unread_notification_count\(\);/.test(migrationText);
+    // setup.sql is a from-scratch install, so there's no column/function
+    // to drop there at all -- confirmed absent, never dropped.
+    const setupNeverCreatesColumn = !/unread_notification_count/.test(setupText);
+    const setupNeverCreatesResetFn = !/reset_unread_notification_count/.test(setupText);
+    record(
+      '[notifications/old-counter-dropped-static] profiles.unread_notification_count and reset_unread_notification_count() are dropped outright by migration_058.sql, and setup.sql (a fresh install) never creates either at all',
+      columnDropped && resetFnDropped && setupNeverCreatesColumn && setupNeverCreatesResetFn,
+      JSON.stringify({ columnDropped, resetFnDropped, setupNeverCreatesColumn, setupNeverCreatesResetFn })
+    );
+  }
+
+  // --- Static: unread_notification_counts_for -- send-push's own per-
+  // FINAL-recipient (post PUSH TEST MODE reroute) live lookup, granted
+  // ONLY to service_role, the identical "no ordinary member's session ever
+  // needs to ask about a different account" reasoning Checkpoint 5 already
+  // established for enqueue_push itself.
+  {
+    const migrationText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_058.sql'), 'utf8');
+    const setupText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    const fnShapeRegex = /create or replace function public\.unread_notification_counts_for\(p_user_ids uuid\[\]\)[\s\S]{0,500}read_at is null/;
+    const grantedOnlyToServiceRole =
+      /grant execute on function public\.unread_notification_counts_for\(uuid\[\]\) to service_role;/.test(migrationText) &&
+      !/grant execute on function public\.unread_notification_counts_for[\s\S]{0,40}authenticated/.test(migrationText);
+    const migrationCorrect = fnShapeRegex.test(migrationText) && grantedOnlyToServiceRole;
+    const setupCorrect = fnShapeRegex.test(setupText) && /grant execute on function public\.unread_notification_counts_for\(uuid\[\]\) to service_role;/.test(setupText);
+    record(
+      '[notifications/counts-for-service-role-only-static] unread_notification_counts_for exists in both files, reads the real notifications table, and is granted ONLY to service_role -- never authenticated',
+      migrationCorrect && setupCorrect,
+      JSON.stringify({ migrationCorrect, setupCorrect })
+    );
+
     const sendPushText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'send-push', 'index.ts'), 'utf8');
-    const webPushSharedText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', '_shared', 'webPush.ts'), 'utf8');
-
-    const selectsUserIdOnSubscriptions = /push_subscriptions[\s\S]{0,60}select\(['"]id, user_id, endpoint, p256dh, auth['"]\)/.test(sendPushText);
-    const looksUpBadgeFromProfiles =
-      /from\(['"]profiles['"]\)[\s\S]{0,120}select\(['"]id, unread_notification_count['"]\)/.test(sendPushText) &&
-      /\.in\(['"]id['"], recipientIds\)/.test(sendPushText);
-    const buildsPerUserBadgeMap = /badgeByUserId/.test(sendPushText) && /new Map/.test(sendPushText);
-    const readsBadgeAfterReroute = (() => {
+    const callsNewRpc = /unread_notification_counts_for/.test(sendPushText);
+    const neverTouchesOldColumn = !/unread_notification_count\b(?!s_for)/.test(sendPushText);
+    // Same position in the flow Checkpoint 3 Tune Up 1 already established
+    // -- strictly after the PUSH TEST MODE reroute has already decided who
+    // the real, final recipients are.
+    const readsAfterReroute = (() => {
       const rerouteIdx = sendPushText.indexOf("mode === 'test' && !targetIsAdmin");
-      const badgeLookupIdx = sendPushText.indexOf('badgeByUserId = new Map');
-      return rerouteIdx !== -1 && badgeLookupIdx !== -1 && badgeLookupIdx > rerouteIdx;
+      const lookupIdx = sendPushText.indexOf('unread_notification_counts_for');
+      return rerouteIdx !== -1 && lookupIdx !== -1 && lookupIdx > rerouteIdx;
     })();
-    const includesBadgeInEachPayload = /const payload = \{ title: sendTitle, body: sendBody, url: deepLinkUrl, badge \}/.test(sendPushText);
     record(
-      '[push/send-push-badge-static] send-push selects user_id on each subscription, looks up every FINAL recipient\'s (post-reroute) own live profiles.unread_notification_count, and includes that recipient\'s own badge in their own payload -- never a count borrowed from the original target',
-      selectsUserIdOnSubscriptions && looksUpBadgeFromProfiles && buildsPerUserBadgeMap && readsBadgeAfterReroute && includesBadgeInEachPayload,
-      JSON.stringify({ selectsUserIdOnSubscriptions, looksUpBadgeFromProfiles, buildsPerUserBadgeMap, readsBadgeAfterReroute, includesBadgeInEachPayload })
-    );
-
-    const payloadTypeCarriesBadge = /payload: \{ title: string; body: string; url: string; badge\?: number \}/.test(webPushSharedText);
-    record(
-      '[push/webpush-shared-badge-type-static] sendWebPush\'s own payload type carries an optional numeric badge field through to the real encrypted JSON body',
-      payloadTypeCarriesBadge,
-      JSON.stringify({ payloadTypeCarriesBadge })
+      '[notifications/send-push-reads-live-counts-static] send-push/index.ts calls the real unread_notification_counts_for RPC (never touches the dropped column) strictly after the PUSH TEST MODE reroute has already decided the final recipient list',
+      callsNewRpc && neverTouchesOldColumn && readsAfterReroute,
+      JSON.stringify({ callsNewRpc, neverTouchesOldColumn, readsAfterReroute })
     );
   }
 
-  // --- Static: admin-send-test-push never counts toward, or reads, the
-  // badge at all -- item 2's own "do NOT count the admin test
-  // notification," true by construction since this function never calls
-  // enqueue_push or touches unread_notification_count in any way.
+  // --- Static: no hyphens, dashes, or emoji anywhere in this round's own
+  // new user-facing text -- NOTIFICATIONS' own group labels/empty state/
+  // MARK ALL READ, and the bell badge's own "9+" cap label.
   {
-    const adminTestPushText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'admin-send-test-push', 'index.ts'), 'utf8');
-    const neverTouchesTheCounter = !/unread_notification_count/.test(adminTestPushText) && !/enqueue_push/.test(adminTestPushText);
+    const screenText = fs.readFileSync(path.join(__dirname, '..', 'src', 'screens', 'NotificationsScreen.tsx'), 'utf8');
+    const badgeText = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'NotificationBellBadge.tsx'), 'utf8');
+    const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\/\/.*$/gm, '');
+    const combined = [screenText, badgeText].map(stripComments).join('\n');
+    const hasEmDashOrEnDash = /[–—]/.test(combined);
+    const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+    const hasEmoji = emojiRegex.test(combined);
     record(
-      '[push/admin-test-never-counted-static] admin-send-test-push never references unread_notification_count or enqueue_push anywhere -- the admin test notification cannot count toward, or carry, the badge',
-      neverTouchesTheCounter,
-      JSON.stringify({ neverTouchesTheCounter })
-    );
-  }
-
-  // --- Static: public/sw.js's own setAppBadge call -- guarded by a real
-  // 'in navigator' support check (item 1's "where it is not supported, do
-  // nothing"), wrapped in try/catch (item 1's "never throw"), and run
-  // alongside showNotification inside the same event.waitUntil so a
-  // failure in one can never cancel the other.
-  {
-    const swText = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
-    const readsNumericBadgeFromPayload = /typeof parsed\.badge === 'number'/.test(swText);
-    const guardedBySupportCheck = /'setAppBadge' in navigator/.test(swText);
-    const wrappedInTryCatch = /try \{\s*badgePromise = navigator\.setAppBadge\(payload\.badge\)\.catch/.test(swText);
-    const bothPromisesAwaitedTogether = /event\.waitUntil\(Promise\.all\(\[showPromise, badgePromise\]\)\)/.test(swText);
-    record(
-      '[push/sw-set-app-badge-static] sw.js reads a numeric badge off the decrypted push payload, calls navigator.setAppBadge only where "setAppBadge" in navigator, wraps the call in try/catch, and awaits it alongside showNotification in the same event.waitUntil',
-      readsNumericBadgeFromPayload && guardedBySupportCheck && wrappedInTryCatch && bothPromisesAwaitedTogether,
-      JSON.stringify({ readsNumericBadgeFromPayload, guardedBySupportCheck, wrappedInTryCatch, bothPromisesAwaitedTogether })
-    );
-  }
-
-  // --- Static: the client half of item 4 -- resetUnreadNotificationBadge
-  // (webPushClient.ts) calls the real reset RPC and guards clearAppBadge
-  // the identical "in navigator" + try/catch shape, and App.tsx actually
-  // wires it to both real triggers (sign in, and visibilitychange ->
-  // visible), not just one of the two the brief names.
-  {
-    const webPushClientText = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'webPushClient.ts'), 'utf8');
-    const appText = fs.readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8');
-
-    const callsResetRpc = /supabase\.rpc\('reset_unread_notification_count'\)/.test(webPushClientText);
-    const guardsClearAppBadge = /'clearAppBadge' in navigator/.test(webPushClientText);
-    const neverThrows = /export async function resetUnreadNotificationBadge[\s\S]*?\n\}/.test(webPushClientText) &&
-      (webPushClientText.match(/try \{/g) || []).length >= 2; // one around the RPC, one around clearAppBadge
-    record(
-      '[push/client-reset-badge-static] resetUnreadNotificationBadge calls the real reset RPC and guards navigator.clearAppBadge the same "in navigator" + try/catch shape as sw.js\'s own setAppBadge call, never throwing',
-      callsResetRpc && guardsClearAppBadge && neverThrows,
-      JSON.stringify({ callsResetRpc, guardsClearAppBadge, neverThrows })
-    );
-
-    const wiredOnSignIn = /resetUnreadNotificationBadge\(\);\s*const onVisibilityChange/.test(appText);
-    const wiredOnVisibilityChange =
-      /document\.visibilityState === 'visible'\) resetUnreadNotificationBadge\(\)/.test(appText) &&
-      /addEventListener\('visibilitychange', onVisibilityChange\)/.test(appText);
-    record(
-      '[push/client-reset-wiring-static] App.tsx calls resetUnreadNotificationBadge both on sign in and on every real visibilitychange -> visible, matching item 4\'s own "opens the app (or brings it back to the front)"',
-      wiredOnSignIn && wiredOnVisibilityChange,
-      JSON.stringify({ wiredOnSignIn, wiredOnVisibilityChange })
+      '[notifications/no-dashes-no-emojis] every new user-facing string in NotificationsScreen.tsx and NotificationBellBadge.tsx is free of em/en dashes and emoji',
+      !hasEmDashOrEnDash && !hasEmoji,
+      JSON.stringify({ hasEmDashOrEnDash, hasEmoji })
     );
   }
 
   // Stubs the Badging API (confirmed absent from this sandbox's own
   // headless Chromium -- 'setAppBadge'/'clearAppBadge' are both false in
-  // navigator here, the same documented class of gap as PushManager
-  // never reaching a real push service) the same way stubPushManagerSubscribe
-  // already stands in for a different unsupported-in-this-sandbox API --
-  // a plain assignment onto the real navigator object, confirmed working
-  // directly before relying on it here.
+  // navigator here, the same documented class of gap as PushManager never
+  // reaching a real push service) -- a plain assignment onto the real
+  // navigator object, confirmed working directly before relying on it.
   async function stubAppBadgeApi(page) {
     await page.addInitScript(() => {
       window.__appBadgeSetCalls = [];
@@ -31251,78 +31272,258 @@ async function run() {
     });
   }
 
-  // Lets a check flip document.visibilityState and dispatch the real
-  // event App.tsx's own listener reacts to -- document.visibilityState is
-  // normally tied to the real OS window and can't be driven directly from
-  // Playwright, so this shadows the getter on the document instance
-  // itself (configurable, same technique forcePushPermissionDefaultThen
-  // Granted already uses for Notification.permission) and exposes a
-  // window-level setter the test can call from page.evaluate.
-  async function stubDocumentVisibility(page, initial = 'visible') {
-    await page.addInitScript((initialState) => {
-      let state = initialState;
-      Object.defineProperty(document, 'visibilityState', {
-        configurable: true,
-        get: () => state,
-      });
-      window.__setDocVisibility = (next) => {
-        state = next;
-        document.dispatchEvent(new Event('visibilitychange'));
-      };
-    }, initial);
+  // A plain, deterministic notifications fixture row -- createdAt/readAt
+  // are both relative to Date.now() at call time, never a real calendar
+  // date, so grouping (TODAY/THIS WEEK/EARLIER, both real local-day-
+  // boundary math) and every check built on top of it can never join the
+  // real-wall-clock-dependent flake class this file's own AGENTS.md
+  // writeup has documented many times over.
+  function notificationFixtureRow({ id, type, title, body, url = 'community', createdAt, readAt = null }) {
+    return {
+      id,
+      type,
+      title,
+      body,
+      url,
+      dedupe_key: `test:${id}`,
+      created_at: new Date(createdAt).toISOString(),
+      read_at: readAt ? new Date(readAt).toISOString() : null,
+    };
   }
 
-  // --- Behavioral: item 4, end to end against the real, unmodified
-  // App.tsx effect -- a fresh sign in resets the real server count and
-  // clears the real device badge; going to the background alone does
-  // neither; coming back to the front does both again.
-  {
-    const context = await browser.newContext({ viewport: VIEWPORT });
-    const page = await context.newPage();
-    await stubAppBadgeApi(page);
-    await stubDocumentVisibility(page, 'visible');
-    await setupMocks(page, USER_ID);
-    await registerPushProfileFixture(page);
-    let resetRpcCallCount = 0;
-    await page.route('**/rest/v1/rpc/reset_unread_notification_count*', (route) => {
-      resetRpcCallCount++;
+  // Serves the real GET select, and all three real mark-read RPCs,
+  // against one live, mutable in-memory copy of the fixture -- so a mark-
+  // read call genuinely updates what the NEXT GET (a refetch, or this
+  // same context's own optimistic-then-reconciled state) would see, the
+  // same "a real round trip, never a static echo" standard this file
+  // already holds every other stateful mock to. Registered AFTER
+  // setupMocks, the same override-priority convention every fixture in
+  // this file already uses, so it wins the generic '**/rest/v1/**'
+  // catch-all for exactly this one table/these three RPCs.
+  async function registerNotificationsFixture(page, rows) {
+    let liveRows = rows.map((r) => ({ ...r }));
+    const markReadCalls = [];
+    const markAllReadCalls = [];
+    const markTypeReadCalls = [];
+    await page.route('**/rest/v1/notifications*', (route) => {
+      if (route.request().method() !== 'GET') return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+      const sorted = [...liveRows].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(sorted) });
+    });
+    await page.route('**/rest/v1/rpc/mark_notification_read*', (route) => {
+      const body = route.request().postDataJSON() || {};
+      markReadCalls.push(body.p_notification_id);
+      liveRows = liveRows.map((r) => (r.id === body.p_notification_id ? { ...r, read_at: new Date().toISOString() } : r));
       return route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
     });
+    await page.route('**/rest/v1/rpc/mark_all_notifications_read*', (route) => {
+      markAllReadCalls.push(true);
+      liveRows = liveRows.map((r) => (r.read_at ? r : { ...r, read_at: new Date().toISOString() }));
+      return route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
+    });
+    await page.route('**/rest/v1/rpc/mark_notifications_of_type_read*', (route) => {
+      const body = route.request().postDataJSON() || {};
+      markTypeReadCalls.push(body.p_type);
+      liveRows = liveRows.map((r) => (r.type === body.p_type && !r.read_at ? { ...r, read_at: new Date().toISOString() } : r));
+      return route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
+    });
+    return { markReadCalls, markAllReadCalls, markTypeReadCalls };
+  }
+
+  async function openNotificationsInbox(page) {
+    await page.getByTestId('open-notifications').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+  }
+
+  // --- Behavioral, both required viewport sizes: item 1 (the bell and its
+  // real red unread count, capped at "9+"), item 2 (the inbox itself --
+  // read vs. unread row weight/dot, TODAY/THIS WEEK/EARLIER grouping, the
+  // empty state, MARK ALL READ, and a row tap marking read + navigating to
+  // the real destination), item 3 (the device badge tracks the real
+  // inbox, never a separate count), and item 4 (the tab dot, shown while
+  // unread and cleared by a real tab visit).
+  for (const [label, viewport] of [
+    ['se', { width: 375, height: 667 }],
+    ['big', { width: 430, height: 932 }],
+  ]) {
+    const now = Date.now();
+    const rows = [
+      // TODAY, unread -- a new COW notification, the one tab-dot type this
+      // same context also exercises.
+      notificationFixtureRow({ id: 'n-cow', type: 'new_cow', title: 'New Challenge of the Week', body: "This week's Challenge of the Week is up. Go check it out.", url: 'cow', createdAt: now - 2 * 3600000 }),
+      // TODAY, unread -- a plain reply, no tab dot of its own.
+      notificationFixtureRow({ id: 'n-reply', type: 'reply', title: 'New Reply', body: 'New reply on your post.', url: 'post:abc', createdAt: now - 5 * 3600000 }),
+      // THIS WEEK, already read.
+      notificationFixtureRow({ id: 'n-old-read', type: 'class_reminder', title: 'Class Tomorrow', body: 'Class tomorrow at 6 AM. See you there.', url: 'class', createdAt: now - 3 * 86400000, readAt: now - 3 * 86400000 + 60000 }),
+      // EARLIER, already read.
+      notificationFixtureRow({ id: 'n-earlier-read', type: 'announcement', title: 'Holiday Schedule', body: 'The boathouse is closed New Year\'s Day.', url: 'community', createdAt: now - 10 * 86400000, readAt: now - 10 * 86400000 + 60000 }),
+    ];
+
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await stubAppBadgeApi(page);
+    await setupMocks(page, USER_ID);
+    const mock = await registerNotificationsFixture(page, rows);
     await seedSignedInSession(page, USER_ID);
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(900);
 
-    const resetCountAfterSignIn = resetRpcCallCount;
-    const clearCountAfterSignIn = await page.evaluate(() => window.__appBadgeClearCalls);
-
-    // Going to the background alone must not fire a second reset -- only
-    // a real transition BACK to visible should.
-    await page.evaluate(() => window.__setDocVisibility('hidden'));
-    await page.waitForTimeout(200);
-    const resetCountAfterHidden = resetRpcCallCount;
-    const clearCountAfterHidden = await page.evaluate(() => window.__appBadgeClearCalls);
-
-    await page.evaluate(() => window.__setDocVisibility('visible'));
-    await page.waitForTimeout(200);
-    const resetCountAfterForeground = resetRpcCallCount;
-    const clearCountAfterForeground = await page.evaluate(() => window.__appBadgeClearCalls);
-
+    // Item 1: the bell carries a real red badge reading exactly the real
+    // unread count (2 unread out of the 4 seeded rows).
+    const bellVisible = await page.getByTestId('open-notifications').isVisible().catch(() => false);
+    const bellBadgeText = await page.getByTestId('notification-bell-badge').innerText({ timeout: 3000 }).catch(() => null);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `notifications-bell-with-count-${label}.png`) }).catch(() => {});
     record(
-      '[push/badge-reset-on-sign-in] a fresh sign in calls the real reset_unread_notification_count RPC and navigator.clearAppBadge at least once',
-      resetCountAfterSignIn >= 1 && clearCountAfterSignIn >= 1,
-      JSON.stringify({ resetCountAfterSignIn, clearCountAfterSignIn })
-    );
-    record(
-      '[push/badge-reset-not-on-hidden] going to the background alone never fires a second reset -- only a real transition back to visible does',
-      resetCountAfterHidden === resetCountAfterSignIn && clearCountAfterHidden === clearCountAfterSignIn,
-      JSON.stringify({ resetCountAfterSignIn, resetCountAfterHidden, clearCountAfterSignIn, clearCountAfterHidden })
-    );
-    record(
-      '[push/badge-reset-on-foreground] coming back to the front (visibilitychange -> visible) resets the count and clears the badge again',
-      resetCountAfterForeground > resetCountAfterHidden && clearCountAfterForeground > clearCountAfterHidden,
-      JSON.stringify({ resetCountAfterHidden, resetCountAfterForeground, clearCountAfterHidden, clearCountAfterForeground })
+      `[notifications/bell-with-count-${label}] at ${viewport.width}x${viewport.height}, the top bar bell is visible and its red badge reads exactly the real unread count (2)`,
+      bellVisible && bellBadgeText === '2',
+      JSON.stringify({ bellVisible, bellBadgeText })
     );
 
+    // Item 3: the real device badge already matches the real inbox's own
+    // unread count the instant it first resolves -- never a bogus 0 flash,
+    // never a separately maintained number.
+    const deviceBadgeCalls = await page.evaluate(() => window.__appBadgeSetCalls);
+    record(
+      `[notifications/device-badge-matches-inbox-${label}] navigator.setAppBadge was called with the real unread count (2) at least once, driven purely by the real notifications table -- never a separate, maintained column`,
+      deviceBadgeCalls.includes(2),
+      JSON.stringify({ deviceBadgeCalls })
+    );
+
+    // Item 4: DOC'S COWS carries a small dot while n-cow (type new_cow) is
+    // still unread; YOUR WORKOUTS does not, since no new_wod row exists.
+    const cowDotVisibleBefore = await page.getByTestId('tab-unread-dot-DocsCows').isVisible().catch(() => false);
+    const wodDotVisibleBefore = await page.getByTestId('tab-unread-dot-DocsWods').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `notifications-tab-dot-${label}.png`) }).catch(() => {});
+    record(
+      `[notifications/tab-dot-shown-${label}] at ${viewport.width}x${viewport.height}, the DOC'S COWS tab carries a dot while its own unread new_cow notification exists, and YOUR WORKOUTS does not (no unread new_wod row in this fixture)`,
+      cowDotVisibleBefore && !wodDotVisibleBefore,
+      JSON.stringify({ cowDotVisibleBefore, wodDotVisibleBefore })
+    );
+
+    // Opening the inbox from the bell -- item 2.
+    await openNotificationsInbox(page);
+    const todayLabelVisible = await page.getByText('TODAY', { exact: true }).first().isVisible().catch(() => false);
+    const thisWeekLabelVisible = await page.getByText('THIS WEEK', { exact: true }).first().isVisible().catch(() => false);
+    const earlierLabelVisible = await page.getByText('EARLIER', { exact: true }).first().isVisible().catch(() => false);
+    const unreadRow = page.getByTestId('notification-row-n-cow');
+    const readRow = page.getByTestId('notification-row-n-old-read');
+    // The gold dot (UnreadDot) only ever renders inside the row's own
+    // bodyRow when item.readAt === null -- the real, direct signal an
+    // unread row carries that a read one does not, rather than a less
+    // reliable computed-style comparison on bold/medium font weight.
+    const unreadHasGoldDot = await unreadRow.getByTestId('unread-dot').isVisible().catch(() => false);
+    const readHasGoldDot = await readRow.getByTestId('unread-dot').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `notifications-inbox-read-and-unread-${label}.png`) }).catch(() => {});
+    record(
+      `[notifications/inbox-grouping-and-rows-${label}] at ${viewport.width}x${viewport.height}, the inbox shows TODAY/THIS WEEK/EARLIER group labels, an unread row carries the gold dot, and a read row does not`,
+      todayLabelVisible && thisWeekLabelVisible && earlierLabelVisible && unreadHasGoldDot && !readHasGoldDot,
+      JSON.stringify({ todayLabelVisible, thisWeekLabelVisible, earlierLabelVisible, unreadHasGoldDot, readHasGoldDot })
+    );
+
+    // Tapping the unread COW row: marks that exact notification read, and
+    // navigates to the real destination (DocsCows) -- the inbox closes
+    // itself as part of the same real openPushIntentDestination flow a
+    // genuine push tap already uses.
+    await unreadRow.click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const cowScreenVisibleAfterTap = await page.getByText('COW = CHALLENGE OF THE WEEK', { exact: true }).first().isVisible().catch(() => false);
+    record(
+      `[notifications/row-tap-marks-read-and-navigates-${label}] tapping the unread COW row called mark_notification_read with its own real id and navigated to the real COW screen`,
+      mock.markReadCalls.includes('n-cow') && cowScreenVisibleAfterTap,
+      JSON.stringify({ markReadCalls: mock.markReadCalls, cowScreenVisibleAfterTap })
+    );
+
+    // Item 4, the other half: visiting DOC'S COWS (which the row tap above
+    // already did, via navigateToTab) clears its own tab dot through the
+    // real markTypeRead('new_cow') effect -- confirmed both by the real
+    // RPC call and by the dot genuinely disappearing.
+    await page.waitForTimeout(400);
+    const cowDotVisibleAfter = await page.getByTestId('tab-unread-dot-DocsCows').isVisible().catch(() => false);
+    record(
+      `[notifications/tab-dot-clears-on-visit-${label}] visiting DOC'S COWS called mark_notifications_of_type_read('new_cow') and the tab's own dot is gone afterward`,
+      mock.markTypeReadCalls.includes('new_cow') && !cowDotVisibleAfter,
+      JSON.stringify({ markTypeReadCalls: mock.markTypeReadCalls, cowDotVisibleAfter })
+    );
+
+    // MARK ALL READ, against a freshly re-opened inbox (the COW row above
+    // is already read, so this clears the one remaining unread row, n-
+    // reply) -- the badge, bell, and dot all agree afterward.
+    await openNotificationsInbox(page);
+    await page.getByTestId('notifications-mark-all-read').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const bellBadgeGoneAfterMarkAll = await page.getByTestId('notification-bell-badge').isVisible().catch(() => false);
+    record(
+      `[notifications/mark-all-read-clears-everything-${label}] tapping MARK ALL READ calls the real RPC and the bell's own badge disappears entirely afterward`,
+      mock.markAllReadCalls.length >= 1 && !bellBadgeGoneAfterMarkAll,
+      JSON.stringify({ markAllReadCallCount: mock.markAllReadCalls.length, bellBadgeGoneAfterMarkAll })
+    );
+    await page.getByTestId('close-notifications').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    await context.close();
+  }
+
+  // --- Behavioral, both required viewport sizes: item 2's own empty
+  // state -- "You're all caught up.", and no MARK ALL READ button at all
+  // (nothing to mark, the component's own `notifications.length > 0`
+  // guard). A brand-new signed-in account with zero notifications ever
+  // sent is the real, common case this covers (setupMocks' own generic
+  // '[]' fallback for an unmocked table, confirmed earlier in this file,
+  // is exactly this fixture -- registered here explicitly anyway so this
+  // check can never silently start passing for the wrong reason if that
+  // fallback shape ever changes).
+  for (const [label, viewport] of [
+    ['se', { width: 375, height: 667 }],
+    ['big', { width: 430, height: 932 }],
+  ]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await stubAppBadgeApi(page);
+    await setupMocks(page, USER_ID);
+    await registerNotificationsFixture(page, []);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const bellBadgeAbsent = await page.getByTestId('notification-bell-badge').isVisible().catch(() => false);
+    await openNotificationsInbox(page);
+    const emptyStateVisible = await page.getByTestId('notifications-empty-state').isVisible().catch(() => false);
+    const emptyStateTextVisible = await page.getByText("You're all caught up.", { exact: true }).first().isVisible().catch(() => false);
+    const markAllReadButtonAbsent = await page.getByTestId('notifications-mark-all-read').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `notifications-empty-state-${label}.png`) }).catch(() => {});
+    const cowDotAbsent = await page.getByTestId('tab-unread-dot-DocsCows').isVisible().catch(() => false);
+    record(
+      `[notifications/empty-state-${label}] at ${viewport.width}x${viewport.height}, zero notifications shows no bell badge, no tab dot, the real empty-state message, and no MARK ALL READ button at all`,
+      !bellBadgeAbsent && emptyStateVisible && emptyStateTextVisible && !markAllReadButtonAbsent && !cowDotAbsent,
+      JSON.stringify({ bellBadgeAbsent, emptyStateVisible, emptyStateTextVisible, markAllReadButtonAbsent, cowDotAbsent })
+    );
+
+    await context.close();
+  }
+
+  // --- Behavioral: item 1's own "9+" cap -- a real count of 12 unread
+  // rows still displays as exactly "9+", never "99+" (the group chat
+  // badge's own cap) and never the literal number 12.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await stubAppBadgeApi(page);
+    await setupMocks(page, USER_ID);
+    const now = Date.now();
+    const manyRows = Array.from({ length: 12 }, (_, i) =>
+      notificationFixtureRow({ id: `n-many-${i}`, type: 'reply', title: 'New Reply', body: 'New reply on your post.', url: `post:${i}`, createdAt: now - i * 60000 })
+    );
+    await registerNotificationsFixture(page, manyRows);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const bellBadgeText = await page.getByTestId('notification-bell-badge').innerText({ timeout: 3000 }).catch(() => null);
+    const deviceBadgeCalls = await page.evaluate(() => window.__appBadgeSetCalls);
+    record(
+      '[notifications/bell-caps-at-nine-plus] 12 real unread notifications display as exactly "9+" on the bell, while the real device badge still carries the true, uncapped count (12)',
+      bellBadgeText === '9+' && deviceBadgeCalls.includes(12),
+      JSON.stringify({ bellBadgeText, deviceBadgeCalls })
+    );
     await context.close();
   }
 

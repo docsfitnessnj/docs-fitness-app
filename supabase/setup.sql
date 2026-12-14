@@ -4342,14 +4342,11 @@ alter table public.profiles
     'new_wod', false
   );
 
--- CHECKPOINT 3 TUNE UP 1 (migration_055): the real home screen app icon
--- badge number -- see migration_055.sql's own top comment for the full
--- reasoning (one plain counter, incremented inside enqueue_push for a
--- fixed list of countable types, read live by process_push_outbox_if_due
--- into each dispatch's own payload, zeroed by reset_unread_notification_
--- count on app open/foreground).
-alter table public.profiles
-  add column if not exists unread_notification_count integer not null default 0 check (unread_notification_count >= 0);
+-- CHECKPOINT 3 TUNE UP 1 (migration_055) added profiles.
+-- unread_notification_count here -- a plain maintained counter.
+-- CHECKPOINT 3 TUNE UP 3 (migration_058) drops it outright, superseded by
+-- a live count against the new public.notifications table below (see
+-- that migration's own section 4 for the full reasoning).
 
 -- ----------------------------------------------------------------------------
 -- 2. push_subscriptions -- one row per real browser PushSubscription, so a
@@ -4471,6 +4468,63 @@ alter table public.push_test_broadcast_dedup enable row level security;
 -- No policies at all -- see the table's own comment above.
 
 -- ----------------------------------------------------------------------------
+-- CHECKPOINT 3 TUNE UP 3 (migration_058): notifications -- the real
+-- member facing inbox (NOTIFICATIONS screen, the bell icon's own count).
+-- One row per real enqueue_push call, created UNCONDITIONALLY (see that
+-- function below) regardless of this member's own push_prefs for that
+-- type -- a member who never turned push on at all still gets every item
+-- here. Locked down for authenticated/anon the same way push_outbox
+-- already is -- a plain SELECT policy scoped to the member's own rows,
+-- and nothing else -- every write is a security definer function
+-- (enqueue_push, and the three mark-read RPCs near
+-- process_push_outbox_if_due below), never a client INSERT/UPDATE/
+-- DELETE. The bell's own badge count, and the icon badge send-push reads
+-- per final recipient, are both a live count(*) where read_at is null
+-- against this table -- never a second, separately maintained number
+-- that could drift from it.
+-- ----------------------------------------------------------------------------
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  type text not null,
+  title text not null,
+  body text not null,
+  url text not null default 'community',
+  dedupe_key text not null,
+  created_at timestamptz not null default now(),
+  read_at timestamptz,
+  unique (user_id, dedupe_key)
+);
+
+create index if not exists notifications_user_id_created_at_idx
+  on public.notifications (user_id, created_at desc);
+
+create index if not exists notifications_user_id_unread_idx
+  on public.notifications (user_id)
+  where read_at is null;
+
+alter table public.notifications enable row level security;
+
+drop policy if exists "a member reads only their own notifications" on public.notifications;
+create policy "a member reads only their own notifications"
+  on public.notifications for select
+  to authenticated
+  using (user_id = auth.uid());
+
+-- No insert/update/delete policy at all -- see the table's own comment
+-- above.
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'notifications'
+  ) then
+    alter publication supabase_realtime add table public.notifications;
+  end if;
+end $$;
+
+-- ----------------------------------------------------------------------------
 -- 5. announcements + announcement_dismissals -- Doc's own broadcast tool
 -- and the Community banner's per-member "I've seen this" state, kept in
 -- the database (not localStorage) so a dismissal follows the member
@@ -4571,11 +4625,13 @@ $$;
 -- per-recipient loop), and quiet hours (section 7). The actual insert's
 -- own `on conflict ... do nothing` is "nothing is ever sent twice."
 -- ----------------------------------------------------------------------------
--- CHECKPOINT 3 TUNE UP 1 (migration_055): also increments profiles.
--- unread_notification_count the instant a countable notification is
--- genuinely inserted (never on an early return above, never on an
--- on-conflict no-op) -- see migration_055.sql's own top comment for the
--- full reasoning and the exact counted-type list.
+-- CHECKPOINT 3 TUNE UP 3 (migration_058): also inserts into
+-- public.notifications -- UNCONDITIONALLY, right after the self-notify
+-- check and BEFORE the push_prefs check, so a member who never turned
+-- push on for this type still gets every item in their inbox. The old
+-- unread_notification_count increment block is gone -- the badge is now
+-- a live count against notifications itself (see
+-- unread_notification_counts_for near process_push_outbox_if_due below).
 create or replace function public.enqueue_push(
   p_user_id uuid,
   p_type text,
@@ -4595,11 +4651,18 @@ set search_path = public
 as $$
 declare
   v_final_scheduled timestamptz;
-  v_inserted_id uuid;
 begin
   if p_actor_user_id is not null and p_actor_user_id = p_user_id then
     return;
   end if;
+
+  -- Unconditional -- a member who never turned on push for this type, or
+  -- push at all, still gets every item in their inbox. The `on conflict
+  -- ... do nothing` is the identical "nothing is ever created twice"
+  -- guarantee push_outbox's own insert already relies on.
+  insert into public.notifications (user_id, type, title, body, url, dedupe_key)
+  values (p_user_id, p_type, p_title, p_body, p_url, p_dedupe_key)
+  on conflict (user_id, dedupe_key) do nothing;
 
   if p_pref_key is not null then
     if coalesce((select (p.push_prefs ->> p_pref_key)::boolean from public.profiles p where p.id = p_user_id), false) is not true then
@@ -4611,14 +4674,7 @@ begin
 
   insert into public.push_outbox (user_id, type, title, body, url, dedupe_key, urgent, scheduled_for)
   values (p_user_id, p_type, p_title, p_body, p_url, p_dedupe_key, p_urgent, v_final_scheduled)
-  on conflict (user_id, dedupe_key) do nothing
-  returning id into v_inserted_id;
-
-  if v_inserted_id is not null
-     and p_type in ('reply', 'mention', 'announcement', 'class_canceled', 'class_changed', 'new_cow', 'new_wod')
-  then
-    update public.profiles set unread_notification_count = unread_notification_count + 1 where id = p_user_id;
-  end if;
+  on conflict (user_id, dedupe_key) do nothing;
 end;
 $$;
 
@@ -4766,20 +4822,77 @@ $$;
 -- function from migration_054's original -- see send-push/index.ts's own
 -- comment for why the real TEST-mode-flood fix lives there instead.
 
--- CHECKPOINT 3 TUNE UP 1 (migration_055): item 4's own server-side half --
--- called the instant the app opens or comes back to the front (see
--- src/lib/webPushClient.ts's resetUnreadNotificationBadge, wired in
--- App.tsx). auth.uid()-scoped only, never a passed-in target.
-create or replace function public.reset_unread_notification_count()
+-- CHECKPOINT 3 TUNE UP 3 (migration_058): reset_unread_notification_count
+-- is gone -- superseded by the three mark-read RPCs and the live count
+-- below (item 3's own "opening the app no longer clears it by itself").
+
+-- The three ways a member marks something read -- every one auth.uid()-
+-- scoped only, never a passed-in target.
+create or replace function public.mark_notification_read(p_notification_id uuid)
 returns void
 language sql
 security definer
 set search_path = public
 as $$
-  update public.profiles set unread_notification_count = 0 where id = auth.uid();
+  update public.notifications
+  set read_at = now()
+  where id = p_notification_id and user_id = auth.uid() and read_at is null;
 $$;
 
-grant execute on function public.reset_unread_notification_count() to authenticated;
+grant execute on function public.mark_notification_read(uuid) to authenticated;
+
+create or replace function public.mark_all_notifications_read()
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  update public.notifications
+  set read_at = now()
+  where user_id = auth.uid() and read_at is null;
+$$;
+
+grant execute on function public.mark_all_notifications_read() to authenticated;
+
+-- Clears the small tab dot on DOC'S COWS/YOUR WORKOUTS the instant the
+-- member opens that tab, whether or not they ever tap the matching inbox
+-- row -- the same real read_at either way, never a second, independent
+-- "dot dismissed" flag.
+create or replace function public.mark_notifications_of_type_read(p_type text)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  update public.notifications
+  set read_at = now()
+  where user_id = auth.uid() and type = p_type and read_at is null;
+$$;
+
+grant execute on function public.mark_notifications_of_type_read(text) to authenticated;
+
+-- send-push's own per-final-recipient badge lookup (post PUSH TEST MODE
+-- reroute) -- service_role only, never authenticated, the same
+-- Checkpoint 5 reasoning as enqueue_push itself: nothing in the real app
+-- ever needs to ask what some OTHER account's unread count is from a
+-- member's own session.
+create or replace function public.unread_notification_counts_for(p_user_ids uuid[])
+returns table(user_id uuid, unread_count integer)
+language sql
+security definer
+set search_path = public
+as $$
+  select p.id as user_id, coalesce(n.unread_count, 0)::integer as unread_count
+  from unnest(p_user_ids) as p(id)
+  left join (
+    select notifications.user_id, count(*) as unread_count
+    from public.notifications
+    where notifications.user_id = any(p_user_ids) and read_at is null
+    group by notifications.user_id
+  ) n on n.user_id = p.id;
+$$;
+
+grant execute on function public.unread_notification_counts_for(uuid[]) to service_role;
 
 -- ----------------------------------------------------------------------------
 -- 10. increment_announcement_reach -- send-push (service-role) calls this

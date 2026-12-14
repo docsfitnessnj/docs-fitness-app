@@ -85,6 +85,34 @@ export function consumePushNotificationIntent(): PushNotificationIntent | null {
   return intent;
 }
 
+// CHECKPOINT 3 TUNE UP 3: the NOTIFICATIONS inbox's own row tap already
+// has the exact short code every real push was built from sitting right
+// there in the row it's displaying (notifications.url, migration_058 --
+// the identical column push_outbox.url already carried, read straight
+// off the real row rather than round tripped through a URL at all). This
+// mirrors buildPushDeepLinkUrl's own switch (supabase/functions/_shared/
+// pushDeepLink.ts) by hand, kept in sync the same documented way APP_URL
+// itself is across this Deno/React Native boundary -- so tapping an inbox
+// row opens the exact same destination a real push tap already would.
+export function parsePushUrlCode(code: string | null | undefined): PushNotificationIntent {
+  if (!code) return { kind: 'community' };
+  const [kind, id] = code.split(':');
+  switch (kind) {
+    case 'cow':
+      return { kind: 'cow' };
+    case 'class':
+      return { kind: 'class' };
+    case 'memberships':
+      return { kind: 'memberships' };
+    case 'post':
+      return id ? { kind: 'post', id } : { kind: 'community' };
+    case 'announcement':
+      return id ? { kind: 'announcement', id } : { kind: 'community' };
+    default:
+      return { kind: 'community' };
+  }
+}
+
 // Path (2) above — an already-open tab, told about a fresh tap via
 // public/sw.js's own client.postMessage({type:'docsfitness-notification-
 // click', url}). Re-parses that real URL's own query string through the
