@@ -615,8 +615,13 @@ export default function CommunityScreen() {
   // straight to the DOC'S COWS tab instead of ever selecting it here -- the
   // in between "IT'S COW DAY" card is gone, so there is no reason to select
   // a day this screen would otherwise just bounce away from a moment later.
+  // Only for an account that actually has COW access (fullContentAccess,
+  // the same value cowsAccess is defined as) -- a Dockside account still
+  // needs to select the day so DayPanel's own existing locked-day card
+  // (gated on cowsAccess, ACCESS ROUND) renders in place instead of being
+  // bypassed by navigating away.
   const handleSelectDay = (index: number) => {
-    if (isCowDayFor(days[index], scheduledCurrentWeek)) {
+    if (isCowDayFor(days[index], scheduledCurrentWeek) && fullContentAccess) {
       navigateToTab('DocsCows');
       return;
     }

@@ -32369,12 +32369,19 @@ async function run() {
 
       const howToDoItVisible = await page.getByText('HOW TO DO IT', { exact: true }).first().isVisible().catch(() => false);
       const docsWodLineHidden = (await page.getByText(/Doc.s WOD: 3\/3\/25 Strength/i, { exact: false }).count()) === 0;
+      // NOTES renders as ONE single Text element holding the whole filtered
+      // multi line blob (DayPanel.tsx/DocsWodsScreen.tsx both do
+      // <Text>{filterWodNotesForMembers(wod.notes)}</Text>) -- so a real match
+      // has to be a substring match against that one block, never an exact
+      // equality check, which would require the WHOLE element to equal just
+      // "Building Basic Strength" and could never pass even when the app is
+      // correct.
       const buildingBasicStrengthVisible = await page
-        .getByText('Building Basic Strength', { exact: true })
+        .getByText('Building Basic Strength', { exact: false })
         .first()
         .isVisible()
         .catch(() => false);
-      const executionVisible = await page.getByText('Execution:', { exact: true }).first().isVisible().catch(() => false);
+      const executionVisible = await page.getByText('Execution:', { exact: false }).first().isVisible().catch(() => false);
       record(
         '[checkpoint6/wod-layout-how-to-do-it] HOW TO DO IT shows NOTES word for word except the line starting with "Doc\'s WOD:" (Doc\'s own old dated label for herself), which is hidden -- Building Basic Strength and the full Execution text both still show',
         howToDoItVisible && docsWodLineHidden && buildingBasicStrengthVisible && executionVisible,
@@ -32390,13 +32397,23 @@ async function run() {
       );
 
       // Item 2: LOOK UP A MOVEMENT lists only the real Movement Vault
-      // matches, as tappable rows with a play icon, in workout order.
+      // matches, as tappable rows with a play icon, in workout order. The
+      // fixture's own first movements line, "5 Heavy Deads", has no real
+      // vault entry at all (checked directly: movements.ts defines "Dead
+      // Cleans"/"Dead Snatches"/"Dead Stop Swings"/"Dead Walkouts", never a
+      // bare "Deads") -- so the real, correctly-filtered first match is the
+      // SECOND movements line, "5 Heavy Goblet Squats" (a genuine "Goblet
+      // Squats" vault entry), and the next real match is the third line, "15
+      // Swings" (a genuine "Swings" vault entry) -- checking both proves
+      // workout order is preserved across the ones that actually match,
+      // never that "whatever sits at index 0 happens to match."
       const lookupMatchesVisible = await page.getByTestId('wods-lookup-matches').isVisible().catch(() => false);
       const firstMatchText = await page.getByTestId('wods-lookup-match-0').innerText().catch(() => '');
+      const secondMatchText = await page.getByTestId('wods-lookup-match-1').innerText().catch(() => '');
       record(
         '[checkpoint6/lookup-a-movement-list] LOOK UP A MOVEMENT lists the real Movement Vault matches as tappable rows, in workout order, starting with the first matching movement line',
-        lookupMatchesVisible && firstMatchText.includes('5 Heavy Deads'),
-        JSON.stringify({ lookupMatchesVisible, firstMatchText })
+        lookupMatchesVisible && firstMatchText.includes('5 Heavy Goblet Squats') && secondMatchText.includes('15 Swings'),
+        JSON.stringify({ lookupMatchesVisible, firstMatchText, secondMatchText })
       );
       const searchButtonStillThere = await page.getByTestId('lookup-movement').isVisible().catch(() => false);
       record(

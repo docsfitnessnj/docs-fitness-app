@@ -160,9 +160,16 @@ export default function DocsWodsScreen() {
   };
 
   // CHECKPOINT 6, item 4: tapping the COW day cell in the date strip goes
-  // straight to the DOC'S COWS tab instead of ever selecting it here.
+  // straight to the DOC'S COWS tab instead of ever selecting it here -- but
+  // only for an account that actually has COW access. A Dockside/locked
+  // account still needs to SELECT the day so the existing locked-day card
+  // below (gated on cowsAccess, ACCESS ROUND) renders in place; navigating
+  // away unconditionally would bypass that lock entirely, exactly the bug
+  // the ACCESS ROUND's own `cowsAccess` gate on the card was built to close.
+  // Matches the identical gating the effect above already uses for the
+  // "today defaults to Wednesday" case.
   const handleSelectDay = (index: number) => {
-    if (isCowDayFor(week[index], scheduledCurrentWeek)) {
+    if (isCowDayFor(week[index], scheduledCurrentWeek) && cowsAccess) {
       navigateToTab('DocsCows');
       return;
     }
