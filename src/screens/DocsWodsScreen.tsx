@@ -18,7 +18,7 @@ import {
   WeekdayKey,
   WEEKDAY_KEYS,
 } from '../data/content';
-import { openDocsWodsDay, useDocsWodsOpenDay } from '../lib/weekDayDetail';
+import { closeDocsWodsDay, openDocsWodsDay, useDocsWodsOpenDay } from '../lib/weekDayDetail';
 import { isCowDayFor, releasedWeekMonday } from '../lib/weekendContent';
 import { colors, fonts } from '../theme';
 
@@ -103,8 +103,26 @@ export default function DocsWodsScreen() {
   // item 4's own navigate-away-to-DocsCows behavior entirely). Opening a
   // day is exclusively a THIS WEEK list row tap, handled by onOpenDay
   // below.
+  //
+  // CHECKPOINT 6 TUNE UP 3, item 1: that's still true while NOTHING is
+  // open -- but once a workout or the COW IS open (openDayKey non-null),
+  // the date strip instead swaps the open detail to match, staying on the
+  // workout screen rather than getting stuck on whichever day was opened
+  // first. weekdayKeyForDate returns null for Saturday/Sunday (THIS WEEK
+  // only ever has Mon-Fri rows) -- item 4: close back to the list, which
+  // (via the existing, untouched highlightedKey computation below, now
+  // driven by the setSelectedIndex call right above) highlights exactly
+  // the same way a tap on the list view already would. Swapping to a REAL
+  // weekday key never skips the access check (item 5) -- WeekDayDetail's
+  // own wodUnlocked prop (recomputed fresh for whichever index is now
+  // open) and DocsCowsContent's own internal cowsAccess gate are exactly
+  // "the existing gate," reused unmodified.
   const handleSelectDay = (index: number) => {
     setSelectedIndex(index);
+    if (!openDayKey) return;
+    const key = weekdayKeyForDate(week[index]?.date ?? new Date(0), monday);
+    if (key) openDocsWodsDay(key);
+    else closeDocsWodsDay();
   };
 
   // Which of THIS WEEK's five rows the current date-strip selection maps
