@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
@@ -25,7 +25,6 @@ import { LOCATION_NAME, rowsForDate } from '../data/schedule';
 import { LOCATION_MAPS_URL } from '../lib/links';
 import { ExternalLinkPressable } from './ExternalLinkPressable';
 import { openCompletionShareCard } from '../lib/completionShareCard';
-import { navigateToTab } from '../lib/navigationRef';
 import { useIsDesktop } from '../lib/responsive';
 import { openFullSchedule } from '../lib/scheduleModal';
 import { useClassBooking } from '../lib/useClassBooking';
@@ -37,6 +36,7 @@ import {
   useTomorrowsWorkoutHidden,
   useWeekdayWod,
 } from '../lib/weekendContent';
+import { DocsCowsContent } from '../screens/DocsCowsScreen';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -71,7 +71,7 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
   const { isCompleted, toggleCompleted } = useWorkoutLog();
   const { handleSignUp: signUpForClass, handleCancel: cancelClass, isFull } = useClassBooking();
   const { sessions, getSession, getMyBooking } = useClassBookingData();
-  const { hasActivePack, tenPackClassesRemaining, cowsAccess } = useMembership();
+  const { hasActivePack, tenPackClassesRemaining } = useMembership();
   const isDesktop = useIsDesktop();
   const [logOpen, setLogOpen] = useState(false);
   const [wodExpanded, setWodExpanded] = useState(false);
@@ -88,17 +88,6 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
   const isSaturday = day.weekendKind === 'saturday';
   const isSunday = day.weekendKind === 'sunday';
 
-  // CHECKPOINT 6, item 4: COW day goes straight to the DOC'S COWS tab --
-  // never the in-between "IT'S COW DAY" card. Tapping the date strip's own
-  // COW cell already intercepts the tap before this component ever sees it
-  // (CommunityScreen's own onSelect), but this card could still be reached
-  // by a day simply defaulting to COW day (e.g. "today" is Wednesday) --
-  // this effect closes that path too, so the card is unreachable either way.
-  useEffect(() => {
-    if (!hideWodBar && wodExpanded && isCowDay && cowsAccess) {
-      navigateToTab('DocsCows');
-    }
-  }, [hideWodBar, wodExpanded, isCowDay, cowsAccess]);
   const dayKey = wod?.key ?? (isSaturday ? STEADY_STATE_SATURDAY_KEY : `rest-${day.label}`);
   const isComplete = wod ? isCompleted(dayKey) : isSaturday ? isCompleted(STEADY_STATE_SATURDAY_KEY) : false;
   const dateKey = formatDateKey(day.date);
@@ -293,15 +282,19 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
 
       {!showClassCard && <TrainingNearVentnorLine />}
 
+      {/*
+        CHECKPOINT 6 TUNE UP 2, item 3: Wednesday/COW works the same way a
+        WOD day does -- expanding this bar on COW day never jumps to the
+        DOC'S COWS tab (replacing CHECKPOINT 6 item 4's own navigate-away
+        behavior entirely). DocsCowsContent is the exact same, unmodified
+        component the DOC'S COWS tab itself renders -- it already handles
+        its own cowsAccess lock, kettlebells, how to score, score entry,
+        and leaderboard internally, so there's nothing left to branch on
+        here.
+      */}
       {!hideWodBar && wodExpanded &&
         (isCowDay ? (
-          cowsAccess ? null : (
-            <LockedDayCard
-              line="WEDNESDAY · DOC'S COW"
-              body="One challenge. One leaderboard. Every week."
-              testIDPrefix="day-panel-locked-cow"
-            />
-          )
+          <DocsCowsContent />
         ) : wod || isSaturday || isSunday ? (
           wodUnlocked ? (
             wod ? (

@@ -224,6 +224,31 @@ export function isSameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
+// CHECKPOINT 6 TUNE UP 2: the shared "which of THIS WEEK's five rows does
+// this calendar date land on" lookup — Monday through Friday only, since
+// those are the only five days THIS WEEK list (ThisWeekCard) ever shows.
+// Used both to turn a date strip's own selected date into the matching row
+// to highlight, and to turn a tapped row's own key back into the real date
+// it stands for.
+export type WeekdayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri';
+export const WEEKDAY_KEYS: WeekdayKey[] = ['mon', 'tue', 'wed', 'thu', 'fri'];
+
+export function weekdayKeyForDate(date: Date, monday: Date): WeekdayKey | null {
+  for (let i = 0; i < WEEKDAY_KEYS.length; i++) {
+    const d = new Date(monday);
+    d.setDate(d.getDate() + i);
+    if (isSameDay(date, d)) return WEEKDAY_KEYS[i];
+  }
+  return null;
+}
+
+export function dateForWeekdayKey(monday: Date, key: WeekdayKey): Date {
+  const index = WEEKDAY_KEYS.indexOf(key);
+  const d = new Date(monday);
+  d.setDate(d.getDate() + Math.max(index, 0));
+  return d;
+}
+
 // True for any calendar day strictly after today — the "tomorrow onward"
 // window SHOW TOMORROW'S WORKOUT applies to. Today's own workout always
 // shows regardless of that preference, so this deliberately excludes it.
