@@ -908,7 +908,14 @@ function ClosedNoChallengeNotice({ current }: { current: CurrentChallenge }) {
   );
 }
 
-function DocsCowsContent() {
+// CHECKPOINT 6 TUNE UP 2, item 3: exported so a WOD/COW detail reached from
+// elsewhere (Community or Your Workouts' own THIS WEEK list) can render the
+// exact same COW content -- kettlebells, how to score, score entry, the
+// leaderboard, and the real cowsAccess lock -- that DocsCowsScreen's own
+// bottom-tab home screen already shows below, with nothing duplicated. This
+// component already reads everything it needs from context on its own
+// (no props), so reusing it elsewhere is just rendering it a second place.
+export function DocsCowsContent() {
   const { addEntry: addChallengeEntry, updateEntry, deleteEntry, error } = useChallenge();
   const current = useCurrentChallenge();
   const entries = useChallengeLeaderboard();

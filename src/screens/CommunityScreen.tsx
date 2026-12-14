@@ -17,6 +17,7 @@ import { StoryRow } from '../components/StoryRow';
 import { DateStrip } from '../components/DateStrip';
 import { DayPanel } from '../components/DayPanel';
 import { ThisWeekCard } from '../components/ThisWeekCard';
+import { WeekDayDetail } from '../components/WeekDayDetail';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { Post, REACTION_EMOJIS, useCommunity } from '../context/CommunityContext';
 import { useAuth } from '../context/AuthContext';
@@ -27,13 +28,22 @@ import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileCo
 import { useScheduledContent } from '../context/ScheduledContentContext';
 import { useStories } from '../context/StoriesContext';
 import { useTour } from '../context/TourContext';
-import { getUpcomingDays, isDayWodUnlocked, isSameDay } from '../data/content';
+import {
+  dateForWeekdayKey,
+  getUpcomingDays,
+  getWeekFromMonday,
+  isDayWodUnlocked,
+  isSameDay,
+  weekdayKeyForDate,
+  WeekdayKey,
+  WEEKDAY_KEYS,
+} from '../data/content';
 import { showAlert } from '../lib/alert';
 import { useClassBooking } from '../lib/useClassBooking';
 import { openMemberships } from '../lib/membershipsModal';
 import { consumePilatesBookingIntent, hasPilatesBookingIntent } from '../lib/pilatesDeepLink';
-import { isCowDayFor } from '../lib/weekendContent';
-import { navigateToTab } from '../lib/navigationRef';
+import { isCowDayFor, releasedWeekMonday } from '../lib/weekendContent';
+import { openCommunityDay, useCommunityOpenDay } from '../lib/weekDayDetail';
 import { useIsDesktop } from '../lib/responsive';
 import { colors, fonts } from '../theme';
 
@@ -611,21 +621,46 @@ export default function CommunityScreen() {
   const isUnlocked = (index: number) => isDayWodUnlocked(days[index], wodAccessLevel);
   const { currentWeek: scheduledCurrentWeek, refetch: refetchScheduledContent } = useScheduledContent();
 
-  // CHECKPOINT 6, item 4: tapping the COW day cell in the date strip goes
-  // straight to the DOC'S COWS tab instead of ever selecting it here -- the
-  // in between "IT'S COW DAY" card is gone, so there is no reason to select
-  // a day this screen would otherwise just bounce away from a moment later.
-  // Only for an account that actually has COW access (fullContentAccess,
-  // the same value cowsAccess is defined as) -- a Dockside account still
-  // needs to select the day so DayPanel's own existing locked-day card
-  // (gated on cowsAccess, ACCESS ROUND) renders in place instead of being
-  // bypassed by navigating away.
+  // CHECKPOINT 6 TUNE UP 2, item 2: the date strip only ever moves which
+  // day is highlighted in THIS WEEK list below it -- it never opens
+  // anything by itself, Wednesday/COW included (replacing CHECKPOINT 6
+  // item 4's own navigate-away-to-DocsCows behavior entirely). Opening a
+  // day is exclusively a THIS WEEK list row tap, handled below.
   const handleSelectDay = (index: number) => {
-    if (isCowDayFor(days[index], scheduledCurrentWeek) && fullContentAccess) {
-      navigateToTab('DocsCows');
-      return;
-    }
     setSelectedIndex(index);
+  };
+
+  // THIS WEEK's own list always shows the current released week's real
+  // Monday-through-Friday (plus Wednesday/COW), never the rolling 21-day
+  // booking strip `days` itself is built from -- so a dedicated Mon-Fri
+  // week, built the identical way DocsWodsScreen already builds its own
+  // `week`, is what resolves a THIS WEEK row (highlighted or opened) to
+  // the real, correctly-populated WeekDay object WeekDayDetail needs.
+  // `days[selectedIndex]` can legitimately be a day that's no longer
+  // reachable from `days` at all once the selected week has rolled past
+  // it (e.g. the date strip's own current selection is this past
+  // Tuesday, days ago) -- thisWeek, keyed on the real released Monday
+  // rather than "today," still resolves it correctly either way.
+  const monday = releasedWeekMonday(scheduledCurrentWeek);
+  const mondayTime = monday.getTime();
+  const thisWeek = useMemo(() => getWeekFromMonday(monday), [mondayTime]);
+
+  // Which of THIS WEEK's five rows the current date-strip selection maps
+  // to, if any (a Saturday/Sunday selection, or a selection from a
+  // different week than the current released one, maps to nothing) --
+  // ThisWeekCard falls back to highlighting today's own row on its own
+  // when this is undefined.
+  const highlightedKey = weekdayKeyForDate(days[selectedIndex]?.date ?? new Date(0), monday) ?? undefined;
+
+  const communityOpenDay = useCommunityOpenDay();
+  const openIndex = communityOpenDay ? WEEKDAY_KEYS.indexOf(communityOpenDay) : -1;
+  const openWeekDay = openIndex >= 0 ? thisWeek[openIndex] : null;
+
+  const handleOpenDay = (key: WeekdayKey) => {
+    const target = dateForWeekdayKey(monday, key);
+    const index = days.findIndex((d) => isSameDay(d.date, target));
+    if (index >= 0) setSelectedIndex(index);
+    openCommunityDay(key);
   };
 
   // Round 69: THE WAVE FILLS THE BELL -- "a real refetch of what the
@@ -675,7 +710,23 @@ export default function CommunityScreen() {
         <View testID="community-day-panel-loading" />
       ) : (
         <>
-          {showThisWeekCard && <ThisWeekCard />}
+          {/*
+            CHECKPOINT 6 TUNE UP 2: THIS WEEK's own list only ever
+            highlights a row -- opening one (a WOD day or
+            Wednesday/COW alike) swaps the list for the real content
+            right here, in place, via WeekDayDetail (see
+            WeekDayDetail.tsx) -- never a tab jump. DayPanel itself is
+            completely untouched below -- it still renders
+            unconditionally for the in-person booking area's own sake
+            (item 2a: "the booking area moves to that day, as it does
+            now"), independent of whatever THIS WEEK is doing.
+          */}
+          {showThisWeekCard &&
+            (openWeekDay ? (
+              <WeekDayDetail day={openWeekDay} wodUnlocked={isDayWodUnlocked(openWeekDay, wodAccessLevel)} />
+            ) : (
+              <ThisWeekCard highlightedKey={highlightedKey} onOpenDay={handleOpenDay} />
+            ))}
           <DayPanel
             day={days[selectedIndex]}
             wodUnlocked={isUnlocked(selectedIndex)}

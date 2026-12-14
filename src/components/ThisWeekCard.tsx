@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from './AppPressable';
@@ -8,8 +8,7 @@ import { useChallenge, useCurrentChallenge } from '../context/ChallengeContext';
 import { useMembership } from '../context/MembershipContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
 import { useWorkoutLog } from '../context/WorkoutLogContext';
-import { getWeekStart, isDayWodUnlocked, isSameDay, WEEKDAY_WODS, WeekDay } from '../data/content';
-import { navigateToTab } from '../lib/navigationRef';
+import { getWeekStart, isDayWodUnlocked, isSameDay, WeekdayKey, WEEKDAY_WODS, WeekDay } from '../data/content';
 import { useIsDesktop } from '../lib/responsive';
 import { useWeekdayWod } from '../lib/weekendContent';
 import { colors, fonts } from '../theme';
@@ -60,7 +59,7 @@ function buildWeekday(monday: Date, offset: number, today: Date): WeekDay {
 }
 
 type RowDescriptor = {
-  key: string;
+  key: WeekdayKey;
   dayLabel: string;
   isToday: boolean;
   name: string | undefined;
@@ -69,19 +68,30 @@ type RowDescriptor = {
   gold: boolean;
   lockedLine: string;
   lockedBody: string;
-  onPress: () => void;
 };
 
-function WeekRow({ row, onOpenLockedPopup }: { row: RowDescriptor; onOpenLockedPopup: (line: string, body: string) => void }) {
+function WeekRow({
+  row,
+  highlighted,
+  rowRef,
+  onOpenDay,
+  onOpenLockedPopup,
+}: {
+  row: RowDescriptor;
+  highlighted: boolean;
+  rowRef: (node: View | null) => void;
+  onOpenDay: (key: WeekdayKey) => void;
+  onOpenLockedPopup: (line: string, body: string) => void;
+}) {
   const isDesktop = useIsDesktop();
   const hasContent = !!row.name;
 
   // "If a day has no workout loaded, the row shows the day name muted and
-  // is inert" -- a single plain line, no today/lock/check treatment of any
-  // kind, per the brief's own literal wording.
+  // is inert" -- a single plain line, no highlight/lock/check treatment of
+  // any kind, per the brief's own literal wording.
   if (!hasContent) {
     return (
-      <View style={styles.row} testID={`this-week-row-${row.key}`}>
+      <View ref={rowRef} style={styles.row} testID={`this-week-row-${row.key}`}>
         <Text style={[styles.rowName, { color: colors.textMuted }]} numberOfLines={1}>
           {row.dayLabel}
         </Text>
@@ -89,12 +99,21 @@ function WeekRow({ row, onOpenLockedPopup }: { row: RowDescriptor; onOpenLockedP
     );
   }
 
-  const accentColor = row.gold || row.isToday ? colors.gold : colors.textMuted;
+  // CHECKPOINT 6 TUNE UP 2, item 2b: the shaded-background/gold-left-bar/
+  // gold-text treatment this used to reserve for real calendar "today"
+  // now follows whichever day is actually highlighted (driven by the date
+  // strip, defaulting to today when nothing else is selected) -- "today"
+  // returns to its normal look the instant a different day is highlighted
+  // instead. The "TODAY'S WORKOUT" wording itself stays tied to the real
+  // calendar day regardless of which row is highlighted, since it's a
+  // statement of fact ("this is today"), not a selection indicator.
+  const accentColor = row.gold || highlighted ? colors.gold : colors.textMuted;
 
   return (
     <AppPressable
-      style={[styles.row, row.isToday && styles.rowToday]}
-      onPress={() => (row.locked ? onOpenLockedPopup(row.lockedLine, row.lockedBody) : row.onPress())}
+      ref={rowRef}
+      style={[styles.row, highlighted && styles.rowToday]}
+      onPress={() => (row.locked ? onOpenLockedPopup(row.lockedLine, row.lockedBody) : onOpenDay(row.key))}
       testID={`this-week-row-${row.key}`}
     >
       <View style={styles.rowLeft}>
@@ -120,7 +139,19 @@ function WeekRow({ row, onOpenLockedPopup }: { row: RowDescriptor; onOpenLockedP
   );
 }
 
-export function ThisWeekCard() {
+type Props = {
+  // CHECKPOINT 6 TUNE UP 2: which row currently shows the highlight -- the
+  // date strip above this card drives it, defaulting to today's own key
+  // when nothing else has been explicitly selected yet.
+  highlightedKey?: WeekdayKey;
+  // Tapping an unlocked row opens that day's workout/COW detail -- the
+  // caller (CommunityScreen or DocsWodsScreen) owns what "opens" means,
+  // since the two screens reach it through the same shared module-ref
+  // (see weekDayDetail.ts) but render their own detail view around it.
+  onOpenDay: (key: WeekdayKey) => void;
+};
+
+export function ThisWeekCard({ highlightedKey, onOpenDay }: Props) {
   const { wodAccessLevel, cowsAccess } = useMembership();
   const { isCompleted } = useWorkoutLog();
   const { currentWeek: scheduledCurrentWeek } = useScheduledContent();
@@ -166,7 +197,6 @@ export function ThisWeekCard() {
       gold: false,
       lockedLine: `${WEEKDAY_FULL_LABELS[0]} · ${mondayWod?.title ?? ''}`,
       lockedBody: "Every workout, every week, plus the COW, the Deck of WODs, and Doc's Stories.",
-      onPress: () => navigateToTab('DocsWods', { jumpToDate: mondayDay.date.getTime() }),
     },
     {
       key: 'tue',
@@ -178,7 +208,6 @@ export function ThisWeekCard() {
       gold: false,
       lockedLine: `${WEEKDAY_FULL_LABELS[1]} · ${tuesdayWod?.title ?? ''}`,
       lockedBody: "Every workout, every week, plus the COW, the Deck of WODs, and Doc's Stories.",
-      onPress: () => navigateToTab('DocsWods', { jumpToDate: tuesdayDay.date.getTime() }),
     },
     {
       key: 'wed',
@@ -190,7 +219,6 @@ export function ThisWeekCard() {
       gold: true,
       lockedLine: "WEDNESDAY · DOC'S COW",
       lockedBody: 'One challenge. One leaderboard. Every week.',
-      onPress: () => navigateToTab('DocsCows'),
     },
     {
       key: 'thu',
@@ -202,7 +230,6 @@ export function ThisWeekCard() {
       gold: false,
       lockedLine: `${WEEKDAY_FULL_LABELS[3]} · ${thursdayWod?.title ?? ''}`,
       lockedBody: "Every workout, every week, plus the COW, the Deck of WODs, and Doc's Stories.",
-      onPress: () => navigateToTab('DocsWods', { jumpToDate: thursdayDay.date.getTime() }),
     },
     {
       key: 'fri',
@@ -214,16 +241,44 @@ export function ThisWeekCard() {
       gold: false,
       lockedLine: `${WEEKDAY_FULL_LABELS[4]} · ${fridayWod?.title ?? ''}`,
       lockedBody: "Every workout, every week, plus the COW, the Deck of WODs, and Doc's Stories.",
-      onPress: () => navigateToTab('DocsWods', { jumpToDate: fridayDay.date.getTime() }),
     },
   ];
+
+  // Today's own key, used whenever the caller hasn't told us to highlight
+  // anything more specific yet (the very first render, before the date
+  // strip above has ever been touched).
+  const todayKey = rows.find((r) => r.isToday)?.key;
+  const effectiveHighlight = highlightedKey ?? todayKey;
+
+  // CHECKPOINT 6 TUNE UP 2, item 2c: "if that row is not on screen, scroll
+  // just enough to bring it into view" -- a plain DOM scrollIntoView on
+  // the highlighted row's own ref, web-only (this app's real deployment
+  // target), guarded so it's a complete no-op anywhere that API doesn't
+  // exist. "block: nearest" is exactly "scroll just enough" -- it's a
+  // no-op already if the row is already fully visible.
+  const rowRefs = useRef<Partial<Record<WeekdayKey, any>>>({});
+  useEffect(() => {
+    if (!effectiveHighlight) return;
+    const node = rowRefs.current[effectiveHighlight];
+    if (node && typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [effectiveHighlight]);
 
   return (
     <View style={styles.card} testID="this-week-card">
       <Text style={[styles.cardHeading, isDesktop && styles.cardHeadingDesktop]}>THIS WEEK</Text>
       {rows.map((row, index) => (
         <React.Fragment key={row.key}>
-          <WeekRow row={row} onOpenLockedPopup={(line, body) => setLockedPopup({ line, body })} />
+          <WeekRow
+            row={row}
+            highlighted={row.key === effectiveHighlight}
+            rowRef={(node) => {
+              rowRefs.current[row.key] = node;
+            }}
+            onOpenDay={onOpenDay}
+            onOpenLockedPopup={(line, body) => setLockedPopup({ line, body })}
+          />
           {index < rows.length - 1 && <View style={styles.rowDivider} />}
         </React.Fragment>
       ))}

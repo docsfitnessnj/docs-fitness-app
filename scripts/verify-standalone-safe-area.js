@@ -5100,6 +5100,18 @@ async function run() {
     }, 0);
     await page.locator('[data-r29-active-cell="true"]').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
+    // CHECKPOINT 6 TUNE UP 2: the date-strip tap above now only
+    // highlights -- opening Monday's own real content (and therefore its
+    // LOOK UP A MOVEMENT button) needs a separate tap on the now-
+    // highlighted THIS WEEK row. This fixture's own profile override sets
+    // is_admin:true with no seedAdminPreviewTier call, so the dev-preview
+    // tier defaults to 'trial' -- an always-online tier regardless of
+    // howTrain, which also makes Community's own, still-mounted
+    // ThisWeekCard show. .last() picks the real, currently-active tab's
+    // own row rather than throwing a silently-swallowed strict-mode
+    // violation on the ambiguous match.
+    await page.getByTestId('this-week-row-mon').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
     await page.getByTestId('lookup-movement').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
 
@@ -8167,6 +8179,12 @@ async function run() {
     }, 0);
     await page.locator('[data-r29-active-cell="true"]').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
+    // CHECKPOINT 6 TUNE UP 2: the date-strip tap above now only highlights
+    // Monday's own THIS WEEK row -- it never opens the workout on its own
+    // any more. Tapping that now-highlighted row is the separate, real
+    // step that opens it, exactly as a real member would do.
+    await page.getByTestId('this-week-row-mon').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
     // THE GAUNTLET's own "Kettlebell Swings" -- matches the "Swings"
     // movement, whose own APPEARS IN list carries both deck card AND WOD
     // references (see movementMatcher.ts). CHECKPOINT 6 item 1c removed
@@ -8176,12 +8194,15 @@ async function run() {
     // new LOOK UP A MOVEMENT list is the one, real replacement entry
     // point into this same movement's detail now, so this reaches it
     // from there instead. Scoped to the lookup list's own container
-    // (`wods-lookup-matches`), never a bare page-wide getByText, since
+    // (`week-day-detail-lookup-matches`, the one real testID the now-
+    // shared WeekDayDetail.tsx hardcodes for every caller -- Community and
+    // YOUR WORKOUTS alike, per CHECKPOINT 6 TUNE UP 2's own unification),
+    // never a bare page-wide getByText, since
     // the exact same "10 Kettlebell Swings" text also still appears,
     // plain and non-interactive, in the ordinary movements list right
     // above it.
     await page
-      .locator('[data-testid="wods-lookup-matches"]')
+      .locator('[data-testid="week-day-detail-lookup-matches"]')
       .getByText('Swings', { exact: false })
       .first()
       .click({ timeout: 5000 })
@@ -8249,7 +8270,7 @@ async function run() {
     // reference block above, reached again fresh since the vault detail
     // was already closed by the deck-reference retrace chain.
     await page
-      .locator('[data-testid="wods-lookup-matches"]')
+      .locator('[data-testid="week-day-detail-lookup-matches"]')
       .getByText('Swings', { exact: false })
       .first()
       .click({ timeout: 5000 })
@@ -8493,6 +8514,11 @@ async function run() {
     }, 0);
     await page.locator('[data-r30-tab-dismiss-cell="true"]').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
+    // CHECKPOINT 6 TUNE UP 2: the date-strip tap above now only
+    // highlights -- opening Monday's own real content needs a separate
+    // tap on the now-highlighted THIS WEEK row.
+    await page.getByTestId('this-week-row-mon').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
     await page.getByTestId('lookup-movement').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tab-dismiss-vault-open-before.png') }).catch(() => {});
@@ -8589,15 +8615,22 @@ async function run() {
       }, 0);
       await page.locator('[data-r31-video-cell="true"]').click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(400);
+      // CHECKPOINT 6 TUNE UP 2: the date-strip tap above now only
+      // highlights -- opening Monday's own real content needs a separate
+      // tap on the now-highlighted THIS WEEK row.
+      await page.getByTestId('this-week-row-mon').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
       // CHECKPOINT 6 item 1c/item 2: the same inline-link-to-separate-list
       // swap as [nav/movement-vault-appears-in] above -- "Kettlebell
       // Swings" in the plain movements body is no longer tappable at all,
       // so this reaches the same movement through the new LOOK UP A
-      // MOVEMENT list instead, scoped to its own container so it never
-      // collides with the identical, now-plain text still sitting in the
-      // ordinary movements list right above it.
+      // MOVEMENT list instead (`week-day-detail-lookup-matches`, the real
+      // testID the now-shared WeekDayDetail.tsx hardcodes for every
+      // caller), scoped to its own container so it never collides with
+      // the identical, now-plain text still sitting in the ordinary
+      // movements list right above it.
       await page
-        .locator('[data-testid="wods-lookup-matches"]')
+        .locator('[data-testid="week-day-detail-lookup-matches"]')
         .getByText('Swings', { exact: false })
         .first()
         .click({ timeout: 5000 })
@@ -13248,20 +13281,35 @@ async function run() {
       JSON.stringify({ wedFractionCovered })
     );
 
-    // CHECKPOINT 6 item 4 removed the in between "IT'S COW DAY" card (and
-    // its own GO TO THIS WEEK'S COW button) outright -- selecting
-    // Wednesday on DocsWodsScreen's own date strip now goes straight to
-    // the real COW room in one tap, the identical direct-navigation fix
-    // [checkpoint6/cow-day-direct-nav] already covers for Community's own
-    // date strip, exercised here against the real scheduled-week fixture
-    // instead.
+    // CHECKPOINT 6 TUNE UP 2 item 3 replaced the old direct-navigation
+    // behavior (selecting Wednesday's date-strip cell used to jump
+    // straight to the real COW room) with a two-step highlight-then-open
+    // flow, the same as any other weekday: tapping the cell only
+    // highlights the Wednesday row in THIS WEEK (no cow-hero yet); a
+    // separate tap on that now-highlighted row is what actually opens the
+    // real COW room, against the real scheduled-week fixture.
     await page.getByTestId('date-strip-cell-2').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const cowDayCardGoneAfterHighlight = (await page.getByTestId('wods-go-to-cow').count()) === 0;
+    const cowHeroNotYetVisible = !(await page.getByTestId('cow-hero').isVisible().catch(() => false));
+    const wedRowHighlightedBg = await page
+      .getByTestId('this-week-row-wed')
+      .evaluate((n) => getComputedStyle(n).backgroundColor)
+      .catch(() => '');
+    const wedRowHighlighted = wedRowHighlightedBg === 'rgb(251, 251, 249)';
+    record(
+      '[scheduled/covered-week] selecting Wednesday\'s date-strip cell only highlights the COW row in THIS WEEK -- no cow-hero yet',
+      cowDayCardGoneAfterHighlight && cowHeroNotYetVisible && wedRowHighlighted,
+      JSON.stringify({ cowDayCardGoneAfterHighlight, cowHeroNotYetVisible, wedRowHighlighted, wedRowHighlightedBg })
+    );
+
+    await page.getByTestId('this-week-row-wed').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     const cowDayCardGone = (await page.getByTestId('wods-go-to-cow').count()) === 0;
     const cowHeroVisible = await page.getByTestId('cow-hero').isVisible().catch(() => false);
     const cowTitleVisible = await page.getByText('R46 TEST COW', { exact: false }).isVisible().catch(() => false);
     record(
-      '[scheduled/covered-week] selecting Wednesday goes straight to the real COW room showing this week\'s real scheduled COW, with no in between card of any kind',
+      '[scheduled/covered-week] tapping the now-highlighted Wednesday row opens the real COW room showing this week\'s real scheduled COW, with no in between card of any kind',
       cowDayCardGone && cowHeroVisible && cowTitleVisible,
       JSON.stringify({ cowDayCardGone, cowHeroVisible, cowTitleVisible })
     );
@@ -13435,15 +13483,22 @@ async function run() {
     // the suite happens to run on.
     await page.getByTestId('date-strip-cell-2').last().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
-    // Wednesday here is a plain locked weekday (THE GRINDER, the legacy
-    // fallback WOD, since this block mocks no scheduled COW content at
-    // all) -- it renders through the generic 'wods-locked-day' branch,
-    // never the COW-specific 'wods-locked-wed' one DocsWodsScreen.tsx only
-    // uses when useIsCowDay() is actually true for this day.
-    const lockedCardVisible = await page.getByTestId('wods-locked-day-line').isVisible().catch(() => false);
+    // CHECKPOINT 6 TUNE UP 2: DocsWodsScreen now shares Community's own
+    // ThisWeekCard for every tier, so a locked weekday's row tap opens the
+    // real, pre-existing ThisWeekLockedPopup (ONLINE MEMBER JOURNEY ROUND)
+    // -- never the old, DocsWodsScreen-only inline LockedDayCard this
+    // check used to find directly after a bare cell tap. Wednesday here is
+    // a plain locked weekday (THE GRINDER, the legacy fallback WOD, since
+    // this block mocks no scheduled COW content at all). .last() -- this
+    // fixture's own online_free+howTrain:'online' account also makes
+    // Community's own, still-mounted ThisWeekCard show (the page lands on
+    // Community first, by default, before the tap to YOUR WORKOUTS above).
+    await page.getByTestId('this-week-row-wed').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const lockedCardVisible = await page.getByTestId('this-week-locked-line').isVisible().catch(() => false);
     const oldUpgradeBannerGone = !(await page.getByText(/kettlebell workouts a week/i).first().isVisible().catch(() => false));
     record(
-      '[scheduled/copy-sweep] a locked weekday on YOUR WORKOUTS shows the real LockedDayCard, never the old (now-deleted) UpgradeBanner',
+      '[scheduled/copy-sweep] a locked weekday on YOUR WORKOUTS shows the real locked popup, never the old (now-deleted) UpgradeBanner',
       lockedCardVisible && oldUpgradeBannerGone,
       JSON.stringify({ lockedCardVisible, oldUpgradeBannerGone })
     );
@@ -13841,7 +13896,14 @@ async function run() {
     await page.waitForTimeout(400);
     await page.getByText('ACCESS LOCKED THURSDAY', { exact: true }).last().click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(700);
-    const lockedCardOnThursday = await page.getByTestId('wods-locked-day-line').innerText().catch(() => '');
+    // CHECKPOINT 6 TUNE UP 2: this release-post link uses App.tsx's own
+    // jumpToDate deep link, which calls openDocsWodsDay() directly --
+    // bypassing THIS WEEK card's own row-tap-shows-a-popup lock check
+    // entirely and opening WeekDayDetail right away with
+    // wodUnlocked=false, which renders its own in-place LockedDayCard
+    // (testIDPrefix="week-day-detail-locked") instead of the old,
+    // DocsWodsScreen-only inline card this check used to find.
+    const lockedCardOnThursday = await page.getByTestId('week-day-detail-locked-line').innerText().catch(() => '');
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'access-release-link-dockside-locked.png') }).catch(() => {});
     record(
       "[access/release-link-lands-on-locked-card] a Dockside account tapping a release post's own workout link lands on that exact day, showing the real locked card (name visible, content gone) -- no new code, the same lock state DocsWodsScreen already shows on every other navigation path",
@@ -20871,73 +20933,109 @@ async function run() {
     await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(700);
 
-    // Thursday: a locked WOD day shows the new in-place card, matching the
-    // THIS WEEK locked popup's own exact copy, as a card (no backdrop, no
-    // close X -- there's nothing to dismiss). Community's own rolling
-    // class-booking date strip stays mounted underneath this tab (every
-    // tab React Navigation has ever visited stays mounted, Round 46) and
-    // shares the identical date-strip-cell-N testID shape, so this has to
-    // be scoped to .last() -- DocsWods mounted AFTER Community in this
-    // navigation, so DOM insertion order puts its own cells later in the
-    // tree (the exact fix Round 46 already established for this precise
-    // collision).
+    // CHECKPOINT 6 TUNE UP 2: DocsWodsScreen now shares Community's own
+    // ThisWeekCard for every tier, so a locked weekday's cell tap only
+    // highlights its row (ThisWeekCard's own row.locked branch never
+    // fires until the row itself is tapped) -- and tapping a LOCKED row
+    // opens the real, pre-existing ThisWeekLockedPopup (ONLINE MEMBER
+    // JOURNEY ROUND), never the old, DocsWodsScreen-only inline
+    // LockedDayCard this block used to find directly after a bare cell
+    // tap. The popup's own line/body copy is byte-for-byte unchanged --
+    // only the mechanism that shows it moved. Thursday: a locked WOD day.
+    // Community's own rolling class-booking date strip stays mounted
+    // underneath this tab (every tab React Navigation has ever visited
+    // stays mounted, Round 46) and shares the identical date-strip-cell-N
+    // testID shape, so this has to be scoped to .last() -- DocsWods
+    // mounted AFTER Community in this navigation, so DOM insertion order
+    // puts its own cells later in the tree (the exact fix Round 46
+    // already established for this precise collision).
     await page.getByTestId('date-strip-cell-3').last().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
-    const thuLockedLine = await page.getByTestId('wods-locked-day-line').innerText().catch(() => '');
+    // This fixture's own online_free + howTrain:'online' account also
+    // makes Community's own, still-mounted ThisWeekCard show (the same
+    // dual-mount shape the date-strip-cell taps above already account
+    // for) -- the row itself has to be .last()-scoped too, or a strict-
+    // mode violation on the ambiguous match silently swallows the click
+    // via the existing .catch(() => {}), never actually opening the
+    // popup at all.
+    await page.getByTestId('this-week-row-thu').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const thuLockedLine = await page.getByTestId('this-week-locked-line').innerText().catch(() => '');
     const thuLockedBody = await page.getByText('Every workout, every week, plus the COW, the Deck', { exact: false }).first().isVisible().catch(() => false);
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-locked-thursday-card.png') }).catch(() => {});
     record(
-      "[fix-round/locked-thursday-card] a locked Thursday on YOUR WORKOUTS shows the new in-place locked day card, exact copy: THURSDAY · KETTLEBELL CORE LADDER",
+      "[fix-round/locked-thursday-card] a locked Thursday on YOUR WORKOUTS shows the real locked popup, exact copy: THURSDAY · KETTLEBELL CORE LADDER",
       thuLockedLine === 'THURSDAY · KETTLEBELL CORE LADDER' && thuLockedBody,
       JSON.stringify({ thuLockedLine, thuLockedBody })
     );
+    await page.getByTestId('this-week-locked-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
 
     // ACCESS ROUND, owner decision, final: Monday and Tuesday -- the two
     // weekdays online_free used to get for free -- now use the exact same
-    // locked day card, same copy, same testID shape, as any other locked
-    // weekday. Confirmed directly on this real screen, not just THIS WEEK
-    // card's own popup.
+    // locked popup, same copy, same testID shape, as any other locked
+    // weekday.
     await page.getByTestId('date-strip-cell-0').last().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
-    const monLockedLine = await page.getByTestId('wods-locked-day-line').innerText().catch(() => '');
+    await page.getByTestId('this-week-row-mon').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const monLockedLine = await page.getByTestId('this-week-locked-line').innerText().catch(() => '');
+    await page.getByTestId('this-week-locked-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
     await page.getByTestId('date-strip-cell-1').last().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
-    const tueLockedLine = await page.getByTestId('wods-locked-day-line').innerText().catch(() => '');
+    await page.getByTestId('this-week-row-tue').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const tueLockedLine = await page.getByTestId('this-week-locked-line').innerText().catch(() => '');
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-locked-monday-card.png') }).catch(() => {});
     record(
-      '[access/locked-monday-and-tuesday] Monday and Tuesday on YOUR WORKOUTS, online_free\'s own former free days, now show the identical locked day card: MONDAY · LOCKED MONDAY / TUESDAY · LOCKED TUESDAY',
+      '[access/locked-monday-and-tuesday] Monday and Tuesday on YOUR WORKOUTS, online_free\'s own former free days, now show the identical locked popup: MONDAY · LOCKED MONDAY / TUESDAY · LOCKED TUESDAY',
       monLockedLine === 'MONDAY · LOCKED MONDAY' && tueLockedLine === 'TUESDAY · LOCKED TUESDAY',
       JSON.stringify({ monLockedLine, tueLockedLine })
     );
+    await page.getByTestId('this-week-locked-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
 
-    // Wednesday: the COW day card is ALSO gated now (it used to render the
-    // real "IT'S COW DAY" card unconditionally, bypassing cowsAccess
-    // entirely). Same .last() scoping as the Thursday click above.
+    // Wednesday: the COW day popup is ALSO gated now (it used to render
+    // the real "IT'S COW DAY" card unconditionally, bypassing cowsAccess
+    // entirely). Same .last() scoping as the Thursday click above. Left
+    // open afterward -- the next check needs this exact popup still on
+    // screen to tap its own SEE MEMBERSHIPS button.
     await page.getByTestId('date-strip-cell-2').last().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
-    const wedLockedLine = await page.getByTestId('wods-locked-wed-line').innerText().catch(() => '');
+    await page.getByTestId('this-week-row-wed').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const wedLockedLine = await page.getByTestId('this-week-locked-line').innerText().catch(() => '');
     const wedLockedBody = await page.getByText('One challenge. One leaderboard. Every week.', { exact: false }).first().isVisible().catch(() => false);
     const realCowCardAbsent = !(await page.getByText("GO TO THIS WEEK'S COW", { exact: false }).first().isVisible().catch(() => false));
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-locked-wednesday-card.png') }).catch(() => {});
     record(
-      "[fix-round/locked-wednesday-card] a locked Wednesday now shows the locked day card (WEDNESDAY · DOC'S COW), never the real unlocked COW-day card it used to bypass the lock for",
+      "[fix-round/locked-wednesday-card] a locked Wednesday shows the real locked popup (WEDNESDAY · DOC'S COW), never the real unlocked COW-day card it used to bypass the lock for",
       wedLockedLine === "WEDNESDAY · DOC'S COW" && wedLockedBody && realCowCardAbsent,
       JSON.stringify({ wedLockedLine, wedLockedBody, realCowCardAbsent })
     );
 
-    // SEE MEMBERSHIPS opens the real Memberships screen; back returns to
-    // the exact same day (Wednesday) on YOUR WORKOUTS.
-    await page.getByTestId('wods-locked-wed-see-memberships').click({ timeout: 5000 }).catch(() => {});
+    // SEE MEMBERSHIPS closes the popup (its own established behavior,
+    // never a stale card left open behind it) and opens the real
+    // Memberships screen; closing that reveals YOUR WORKOUTS again with
+    // Wednesday's own THIS WEEK row still highlighted, exactly the same
+    // "back preserves the highlight" guarantee every unlocked day already
+    // gets.
+    await page.getByTestId('this-week-locked-see-memberships').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     const unlockEverythingVisible = await page.getByText('UNLOCK EVERYTHING').first().isVisible().catch(() => false);
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'fix-round-see-memberships-from-locked-card.png') }).catch(() => {});
     await page.getByText('BACK', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
-    const backOnLockedWednesday = await page.getByTestId('wods-locked-wed-line').isVisible().catch(() => false);
+    const backOnWedHighlighted = await page
+      .getByTestId('this-week-row-wed')
+      .last()
+      .evaluate((n) => getComputedStyle(n).backgroundColor)
+      .catch(() => '');
     record(
-      '[fix-round/see-memberships-and-back] SEE MEMBERSHIPS opens the real Memberships screen, and back returns to the exact same locked Wednesday on YOUR WORKOUTS',
-      unlockEverythingVisible && backOnLockedWednesday,
-      JSON.stringify({ unlockEverythingVisible, backOnLockedWednesday })
+      '[fix-round/see-memberships-and-back] SEE MEMBERSHIPS opens the real Memberships screen, and back returns to YOUR WORKOUTS with Wednesday still highlighted',
+      unlockEverythingVisible && backOnWedHighlighted === 'rgb(251, 251, 249)',
+      JSON.stringify({ unlockEverythingVisible, backOnWedHighlighted })
     );
 
     await context.close();
@@ -21061,7 +21159,14 @@ async function run() {
     // used elsewhere in this file.
     await page.getByTestId('date-strip-cell-3').last().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
-    const thuLine = await page.getByTestId('wods-locked-day-line').innerText().catch(() => '');
+    // CHECKPOINT 6 TUNE UP 2: a cell tap now only highlights the row --
+    // the real locked popup only appears once the now-highlighted row
+    // itself is tapped. .last() for the same dual-mount reason as the
+    // date-strip-cell taps above (Community's own ThisWeekCard also
+    // shows for this online_free+howTrain:'online' account).
+    await page.getByTestId('this-week-row-thu').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const thuLine = await page.getByTestId('this-week-locked-line').innerText().catch(() => '');
     const thuMovementsAbsent = !(await page.getByText('Swings', { exact: false }).first().isVisible().catch(() => false));
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'access-server-lock-overlay.png') }).catch(() => {});
     record(
@@ -21069,6 +21174,12 @@ async function run() {
       thuLine === 'THURSDAY · OVERLAY THURSDAY' && thuMovementsAbsent,
       JSON.stringify({ thuLine, thuMovementsAbsent })
     );
+    // Close Thursday's own still-open popup first -- its full-screen
+    // backdrop otherwise intercepts every click below, silently timing
+    // out both the date-strip tap and the Wednesday row tap and leaving
+    // this check reading Thursday's own stale text instead of Wednesday's.
+    await page.getByTestId('this-week-locked-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
 
     // Wednesday's own locked card always shows the ONE fixed, authoritative
     // copy (never the real Challenge title, by owner decision) -- so the
@@ -21080,10 +21191,12 @@ async function run() {
     // Rest Day branch instead (it has no separate WOD entry of its own).
     await page.getByTestId('date-strip-cell-2').last().click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
-    const wedLine = await page.getByTestId('wods-locked-wed-line').innerText().catch(() => '');
+    await page.getByTestId('this-week-row-wed').last().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const wedLine = await page.getByTestId('this-week-locked-line').innerText().catch(() => '');
     const restDayAbsent = !(await page.getByText('Rest day', { exact: false }).first().isVisible().catch(() => false));
     record(
-      '[access/server-lock-safe-names-overlay] the COW overlay firing is what makes Wednesday recognized as a COW day at all (locked card, not Rest Day) with the embed mocked empty',
+      '[access/server-lock-safe-names-overlay] the COW overlay firing is what makes Wednesday recognized as a COW day at all (locked popup, not Rest Day) with the embed mocked empty',
       wedLine === "WEDNESDAY · DOC'S COW" && restDayAbsent,
       JSON.stringify({ wedLine, restDayAbsent })
     );
@@ -32355,6 +32468,12 @@ async function run() {
       await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(500);
       await page.getByTestId('date-strip-cell-0').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      // CHECKPOINT 6 TUNE UP 2: a date-strip tap now only highlights the
+      // matching THIS WEEK row -- it never opens anything on its own.
+      // Opening Monday's own real WOD/COW content needs a separate tap
+      // on that now-highlighted row, exactly as a real member would do.
+      await page.getByTestId('this-week-row-mon').click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(600);
 
       const workoutHeadingVisible = await page.getByText('WORKOUT', { exact: true }).first().isVisible().catch(() => false);
@@ -32506,9 +32625,9 @@ async function run() {
       // Swings" (a genuine "Swings" vault entry) -- checking both proves
       // workout order is preserved across the ones that actually match,
       // never that "whatever sits at index 0 happens to match."
-      const lookupMatchesVisible = await page.getByTestId('wods-lookup-matches').isVisible().catch(() => false);
-      const firstMatchText = await page.getByTestId('wods-lookup-match-0').innerText().catch(() => '');
-      const secondMatchText = await page.getByTestId('wods-lookup-match-1').innerText().catch(() => '');
+      const lookupMatchesVisible = await page.getByTestId('week-day-detail-lookup-matches').isVisible().catch(() => false);
+      const firstMatchText = await page.getByTestId('week-day-detail-lookup-match-0').innerText().catch(() => '');
+      const secondMatchText = await page.getByTestId('week-day-detail-lookup-match-1').innerText().catch(() => '');
       record(
         '[checkpoint6/lookup-a-movement-list] LOOK UP A MOVEMENT lists the real Movement Vault matches as tappable rows, in workout order, starting with the first matching movement line',
         lookupMatchesVisible && firstMatchText.includes('5 Heavy Goblet Squats') && secondMatchText.includes('15 Swings'),
@@ -32521,7 +32640,7 @@ async function run() {
         JSON.stringify({ searchButtonStillThere })
       );
 
-      await page.getByTestId('wods-lookup-match-0').click({ timeout: 5000 }).catch(() => {});
+      await page.getByTestId('week-day-detail-lookup-match-0').click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(500);
       const movementDetailOpen = await page.getByTestId('movement-detail-back').isVisible().catch(() => false);
       record(
@@ -32559,6 +32678,12 @@ async function run() {
       await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(500);
       await page.getByTestId('date-strip-cell-0').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      // CHECKPOINT 6 TUNE UP 2: a date-strip tap now only highlights the
+      // matching THIS WEEK row -- it never opens anything on its own.
+      // Opening Monday's own real WOD/COW content needs a separate tap
+      // on that now-highlighted row, exactly as a real member would do.
+      await page.getByTestId('this-week-row-mon').click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(600);
       const straightDocsWodLineHidden = (await page.getByText(/Doc.s WOD: 1\/1\/25/i, { exact: false }).count()) === 0;
       const restOfNotesVisible = await page
@@ -32656,6 +32781,12 @@ async function run() {
       await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(500);
       await page.getByTestId('date-strip-cell-0').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      // CHECKPOINT 6 TUNE UP 2: a date-strip tap now only highlights the
+      // matching THIS WEEK row -- it never opens anything on its own.
+      // Opening Monday's own real WOD/COW content needs a separate tap
+      // on that now-highlighted row, exactly as a real member would do.
+      await page.getByTestId('this-week-row-mon').click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(600);
 
       const hiitFormatVisible = await page
@@ -32742,6 +32873,12 @@ async function run() {
       await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(500);
       await page.getByTestId('date-strip-cell-0').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      // CHECKPOINT 6 TUNE UP 2: a date-strip tap now only highlights the
+      // matching THIS WEEK row -- it never opens anything on its own.
+      // Opening Monday's own real WOD/COW content needs a separate tap
+      // on that now-highlighted row, exactly as a real member would do.
+      await page.getByTestId('this-week-row-mon').click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(600);
 
       const fbFormatVisible = await page.getByText('30 Minute AMQRAP', { exact: true }).first().isVisible().catch(() => false);
@@ -32810,6 +32947,12 @@ async function run() {
       await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(500);
       await page.getByTestId('date-strip-cell-0').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      // CHECKPOINT 6 TUNE UP 2: a date-strip tap now only highlights the
+      // matching THIS WEEK row -- it never opens anything on its own.
+      // Opening Monday's own real WOD/COW content needs a separate tap
+      // on that now-highlighted row, exactly as a real member would do.
+      await page.getByTestId('this-week-row-mon').click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(600);
       const marker0 = await page.getByTestId('move-marker-0').innerText().catch(() => '__missing__');
       const marker1 = await page.getByTestId('move-marker-1').innerText().catch(() => '__missing__');
@@ -33048,70 +33191,312 @@ async function run() {
       return -1;
     }
 
-    // [checkpoint6/cow-day-direct-nav] + [checkpoint6/back-button-*]:
-    // tapping the COW day cell on Community's own date strip must land
-    // directly on DOC'S COWS, with the old in-between "IT'S COW DAY" card
-    // never appearing, and the back button must show only when reached
-    // this way -- never on a direct tab press.
-    {
-      const context = await browser.newContext({ viewport: VIEWPORT });
+    // CHECKPOINT 6 TUNE UP 2: a real iPhone test found two problems --
+    // some screens had no way back, and tapping a day in the date strip
+    // gave no visible change below. This whole block replaces the old
+    // [checkpoint6/cow-day-direct-nav]/[checkpoint6/back-button-*] tests
+    // (which exercised CHECKPOINT 6 item 4's own direct-navigate-to-
+    // DocsCows behavior -- now removed) with the real, final shape: a
+    // date-strip tap only highlights the matching THIS WEEK row (shaded
+    // background, gold left bar, scrolled into view), never opening or
+    // navigating anywhere; a separate tap on that now-highlighted row is
+    // what actually opens the real workout, in place, with a back arrow
+    // at top left that returns to the list with the same day still
+    // highlighted. Wednesday/the COW behaves exactly the same way as any
+    // other day -- no more jump to the DOC'S COWS tab at all. Run against
+    // both Community and YOUR WORKOUTS (the brief's own "WODs and the COW
+    // must behave the same way"), at both of the brief's required
+    // viewport sizes.
+    //
+    // A pinned Monday (never the real wall-clock day this suite happens
+    // to run on) so "today" is always Monday, Tuesday is always a real,
+    // observable change away from it, and Wednesday always carries the
+    // real scheduled COW -- the same page.clock.setFixedTime discipline
+    // every other [this-week-card/*] check already established.
+    const CHECKPOINT6_TUNEUP2_MONDAY = new Date('2027-01-18T15:00:00.000Z');
+    const checkpoint6Tuneup2Viewports = [
+      ['se', { width: 375, height: 667 }],
+      ['big', { width: 430, height: 932 }],
+    ];
+
+    async function runDayHighlightSuite(tabLabel, gotoTab, viewportLabel, viewport) {
+      const context = await browser.newContext({ viewport });
       const page = await context.newPage();
-      await setupMocks(page, USER_ID);
-      await registerScheduledWeeksMock(page, cow6Week());
-      await seedSignedInSession(page, USER_ID);
-      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
-      await page.waitForTimeout(900);
-      await dismissAlertIfAny(page);
-      const cowCellIndex = await findCowCellIndex(page);
-      await page.getByTestId(`date-strip-cell-${cowCellIndex}`).click({ timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(700);
-      const landedOnDocsCows = await page.getByText("DOC'S COWS", { exact: false }).first().isVisible().catch(() => false);
-      const oldInBetweenCardGone = (await page.getByText("IT'S COW DAY", { exact: false }).count()) === 0;
-      const backButtonVisible = await page.getByTestId('docs-cows-back').isVisible().catch(() => false);
-      record(
-        '[checkpoint6/cow-day-direct-nav] tapping the COW day cell on the date strip lands directly on DOC\'S COWS, with the old in-between "IT\'S COW DAY" card never appearing',
-        cowCellIndex >= 0 && landedOnDocsCows && oldInBetweenCardGone,
-        JSON.stringify({ cowCellIndex, landedOnDocsCows, oldInBetweenCardGone })
-      );
-      record(
-        '[checkpoint6/back-button-shown-via-calendar] DOC\'S COWS shows a working back button when reached from the calendar, and tapping it returns to Community',
-        backButtonVisible,
-        JSON.stringify({ backButtonVisible })
-      );
-      if (backButtonVisible) {
-        await page.getByTestId('docs-cows-back').click({ timeout: 5000 }).catch(() => {});
-        await page.waitForTimeout(500);
-        const backOnCommunity = await page.getByTestId('date-strip-cell-0').isVisible().catch(() => false);
-        record(
-          '[checkpoint6/back-button-returns-to-community] tapping the back button genuinely returns to Community',
-          backOnCommunity,
-          JSON.stringify({ backOnCommunity })
-        );
+      const HIGHLIGHT_BG = 'rgb(251, 251, 249)';
+      // CHECKPOINT 6 TUNE UP 2: once a lazily-mounted tab (YOUR WORKOUTS)
+      // is visited for the first time, Community's own already-mounted
+      // tab stays mounted behind it too (every tab React Navigation has
+      // ever visited stays mounted -- the exact Round 46 collision this
+      // file already scopes `date-strip-cell-N` for everywhere else) --
+      // and Community, for this same online/full-access fixture, renders
+      // its OWN ThisWeekCard too, so `this-week-row-*`/`this-week-card`/
+      // `date-strip-cell-N` can all genuinely exist twice at once the
+      // moment this suite switches to a tab other than Community.
+      // `.last()` is the correct direction: whichever tab mounted SECOND
+      // (the one actually being tested here) lands later in DOM order.
+      // A "community"-labeled run never visits a second tab at all, so
+      // this is a harmless no-op there.
+      const row = (key) => page.getByTestId(`this-week-row-${key}`).last();
+      const dateCell = (i) => page.getByTestId(`date-strip-cell-${i}`).last();
+      const thisWeekCard = () => page.getByTestId('this-week-card').last();
+      // The shared findCowCellIndex() helper above reads `.isVisible()` on
+      // the FIRST (not last) matching date-strip-cell -- correct for its
+      // other, single-tab-mounted callers, but it would silently pick
+      // Community's own hidden cell here and always report -1 once a
+      // second tab is mounted. A local, .last()-scoped copy avoids
+      // touching that shared helper's own behavior for its other callers.
+      async function findCowCellIndexLast() {
+        for (let i = 0; i < 7; i++) {
+          const cell = dateCell(i);
+          if (await cell.isVisible().catch(() => false)) {
+            const txt = (await cell.innerText().catch(() => '')) || '';
+            if (/COW/i.test(txt)) return i;
+          }
+        }
+        return -1;
       }
 
-      // A direct tab press must never show a back button.
-      await page.getByRole('tab', { name: /DOC'?S COWS/i }).first().click({ timeout: 5000 }).catch(() => {});
+      // A spy on scrollIntoView, installed before any navigation, so item
+      // 2c's own "scroll just enough to bring it into view" mechanism is
+      // provably exercised by a real call, not just assumed from the row
+      // ending up visible (which a short 5 row list often already is).
+      await page.addInitScript(() => {
+        window.__scrollIntoViewCalls = [];
+        const original = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function (opts) {
+          window.__scrollIntoViewCalls.push(opts || null);
+          return original.apply(this, arguments);
+        };
+      });
+
+      await page.clock.setFixedTime(CHECKPOINT6_TUNEUP2_MONDAY);
+      await seedSignedInSession(page, USER_ID);
+      await setupMocks(page, USER_ID);
+      await registerThisWeekCardTier(page, {
+        howTrain: 'online',
+        subscription: {
+          user_id: USER_ID,
+          plan: 'monthly',
+          status: 'active',
+          current_period_end: new Date(CHECKPOINT6_TUNEUP2_MONDAY.getTime() + 20 * 86400000).toISOString(),
+          trial_end: null,
+          cancel_at_period_end: false,
+          stripe_customer_id: 'cus_test',
+        },
+      });
+      const monday = thisWeekCardMondayOf(CHECKPOINT6_TUNEUP2_MONDAY);
+      await registerScheduledWeeksMock(page, [
+        makeScheduledWeekRow({
+          id: 'tuneup2-week',
+          weekStartDateMs: monday.getTime(),
+          releaseAtMs: monday.getTime() - 86400000,
+          releasedAtMs: monday.getTime() - 86400000,
+          wods: [
+            { dayOfWeek: 'mon', name: 'TUNEUP2 MONDAY' },
+            { dayOfWeek: 'tue', name: 'TUNEUP2 TUESDAY' },
+            { dayOfWeek: 'thu', name: 'TUNEUP2 THURSDAY' },
+            { dayOfWeek: 'fri', name: 'TUNEUP2 FRIDAY' },
+          ],
+          cow: { name: 'TUNEUP2 COW CHALLENGE', scoringType: 'time' },
+        }),
+      ]);
+      await registerNextReleaseMock(page, null);
+      await gotoThisWeekCard(page);
+      await gotoTab(page);
+      // A first visit to a tab that react-navigation's bottom-tabs mounts
+      // lazily (YOUR WORKOUTS, never yet visited this session) needs real
+      // settle time for its own effect chain (resolving scheduledCurrentWeek
+      // into week/monday/selectedDay) beyond the flat 500ms the already-
+      // warm, already-mounted Community tab needs -- a longer, generous
+      // wait here covers both tabs correctly rather than racing the slower
+      // one.
+      await page.waitForTimeout(1200);
+
+      // Monday (today) starts highlighted by default, with no tap at all.
+      const mondayBgOnLoad = await row('mon').evaluate((n) => getComputedStyle(n).backgroundColor).catch(() => '');
+
+      // --- Tuesday: tapping a non-today weekday cell only highlights it. ---
+      const scrollCallsBeforeTueTap = await page.evaluate(() => window.__scrollIntoViewCalls.length).catch(() => 0);
+      await dateCell(1).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const tueRowBg = await row('tue').evaluate((n) => getComputedStyle(n).backgroundColor).catch(() => '');
+      const mondayBgAfterTueTap = await row('mon').evaluate((n) => getComputedStyle(n).backgroundColor).catch(() => '');
+      const noContentOpenedYetForTue = (await page.getByTestId('week-day-detail-wod-title').count()) === 0;
+      const scrollCallsAfterTueTap = await page.evaluate(() => window.__scrollIntoViewCalls.length).catch(() => 0);
+      if (SCREENSHOT_DIR) {
+        await page
+          .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint6-tuneup2-${tabLabel}-tuesday-highlighted-${viewportLabel}.png`) })
+          .catch(() => {});
+      }
+      record(
+        `[checkpoint6-tuneup2/${tabLabel}-tuesday-highlight-only-${viewportLabel}] tapping Tuesday's date-strip cell only highlights that THIS WEEK row (shaded background, same treatment "today" uses), Monday's own highlight reverts to normal, the row scrolls into view, and nothing opens automatically`,
+        mondayBgOnLoad === HIGHLIGHT_BG &&
+          tueRowBg === HIGHLIGHT_BG &&
+          mondayBgAfterTueTap !== HIGHLIGHT_BG &&
+          noContentOpenedYetForTue &&
+          scrollCallsAfterTueTap > scrollCallsBeforeTueTap,
+        JSON.stringify({
+          mondayBgOnLoad,
+          tueRowBg,
+          mondayBgAfterTueTap,
+          noContentOpenedYetForTue,
+          scrollCallsBeforeTueTap,
+          scrollCallsAfterTueTap,
+        })
+      );
+
+      // --- tapping the now-highlighted Tuesday row opens it, in place. ---
+      await row('tue').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      // ThisWeekCard's own row text already shows this exact title on
+      // BOTH tabs once a second one is mounted (the row's own label, not
+      // just the opened detail view) -- .last() for the same reason every
+      // other lookup in this function is scoped that way.
+      const tueWodTitleVisible = await page.getByText('TUNEUP2 TUESDAY', { exact: false }).last().isVisible().catch(() => false);
+      const backArrowVisibleOnTueOpen = await page.getByTestId('docs-cows-back').isVisible().catch(() => false);
+      const dateStripStillVisibleOnTueOpen = await dateCell(0).isVisible().catch(() => false);
+      const hamburgerGoneOnTueOpen = !(await page.getByTestId('open-sidebar').isVisible().catch(() => true));
+      if (SCREENSHOT_DIR) {
+        await page
+          .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint6-tuneup2-${tabLabel}-wod-opened-${viewportLabel}.png`) })
+          .catch(() => {});
+      }
+      record(
+        `[checkpoint6-tuneup2/${tabLabel}-open-wod-with-back-${viewportLabel}] tapping the highlighted Tuesday row opens that real workout in place, the date strip stays at the top, and a back arrow replaces the hamburger menu icon at top left`,
+        tueWodTitleVisible && backArrowVisibleOnTueOpen && dateStripStillVisibleOnTueOpen && hamburgerGoneOnTueOpen,
+        JSON.stringify({ tueWodTitleVisible, backArrowVisibleOnTueOpen, dateStripStillVisibleOnTueOpen, hamburgerGoneOnTueOpen })
+      );
+
+      // --- back returns to the list with Tuesday still highlighted. ---
+      await page.getByTestId('docs-cows-back').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const listVisibleAfterTueBack = await thisWeekCard().isVisible().catch(() => false);
+      const tueStillHighlightedAfterBack = await row('tue').evaluate((n) => getComputedStyle(n).backgroundColor).catch(() => '');
+      record(
+        `[checkpoint6-tuneup2/${tabLabel}-back-preserves-highlight-${viewportLabel}] the back arrow returns to the list with Tuesday still highlighted, exactly as it was before opening the workout`,
+        listVisibleAfterTueBack && tueStillHighlightedAfterBack === HIGHLIGHT_BG,
+        JSON.stringify({ listVisibleAfterTueBack, tueStillHighlightedAfterBack })
+      );
+
+      // --- Wednesday / the COW works exactly the same way, item 3. ---
+      const cowCellIndex = await findCowCellIndexLast();
+      await dateCell(cowCellIndex).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const wedRowBg = await row('wed').evaluate((n) => getComputedStyle(n).backgroundColor).catch(() => '');
+      const cowHeroNotYetVisible = !(await page.getByTestId('cow-hero').last().isVisible().catch(() => false));
+      const stillOnSameTabAfterCowHighlight = await dateCell(0).isVisible().catch(() => false);
+      if (SCREENSHOT_DIR) {
+        await page
+          .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint6-tuneup2-${tabLabel}-wednesday-highlighted-${viewportLabel}.png`) })
+          .catch(() => {});
+      }
+      record(
+        `[checkpoint6-tuneup2/${tabLabel}-cow-highlight-only-${viewportLabel}] tapping Wednesday's date-strip cell only highlights the COW row in THIS WEEK -- never a jump to the DOC'S COWS tab, and no cow-hero yet`,
+        cowCellIndex >= 0 && wedRowBg === HIGHLIGHT_BG && cowHeroNotYetVisible && stillOnSameTabAfterCowHighlight,
+        JSON.stringify({ cowCellIndex, wedRowBg, cowHeroNotYetVisible, stillOnSameTabAfterCowHighlight })
+      );
+
+      await row('wed').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      const cowHeroVisibleOnOpen = await page.getByTestId('cow-hero').last().isVisible().catch(() => false);
+      const cowTitleVisibleOnOpen = await page.getByText('TUNEUP2 COW CHALLENGE', { exact: false }).last().isVisible().catch(() => false);
+      const backArrowVisibleOnCowOpen = await page.getByTestId('docs-cows-back').isVisible().catch(() => false);
+      const dateStripStillVisibleOnCowOpen = await dateCell(0).isVisible().catch(() => false);
+      if (SCREENSHOT_DIR) {
+        await page
+          .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint6-tuneup2-${tabLabel}-cow-opened-${viewportLabel}.png`) })
+          .catch(() => {});
+      }
+      record(
+        `[checkpoint6-tuneup2/${tabLabel}-cow-opens-like-a-wod-${viewportLabel}] tapping the highlighted COW row opens the real COW room the same way a WOD opens -- the date strip stays at the top, back arrow at top left, never navigating to the DOC'S COWS tab`,
+        cowHeroVisibleOnOpen && cowTitleVisibleOnOpen && backArrowVisibleOnCowOpen && dateStripStillVisibleOnCowOpen,
+        JSON.stringify({ cowHeroVisibleOnOpen, cowTitleVisibleOnOpen, backArrowVisibleOnCowOpen, dateStripStillVisibleOnCowOpen })
+      );
+
+      await page.getByTestId('docs-cows-back').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const wedStillHighlightedAfterBack = await row('wed').evaluate((n) => getComputedStyle(n).backgroundColor).catch(() => '');
+      record(
+        `[checkpoint6-tuneup2/${tabLabel}-cow-back-preserves-highlight-${viewportLabel}] back from the COW room returns to the list with Wednesday still highlighted`,
+        wedStillHighlightedAfterBack === HIGHLIGHT_BG,
+        JSON.stringify({ wedStillHighlightedAfterBack })
+      );
+
+      // --- a direct tab press shows the hamburger, never a back button. ---
+      await gotoTab(page);
       await page.waitForTimeout(500);
       const noBackOnDirectTap = !(await page.getByTestId('docs-cows-back').isVisible().catch(() => true));
-      const hamburgerVisible = await page.getByTestId('open-sidebar').isVisible().catch(() => false);
+      const hamburgerVisibleOnDirectTap = await page.getByTestId('open-sidebar').isVisible().catch(() => false);
       record(
-        '[checkpoint6/back-button-hidden-on-direct-tap] a direct tab press on DOC\'S COWS shows no back button at all, just the ordinary hamburger menu icon',
-        noBackOnDirectTap && hamburgerVisible,
-        JSON.stringify({ noBackOnDirectTap, hamburgerVisible })
+        `[checkpoint6-tuneup2/${tabLabel}-direct-tap-no-back-${viewportLabel}] a direct tab press shows no back button at all, just the ordinary hamburger menu icon`,
+        noBackOnDirectTap && hamburgerVisibleOnDirectTap,
+        JSON.stringify({ noBackOnDirectTap, hamburgerVisibleOnDirectTap })
       );
 
       await context.close();
     }
 
+    for (const [viewportLabel, viewport] of checkpoint6Tuneup2Viewports) {
+      await runDayHighlightSuite(
+        'community',
+        async (page) => {
+          await page.getByRole('tab', { name: /Community/i }).first().click({ timeout: 8000 }).catch(() => {});
+        },
+        viewportLabel,
+        viewport
+      );
+      await runDayHighlightSuite(
+        'your-workouts',
+        async (page) => {
+          await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 8000 }).catch(() => {});
+        },
+        viewportLabel,
+        viewport
+      );
+    }
+
     // [checkpoint6/url-*]: item 6, every tab and overlay screen gets its
     // own real web address; a reload or the browser's own back/forward
-    // buttons restore the same screen, not Community.
+    // buttons restore the same screen, not Community. CHECKPOINT 6 TUNE
+    // UP 2 changed what actually produces a day's own address -- a bare
+    // date-strip-cell tap now only highlights (no URL change at all); the
+    // real address only appears once the highlighted THIS WEEK row is
+    // tapped a second time to actually open it in place.
     {
       const context = await browser.newContext({ viewport: VIEWPORT });
       const page = await context.newPage();
-      await setupMocks(page, USER_ID);
-      await registerScheduledWeeksMock(page, cow6Week());
+      await page.clock.setFixedTime(CHECKPOINT6_TUNEUP2_MONDAY);
       await seedSignedInSession(page, USER_ID);
+      await setupMocks(page, USER_ID);
+      await registerThisWeekCardTier(page, {
+        howTrain: 'online',
+        subscription: {
+          user_id: USER_ID,
+          plan: 'monthly',
+          status: 'active',
+          current_period_end: new Date(CHECKPOINT6_TUNEUP2_MONDAY.getTime() + 20 * 86400000).toISOString(),
+          trial_end: null,
+          cancel_at_period_end: false,
+          stripe_customer_id: 'cus_test',
+        },
+      });
+      const urlTestMonday = thisWeekCardMondayOf(CHECKPOINT6_TUNEUP2_MONDAY);
+      await registerScheduledWeeksMock(page, [
+        makeScheduledWeekRow({
+          id: 'tuneup2-url-week',
+          weekStartDateMs: urlTestMonday.getTime(),
+          releaseAtMs: urlTestMonday.getTime() - 86400000,
+          releasedAtMs: urlTestMonday.getTime() - 86400000,
+          wods: [
+            { dayOfWeek: 'mon', name: 'URLTEST MONDAY' },
+            { dayOfWeek: 'tue', name: 'URLTEST TUESDAY' },
+            { dayOfWeek: 'thu', name: 'URLTEST THURSDAY' },
+            { dayOfWeek: 'fri', name: 'URLTEST FRIDAY' },
+          ],
+          cow: { name: 'URLTEST COW CHALLENGE', scoringType: 'time' },
+        }),
+      ]);
+      await registerNextReleaseMock(page, null);
 
       function stripBase(url) {
         const u = new URL(url);
@@ -33123,10 +33508,16 @@ async function run() {
       await dismissAlertIfAny(page);
       const coldLoadPath = stripBase(page.url());
 
-      // Browser back/forward genuinely traverses the sequence of real
-      // screens visited -- COW day tap, then back, then forward again.
+      // A bare date-strip-cell tap only highlights -- no URL change at
+      // all; opening the now-highlighted row is what actually produces
+      // the real address. Browser back/forward then genuinely traverses
+      // that sequence of real screens visited -- COW day opened, then
+      // back, then forward again.
       const cowCellIndex2 = await findCowCellIndex(page);
       await page.getByTestId(`date-strip-cell-${cowCellIndex2}`).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const pathAfterCowHighlightOnly = stripBase(page.url());
+      await page.getByTestId('this-week-row-wed').click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(600);
       const pathAfterCowTap = stripBase(page.url());
       const backButtonBeforeGoBack = await page.getByTestId('docs-cows-back').isVisible().catch(() => false);
@@ -33139,16 +33530,16 @@ async function run() {
       const pathAfterGoForward = stripBase(page.url());
       const backButtonVisibleAfterGoForward = await page.getByTestId('docs-cows-back').isVisible().catch(() => false);
       record(
-        '[checkpoint6/url-cold-load-and-tabs] a cold load lands on /community, and every tab/overlay the member visits gets its own real address',
-        coldLoadPath === '/community' && pathAfterCowTap === '/docs-cows',
-        JSON.stringify({ coldLoadPath, pathAfterCowTap })
+        '[checkpoint6/url-cold-load-and-tabs] a cold load lands on /community, a bare date-strip-cell tap changes nothing in the address bar, and actually opening the highlighted COW row gives it its own real address',
+        coldLoadPath === '/community' && pathAfterCowHighlightOnly === '/community' && pathAfterCowTap === '/community/wed',
+        JSON.stringify({ coldLoadPath, pathAfterCowHighlightOnly, pathAfterCowTap })
       );
       record(
-        "[checkpoint6/url-browser-back-forward] the browser's own back button returns to Community, and forward genuinely re-advances to DOC'S COWS with its back button restored",
+        "[checkpoint6/url-browser-back-forward] the browser's own back button returns to Community's own list, and forward genuinely re-advances to the open COW room with its back button restored",
         backButtonBeforeGoBack &&
           pathAfterGoBack === '/community' &&
           communityVisibleAfterGoBack &&
-          pathAfterGoForward === '/docs-cows' &&
+          pathAfterGoForward === '/community/wed' &&
           backButtonVisibleAfterGoForward,
         JSON.stringify({ pathAfterGoBack, communityVisibleAfterGoBack, pathAfterGoForward, backButtonVisibleAfterGoForward })
       );
@@ -33239,6 +33630,74 @@ async function run() {
 
       await context.close();
     }
+  }
+
+  // CHECKPOINT 6 TUNE UP 2's own explicit, required screenshot: a
+  // nested menu screen -- Trophy Case, reached from the hamburger
+  // drawer -- shows a real back control and no hamburger icon, at
+  // both brief-required viewport sizes. Trophy Case's own back is the
+  // standard ModalHeader chevron-back + BACK control (backTestID
+  // "close-trophy-case"), a completely different control from the
+  // tab-level docs-cows-back button Community/DocsWods/DocsCows use
+  // for their own date-strip day flow -- item 1's "every menu screen"
+  // requirement, not item 2/3's day-opening requirement.
+  for (const [viewportLabel, viewport] of [
+    ['se', { width: 375, height: 667 }],
+    ['big', { width: 430, height: 932 }],
+  ]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await seedSignedInSession(page, USER_ID);
+    await setupMocks(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(700);
+    // dismissAlertIfAny() is a local helper scoped to an earlier block --
+    // inlined here rather than referenced, matching the pre-existing
+    // single-viewport Trophy Case reload check's own identical
+    // open-sidebar/sidebar-trophy-case sequence, which never calls it
+    // either.
+    const nudgeVisible = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisible) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+    }
+    await page.getByTestId('open-sidebar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('sidebar-trophy-case').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const trophyCaseVisible = await page.getByText('THE TROPHY CASE', { exact: false }).first().isVisible().catch(() => false);
+    const trophyBackVisible = await page.getByTestId('close-trophy-case').isVisible().catch(() => false);
+    // AppTopBar's own hamburger (open-sidebar) stays present in the DOM
+    // under a full-bleed overlay like Trophy Case's own -- it is only ever
+    // visually covered, never removed, so a plain .count()/.isVisible()
+    // check can't detect that occlusion at all. A real hit test at the
+    // hamburger's own screen position is the established way to confirm
+    // it: Trophy Case's own overlay genuinely wins if a tap there resolves
+    // to something other than the hamburger itself.
+    const hamburgerBox = await page.getByTestId('open-sidebar').boundingBox().catch(() => null);
+    const hamburgerGoneOnTrophyCase = hamburgerBox
+      ? await page.evaluate(
+          ({ x, y, w, h }) => {
+            const el = document.elementFromPoint(x + w / 2, y + h / 2);
+            return !!el && el.getAttribute?.('data-testid') !== 'open-sidebar' && el.closest?.('[data-testid="open-sidebar"]') == null;
+          },
+          { x: hamburgerBox.x, y: hamburgerBox.y, w: hamburgerBox.width, h: hamburgerBox.height }
+        )
+      : false;
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint6-tuneup2-trophy-case-back-${viewportLabel}.png`) })
+        .catch(() => {});
+    }
+    await page.getByTestId('close-trophy-case').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const backOnTrophyCaseReturnsToDrawer = await page.getByTestId('sidebar-trophy-case').isVisible().catch(() => false);
+    record(
+      `[checkpoint6-tuneup2/trophy-case-back-button-${viewportLabel}] Trophy Case shows a real back control, never the hamburger, and tapping it returns to the drawer menu`,
+      trophyCaseVisible && trophyBackVisible && hamburgerGoneOnTrophyCase && backOnTrophyCaseReturnsToDrawer,
+      JSON.stringify({ trophyCaseVisible, trophyBackVisible, hamburgerGoneOnTrophyCase, backOnTrophyCaseReturnsToDrawer })
+    );
+    await context.close();
   }
 
   await browser.close();

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { WeekdayKey, WEEKDAY_KEYS } from '../data/content';
 import { navigateToTab } from './navigationRef';
 import { APP_SHARE_URL } from './links';
 import { primeActiveRoute } from './docsCowsBackOrigin';
@@ -75,6 +76,15 @@ export type ScreenUrlState = {
   docsInboxOpen: boolean;
   scheduleOpen: boolean;
   movementVaultOpen: boolean;
+  // CHECKPOINT 6 TUNE UP 2, item 1: a WOD/COW day opened from THIS WEEK's
+  // own list (Community or Your Workouts) gets a real address too, right
+  // under its own tab -- /community/wed, /your-workouts/mon -- so the
+  // phone's own back gesture and the browser's own back button close it
+  // the same way the back arrow does. Nothing else about either tab's own
+  // path changes -- the plain /community or /your-workouts path still
+  // means "the list, nothing open."
+  communityOpenDay: WeekdayKey | null;
+  docsWodsOpenDay: WeekdayKey | null;
 };
 
 export type ScreenUrlSetters = {
@@ -103,6 +113,8 @@ export type ScreenUrlSetters = {
   setDocsInboxOpen: (v: boolean) => void;
   setScheduleOpen: (v: boolean) => void;
   setMovementVaultOpen: (v: boolean) => void;
+  setCommunityOpenDay: (v: WeekdayKey | null) => void;
+  setDocsWodsOpenDay: (v: WeekdayKey | null) => void;
 };
 
 // Standalone screens are never prefixed with /menu, regardless of whether
@@ -171,6 +183,27 @@ const PATH_TO_TAB: Record<string, string> = Object.fromEntries(
   Object.entries(TAB_PATH).map(([tab, path]) => [path, tab])
 );
 
+// A WOD/COW day opened from THIS WEEK's own list (item 1 above) is the one
+// path shape that's keyed on a TAB rather than a flat segment name --
+// /community/wed, /your-workouts/mon -- since the exact same day key means
+// something different on each of the two tabs that can ever open one.
+// Matches only Community/DocsWods's own tab path followed by a real
+// WeekdayKey; anything else (a stray /community/foo, or a day key under a
+// tab that never opens one) correctly falls through to "not a day detail."
+const DAY_DETAIL_TABS: Array<'Community' | 'DocsWods'> = ['Community', 'DocsWods'];
+function parseDayDetailSegment(segment: string): { tab: 'Community' | 'DocsWods'; day: WeekdayKey } | null {
+  for (const tab of DAY_DETAIL_TABS) {
+    const prefix = `${TAB_PATH[tab]}/`;
+    if (segment.startsWith(prefix)) {
+      const day = segment.slice(prefix.length);
+      if ((WEEKDAY_KEYS as string[]).includes(day)) {
+        return { tab, day: day as WeekdayKey };
+      }
+    }
+  }
+  return null;
+}
+
 // Item 5's own back-button mechanism (docsCowsBackOrigin.ts) needs to know
 // what the Tab.Navigator's route genuinely was right before a member first
 // taps into DocsCows -- but react-navigation's own onStateChange callback
@@ -179,9 +212,10 @@ const PATH_TO_TAB: Record<string, string> = Object.fromEntries(
 // cold load actually landed on. This mirrors applyScreenPath's own
 // precedence just enough to answer "which tab, if any, is this URL
 // actually asking to land on" -- every standalone/member/nested path below
-// never matches TAB_PATH at all, so it falls through to 'Community',
-// react-navigation's own real initialRouteName, exactly right since none
-// of those ever touch the Tab.Navigator's own active route either.
+// never matches TAB_PATH (or a day-detail path under it) at all, so it
+// falls through to 'Community', react-navigation's own real
+// initialRouteName, exactly right since none of those ever touch the
+// Tab.Navigator's own active route either.
 function impliedActiveTabForPath(path: string): string {
   let rest = path;
   if (rest === '/menu' || rest.startsWith('/menu/')) {
@@ -189,6 +223,8 @@ function impliedActiveTabForPath(path: string): string {
   }
   if (rest === '/' || rest === '') return 'Community';
   const segment = rest.slice(1);
+  const dayDetail = parseDayDetailSegment(segment);
+  if (dayDetail) return dayDetail.tab;
   return PATH_TO_TAB[segment] ?? 'Community';
 }
 
@@ -201,6 +237,14 @@ export function computeScreenPath(state: ScreenUrlState): string {
     if (state[key]) {
       const base = NESTED_PATH[key];
       return state.sidebarOpen ? `/menu/${base}` : `/${base}`;
+    }
+  }
+  if (!state.sidebarOpen) {
+    if (state.activeTab === 'Community' && state.communityOpenDay) {
+      return `/${TAB_PATH.Community}/${state.communityOpenDay}`;
+    }
+    if (state.activeTab === 'DocsWods' && state.docsWodsOpenDay) {
+      return `/${TAB_PATH.DocsWods}/${state.docsWodsOpenDay}`;
     }
   }
   if (state.sidebarOpen) return '/menu';
@@ -240,6 +284,8 @@ export function applyScreenPath(path: string, setters: ScreenUrlSetters): void {
   setters.setDocsInboxOpen(false);
   setters.setScheduleOpen(false);
   setters.setMovementVaultOpen(false);
+  setters.setCommunityOpenDay(null);
+  setters.setDocsWodsOpenDay(null);
 
   let rest = path;
   let menu = false;
@@ -332,6 +378,14 @@ export function applyScreenPath(path: string, setters: ScreenUrlSetters): void {
       default:
         break;
     }
+    return;
+  }
+
+  const dayDetail = parseDayDetailSegment(segment);
+  if (dayDetail) {
+    navigateToTab(dayDetail.tab);
+    if (dayDetail.tab === 'Community') setters.setCommunityOpenDay(dayDetail.day);
+    else setters.setDocsWodsOpenDay(dayDetail.day);
     return;
   }
 
