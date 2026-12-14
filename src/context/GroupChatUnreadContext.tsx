@@ -73,10 +73,29 @@ export function GroupChatUnreadProvider({ children }: { children: React.ReactNod
           .neq('sender_id', userId)
           .gt('created_at', since);
       })
-      .then((res) => {
-        if (cancelled || !res) return;
-        setUnreadCount(res.count ?? 0);
-      });
+      .then(
+        (res) => {
+          if (cancelled || !res) return;
+          setUnreadCount(res.count ?? 0);
+        },
+        // CHECKPOINT 5: this chain had no rejection handler of any kind --
+        // a failed fetch here silently left the badge at its initial 0
+        // with zero trace anywhere. Never a blank screen or frozen
+        // spinner (there's nothing visible waiting on this besides a
+        // badge count, which self-corrects on the next successful fetch
+        // or remount), but a console trace is what lets a real failure
+        // actually be noticed rather than just read as "no unread
+        // messages." A second .then() argument, not a trailing .catch(),
+        // because supabase-js's own query builder is only PromiseLike
+        // (its .then() has no matching .catch()/.finally() at the type
+        // level) -- the standard PromiseLike interface's own two-argument
+        // .then(onFulfilled, onRejected) form still catches a rejection
+        // from anywhere earlier in this same chain, the identical
+        // semantics a .catch() would give if one were available here.
+        (err: unknown) => {
+          if (!cancelled) console.error('[groupChatUnread] initial unread count fetch failed', err);
+        }
+      );
     return () => {
       cancelled = true;
     };

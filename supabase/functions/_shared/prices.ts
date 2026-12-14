@@ -1,9 +1,13 @@
 // The three online Stripe Prices — sandbox test-mode ids, safe to embed
-// (these identify a price, not a secret). Kept in sync by hand with
-// src/data/stripePrices.ts on the client side: Edge Functions run on Deno,
-// a completely separate runtime from the Expo/Metro bundle, so there is no
-// way for the two to share one literal source file. If Doc ever moves this
-// app to Stripe live mode, both copies need updating together.
+// (these identify a price, not a secret). This is the one and only place
+// in the app that reads them: checkout is entirely server driven (the
+// client only ever sends a plain plan label string, never a Price id), and
+// there is no client side Stripe SDK of any kind anywhere in this app, so
+// there is no second copy to keep in sync. CHECKPOINT 5 confirmed this
+// directly and deleted the stale client side mirror this comment used to
+// point at (src/data/stripePrices.ts), which had zero real references
+// anywhere in the codebase. If Doc ever moves this app to Stripe live
+// mode, only this one file needs updating.
 //
 // Round 65: repriced sandbox ids (Founding 50 $17/mo, Monthly $27/mo,
 // Annual $243/yr) replace the old $37/$57/$513 ones outright -- the old

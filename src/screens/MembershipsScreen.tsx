@@ -173,7 +173,7 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false, on
     showAlert(title, body, [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Go To Stripe',
+        text: 'GO TO CHECKOUT',
         onPress: async () => {
           setCheckoutPendingKey(plan.key);
           const { error } = await startOnlineCheckout(plan.key);
@@ -262,7 +262,7 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false, on
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Go To Stripe',
+          text: 'GO TO CHECKOUT',
           onPress: async () => {
             setCheckoutPendingKey(plan.key);
             const { error } = await startInPersonCheckout(checkoutPlan);

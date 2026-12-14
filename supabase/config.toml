@@ -10,6 +10,15 @@ verify_jwt = true
 [functions.customer-portal]
 verify_jwt = true
 
+# CHECKPOINT 5: refund-booking was already correctly defaulting to this same
+# verify_jwt = true (Supabase's own platform default for any function with
+# no entry here at all) and separately does its own explicit auth check plus
+# an explicit booking.user_id === caller check inside the function body —
+# this entry is added purely for consistency with every other member-called
+# function in this file, not a behavior change.
+[functions.refund-booking]
+verify_jwt = true
+
 # The Stripe webhook is called by Stripe itself, never by a signed-in member
 # — it has no Supabase JWT to check. It verifies who it's really talking to
 # a different way instead: the Stripe-Signature header, checked against
