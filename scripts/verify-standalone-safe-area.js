@@ -31913,7 +31913,6 @@ async function run() {
     await seedSignedInSession(page, USER_ID);
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(900);
-    await dismissAlertIfAny(page);
     const appShellRendered = await page.getByTestId('app-wordmark').isVisible().catch(() => false);
     const noUncaughtPageError = pageErrorsC5.length === 0;
     const failureLogged = consoleErrorsC5.some((e) => e.includes('[groupChatUnread]'));
