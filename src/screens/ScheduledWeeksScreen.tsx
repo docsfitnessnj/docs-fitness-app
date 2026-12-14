@@ -11,12 +11,20 @@ import {
   dateForScheduledDay,
   useScheduledContent,
 } from '../context/ScheduledContentContext';
+import { shouldNumberMovements } from '../data/content';
 import { showAlert } from '../lib/alert';
 import { useSaveConfirmation } from '../lib/useSaveConfirmation';
 import { colors, fonts } from '../theme';
 
 const DAY_LABEL: Record<ScheduledDayOfWeek, string> = { mon: 'MONDAY', tue: 'TUESDAY', thu: 'THURSDAY', fri: 'FRIDAY' };
 const SCORING_OPTIONS: ContentCowScoringType[] = ['time', 'rounds_reps', 'emom'];
+// CHECKPOINT 6 TUNE UP 1: null is "automatic" (shouldNumberMovements()
+// decides from Format) -- true/false always wins over that rule.
+const NUMBERED_LIST_OPTIONS: { key: string; value: boolean | null; label: string }[] = [
+  { key: 'auto', value: null, label: 'AUTOMATIC' },
+  { key: 'on', value: true, label: 'ON' },
+  { key: 'off', value: false, label: 'OFF' },
+];
 
 function weekLabel(week: ScheduledWeek): string {
   const monday = new Date(week.weekStartDate);
@@ -33,6 +41,10 @@ function WodEditor({ week, wod, onClose }: { week: ScheduledWeek; wod: Scheduled
   const [movements, setMovements] = useState(wod.movements.join('\n'));
   const [videoUrl, setVideoUrl] = useState(wod.videoUrl);
   const [notes, setNotes] = useState(wod.notes);
+  // CHECKPOINT 6 TUNE UP 1: null means "let the automatic On/Off/EMOM/
+  // Tabata/Interval rule in shouldNumberMovements() decide from Format" --
+  // true/false always wins over that rule once Doc sets it either way.
+  const [numberedList, setNumberedList] = useState<boolean | null>(wod.numberedList);
   const { state, errorMessage, start, succeed, fail } = useSaveConfirmation();
 
   const handleSave = async () => {
@@ -45,6 +57,7 @@ function WodEditor({ week, wod, onClose }: { week: ScheduledWeek; wod: Scheduled
         movements: movements.split('\n').map((l) => l.trim()).filter(Boolean),
         videoUrl,
         notes,
+        numberedList,
       });
       succeed();
     } catch (e) {
@@ -87,6 +100,29 @@ function WodEditor({ week, wod, onClose }: { week: ScheduledWeek; wod: Scheduled
       <Text style={styles.fieldLabel}>NOTES</Text>
       <TextInput style={[styles.input, styles.textArea]} value={notes} onChangeText={setNotes} multiline />
 
+      <Text style={styles.fieldLabel}>NUMBERED LIST</Text>
+      <View style={styles.segmentRow}>
+        {NUMBERED_LIST_OPTIONS.map((opt) => (
+          <Pressable
+            key={String(opt.value)}
+            style={[styles.segment, numberedList === opt.value && styles.segmentActive]}
+            onPress={() => setNumberedList(opt.value)}
+            testID={`scheduled-wod-numbered-list-${opt.key}`}
+          >
+            <Text style={[styles.segmentText, numberedList === opt.value && styles.segmentTextActive]}>{opt.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Text style={styles.hint} testID="scheduled-wod-numbered-list-hint">
+        {numberedList === null
+          ? shouldNumberMovements(format, null)
+            ? 'Automatic: this format will show numbers (it mentions On/Off, EMOM, Tabata, or Interval).'
+            : 'Automatic: this format will show bullets.'
+          : numberedList
+            ? 'Forced on: members always see numbers for this workout.'
+            : 'Forced off: members always see bullets for this workout.'}
+      </Text>
+
       <View style={styles.editButtonRow}>
         <Pressable style={styles.saveButton} onPress={handleSave} testID="scheduled-wod-save">
           <Text style={styles.saveButtonText}>SAVE</Text>
@@ -117,6 +153,7 @@ function AddWodForm({ week, dayOfWeek, onDone }: { week: ScheduledWeek; dayOfWee
       movements: movements.split('\n').map((l) => l.trim()).filter(Boolean),
       videoUrl,
       notes: '',
+      numberedList: null,
     });
     onDone();
   };
@@ -446,6 +483,37 @@ const styles = StyleSheet.create({
   textArea: {
     minHeight: 70,
     textAlignVertical: 'top',
+  },
+  segmentRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  segment: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    borderRadius: 8,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  segmentActive: {
+    backgroundColor: colors.green,
+    borderColor: colors.green,
+  },
+  segmentText: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 12,
+    letterSpacing: 0.6,
+  },
+  segmentTextActive: {
+    color: colors.white,
+  },
+  hint: {
+    color: colors.textMuted,
+    fontFamily: fonts.body,
+    fontSize: 12,
+    marginTop: 6,
   },
   editButtonRow: {
     flexDirection: 'row',

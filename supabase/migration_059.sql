@@ -1,0 +1,51 @@
+-- Doc's Fitness -- migration 059
+-- ============================================================================
+-- CHECKPOINT 6 TUNE UP 1: WOD ORDER AND NUMBERED INTERVAL WORKOUTS.
+--
+-- Doc reviewed the new WOD layout (CHECKPOINT 6, migration 059's own
+-- predecessor round) on a real iPhone: much better, but the movements list
+-- always showed plain bullets, even for a timed interval workout (e.g.
+-- "5 Rounds of 45sec On 15sec Off"), where a numbered list reads far more
+-- naturally -- "do move 1, then move 2, then move 3" for the whole round.
+--
+-- The member-screen rendering itself (DayPanel.tsx, DocsWodsScreen.tsx) now
+-- numbers a workout's movements automatically whenever its own FORMAT text
+-- names a timed-interval shape -- both "On" and "Off" anywhere in the text
+-- (any spacing/case, e.g. "45sec On 15sec Off", "40 On 20 Off"), or the
+-- words EMOM, Tabata, or Interval -- see shouldNumberMovements() in
+-- src/data/content.ts. That function alone needs no database change at
+-- all; a pure client-side rule over text the server already stores.
+--
+-- This migration is for the one piece that DOES need a real column: Doc's
+-- own manual override, so she can force numbers on or off for any workout
+-- regardless of what the automatic rule would otherwise decide (e.g. a
+-- workout phrased "On your mark" that should never be auto-detected as a
+-- real interval, or a non-interval workout she still wants numbered for
+-- clarity). numbered_list is a plain, nullable boolean on scheduled_wods
+-- (the real, server-backed system Doc's own January content goes through,
+-- confirmed by reading ScheduledWeeksScreen.tsx's WodEditor directly --
+-- the exact FORMAT/FORMAT DESCRIPTION/MOVEMENTS/NOTES fields the brief's
+-- own worked example describes) -- null (the default for every existing
+-- row, and for a brand-new row that never touches the switch) means "let
+-- the automatic rule decide"; true/false always wins over it, read
+-- directly by the client as ScheduledWod.numberedList.
+--
+-- The matching admin control lives in ScheduledWeeksScreen.tsx's own
+-- WodEditor (a three-way AUTOMATIC/ON/OFF segmented control, never a
+-- literal binary Switch component, since "automatic" is a real third
+-- state this column has to represent) and in the bulk-upload spreadsheet
+-- parser (scheduledWeekParser.ts) as a new, optional "Numbered List"
+-- column on the WODs sheet -- blank/missing is null (automatic); YES/Y/
+-- TRUE/1 (any case) is true; NO/N/FALSE/0 (any case) is false; anything
+-- else non-blank is reported to Doc as a preview problem and still falls
+-- back to automatic, rather than silently guessing either way.
+--
+-- No RLS change needed at all -- scheduled_wods already has the exact
+-- SELECT/INSERT/UPDATE/DELETE policies this one new column needs to
+-- inherit (ACCESS ROUND's own has_full_content_access gate on SELECT,
+-- admin-only on every write), confirmed directly by reading
+-- migration_041.sql/setup.sql before writing this file. A plain
+-- nullable column add is the whole migration.
+
+alter table public.scheduled_wods
+  add column if not exists numbered_list boolean;

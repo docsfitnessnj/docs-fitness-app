@@ -642,6 +642,9 @@ function makeScheduledWeekRow({ id, weekStartDateMs, releaseAtMs, releasedAtMs =
       movements: w.movements || [],
       video_url: w.videoUrl || '',
       notes: w.notes || '',
+      // CHECKPOINT 6 TUNE UP 1: numbered_list is null (automatic) unless a
+      // check explicitly passes numberedList: true/false to force it.
+      numbered_list: w.numberedList === undefined ? null : w.numberedList,
     })),
     scheduled_cows: cow
       ? {
@@ -987,6 +990,40 @@ function buildScheduledImportFixtureXlsx(weekStartDateMs) {
   return outPath;
 }
 
+// CHECKPOINT 6 TUNE UP 1: the bulk upload's own new "Numbered List" column
+// -- blank (automatic), YES (force on even for a non interval format), NO
+// (force off even for a format that would auto detect as interval), and a
+// deliberately invalid value (to confirm the parser reports a plain
+// English problem and still lands on "automatic" rather than blocking the
+// whole import). Built the exact same real-xlsx-via-the-real-xlsx-package
+// way as buildScheduledImportFixtureXlsx above.
+function buildNumberedListImportFixtureXlsx(weekStartDateMs) {
+  const wodRows = [
+    { 'Release date': mdY(weekStartDateMs), Day: 'MONDAY', 'Workout name': 'CP6T1 Numbered Blank', Format: '21-15-9', 'Format description': '', Movements: 'Swings', 'Video URL': '', Notes: '', 'Numbered List': '' },
+    { 'Release date': mdY(weekStartDateMs + 86400000), Day: 'TUESDAY', 'Workout name': 'CP6T1 Numbered Yes', Format: 'AMRAP 20', 'Format description': '', Movements: 'Lunges', 'Video URL': '', Notes: '', 'Numbered List': 'YES' },
+    { 'Release date': mdY(weekStartDateMs + 3 * 86400000), Day: 'THURSDAY', 'Workout name': 'CP6T1 Numbered No', Format: '45sec On 15sec Off', 'Format description': '', Movements: 'Thrusters', 'Video URL': '', Notes: '', 'Numbered List': 'NO' },
+    { 'Release date': mdY(weekStartDateMs + 4 * 86400000), Day: 'FRIDAY', 'Workout name': 'CP6T1 Numbered Invalid', Format: 'For Time', 'Format description': '', Movements: 'Goblet Squats', 'Video URL': '', Notes: '', 'Numbered List': 'MAYBE' },
+  ];
+  const cowRows = [
+    {
+      'Week of': mdY(weekStartDateMs),
+      'Challenge name': 'CP6T1 Numbered COW',
+      'Video URL': '',
+      'Scoring type': 'FOR TIME',
+      'Prescribed kettlebells': '24kg',
+      'The Work': 'Do the real work',
+      'The Catch': 'Catch the real penalty',
+      'Finish note': 'Finish strong.',
+    },
+  ];
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(wodRows), 'WODs');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(cowRows), 'COWs');
+  const outPath = path.join(require('os').tmpdir(), `cp6t1-numbered-fixture-${Date.now()}.xlsx`);
+  XLSX.writeFile(workbook, outPath);
+  return outPath;
+}
+
 // Round 71: the exact real production shape -- 3 weeks, 4 WODs + 1 COW
 // each, a WODs sheet and a COWs sheet (12 WOD rows, 3 COW rows total) --
 // built with the real `xlsx` package, never a hand-assembled byte string,
@@ -1304,7 +1341,20 @@ function registerScheduledImportStatefulMock(page, state) {
         const rows = Array.isArray(postBody) ? postBody : [postBody];
         if (week) {
           week.wods.push(
-            ...rows.map((r) => ({ dayOfWeek: r.day_of_week, name: r.name, format: r.format, formatDescription: r.format_description, movements: r.movements, videoUrl: r.video_url, notes: r.notes }))
+            ...rows.map((r) => ({
+              dayOfWeek: r.day_of_week,
+              name: r.name,
+              format: r.format,
+              formatDescription: r.format_description,
+              movements: r.movements,
+              videoUrl: r.video_url,
+              notes: r.notes,
+              // CHECKPOINT 6 TUNE UP 1: captures the real POST body's own
+              // numbered_list field so [checkpoint6-tuneup1/bulk-upload-*]
+              // can confirm the bulk importer's new column genuinely
+              // reaches the written row, not just the preview screen.
+              numberedList: r.numbered_list === undefined ? null : r.numbered_list,
+            }))
           );
         }
         return route.fulfill({ status: 201, contentType: 'application/json', body: '[]' });
@@ -32311,18 +32361,38 @@ async function run() {
       const formatLocator = page.getByText('30 Minute AMQRAP', { exact: true }).first();
       const formatVisible = await formatLocator.isVisible().catch(() => false);
       const formatFontFamily = await formatLocator.evaluate((el) => getComputedStyle(el).fontFamily).catch(() => '');
-      const formatDescLocator = page.getByText('As Many Quality Rounds As Possible', { exact: true }).first();
-      const formatDescVisible = await formatDescLocator.isVisible().catch(() => false);
-      const formatDescFontFamily = await formatDescLocator.evaluate((el) => getComputedStyle(el).fontFamily).catch(() => '');
+      // CHECKPOINT 6 TUNE UP 1: FORMAT DESCRIPTION moved out of WORKOUT
+      // entirely, into HOW TO DO IT below -- so the real on screen order
+      // must now read FORMAT, then the movements lines, directly
+      // underneath with nothing in between, then (only later) HOW TO DO
+      // IT's own heading, with FORMAT DESCRIPTION's own text never
+      // appearing until after that heading.
+      const bodyText = await page.evaluate(() => document.body.innerText);
+      const formatIdx = bodyText.indexOf('30 Minute AMQRAP');
+      const firstMoveIdx = bodyText.indexOf('5 Heavy Deads');
+      const howToDoItIdx = bodyText.indexOf('HOW TO DO IT');
+      const formatDescIdx = bodyText.indexOf('As Many Quality Rounds As Possible');
+      const movementsDirectlyUnderFormat = formatIdx >= 0 && firstMoveIdx > formatIdx && firstMoveIdx < howToDoItIdx;
+      const formatDescNotBetween = formatDescIdx > howToDoItIdx;
 
       record(
-        '[checkpoint6/wod-layout-format] the WOD card shows a WORKOUT heading with FORMAT rendered bold and FORMAT DESCRIPTION right under it in normal (non-bold) text, matching the COW card',
+        '[checkpoint6/wod-layout-format] WORKOUT shows FORMAT alone, bold, with the movements lines directly underneath and FORMAT DESCRIPTION nowhere in between -- it now lives in HOW TO DO IT instead',
         workoutHeadingVisible &&
           formatVisible &&
-          formatDescVisible &&
           /Bold|700/.test(formatFontFamily) &&
-          !/Bold|700/.test(formatDescFontFamily),
-        JSON.stringify({ workoutHeadingVisible, formatVisible, formatDescVisible, formatFontFamily, formatDescFontFamily })
+          movementsDirectlyUnderFormat &&
+          formatDescNotBetween,
+        JSON.stringify({
+          workoutHeadingVisible,
+          formatVisible,
+          formatFontFamily,
+          formatIdx,
+          firstMoveIdx,
+          howToDoItIdx,
+          formatDescIdx,
+          movementsDirectlyUnderFormat,
+          formatDescNotBetween,
+        })
       );
 
       // Every MOVEMENTS line renders EXACTLY as Doc typed it -- reps and
@@ -32369,6 +32439,14 @@ async function run() {
 
       const howToDoItVisible = await page.getByText('HOW TO DO IT', { exact: true }).first().isVisible().catch(() => false);
       const docsWodLineHidden = (await page.getByText(/Doc.s WOD: 3\/3\/25 Strength/i, { exact: false }).count()) === 0;
+      // CHECKPOINT 6 TUNE UP 1: FORMAT DESCRIPTION now renders here, FIRST,
+      // inside HOW TO DO IT -- a real, visible Text, not just a value that
+      // happens to exist somewhere off screen.
+      const formatDescVisibleHere = await page
+        .getByText('As Many Quality Rounds As Possible', { exact: true })
+        .first()
+        .isVisible()
+        .catch(() => false);
       // NOTES renders as ONE single Text element holding the whole filtered
       // multi line blob (DayPanel.tsx/DocsWodsScreen.tsx both do
       // <Text>{filterWodNotesForMembers(wod.notes)}</Text>) -- so a real match
@@ -32382,10 +32460,31 @@ async function run() {
         .isVisible()
         .catch(() => false);
       const executionVisible = await page.getByText('Execution:', { exact: false }).first().isVisible().catch(() => false);
+      // Order, not just presence: FORMAT DESCRIPTION has to come BEFORE
+      // NOTES' own real text within HOW TO DO IT, exactly as item 1(c)
+      // describes ("holding FORMAT DESCRIPTION first, then NOTES").
+      const howToDoItBodyText = await page.evaluate(() => document.body.innerText);
+      const formatDescIdxInHowTo = howToDoItBodyText.indexOf('As Many Quality Rounds As Possible');
+      const buildingIdxInHowTo = howToDoItBodyText.indexOf('Building Basic Strength');
+      const formatDescBeforeNotes = formatDescIdxInHowTo >= 0 && buildingIdxInHowTo > formatDescIdxInHowTo;
       record(
-        '[checkpoint6/wod-layout-how-to-do-it] HOW TO DO IT shows NOTES word for word except the line starting with "Doc\'s WOD:" (Doc\'s own old dated label for herself), which is hidden -- Building Basic Strength and the full Execution text both still show',
-        howToDoItVisible && docsWodLineHidden && buildingBasicStrengthVisible && executionVisible,
-        JSON.stringify({ howToDoItVisible, docsWodLineHidden, buildingBasicStrengthVisible, executionVisible })
+        '[checkpoint6/wod-layout-how-to-do-it] HOW TO DO IT holds FORMAT DESCRIPTION first, then NOTES word for word except the line starting with "Doc\'s WOD:" (Doc\'s own old dated label for herself), which is hidden -- Building Basic Strength and the full Execution text both still show',
+        howToDoItVisible &&
+          formatDescVisibleHere &&
+          docsWodLineHidden &&
+          buildingBasicStrengthVisible &&
+          executionVisible &&
+          formatDescBeforeNotes,
+        JSON.stringify({
+          howToDoItVisible,
+          formatDescVisibleHere,
+          docsWodLineHidden,
+          buildingBasicStrengthVisible,
+          executionVisible,
+          formatDescIdxInHowTo,
+          buildingIdxInHowTo,
+          formatDescBeforeNotes,
+        })
       );
 
       const markCompleteVisible = await page.getByText('MARK COMPLETE', { exact: true }).first().isVisible().catch(() => false);
@@ -32504,6 +32603,415 @@ async function run() {
         communityFormatVisible && communityHowToDoItVisible && communityDocsWodLineHidden && communityLookupVisible,
         JSON.stringify({ communityFormatVisible, communityHowToDoItVisible, communityDocsWodLineHidden, communityLookupVisible })
       );
+      await context.close();
+    }
+
+    // CHECKPOINT 6 TUNE UP 1, item 2 -- [checkpoint6-tuneup1/numbered-hiit]:
+    // Kettlebell H.I.I.T 2.0, Doc's OWN real seed content, used verbatim --
+    // curly-brace typo in movement 4 included, since the house rule is
+    // "never rewrite Doc's text," not "clean it up while we're in here."
+    // Format is "5 Rounds of 45sec On 15sec Off" (matches the brief's own
+    // On/Off auto-detect rule), and every one of Doc's own movements lines
+    // already carries her OWN hand typed "N. " prefix -- the real reason
+    // movementAlreadyNumbered() exists: without it, this exact workout
+    // would show "1. 1. FLOW Right...", a doubled marker contradicting
+    // both the brief's own worked example and "never touch Doc's text."
+    // Driven at both viewport sizes the brief named explicitly for its own
+    // required screenshots, iPhone SE (375x667) and the larger 430x932 --
+    // the shared VIEWPORT constant used everywhere else in this file is
+    // neither of those two sizes, so this check loops both directly
+    // rather than relying on it.
+    for (const [label, viewport] of [
+      ['se', { width: 375, height: 667 }],
+      ['big', { width: 430, height: 932 }],
+    ]) {
+      const KETTLEBELL_HIIT_2_FIXTURE = {
+        id: 'checkpoint6-hiit2',
+        name: 'Kettlebell H.I.I.T 2.0',
+        originalTitle: 'Doc’s WOD #109 "Kettlebell H.I.I.T 2.0"',
+        type: 'wod',
+        format: '5 Rounds of 45sec On 15sec Off',
+        formatDescription: '',
+        movements: [
+          '1. FLOW Right: Single Arm Swing + High Pull + Snatch + Offset Thruster (Go until timer ends)',
+          '2. FLOW Left: Single Arm Swing + High Pull + Snatch + Offset Thruster (Go until timer ends)',
+          '3. 20x Bear Squat Hops + 5x Pushups',
+          '4. Pull-up Variation {Max Pull-ups or 5-3-2 Bent Rows each side)',
+          '5. Low Plank',
+        ],
+        videoUrl: 'https://www.youtube.com/watch?v=3uZybBmZgvM',
+        notes:
+          'Execution:\n\nPerform each of the movements for the given time\n\nTo modify change working and rest time to 40/20 or 30/30',
+        status: 'published',
+        scheduled: true,
+      };
+      const context = await browser.newContext({ viewport });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await seedContentLibraryFixture(page, KETTLEBELL_HIIT_2_FIXTURE, mondayReleaseAt);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissAlertIfAny(page);
+      await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.getByTestId('date-strip-cell-0').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
+
+      const hiitFormatVisible = await page
+        .getByText('5 Rounds of 45sec On 15sec Off', { exact: true })
+        .first()
+        .isVisible()
+        .catch(() => false);
+      // Every one of Doc's own real movements lines already starts with
+      // its own "N. " -- so the GENERATED marker for every one of these 5
+      // rows must render EMPTY (movementAlreadyNumbered(move) === true for
+      // all 5), never a second visible "1."/"2."/etc. next to her own.
+      const markerTexts = [];
+      for (let i = 0; i < 5; i++) {
+        markerTexts.push(await page.getByTestId(`move-marker-${i}`).innerText().catch(() => '__missing__'));
+      }
+      const noGeneratedMarkersDoubled = markerTexts.every((t) => t === '');
+      const move1Verbatim = await page
+        .getByText(
+          '1. FLOW Right: Single Arm Swing + High Pull + Snatch + Offset Thruster (Go until timer ends)',
+          { exact: true }
+        )
+        .first()
+        .isVisible()
+        .catch(() => false);
+      // The real curly-brace typo in movement 4, verbatim, untouched.
+      const move4TypoVerbatim = await page
+        .getByText('4. Pull-up Variation {Max Pull-ups or 5-3-2 Bent Rows each side)', { exact: true })
+        .first()
+        .isVisible()
+        .catch(() => false);
+      record(
+        `[checkpoint6-tuneup1/numbered-hiit-${label}] at ${viewport.width}x${viewport.height}, Kettlebell H.I.I.T 2.0 (real, verbatim seed content, typo included) shows every movement line unmodified, with zero doubled generated number markers since Doc already numbered every line herself`,
+        hiitFormatVisible && noGeneratedMarkersDoubled && move1Verbatim && move4TypoVerbatim,
+        JSON.stringify({ viewport, hiitFormatVisible, markerTexts, noGeneratedMarkersDoubled, move1Verbatim, move4TypoVerbatim })
+      );
+      if (SCREENSHOT_DIR) {
+        await page
+          .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint6-tuneup1-hiit2-numbered-${label}.png`) })
+          .catch(() => {});
+      }
+      await context.close();
+    }
+
+    // [checkpoint6-tuneup1/bulleted-full-body-basics]: Full Body Basics
+    // 6.0, Doc's own real seed content, verbatim. Format is a plain "30
+    // Minute AMQRAP" -- no On/Off/EMOM/Tabata/Interval anywhere in it --
+    // so this must keep plain bullets, never numbers, and HOW TO DO IT
+    // must still sit below the movements. Driven at both viewport sizes
+    // the brief named explicitly for its own required screenshots, iPhone
+    // SE (375x667) and the larger 430x932, the same reason the preceding
+    // numbered-hiit check loops both instead of using the shared VIEWPORT.
+    for (const [label, viewport] of [
+      ['se', { width: 375, height: 667 }],
+      ['big', { width: 430, height: 932 }],
+    ]) {
+      const FULL_BODY_BASICS_FIXTURE = {
+        id: 'checkpoint6-fullbody',
+        name: 'Full Body Basics 6.0',
+        originalTitle: 'Doc’s WOD #111 "Full Body Basics 6.0"',
+        type: 'wod',
+        format: '30 Minute AMQRAP',
+        formatDescription: 'As Many Quality Rounds As Possible',
+        movements: [
+          '1/1 TGU',
+          '10/10 Single Arm Swings',
+          '5 Double Clean + Squat (1 KB = Hike Clean + Squat)',
+          '10 Suitcase Deads + 30 Heavy Suitcase Marches (Each)',
+          '5 Pull-ups (Sub: 10/10 Staggered Rows)',
+        ],
+        videoUrl: 'https://www.youtube.com/watch?v=Sc-WZvpHqF0',
+        notes:
+          'Execution:\n\nKettlebell Strength = rest as needed + increase weight as you progress through workout.\n\nKettlebell Cardio = minimal rest and work quick, but not rushed with the same light-medium bell(s).\n\nPerform the reps in front of each move and get As Many Quality Rounds in As Possible within 30min',
+        status: 'published',
+        scheduled: true,
+      };
+      const context = await browser.newContext({ viewport });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await seedContentLibraryFixture(page, FULL_BODY_BASICS_FIXTURE, mondayReleaseAt);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissAlertIfAny(page);
+      await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.getByTestId('date-strip-cell-0').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
+
+      const fbFormatVisible = await page.getByText('30 Minute AMQRAP', { exact: true }).first().isVisible().catch(() => false);
+      // Every marker must be a bullet DOT (a plain View, so its own
+      // innerText reads empty -- the same empty string a numbered-but-
+      // already-numbered marker would also report), so this is confirmed
+      // the right way: by reading the real element's OWN tag/role, not its
+      // text, to prove it's a dot View and never a Text node holding "1.".
+      const markerTags = [];
+      for (let i = 0; i < 5; i++) {
+        markerTags.push(
+          await page
+            .getByTestId(`move-marker-${i}`)
+            .evaluate((el) => el.tagName)
+            .catch(() => '__missing__')
+        );
+      }
+      const everyMarkerIsAPlainDot = markerTags.every((tag) => tag === 'DIV');
+      const move1Verbatim = await page.getByText('1/1 TGU', { exact: true }).first().isVisible().catch(() => false);
+      const howToDoItVisible = await page.getByText('HOW TO DO IT', { exact: true }).first().isVisible().catch(() => false);
+      const fbBodyText = await page.evaluate(() => document.body.innerText);
+      const fbMoveIdx = fbBodyText.indexOf('1/1 TGU');
+      const fbHowToIdx = fbBodyText.indexOf('HOW TO DO IT');
+      const movementsAboveHowToDoIt = fbMoveIdx >= 0 && fbMoveIdx < fbHowToIdx;
+      record(
+        `[checkpoint6-tuneup1/bulleted-full-body-basics-${label}] at ${viewport.width}x${viewport.height}, Full Body Basics 6.0 (a plain, non interval format) keeps plain bullets, not numbers, with HOW TO DO IT still below the movements`,
+        fbFormatVisible && everyMarkerIsAPlainDot && move1Verbatim && howToDoItVisible && movementsAboveHowToDoIt,
+        JSON.stringify({ viewport, fbFormatVisible, markerTags, everyMarkerIsAPlainDot, move1Verbatim, howToDoItVisible, movementsAboveHowToDoIt })
+      );
+      if (SCREENSHOT_DIR) {
+        await page
+          .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint6-tuneup1-fullbody-bulleted-${label}.png`) })
+          .catch(() => {});
+      }
+      await context.close();
+    }
+
+    // [checkpoint6-tuneup1/numbered-generated-marker]: a synthetic interval
+    // format WOD whose movements do NOT already carry their own "N. "
+    // prefix -- confirming the fallback path (movementAlreadyNumbered ===
+    // false for every line) genuinely renders the app's OWN generated
+    // "1."/"2."/"3." markers, proving numbered mode isn't silently a no-op
+    // whenever a workout's own text happens to need it.
+    {
+      const EMOM_SYNTHETIC_FIXTURE = {
+        id: 'checkpoint6-emom-synthetic',
+        name: 'CHECKPOINT 6 TUNE UP 1 SYNTHETIC EMOM',
+        originalTitle: 'CHECKPOINT 6 TUNE UP 1 SYNTHETIC EMOM',
+        type: 'wod',
+        format: 'EMOM 10',
+        formatDescription: '',
+        movements: ['10 Swings', '10 Goblet Squats', '10 Push-Ups'],
+        videoUrl: '',
+        notes: '',
+        status: 'published',
+        scheduled: true,
+      };
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await seedContentLibraryFixture(page, EMOM_SYNTHETIC_FIXTURE, mondayReleaseAt);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissAlertIfAny(page);
+      await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.getByTestId('date-strip-cell-0').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      const marker0 = await page.getByTestId('move-marker-0').innerText().catch(() => '__missing__');
+      const marker1 = await page.getByTestId('move-marker-1').innerText().catch(() => '__missing__');
+      const marker2 = await page.getByTestId('move-marker-2').innerText().catch(() => '__missing__');
+      record(
+        '[checkpoint6-tuneup1/numbered-generated-marker] an EMOM workout whose own movements carry no hand typed number gets the app\'s own real generated 1./2./3. markers',
+        marker0 === '1.' && marker1 === '2.' && marker2 === '3.',
+        JSON.stringify({ marker0, marker1, marker2 })
+      );
+      await context.close();
+    }
+
+    // [checkpoint6-tuneup1/admin-numbered-list-switch]: Doc's own override
+    // switch (ScheduledWeeksScreen.tsx's WodEditor) genuinely wins over the
+    // automatic rule in both directions, and every real choice -- including
+    // going back to AUTOMATIC -- sends the exact right value in a real
+    // PATCH to scheduled_wods.
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await page.route('**/rest/v1/profiles*', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) })
+      );
+      const overrideWeekId = 'cp6t1-override-week';
+      const overrideMonday = thisWeekMonday().getTime() + 42 * 86400000;
+      const weekRow = makeScheduledWeekRow({
+        id: overrideWeekId,
+        weekStartDateMs: overrideMonday,
+        releaseAtMs: overrideMonday - 2 * 86400000,
+        releasedAtMs: overrideMonday - 2 * 86400000,
+        wods: [{ dayOfWeek: 'mon', name: 'CP6T1 Override Wod', format: '5 Rounds', numberedList: null }],
+        cow: null,
+      });
+      const wodId = `${overrideWeekId}-wod-0`;
+      await registerScheduledWeeksMock(page, [weekRow]);
+      let lastWodPatchBody = null;
+      await page.route('**/rest/v1/scheduled_wods*', (route) => {
+        if (route.request().method() !== 'PATCH') return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+        lastWodPatchBody = route.request().postDataJSON();
+        return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+      });
+
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissAlertIfAny(page);
+      await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.getByTestId('sidebar-content-library').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      await page.getByTestId('content-tab-weekly-releases').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      await page.getByTestId(`scheduled-week-toggle-${overrideWeekId}`).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      await page.getByTestId(`scheduled-wod-row-${wodId}`).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+
+      // Format "5 Rounds" is NOT an interval format -- default AUTOMATIC
+      // must read as "will show bullets."
+      const hintAutoBullets = await page.getByTestId('scheduled-wod-numbered-list-hint').innerText().catch(() => '');
+      record(
+        '[checkpoint6-tuneup1/admin-numbered-list-switch] AUTOMATIC starts selected and correctly describes a non interval format as bullets',
+        /will show bullets/i.test(hintAutoBullets),
+        JSON.stringify({ hintAutoBullets })
+      );
+
+      await page.getByTestId('scheduled-wod-numbered-list-on').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(200);
+      const hintForcedOn = await page.getByTestId('scheduled-wod-numbered-list-hint').innerText().catch(() => '');
+      await page.getByTestId('scheduled-wod-save').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      const patchAfterOn = lastWodPatchBody;
+      record(
+        '[checkpoint6-tuneup1/admin-numbered-list-switch] tapping ON updates the hint to "forced on" and saves numbered_list: true in a real PATCH',
+        /forced on/i.test(hintForcedOn) && patchAfterOn && patchAfterOn.numbered_list === true,
+        JSON.stringify({ hintForcedOn, patchAfterOn })
+      );
+
+      lastWodPatchBody = null;
+      await page.getByTestId('scheduled-wod-numbered-list-off').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(200);
+      const hintForcedOff = await page.getByTestId('scheduled-wod-numbered-list-hint').innerText().catch(() => '');
+      await page.getByTestId('scheduled-wod-save').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      const patchAfterOff = lastWodPatchBody;
+      record(
+        '[checkpoint6-tuneup1/admin-numbered-list-switch] tapping OFF updates the hint to "forced off" and saves numbered_list: false in a real PATCH, winning over an automatic rule that would otherwise say nothing (plain "5 Rounds")',
+        /forced off/i.test(hintForcedOff) && patchAfterOff && patchAfterOff.numbered_list === false,
+        JSON.stringify({ hintForcedOff, patchAfterOff })
+      );
+
+      lastWodPatchBody = null;
+      await page.getByTestId('scheduled-wod-numbered-list-auto').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(200);
+      await page.getByTestId('scheduled-wod-save').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      const patchAfterAuto = lastWodPatchBody;
+      record(
+        '[checkpoint6-tuneup1/admin-numbered-list-switch] switching back to AUTOMATIC and saving sends numbered_list: null, clearing the override entirely',
+        patchAfterAuto && patchAfterAuto.numbered_list === null,
+        JSON.stringify({ patchAfterAuto })
+      );
+
+      if (SCREENSHOT_DIR) {
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint6-tuneup1-admin-switch.png') }).catch(() => {});
+      }
+      await context.close();
+    }
+
+    // [checkpoint6-tuneup1/bulk-upload-numbered-list-column]: a real .xlsx
+    // with the new "Numbered List" column -- blank (automatic), YES
+    // (force on even for a non interval format), NO (force off even for a
+    // format that would auto detect as interval), and a deliberately
+    // invalid value (confirming a plain English problem is shown and the
+    // row still imports correctly on automatic, never blocking the whole
+    // import).
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await page.route('**/rest/v1/profiles*', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) })
+      );
+      const state = { weeks: [], nextId: 1 };
+      await registerScheduledImportStatefulMock(page, state);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissAlertIfAny(page);
+      await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.getByTestId('sidebar-content-library').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      await page.getByTestId('content-tab-weekly-releases').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      await page.getByTestId('scheduled-weeks-open-import').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+
+      const numberedFixtureWeekStart = thisWeekMonday().getTime() + 49 * 86400000;
+      const fixturePath = buildNumberedListImportFixtureXlsx(numberedFixtureWeekStart);
+      const [fileChooser] = await Promise.all([
+        page.waitForEvent('filechooser', { timeout: 5000 }),
+        page.getByTestId('scheduled-import-choose-file').click(),
+      ]);
+      await fileChooser.setFiles(fixturePath);
+      await page.waitForTimeout(700);
+
+      // The invalid "MAYBE" value must produce a plain English problem
+      // note in the preview -- it's visible, not a silent swallow -- as a
+      // real per WEEK problem row (not the file level globalProblems box),
+      // since parseNumberedListCell pushes into week.problems, exactly
+      // the same place every other per row problem in this parser lands.
+      const invalidValueFlagged = await page
+        .getByText(/isn.t a valid Numbered List value/i, { exact: false })
+        .first()
+        .isVisible()
+        .catch(() => false);
+      const problemsText = invalidValueFlagged
+        ? await page.getByText(/isn.t a valid Numbered List value/i, { exact: false }).first().innerText().catch(() => '')
+        : '';
+      const allFourRowsPreviewed =
+        (await page.getByText('CP6T1 Numbered Blank', { exact: false }).isVisible().catch(() => false)) &&
+        (await page.getByText('CP6T1 Numbered Yes', { exact: false }).isVisible().catch(() => false)) &&
+        (await page.getByText('CP6T1 Numbered No', { exact: false }).isVisible().catch(() => false)) &&
+        (await page.getByText('CP6T1 Numbered Invalid', { exact: false }).isVisible().catch(() => false));
+      record(
+        '[checkpoint6-tuneup1/bulk-upload-numbered-list-column] an invalid Numbered List value shows a plain English problem without blocking any of the 4 real rows from previewing',
+        invalidValueFlagged && allFourRowsPreviewed,
+        JSON.stringify({ invalidValueFlagged, problemsText, allFourRowsPreviewed })
+      );
+
+      await page.getByTestId('scheduled-import-confirm').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(800);
+
+      const writtenWeek = state.weeks[state.weeks.length - 1];
+      const byName = (n) => writtenWeek?.wods.find((w) => w.name === n);
+      const blankRow = byName('CP6T1 Numbered Blank');
+      const yesRow = byName('CP6T1 Numbered Yes');
+      const noRow = byName('CP6T1 Numbered No');
+      const invalidRow = byName('CP6T1 Numbered Invalid');
+      record(
+        '[checkpoint6-tuneup1/bulk-upload-numbered-list-column] every real value parses correctly and reaches the written row: blank/invalid -> null, YES -> true, NO -> false',
+        !!blankRow &&
+          blankRow.numberedList === null &&
+          !!yesRow &&
+          yesRow.numberedList === true &&
+          !!noRow &&
+          noRow.numberedList === false &&
+          !!invalidRow &&
+          invalidRow.numberedList === null,
+        JSON.stringify({
+          blankNumberedList: blankRow?.numberedList,
+          yesNumberedList: yesRow?.numberedList,
+          noNumberedList: noRow?.numberedList,
+          invalidNumberedList: invalidRow?.numberedList,
+        })
+      );
+
+      if (SCREENSHOT_DIR) {
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint6-tuneup1-bulk-upload-numbered.png') }).catch(() => {});
+      }
       await context.close();
     }
 

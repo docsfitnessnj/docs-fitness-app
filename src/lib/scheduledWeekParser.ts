@@ -144,6 +144,21 @@ function parseReleaseDateCell(value: unknown): number | null {
   return Number.isNaN(date.getTime()) ? null : date.getTime();
 }
 
+// CHECKPOINT 6 TUNE UP 1: Doc's own optional override for the numbered-vs-
+// bulleted movements list -- blank/missing means "let the automatic rule
+// decide from Format" (null); YES/Y/TRUE/1 forces numbers on; NO/N/FALSE/0
+// forces them off. Anything else non-blank is reported as a problem (so a
+// typo is never silently misread one way or the other) and still falls
+// back to automatic rather than guessing.
+function parseNumberedListCell(raw: string, rowLabel: string, problems: string[]): boolean | null {
+  const text = raw.trim().toLowerCase();
+  if (!text) return null;
+  if (['yes', 'y', 'true', '1'].includes(text)) return true;
+  if (['no', 'n', 'false', '0'].includes(text)) return false;
+  problems.push(`${rowLabel}: "${raw}" isn't a valid Numbered List value (use YES or NO). Left on automatic.`);
+  return null;
+}
+
 function splitMovements(text: string): string[] {
   return text
     .split(/\r?\n/)
@@ -234,6 +249,7 @@ function parseWodSheet(sheet: XLSX.WorkSheet, weeks: Map<number, ParsedWeekPrevi
       movements: splitMovements(row['movements'] ?? ''),
       videoUrl: row['video url'] ?? '',
       notes: row['notes'] ?? '',
+      numberedList: parseNumberedListCell(row['numbered list'] ?? '', rowLabel, week.problems),
     });
   });
 }

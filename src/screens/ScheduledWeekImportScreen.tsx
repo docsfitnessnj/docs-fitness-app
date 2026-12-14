@@ -92,9 +92,10 @@ export function ScheduledWeekImportScreen({ onBack, onImported }: Props) {
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
         <Text style={styles.intro}>
           Upload an .xlsx or .csv with a WODs sheet (Release date, Day, Workout name, Format, Format description,
-          Movements, Video URL, Notes) and/or a COWs sheet (Week of, Challenge name, Video URL, Scoring type,
-          Prescribed kettlebells, Workout, How to score, Finish note). Nothing is saved until you review the preview
-          below and confirm.
+          Movements, Video URL, Notes, Numbered List) and/or a COWs sheet (Week of, Challenge name, Video URL,
+          Scoring type, Prescribed kettlebells, Workout, How to score, Finish note). Numbered List is optional: leave
+          it blank to decide automatically from Format, or enter YES or NO to force it either way. Nothing is saved
+          until you review the preview below and confirm.
         </Text>
 
         <Pressable style={styles.chooseButton} onPress={handleChooseFile} testID="scheduled-import-choose-file">

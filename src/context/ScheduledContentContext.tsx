@@ -27,6 +27,12 @@ export type ScheduledWod = {
   movements: string[];
   videoUrl: string;
   notes: string;
+  // CHECKPOINT 6 TUNE UP 1: Doc's own manual numbered-list override for
+  // this one workout -- null/undefined (the default for every row that
+  // predates this column, and for a row saved before Doc ever touches the
+  // switch) means "let shouldNumberMovements() decide automatically from
+  // the format text"; true/false always wins over the automatic rule.
+  numberedList: boolean | null;
 };
 
 // Deliberately flatter than the local Content Library's own COW shape
@@ -107,6 +113,7 @@ type ScheduledWodRow = {
   movements: string[];
   video_url: string;
   notes: string;
+  numbered_list: boolean | null;
 };
 
 type ScheduledCowRow = {
@@ -145,6 +152,7 @@ function rowToWeek(row: ScheduledWeekRow): ScheduledWeek {
       movements: w.movements ?? [],
       videoUrl: w.video_url,
       notes: w.notes,
+      numberedList: w.numbered_list,
     })),
     cow: cowRow
       ? {
@@ -163,7 +171,7 @@ function rowToWeek(row: ScheduledWeekRow): ScheduledWeek {
 
 const SELECT =
   'id, week_start_date, release_at, released_at, ' +
-  'scheduled_wods(id, day_of_week, name, format, format_description, movements, video_url, notes), ' +
+  'scheduled_wods(id, day_of_week, name, format, format_description, movements, video_url, notes, numbered_list), ' +
   'scheduled_cows(id, name, video_url, scoring_type, kettlebells, the_work, the_catch, finish_note)';
 
 // ACCESS ROUND: an account without full content access now gets back an
@@ -208,6 +216,7 @@ function overlaySafeNames(weeks: ScheduledWeek[], safeWods: SafeWodName[], safeC
         movements: [],
         videoUrl: '',
         notes: '',
+        numberedList: null,
       }));
 
     let cow = week.cow;
@@ -421,6 +430,7 @@ export function ScheduledContentProvider({ children }: { children: React.ReactNo
                   movements: wod.movements,
                   video_url: wod.videoUrl,
                   notes: wod.notes,
+                  numbered_list: wod.numberedList ?? null,
                 }))
               );
               if (wodsErr) {
@@ -456,6 +466,7 @@ export function ScheduledContentProvider({ children }: { children: React.ReactNo
         if (input.videoUrl !== undefined) patch.video_url = input.videoUrl;
         if (input.notes !== undefined) patch.notes = input.notes;
         if (input.dayOfWeek !== undefined) patch.day_of_week = input.dayOfWeek;
+        if (input.numberedList !== undefined) patch.numbered_list = input.numberedList;
         const { error: err } = await supabase.from('scheduled_wods').update(patch).eq('id', wodId);
         if (err) throw err;
         refetch();
@@ -470,6 +481,7 @@ export function ScheduledContentProvider({ children }: { children: React.ReactNo
           movements: input.movements,
           video_url: input.videoUrl,
           notes: input.notes,
+          numbered_list: input.numberedList ?? null,
         });
         if (err) throw err;
         refetch();
