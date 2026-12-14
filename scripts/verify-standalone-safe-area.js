@@ -27463,21 +27463,35 @@ async function run() {
   // such filter, and would have genuinely gotten every booking back, the
   // same way real Postgres RLS would legitimately hand an admin session).
   {
-    // offsetToWeekday(1) || 7 -- the exact SATURDAY_OFFSET-style fallback
-    // this file already established elsewhere: a plain offsetToWeekday(1)
-    // can resolve to 0 (today) if the suite happens to run ON a real
-    // Monday, and this fixture's own fixed 5:30am clock time then falls
-    // outside AdminRosterScreen's own "upcoming" window the moment "now"
-    // (whatever time of day the suite actually runs) is past 6:30am --
-    // confirmed directly: a real Monday-afternoon run of this exact block
-    // put the session roughly 12 hours in the past, which the roster's
-    // own `startAt >= now - 1hr` filter correctly excludes, and
-    // roster-class-sess-admin-view was never rendered at all. Pushing a
-    // full week out whenever today already IS the target weekday removes
-    // the whole class of flakiness -- DayPanel's own date-strip half of
-    // this check has no such "not in the past" requirement and is
-    // unaffected either way.
-    const sharedOffset = offsetToWeekday(1) || 7;
+    // offsetToWeekday(1) -- a plain "days until next Monday" can resolve to
+    // 0 (today) if the suite happens to run ON a real Monday, and this
+    // fixture's own fixed 5:30am clock time then falls outside
+    // AdminRosterScreen's own "upcoming" window the moment "now" (whatever
+    // time of day the suite actually runs) is past 6:30am -- confirmed
+    // directly: a real Monday-afternoon run of this exact block put the
+    // session roughly 12 hours in the past, which the roster's own
+    // `startAt >= now - 1hr` filter correctly excludes, and
+    // roster-class-sess-admin-view was never rendered at all. A first fix
+    // attempt pushed a flat 7 days out whenever today already IS the
+    // target weekday (the SATURDAY_OFFSET-style fallback this file already
+    // established elsewhere) -- but `dateAtOffsetDays(7, 5, 30)` forces the
+    // clock to exactly 5:30am on day+7, and when "now" (the real run time)
+    // is itself earlier than 5:30am, the elapsed interval from now to that
+    // forced timestamp is MORE than a flat 7*24h, tipping it just past
+    // AdminRosterScreen's own exact 168-hour ROSTER_DAYS_AHEAD_MS cutoff --
+    // confirmed directly: a run at 00:54am landed the session 172.6 hours
+    // out, past the 168-hour window, and the roster card never rendered
+    // ("No classes scheduled in the next 7 days."). A flat `|| 6` fixes
+    // that margin but lands on a Sunday, which schedule.ts's own
+    // rowsForWeekdayIndex() never returns MWF_ROWS for -- breaking
+    // DayPanel's own sign-up button for the mwf-530a class entirely.
+    // offsetToWeekday(3) (the next real Wednesday) is the fallback that
+    // satisfies both constraints at once: it's always a genuine Mon/Wed/Fri
+    // day (so the schedule half's own sign-up button still renders), and
+    // at most 2 days out plus a 5:30am forced clock gives well over 100
+    // hours of margin against the 168-hour roster cutoff regardless of
+    // what time of day the suite runs.
+    const sharedOffset = offsetToWeekday(1) || offsetToWeekday(3);
     const sharedSession = makeSessionFixture({
       id: 'sess-admin-view',
       classKey: 'mwf-530a',
@@ -31906,10 +31920,15 @@ async function run() {
     page.on('console', (msg) => {
       if (msg.type() === 'error') consoleErrorsC5.push(msg.text());
     });
+    await setupMocks(page, USER_ID);
+    // Registered AFTER setupMocks, not before -- Playwright tries the
+    // LAST-registered matching route first, so this is what actually
+    // overrides setupMocks's own generic catch-all 200 for this one path
+    // (the exact ordering convention this file already established
+    // elsewhere, e.g. the subscriptions-fetch-failure check above).
     await page.route('**/rest/v1/group_chat_reads*', (route) =>
       route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: 'simulated failure' }) })
     );
-    await setupMocks(page, USER_ID);
     await seedSignedInSession(page, USER_ID);
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(900);
