@@ -6,6 +6,15 @@ export type DayWod = {
   // rather than invented, so WorkoutVideoBreakdown correctly shows
   // nothing until a real video URL is actually added here.
   videoUrl?: string;
+  // CHECKPOINT 6: Doc's workout form already holds these for every real
+  // workout (a scheduled-system ScheduledWod or a local ContentWorkout) --
+  // the member screen used to drop them on the floor. None of the 5 legacy
+  // WEEKDAY_WODS entries above carry any of these (they predate the real
+  // form), so they're optional here, never invented for a workout that
+  // genuinely has none.
+  format?: string;
+  formatDescription?: string;
+  notes?: string;
 };
 
 // Monday-Friday workouts only — Saturday (Steady State Saturday) and Sunday
@@ -207,4 +216,26 @@ export function parseMoveRow(move: string): { reps?: string; name: string } {
   const match = move.match(/^(\d[\w:+/-]*)\s+(.+)/);
   if (match) return { reps: match[1], name: match[2] };
   return { name: move };
+}
+
+// CHECKPOINT 6: a line Doc writes for her own records at the top of a
+// workout's NOTES, e.g. "Doc's WOD: 3/3/25 Strength" or, with the curly
+// apostrophe her own keyboard actually types, "Doc’s WOD: 3/3/25 Strength"
+// -- an old dated label for Doc, never meant for a member to read. Case
+// insensitive on purpose: the rule is "a line that starts with this label,"
+// never "a line that starts with this exact casing."
+const DOC_WOD_LABEL_LINE = /^doc['’]s wod:/i;
+
+// Doc's own NOTES text, word for word, with its own line breaks kept --
+// minus any line matching the label above. Never touches any other line,
+// including "Building Basic Strength" or the full "Execution:" text that
+// follows it in the real seed data. If removing the label line leaves a
+// blank line (or several) at the very top, those collapse away too, so a
+// member's first visible line is always real content, never an empty gap.
+export function filterWodNotesForMembers(notes: string | undefined): string {
+  if (!notes) return '';
+  const lines = notes.split('\n').filter((line) => !DOC_WOD_LABEL_LINE.test(line.trim()));
+  let start = 0;
+  while (start < lines.length && lines[start].trim() === '') start++;
+  return lines.slice(start).join('\n');
 }

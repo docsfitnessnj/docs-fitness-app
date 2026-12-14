@@ -8,16 +8,16 @@ import { LockedDayCard } from '../components/LockedDayCard';
 import { ScheduledReleaseCountdown } from '../components/ScheduledReleaseCountdown';
 import { LogResultsModal } from '../components/LogResultsModal';
 import { WorkoutVideoBreakdown } from '../components/WorkoutVideoBreakdown';
-import { TappableMovementText } from '../components/movement/TappableMovementText';
+import { MovementLookupList } from '../components/movement/MovementLookupList';
 import { useMembership } from '../context/MembershipContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
 import { useWorkoutLog } from '../context/WorkoutLogContext';
 import {
+  filterWodNotesForMembers,
   formatFullDate,
   getWeekFromMonday,
   isDayWodUnlocked,
   isSameDay,
-  parseMoveRow,
   STEADY_STATE_SATURDAY_KEY,
   STEADY_STATE_SATURDAY_NAME,
   SUNDAY_SETUP_NAME,
@@ -36,24 +36,6 @@ import {
   useWeekdayWod,
 } from '../lib/weekendContent';
 import { colors, fonts } from '../theme';
-
-function CowDayCard() {
-  return (
-    <View style={styles.card}>
-      <View style={styles.cardBody}>
-        <Text style={styles.cowDayLabel}>IT'S COW DAY</Text>
-        <Text style={styles.cowDayText}>This week's Challenge of the Week is open all week. Drop in and post your score.</Text>
-        <Pressable
-          style={styles.cowDayButton}
-          onPress={() => navigateToTab('DocsCows')}
-          testID="wods-go-to-cow"
-        >
-          <Text style={styles.cowDayButtonText}>GO TO THIS WEEK'S COW</Text>
-        </Pressable>
-      </View>
-    </View>
-  );
-}
 
 function RestDay() {
   return (
@@ -138,6 +120,18 @@ export default function DocsWodsScreen() {
   const revealedTomorrow = useTomorrowsWorkoutHidden(selectedDay);
   const isSaturday = selectedDay.weekendKind === 'saturday';
   const isSunday = selectedDay.weekendKind === 'sunday';
+
+  // CHECKPOINT 6, item 4: landing on COW day goes straight to the DOC'S
+  // COWS tab -- never the in-between "IT'S COW DAY" card. Tapping the
+  // date strip's own COW cell is intercepted before selectedIndex ever
+  // changes (see handleSelectDay below), but the selected day can still
+  // resolve to COW day by default (e.g. "today" is Wednesday) -- this
+  // effect closes that path too, so the card is unreachable either way.
+  useEffect(() => {
+    if (isCowDay && cowsAccess) {
+      navigateToTab('DocsCows');
+    }
+  }, [isCowDay, cowsAccess]);
   const saturdayContent = useSteadyStateSaturday(selectedDay.date);
   const sundaySetup = useSundaySetup(selectedDay.date);
   const dayKey = wod?.key ?? (isSaturday ? STEADY_STATE_SATURDAY_KEY : `rest-${selectedIndex}`);
@@ -165,6 +159,16 @@ export default function DocsWodsScreen() {
     }
   };
 
+  // CHECKPOINT 6, item 4: tapping the COW day cell in the date strip goes
+  // straight to the DOC'S COWS tab instead of ever selecting it here.
+  const handleSelectDay = (index: number) => {
+    if (isCowDayFor(week[index], scheduledCurrentWeek)) {
+      navigateToTab('DocsCows');
+      return;
+    }
+    setSelectedIndex(index);
+  };
+
   return (
     <ScreenContainer>
       {writeError && (
@@ -175,7 +179,7 @@ export default function DocsWodsScreen() {
       <DateStrip
         week={week}
         selectedIndex={selectedIndex}
-        onSelect={setSelectedIndex}
+        onSelect={handleSelectDay}
         isUnlocked={isUnlocked}
         isCompleted={(index) => {
           const d = week[index];
@@ -189,9 +193,7 @@ export default function DocsWodsScreen() {
       <ScheduledReleaseCountdown />
 
       {isCowDay ? (
-        cowsAccess ? (
-          <CowDayCard />
-        ) : (
+        cowsAccess ? null : (
           <LockedDayCard
             line="WEDNESDAY · DOC'S COW"
             body="One challenge. One leaderboard. Every week."
@@ -223,19 +225,32 @@ export default function DocsWodsScreen() {
 
                 <View style={styles.divider} />
 
-                {wod.moves.map((move, index) => {
-                  const parsed = parseMoveRow(move);
-                  return (
-                    <View key={index} style={styles.wodRow}>
-                      <TappableMovementText
-                        style={styles.wodRowText}
-                        text={parsed.name}
-                        onOpenMovement={(movementId) => openMovementVault(movementId, 'WORKOUT')}
-                      />
-                      {parsed.reps ? <Text style={styles.wodRowReps}>{parsed.reps}</Text> : null}
-                    </View>
-                  );
-                })}
+                {(!!wod.format || !!wod.formatDescription || wod.moves.length > 0) && (
+                  <View style={styles.bodySection}>
+                    <Text style={styles.sectionHeading}>WORKOUT</Text>
+                    {!!wod.format && <Text style={[styles.bodyText, styles.bodyTextBold]}>{wod.format}</Text>}
+                    {!!wod.formatDescription && (
+                      <Text style={[styles.bodyText, !!wod.format && styles.bodyTextSpaced]}>{wod.formatDescription}</Text>
+                    )}
+                    {wod.moves.length > 0 && (
+                      <View style={styles.moveList}>
+                        {wod.moves.map((move, index) => (
+                          <View key={index} style={styles.moveLineRow}>
+                            <View style={styles.moveLineDot} />
+                            <Text style={styles.moveLineText}>{move}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    )}
+                  </View>
+                )}
+
+                {!!filterWodNotesForMembers(wod.notes) && (
+                  <View style={styles.bodySection}>
+                    <Text style={styles.sectionHeading}>HOW TO DO IT</Text>
+                    <Text style={styles.bodyText}>{filterWodNotesForMembers(wod.notes)}</Text>
+                  </View>
+                )}
 
                 <View style={styles.buttonRow}>
                   <Pressable
@@ -251,6 +266,8 @@ export default function DocsWodsScreen() {
                     <Text style={styles.logButtonText}>LOG RESULTS</Text>
                   </Pressable>
                 </View>
+
+                <MovementLookupList movements={wod.moves} returnLabel="WORKOUT" testIDPrefix="wods-lookup" />
 
                 <Pressable
                   style={styles.lookupButton}
@@ -278,20 +295,38 @@ export default function DocsWodsScreen() {
                 <WorkoutVideoBreakdown videoUrl={saturdayContent.videoUrl} name={saturdayContent.title} />
                 <Text style={styles.cardHeadline}>{saturdayContent.title}</Text>
                 <View style={styles.divider} />
-                <Text style={styles.weekendDescription}>{saturdayContent.description}</Text>
-                {saturdayContent.movements.map((move, index) => {
-                  const parsed = parseMoveRow(move);
-                  return (
-                    <View key={index} style={styles.wodRow}>
-                      <TappableMovementText
-                        style={styles.wodRowText}
-                        text={parsed.name}
-                        onOpenMovement={(movementId) => openMovementVault(movementId, 'WORKOUT')}
-                      />
-                      {parsed.reps ? <Text style={styles.wodRowReps}>{parsed.reps}</Text> : null}
-                    </View>
-                  );
-                })}
+
+                {(!!saturdayContent.format || !!saturdayContent.description || saturdayContent.movements.length > 0) && (
+                  <View style={styles.bodySection}>
+                    <Text style={styles.sectionHeading}>WORKOUT</Text>
+                    {!!saturdayContent.format && (
+                      <Text style={[styles.bodyText, styles.bodyTextBold]}>{saturdayContent.format}</Text>
+                    )}
+                    {!!saturdayContent.description && (
+                      <Text style={[styles.bodyText, !!saturdayContent.format && styles.bodyTextSpaced]}>
+                        {saturdayContent.description}
+                      </Text>
+                    )}
+                    {saturdayContent.movements.length > 0 && (
+                      <View style={styles.moveList}>
+                        {saturdayContent.movements.map((move, index) => (
+                          <View key={index} style={styles.moveLineRow}>
+                            <View style={styles.moveLineDot} />
+                            <Text style={styles.moveLineText}>{move}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    )}
+                  </View>
+                )}
+
+                {!!filterWodNotesForMembers(saturdayContent.notes) && (
+                  <View style={styles.bodySection}>
+                    <Text style={styles.sectionHeading}>HOW TO DO IT</Text>
+                    <Text style={styles.bodyText}>{filterWodNotesForMembers(saturdayContent.notes)}</Text>
+                  </View>
+                )}
+
                 <View style={styles.buttonRow}>
                   <Pressable
                     style={[styles.completeButton, isComplete && styles.completeButtonDone]}
@@ -306,6 +341,21 @@ export default function DocsWodsScreen() {
                     <Text style={styles.logButtonText}>LOG RESULTS</Text>
                   </Pressable>
                 </View>
+
+                <MovementLookupList
+                  movements={saturdayContent.movements}
+                  returnLabel="WORKOUT"
+                  testIDPrefix="wods-lookup-sat"
+                />
+
+                <Pressable
+                  style={styles.lookupButton}
+                  onPress={() => openMovementVault()}
+                  testID="lookup-movement-sat"
+                >
+                  <Ionicons name="play-circle-outline" size={16} color={colors.textMuted} />
+                  <Text style={styles.lookupButtonText}>LOOK UP A MOVEMENT</Text>
+                </Pressable>
               </>
             ) : (
               <>
@@ -435,25 +485,54 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
     marginTop: 8,
   },
-  wodRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.hairline,
+  // CHECKPOINT 6: the WORKOUT/HOW TO DO IT body sections, matching the
+  // COW card's own sectionHeading/bodyText visual language exactly (see
+  // DocsCowsScreen's ChallengeHero) -- a bold caps green label, then plain
+  // body text, no right side reps column and no inline tappable links.
+  bodySection: {
+    marginTop: 16,
   },
-  wodRowText: {
+  sectionHeading: {
+    color: colors.greenDeep,
+    fontFamily: fonts.labelBold,
+    fontSize: 13,
+    letterSpacing: 1,
+    marginBottom: 8,
+  },
+  bodyText: {
+    color: colors.text,
+    fontFamily: fonts.body,
+    fontSize: 16,
+    lineHeight: 22,
+  },
+  bodyTextBold: {
+    fontFamily: fonts.bodyBold,
+  },
+  bodyTextSpaced: {
+    marginTop: 4,
+  },
+  moveList: {
+    marginTop: 10,
+    gap: 6,
+  },
+  moveLineRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  moveLineDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    marginTop: 9,
+    backgroundColor: colors.textMuted,
+  },
+  moveLineText: {
     flex: 1,
     color: colors.text,
     fontFamily: fonts.bodyMedium,
-    fontSize: 17,
-  },
-  wodRowReps: {
-    color: colors.green,
-    fontFamily: fonts.labelBold,
-    fontSize: 15,
-    marginLeft: 12,
+    fontSize: 16,
+    lineHeight: 22,
   },
   buttonRow: {
     flexDirection: 'row',
@@ -505,32 +584,6 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontFamily: fonts.labelSemiBold,
     fontSize: 12,
-    letterSpacing: 1,
-  },
-  cowDayLabel: {
-    color: colors.gold,
-    fontFamily: fonts.labelSemiBold,
-    fontSize: 13,
-    letterSpacing: 1,
-  },
-  cowDayText: {
-    color: colors.text,
-    fontFamily: fonts.body,
-    fontSize: 15,
-    lineHeight: 21,
-    marginTop: 10,
-    marginBottom: 16,
-  },
-  cowDayButton: {
-    backgroundColor: colors.green,
-    borderRadius: 10,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  cowDayButtonText: {
-    color: colors.goldBright,
-    fontFamily: fonts.labelBold,
-    fontSize: 13,
     letterSpacing: 1,
   },
 });

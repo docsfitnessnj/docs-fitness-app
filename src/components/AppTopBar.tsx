@@ -37,6 +37,13 @@ type Props = {
   // Web-only hidden diagnostic tool (see DebugOverlay.web.tsx). Undefined
   // on native, where the wordmark press handler below simply no-ops.
   onOpenDebugOverlay?: () => void;
+  // CHECKPOINT 6, item 5 -- swaps the top left hamburger icon for a back
+  // arrow while true, only ever passed true on the DOC'S COWS tab and only
+  // when it was reached from somewhere other than its own tab button (see
+  // docsCowsBackOrigin.ts). Every other tab always leaves this false, so
+  // the hamburger icon is the only thing that ever renders there.
+  showBackButton?: boolean;
+  onBackPress?: () => void;
 };
 
 // 5 taps on the wordmark within 2s opens the debug overlay -- deliberately
@@ -54,6 +61,8 @@ export function AppTopBar({
   onOpenGroupChat,
   onOpenNotifications,
   onOpenDebugOverlay,
+  showBackButton,
+  onBackPress,
 }: Props) {
   const { unreadCount } = useGroupChatUnread();
   const { unreadCount: notificationUnreadCount } = useNotifications();
@@ -86,9 +95,15 @@ export function AppTopBar({
           source of the real inset. See AGENTS.md. */}
       <SafeAreaTopFill backgroundColor={colors.card} />
       <View style={styles.bar}>
-        <AppPressable onPress={onOpenSidebar} hitSlop={8} style={styles.iconButton} testID="open-sidebar">
-          <Ionicons name="menu-outline" size={24} color={colors.text} />
-        </AppPressable>
+        {showBackButton && onBackPress ? (
+          <AppPressable onPress={onBackPress} hitSlop={8} style={styles.iconButton} testID="docs-cows-back">
+            <Ionicons name="arrow-back" size={24} color={colors.text} />
+          </AppPressable>
+        ) : (
+          <AppPressable onPress={onOpenSidebar} hitSlop={8} style={styles.iconButton} testID="open-sidebar">
+            <Ionicons name="menu-outline" size={24} color={colors.text} />
+          </AppPressable>
+        )}
 
         <View style={styles.titleWrap}>
           <AppPressable onPress={handleWordmarkPress} style={styles.titleRow} testID="app-wordmark">

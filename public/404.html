@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Doc's Fitness</title>
+    <script type="text/javascript">
+      // CHECKPOINT 6, item 6 -- GitHub Pages serves this file for ANY path it
+      // doesn't recognize, which is every deep link this app now gives its
+      // own screens (so refreshing on, say, /docs-fitness-app/trophy-case
+      // lands here instead of the real app). This is the standard
+      // "spa-github-pages" fix (https://github.com/rafgraph/spa-github-pages):
+      // encode the real path into a query string GitHub Pages WILL serve
+      // (index.html with a query string is a real file), then let the matching
+      // decode script at the very top of index.html's own head turn it back
+      // into the real path before the app ever reads it.
+      //
+      // pathSegmentsToKeep = 1 keeps exactly "/docs-fitness-app", matching
+      // app.json's own baseUrl -- everything after that one segment is the
+      // app's own internal path and gets encoded.
+      var pathSegmentsToKeep = 1;
+
+      var l = window.location;
+      l.replace(
+        l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') +
+        l.pathname.split('/').slice(0, 1 + pathSegmentsToKeep).join('/') + '/?/' +
+        l.pathname.slice(1).split('/').slice(pathSegmentsToKeep).join('/').replace(/&/g, '~and~') +
+        (l.search ? '&' + l.search.slice(1).replace(/&/g, '~and~') : '') +
+        l.hash
+      );
+    </script>
+  </head>
+  <body></body>
+</html>
