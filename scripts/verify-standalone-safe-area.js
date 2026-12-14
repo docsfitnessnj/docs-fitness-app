@@ -31131,16 +31131,27 @@ async function run() {
   {
     const migrationText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migration_058.sql'), 'utf8');
     const setupText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'setup.sql'), 'utf8');
+    // The {0,80} budget a first draft of this regex used was measured
+    // too narrow for a real run: this app's own house style always
+    // explains WHY a line of SQL is unconditional with a real prose
+    // comment sitting directly above it (344 real characters in
+    // migration_058.sql, 280 in setup.sql), the same class of too-tight-
+    // a-budget bug this file's own AGENTS.md writeup has already
+    // documented more than once. Widened to a generous {0,600}, measured
+    // against the real files before trusting it, rather than guessed at.
     const enqueuePushShapeRegex =
-      /if p_actor_user_id is not null and p_actor_user_id = p_user_id then\s*\n\s*return;\s*\n\s*end if;[\s\S]{0,80}insert into public\.notifications[\s\S]{0,250}on conflict \(user_id, dedupe_key\) do nothing;[\s\S]{0,250}if p_pref_key is not null then/;
+      /if p_actor_user_id is not null and p_actor_user_id = p_user_id then\s*\n\s*return;\s*\n\s*end if;[\s\S]{0,600}insert into public\.notifications[\s\S]{0,250}on conflict \(user_id, dedupe_key\) do nothing;[\s\S]{0,250}if p_pref_key is not null then/;
     const migrationEnqueuePushCorrect = enqueuePushShapeRegex.test(migrationText);
     const setupEnqueuePushCorrect = enqueuePushShapeRegex.test(setupText);
     // "enqueue_push stays the single, backend-only choke point" -- still
     // revoked from authenticated, still granted only to service_role,
     // exactly as Checkpoint 5 established and this round's own top
-    // comment re-states.
+    // comment re-states. enqueue_push's own real parameter list (the
+    // function signature the revoke statement repeats) is 71 real
+    // characters, past a first draft's own {0,40} budget -- measured
+    // directly before widening, not guessed at.
     const stillNeverGrantedToAuthenticated =
-      /revoke execute on function public\.enqueue_push[\s\S]{0,40}from authenticated/.test(migrationText);
+      /revoke execute on function public\.enqueue_push[\s\S]{0,120}from authenticated/.test(migrationText);
     record(
       '[notifications/enqueue-push-unconditional-static] enqueue_push (migration_058.sql and setup.sql) inserts into notifications right after the self-notify check and strictly before the push_prefs check -- a member\'s own switch for a type never hides it from their inbox, only from push itself -- and the function is still revoked from authenticated',
       migrationEnqueuePushCorrect && setupEnqueuePushCorrect && stillNeverGrantedToAuthenticated,
@@ -31186,9 +31197,17 @@ async function run() {
     const columnDropped = /alter table public\.profiles drop column if exists unread_notification_count;/.test(migrationText);
     const resetFnDropped = /drop function if exists public\.reset_unread_notification_count\(\);/.test(migrationText);
     // setup.sql is a from-scratch install, so there's no column/function
-    // to drop there at all -- confirmed absent, never dropped.
-    const setupNeverCreatesColumn = !/unread_notification_count/.test(setupText);
-    const setupNeverCreatesResetFn = !/reset_unread_notification_count/.test(setupText);
+    // to drop there at all -- confirmed absent, never dropped. A bare
+    // substring test over the real file collides with this house's own
+    // prose comments explaining the removal ("unread_notification_count
+    // increment block is gone...") and, without a word boundary, with
+    // the real new unread_notification_counts_for function's own name --
+    // strip -- line comments first, then require a real word boundary
+    // right after "count" (never matching the "s_for" suffix).
+    const stripSqlComments = (s) => s.split('\n').map((line) => line.replace(/--.*$/, '')).join('\n');
+    const setupCodeOnly = stripSqlComments(setupText);
+    const setupNeverCreatesColumn = !/unread_notification_count\b/.test(setupCodeOnly);
+    const setupNeverCreatesResetFn = !/reset_unread_notification_count\(/.test(setupCodeOnly);
     record(
       '[notifications/old-counter-dropped-static] profiles.unread_notification_count and reset_unread_notification_count() are dropped outright by migration_058.sql, and setup.sql (a fresh install) never creates either at all',
       columnDropped && resetFnDropped && setupNeverCreatesColumn && setupNeverCreatesResetFn,
@@ -31218,13 +31237,24 @@ async function run() {
 
     const sendPushText = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'send-push', 'index.ts'), 'utf8');
     const callsNewRpc = /unread_notification_counts_for/.test(sendPushText);
-    const neverTouchesOldColumn = !/unread_notification_count\b(?!s_for)/.test(sendPushText);
+    // This file's own top-of-function comment block legitimately names
+    // "profiles.unread_notification_count" by way of explaining why it's
+    // no longer read -- strip // line comments first, so this check only
+    // ever looks at real code, the identical rule this house's own dash
+    // sweeps already apply to code comments vs. real copy.
+    const stripTsLineComments = (s) => s.split('\n').map((line) => line.replace(/\/\/.*$/, '')).join('\n');
+    const sendPushCodeOnly = stripTsLineComments(sendPushText);
+    const neverTouchesOldColumn = !/unread_notification_count\b(?!s_for)/.test(sendPushCodeOnly);
     // Same position in the flow Checkpoint 3 Tune Up 1 already established
     // -- strictly after the PUSH TEST MODE reroute has already decided who
-    // the real, final recipients are.
+    // the real, final recipients are. A bare indexOf('unread_notification_
+    // counts_for') finds the SAME top-of-file comment's own mention first,
+    // well before the reroute decision -- the real CALL SITE is the one
+    // thing that can only ever appear once, so anchor on that exact
+    // expression instead of the bare function name.
     const readsAfterReroute = (() => {
       const rerouteIdx = sendPushText.indexOf("mode === 'test' && !targetIsAdmin");
-      const lookupIdx = sendPushText.indexOf('unread_notification_counts_for');
+      const lookupIdx = sendPushText.indexOf("admin.rpc('unread_notification_counts_for'");
       return rerouteIdx !== -1 && lookupIdx !== -1 && lookupIdx > rerouteIdx;
     })();
     record(
@@ -31391,8 +31421,17 @@ async function run() {
 
     // Item 4: DOC'S COWS carries a small dot while n-cow (type new_cow) is
     // still unread; YOUR WORKOUTS does not, since no new_wod row exists.
-    const cowDotVisibleBefore = await page.getByTestId('tab-unread-dot-DocsCows').isVisible().catch(() => false);
-    const wodDotVisibleBefore = await page.getByTestId('tab-unread-dot-DocsWods').isVisible().catch(() => false);
+    // TabIcon's own icon renders twice per tab -- react-navigation bottom-
+    // tabs crossfades the active/inactive tint by invoking tabBarIcon
+    // separately for each, so both testIDs genuinely exist twice in the
+    // DOM at once (the exact, already-established shape the pre-existing
+    // [access/cow-tab-lock-badge] check already scopes around with its
+    // own .first()). An unscoped isVisible() throws a Playwright strict-
+    // mode violation here, silently swallowed by .catch(() => false) into
+    // a false negative -- confirmed directly via a standalone repro
+    // before trusting this, not guessed at.
+    const cowDotVisibleBefore = await page.getByTestId('tab-unread-dot-DocsCows').first().isVisible().catch(() => false);
+    const wodDotVisibleBefore = await page.getByTestId('tab-unread-dot-DocsWods').first().isVisible().catch(() => false);
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `notifications-tab-dot-${label}.png`) }).catch(() => {});
     record(
       `[notifications/tab-dot-shown-${label}] at ${viewport.width}x${viewport.height}, the DOC'S COWS tab carries a dot while its own unread new_cow notification exists, and YOUR WORKOUTS does not (no unread new_wod row in this fixture)`,
@@ -31438,7 +31477,7 @@ async function run() {
     // real markTypeRead('new_cow') effect -- confirmed both by the real
     // RPC call and by the dot genuinely disappearing.
     await page.waitForTimeout(400);
-    const cowDotVisibleAfter = await page.getByTestId('tab-unread-dot-DocsCows').isVisible().catch(() => false);
+    const cowDotVisibleAfter = await page.getByTestId('tab-unread-dot-DocsCows').first().isVisible().catch(() => false);
     record(
       `[notifications/tab-dot-clears-on-visit-${label}] visiting DOC'S COWS called mark_notifications_of_type_read('new_cow') and the tab's own dot is gone afterward`,
       mock.markTypeReadCalls.includes('new_cow') && !cowDotVisibleAfter,
