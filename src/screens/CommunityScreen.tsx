@@ -43,7 +43,7 @@ import { useClassBooking } from '../lib/useClassBooking';
 import { openMemberships } from '../lib/membershipsModal';
 import { consumePilatesBookingIntent, hasPilatesBookingIntent } from '../lib/pilatesDeepLink';
 import { isCowDayFor, releasedWeekMonday } from '../lib/weekendContent';
-import { openCommunityDay, useCommunityOpenDay } from '../lib/weekDayDetail';
+import { closeCommunityDay, openCommunityDay, useCommunityOpenDay } from '../lib/weekDayDetail';
 import { useIsDesktop } from '../lib/responsive';
 import { colors, fonts } from '../theme';
 
@@ -626,8 +626,37 @@ export default function CommunityScreen() {
   // anything by itself, Wednesday/COW included (replacing CHECKPOINT 6
   // item 4's own navigate-away-to-DocsCows behavior entirely). Opening a
   // day is exclusively a THIS WEEK list row tap, handled below.
+  //
+  // CHECKPOINT 6 TUNE UP 3, item 1: that's still true while NOTHING is
+  // open -- but once a workout or the COW IS open (communityOpenDay
+  // non-null), the date strip instead swaps the open detail to match,
+  // staying on the workout screen rather than getting stuck on whichever
+  // day was opened first. `communityOpenDay`/`monday`/`closeCommunityDay`
+  // are all declared further down this component, but that's fine here:
+  // this closure is only ever invoked later, in response to a real tap,
+  // by which point this render's full body (and every one of those
+  // bindings) has already run.
+  //
+  // weekdayKeyForDate returns null for Saturday, Sunday, or any date
+  // outside THIS WEEK's own Mon-Fri span (e.g. a booking-strip date from
+  // a different week) -- none of those have a THIS WEEK row to swap to,
+  // so item 4 applies: close back to the list, which (via the existing,
+  // untouched highlightedKey computation below, now driven by the
+  // setSelectedIndex call right above) highlights exactly the same way a
+  // tap on the list view already would.
+  //
+  // Swapping to a REAL weekday key never skips the access check (item 5)
+  // -- WeekDayDetail's own wodUnlocked prop (recomputed fresh for
+  // whichever index is now open) and DocsCowsContent's own internal
+  // cowsAccess gate are exactly "the existing gate," reused unmodified;
+  // a locked day simply renders its own LockedDayCard in place instead of
+  // the real workout, never a bypass.
   const handleSelectDay = (index: number) => {
     setSelectedIndex(index);
+    if (!communityOpenDay) return;
+    const key = weekdayKeyForDate(days[index]?.date ?? new Date(0), monday);
+    if (key) openCommunityDay(key);
+    else closeCommunityDay();
   };
 
   // THIS WEEK's own list always shows the current released week's real

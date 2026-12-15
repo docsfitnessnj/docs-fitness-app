@@ -33455,6 +33455,437 @@ async function run() {
       );
     }
 
+    // CHECKPOINT 6 TUNE UP 3: a real iPhone test of TUNE UP 2 (back
+    // buttons, tap-to-highlight-no-jump) loved both -- the one remaining
+    // bug it found was that once a workout or the COW was actually open,
+    // tapping a DIFFERENT day in the date strip did nothing at all; the
+    // screen stayed stuck on whichever day was opened first. The fix
+    // lives entirely inside handleSelectDay in both
+    // CommunityScreen.tsx/DocsWodsScreen.tsx: while nothing is open, a
+    // date-strip tap is still TUNE UP 2's own, completely unchanged
+    // highlight-only behavior; the instant a day IS open, the same tap
+    // instead calls the exact same openCommunityDay/openDocsWodsDay
+    // module-ref setter the list's own row-tap already uses, swapping
+    // the open detail to match -- staying on the workout screen, never
+    // getting stuck. Wednesday/the COW is swapped to the identical way
+    // (WeekDayDetail's own isCowDay branch), and a day with no THIS WEEK
+    // row at all (Saturday/Sunday) closes back to the list via
+    // closeCommunityDay/closeDocsWodsDay, with the resulting highlight
+    // computed by the exact same, untouched logic the list view's own
+    // fallback already uses -- "the same as a tap on the list view"
+    // literally, since Saturday has no row to highlight either way.
+    //
+    // This suite's own screenshot sequence follows the brief's literal
+    // order (open Tuesday, tap Wednesday, tap Thursday, tap Saturday,
+    // then back arrow) -- but Saturday's own tap already closes the
+    // detail per item 4, leaving no back arrow left to tap right after
+    // it. The final required screenshot therefore reopens Thursday (the
+    // day the swap sequence most recently landed on, still a real,
+    // tappable list row even though no longer highlighted once Saturday
+    // reverted the list to today's own fallback) and taps the resulting
+    // back arrow -- reproducing Doc's own worked example for item 6 word
+    // for word ("if Doc swapped Tuesday to Thursday, the back arrow
+    // lands on the list with Thursday highlighted") directly, rather
+    // than a back arrow that was never actually visible at that point in
+    // the literal sequence. Documented here as the judgment call it is.
+    async function runDateStripSwapSuite(tabLabel, gotoTab, viewportLabel, viewport) {
+      const context = await browser.newContext({ viewport });
+      const page = await context.newPage();
+      const HIGHLIGHT_BG = 'rgb(251, 251, 249)';
+      const SELECTED_CELL_BG = 'rgb(7, 102, 82)';
+      // The same dual-mount .last() scoping runDayHighlightSuite already
+      // established right above this -- every tab react-navigation's
+      // bottom-tabs has ever visited stays mounted, so a "your-workouts"
+      // run leaves Community's own identically-testID'd elements behind
+      // it too.
+      const row = (key) => page.getByTestId(`this-week-row-${key}`).last();
+      const dateCell = (i) => page.getByTestId(`date-strip-cell-${i}`).last();
+      const thisWeekCard = () => page.getByTestId('this-week-card').last();
+
+      async function findCowCellIndexLast() {
+        for (let i = 0; i < 7; i++) {
+          const cell = dateCell(i);
+          if (await cell.isVisible().catch(() => false)) {
+            const txt = (await cell.innerText().catch(() => '')) || '';
+            if (/COW/i.test(txt)) return i;
+          }
+        }
+        return -1;
+      }
+
+      await page.clock.setFixedTime(CHECKPOINT6_TUNEUP2_MONDAY);
+      await seedSignedInSession(page, USER_ID);
+      await setupMocks(page, USER_ID);
+      await registerThisWeekCardTier(page, {
+        howTrain: 'online',
+        subscription: {
+          user_id: USER_ID,
+          plan: 'monthly',
+          status: 'active',
+          current_period_end: new Date(CHECKPOINT6_TUNEUP2_MONDAY.getTime() + 20 * 86400000).toISOString(),
+          trial_end: null,
+          cancel_at_period_end: false,
+          stripe_customer_id: 'cus_test',
+        },
+      });
+      const monday = thisWeekCardMondayOf(CHECKPOINT6_TUNEUP2_MONDAY);
+      await registerScheduledWeeksMock(page, [
+        makeScheduledWeekRow({
+          id: `tuneup3-${tabLabel}-${viewportLabel}-week`,
+          weekStartDateMs: monday.getTime(),
+          releaseAtMs: monday.getTime() - 86400000,
+          releasedAtMs: monday.getTime() - 86400000,
+          wods: [
+            { dayOfWeek: 'tue', name: 'TUNEUP3 TUESDAY' },
+            { dayOfWeek: 'thu', name: 'TUNEUP3 THURSDAY' },
+          ],
+          cow: { name: 'TUNEUP3 COW CHALLENGE', scoringType: 'time' },
+        }),
+      ]);
+      await registerNextReleaseMock(page, null);
+      await gotoThisWeekCard(page);
+      await gotoTab(page);
+      await page.waitForTimeout(1200);
+
+      // --- open Tuesday from the list, same as the brief's own first
+      // step. ---
+      await dateCell(1).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      await row('tue').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      const tueTitleOnOpen = (await page.getByTestId('week-day-detail-wod-title').last().innerText().catch(() => '')) || '';
+      const tueCellSelectedOnOpen = await dateCell(1).evaluate((n) => getComputedStyle(n).backgroundColor).catch(() => '');
+      const backArrowOnTueOpen = await page.getByTestId('docs-cows-back').isVisible().catch(() => false);
+      if (SCREENSHOT_DIR) {
+        await page
+          .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint6-tuneup3-${tabLabel}-open-tuesday-${viewportLabel}.png`) })
+          .catch(() => {});
+      }
+      record(
+        `[checkpoint6-tuneup3/${tabLabel}-open-tuesday-${viewportLabel}] opening Tuesday from the list shows Tuesday's real workout, Tuesday's own date-strip cell selected, and a back arrow at top left`,
+        tueTitleOnOpen.includes('TUNEUP3 TUESDAY') && tueCellSelectedOnOpen === SELECTED_CELL_BG && backArrowOnTueOpen,
+        JSON.stringify({ tueTitleOnOpen, tueCellSelectedOnOpen, backArrowOnTueOpen })
+      );
+
+      // --- items 1/2/3: tapping Wednesday swaps straight to the COW, in
+      // place, while Tuesday's workout is still open. ---
+      const cowCellIndex = await findCowCellIndexLast();
+      await dateCell(cowCellIndex).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      const cowVisibleAfterSwap = await page.getByTestId('cow-hero').last().isVisible().catch(() => false);
+      const tueTitleGoneAfterSwap = (await page.getByTestId('week-day-detail-wod-title').count()) === 0;
+      const wedCellSelectedAfterSwap = await dateCell(cowCellIndex).evaluate((n) => getComputedStyle(n).backgroundColor).catch(() => '');
+      const backArrowStillVisibleAfterSwapToCow = await page.getByTestId('docs-cows-back').isVisible().catch(() => false);
+      const dateStripStillAtTopAfterSwapToCow = await dateCell(0).isVisible().catch(() => false);
+      if (SCREENSHOT_DIR) {
+        await page
+          .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint6-tuneup3-${tabLabel}-tap-wednesday-${viewportLabel}.png`) })
+          .catch(() => {});
+      }
+      record(
+        `[checkpoint6-tuneup3/${tabLabel}-swap-to-cow-${viewportLabel}] tapping Wednesday in the date strip while Tuesday's workout is open swaps straight to the COW in place, through the same DocsCowsContent and access gate the list's own Wednesday row already opens -- never stuck on Tuesday, staying on the workout screen`,
+        cowVisibleAfterSwap &&
+          tueTitleGoneAfterSwap &&
+          wedCellSelectedAfterSwap === SELECTED_CELL_BG &&
+          backArrowStillVisibleAfterSwapToCow &&
+          dateStripStillAtTopAfterSwapToCow,
+        JSON.stringify({ cowVisibleAfterSwap, tueTitleGoneAfterSwap, wedCellSelectedAfterSwap, backArrowStillVisibleAfterSwapToCow, dateStripStillAtTopAfterSwapToCow })
+      );
+
+      // --- items 1/2: tapping Thursday swaps again, straight to
+      // Thursday's real workout -- the COW is gone, never stuck there
+      // either. ---
+      await dateCell(3).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      const thuTitleAfterSwap = (await page.getByTestId('week-day-detail-wod-title').last().innerText().catch(() => '')) || '';
+      const cowGoneAfterThuSwap = !(await page.getByTestId('cow-hero').last().isVisible().catch(() => false));
+      const thuCellSelectedAfterSwap = await dateCell(3).evaluate((n) => getComputedStyle(n).backgroundColor).catch(() => '');
+      if (SCREENSHOT_DIR) {
+        await page
+          .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint6-tuneup3-${tabLabel}-tap-thursday-${viewportLabel}.png`) })
+          .catch(() => {});
+      }
+      record(
+        `[checkpoint6-tuneup3/${tabLabel}-swap-to-thursday-${viewportLabel}] tapping Thursday swaps straight to Thursday's real workout, in place -- the COW is gone, never stuck there either, and the date strip's Thursday cell is now selected`,
+        thuTitleAfterSwap.includes('TUNEUP3 THURSDAY') && cowGoneAfterThuSwap && thuCellSelectedAfterSwap === SELECTED_CELL_BG,
+        JSON.stringify({ thuTitleAfterSwap, cowGoneAfterThuSwap, thuCellSelectedAfterSwap })
+      );
+
+      // --- item 4: tapping Saturday (no THIS WEEK row exists for it at
+      // all) closes back to the list -- exactly the same as a Saturday
+      // tap already does on the list view today, since Saturday has no
+      // row of its own to highlight either way, so the pre-existing,
+      // unchanged fallback-to-today rule takes over. ---
+      await dateCell(5).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      const listVisibleAfterSat = await thisWeekCard().isVisible().catch(() => false);
+      const noWeekDayDetailAfterSat =
+        (await page.getByTestId('week-day-detail-wod-title').count()) === 0 && !(await page.getByTestId('cow-hero').last().isVisible().catch(() => false));
+      const mondayHighlightedAfterSat = await row('mon').evaluate((n) => getComputedStyle(n).backgroundColor).catch(() => '');
+      const satCellSelectedAfterTap = await dateCell(5).evaluate((n) => getComputedStyle(n).backgroundColor).catch(() => '');
+      const noBackArrowAfterSat = !(await page.getByTestId('docs-cows-back').isVisible().catch(() => true));
+      const hamburgerVisibleAfterSat = await page.getByTestId('open-sidebar').isVisible().catch(() => false);
+      if (SCREENSHOT_DIR) {
+        await page
+          .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint6-tuneup3-${tabLabel}-tap-saturday-${viewportLabel}.png`) })
+          .catch(() => {});
+      }
+      record(
+        `[checkpoint6-tuneup3/${tabLabel}-saturday-closes-to-list-${viewportLabel}] tapping Saturday while a workout is open closes back to the THIS WEEK list -- no workout exists for Saturday, exactly the same as tapping Saturday on the list view already does today, falling back to today's own highlight -- and the hamburger icon replaces the back arrow`,
+        listVisibleAfterSat &&
+          noWeekDayDetailAfterSat &&
+          mondayHighlightedAfterSat === HIGHLIGHT_BG &&
+          satCellSelectedAfterTap === SELECTED_CELL_BG &&
+          noBackArrowAfterSat &&
+          hamburgerVisibleAfterSat,
+        JSON.stringify({ listVisibleAfterSat, noWeekDayDetailAfterSat, mondayHighlightedAfterSat, satCellSelectedAfterTap, noBackArrowAfterSat, hamburgerVisibleAfterSat })
+      );
+
+      // --- item 6, Doc's own worked example, the final required
+      // screenshot (see this function's own top comment for why it
+      // reopens Thursday first rather than tapping a back arrow that
+      // Saturday's own tap just made disappear). ---
+      await row('thu').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      await page.getByTestId('docs-cows-back').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const listVisibleAfterFinalBack = await thisWeekCard().isVisible().catch(() => false);
+      const thuHighlightedAfterFinalBack = await row('thu').evaluate((n) => getComputedStyle(n).backgroundColor).catch(() => '');
+      if (SCREENSHOT_DIR) {
+        await page
+          .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint6-tuneup3-${tabLabel}-back-arrow-${viewportLabel}.png`) })
+          .catch(() => {});
+      }
+      record(
+        `[checkpoint6-tuneup3/${tabLabel}-back-preserves-swapped-day-item6-${viewportLabel}] Doc's own worked example: reopening Thursday (the day the earlier swap sequence last landed on) and tapping the back arrow lands on the list with THURSDAY highlighted`,
+        listVisibleAfterFinalBack && thuHighlightedAfterFinalBack === HIGHLIGHT_BG,
+        JSON.stringify({ listVisibleAfterFinalBack, thuHighlightedAfterFinalBack })
+      );
+
+      await context.close();
+    }
+
+    for (const [viewportLabel, viewport] of checkpoint6Tuneup2Viewports) {
+      await runDateStripSwapSuite(
+        'community',
+        async (page) => {
+          await page.getByRole('tab', { name: /Community/i }).first().click({ timeout: 8000 }).catch(() => {});
+        },
+        viewportLabel,
+        viewport
+      );
+      await runDateStripSwapSuite(
+        'your-workouts',
+        async (page) => {
+          await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 8000 }).catch(() => {});
+        },
+        viewportLabel,
+        viewport
+      );
+    }
+
+    // CHECKPOINT 6 TUNE UP 3, item 7: the URL updates with EVERY swap,
+    // not just the first open -- so the phone's back gesture, browser
+    // back, and a refresh all land on whichever workout is currently
+    // showing, never the one originally opened.
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await page.clock.setFixedTime(CHECKPOINT6_TUNEUP2_MONDAY);
+      await seedSignedInSession(page, USER_ID);
+      await setupMocks(page, USER_ID);
+      await registerThisWeekCardTier(page, {
+        howTrain: 'online',
+        subscription: {
+          user_id: USER_ID,
+          plan: 'monthly',
+          status: 'active',
+          current_period_end: new Date(CHECKPOINT6_TUNEUP2_MONDAY.getTime() + 20 * 86400000).toISOString(),
+          trial_end: null,
+          cancel_at_period_end: false,
+          stripe_customer_id: 'cus_test',
+        },
+      });
+      const urlSwapMonday = thisWeekCardMondayOf(CHECKPOINT6_TUNEUP2_MONDAY);
+      await registerScheduledWeeksMock(page, [
+        makeScheduledWeekRow({
+          id: 'tuneup3-url-week',
+          weekStartDateMs: urlSwapMonday.getTime(),
+          releaseAtMs: urlSwapMonday.getTime() - 86400000,
+          releasedAtMs: urlSwapMonday.getTime() - 86400000,
+          wods: [
+            { dayOfWeek: 'tue', name: 'TUNEUP3 URL TUESDAY' },
+            { dayOfWeek: 'thu', name: 'TUNEUP3 URL THURSDAY' },
+          ],
+          cow: { name: 'TUNEUP3 URL COW', scoringType: 'time' },
+        }),
+      ]);
+      await registerNextReleaseMock(page, null);
+
+      function stripBase(url) {
+        const u = new URL(url);
+        return u.pathname.replace('/docs-fitness-app', '') + u.search + u.hash;
+      }
+
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await dismissAlertIfAny(page);
+      await page.getByTestId('date-strip-cell-1').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      await page.getByTestId('this-week-row-tue').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      const pathAfterOpenTue = stripBase(page.url());
+
+      const cowCellIndexUrl = await findCowCellIndex(page);
+      await page.getByTestId(`date-strip-cell-${cowCellIndexUrl}`).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      const pathAfterSwapToCow = stripBase(page.url());
+
+      await page.getByTestId('date-strip-cell-3').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      const pathAfterSwapToThu = stripBase(page.url());
+
+      record(
+        '[checkpoint6-tuneup3/url-updates-each-swap-item7] the address bar updates with every swap -- opening Tuesday, then swapping to the COW, then swapping to Thursday, each produces the exact URL for whatever is currently showing',
+        pathAfterOpenTue === '/community/tue' && pathAfterSwapToCow === '/community/wed' && pathAfterSwapToThu === '/community/thu',
+        JSON.stringify({ pathAfterOpenTue, pathAfterSwapToCow, pathAfterSwapToThu })
+      );
+
+      // A real browser back after two swaps steps back through the real
+      // sequence of screens actually visited (each swap is its own,
+      // genuine history entry, the same pushAppPath mechanism TUNE UP 2
+      // already established) -- confirming it lands on a sensible prior
+      // state with no crash, never asserting it must jump straight back
+      // to the bare list.
+      await page.goBack();
+      await page.waitForTimeout(600);
+      const pathAfterOneBack = stripBase(page.url());
+      const cowVisibleAfterOneBack = await page.getByTestId('cow-hero').last().isVisible().catch(() => false);
+      record(
+        "[checkpoint6-tuneup3/url-browser-back-through-swaps-item7] the browser's own back button steps back through the real sequence of swaps visited -- from Thursday back to the COW, with the real COW content showing again",
+        pathAfterOneBack === '/community/wed' && cowVisibleAfterOneBack,
+        JSON.stringify({ pathAfterOneBack, cowVisibleAfterOneBack })
+      );
+
+      // A refresh is simulated the exact same way the pre-existing
+      // [checkpoint6/url-*] nested-reload checks below already have to --
+      // a real page.goto to a deep path 404s on this bare local
+      // http.server, which has no GitHub-Pages-style SPA fallback (a real
+      // device always lands correctly, since GitHub Pages itself serves
+      // index.html for any unmatched path). window.history.pushState
+      // plus a real popstate event exercises the exact same restore code
+      // (applyScreenPath) a true reload's own cold-load effect runs,
+      // without needing a server round trip -- landing on Thursday's own
+      // URL restores Thursday's own real workout, not whatever was open
+      // before.
+      await page.evaluate(() => {
+        const url = new URL(window.location.href);
+        url.pathname = '/docs-fitness-app/community/thu';
+        window.history.pushState(null, '', url.toString());
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await page.waitForTimeout(600);
+      const thuTitleAfterRestore = (await page.getByTestId('week-day-detail-wod-title').last().innerText().catch(() => '')) || '';
+      record(
+        "[checkpoint6-tuneup3/url-refresh-lands-on-current-swap-item7] restoring the URL left behind after swapping to Thursday shows Thursday's real workout -- the exact day currently showing, confirming a refresh would land on it too",
+        thuTitleAfterRestore.includes('TUNEUP3 URL THURSDAY'),
+        JSON.stringify({ thuTitleAfterRestore })
+      );
+
+      await context.close();
+    }
+
+    // CHECKPOINT 6 TUNE UP 3, item 5: a Dockside account never reaches
+    // the date-strip-swap code path through the list at all -- every
+    // THIS WEEK row is locked for them, so WeekRow's own onPress always
+    // shows ThisWeekLockedPopup on a list tap, never calling onOpenDay or
+    // opening a detail in the first place (confirmed directly in
+    // ThisWeekCard.tsx). The one real way a Dockside account's own
+    // communityOpenDay/docsWodsOpenDay can ever become non-null at all is
+    // the exact screenUrlSync restore path a genuine deep link, a
+    // bookmarked URL, or access lapsing mid-session while a detail is
+    // already open would produce -- window.history.pushState plus a
+    // real popstate event is the same "force what the real mechanism
+    // would produce" technique the item 7 block right above this already
+    // uses, for the identical reason (this bare local http.server has no
+    // GitHub-Pages-style SPA fallback for a direct page.goto to a deep
+    // path). Once in that state, the swap handler must never bypass the
+    // gate -- for EVERY subsequent swap, not just the first.
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await page.clock.setFixedTime(CHECKPOINT6_TUNEUP2_MONDAY);
+      await seedSignedInSession(page, USER_ID);
+      await setupMocks(page, USER_ID);
+      await registerThisWeekCardTier(page, { howTrain: 'online', subscription: null });
+      const lockedMonday = thisWeekCardMondayOf(CHECKPOINT6_TUNEUP2_MONDAY);
+      await registerScheduledWeeksMock(page, [
+        makeScheduledWeekRow({
+          id: 'tuneup3-locked-week',
+          weekStartDateMs: lockedMonday.getTime(),
+          releaseAtMs: lockedMonday.getTime() - 86400000,
+          releasedAtMs: lockedMonday.getTime() - 86400000,
+          wods: [
+            { dayOfWeek: 'tue', name: 'TUNEUP3 LOCKED TUESDAY' },
+            { dayOfWeek: 'thu', name: 'TUNEUP3 LOCKED THURSDAY' },
+          ],
+          cow: { name: 'TUNEUP3 LOCKED COW', scoringType: 'time' },
+        }),
+      ]);
+      await registerNextReleaseMock(page, null);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' }).catch(() => {});
+      await page.getByTestId('app-wordmark').waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
+      await page.waitForTimeout(900);
+      await dismissAlertIfAny(page);
+
+      await page.evaluate(() => {
+        const url = new URL(window.location.href);
+        url.pathname = '/docs-fitness-app/community/tue';
+        window.history.pushState(null, '', url.toString());
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await page.waitForTimeout(600);
+      const tueLockedOnRestore = await page.getByTestId('week-day-detail-locked-card').last().isVisible().catch(() => false);
+      const tueRealWodNeverShown = (await page.getByTestId('week-day-detail-wod-title').count()) === 0;
+      if (SCREENSHOT_DIR) {
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint6-tuneup3-locked-day-restore.png') }).catch(() => {});
+      }
+      record(
+        '[checkpoint6-tuneup3/locked-day-restore-item5] restoring a day-detail URL for a Dockside account shows the exact same locked card the list already shows for a locked day -- never the real workout content',
+        tueLockedOnRestore && tueRealWodNeverShown,
+        JSON.stringify({ tueLockedOnRestore, tueRealWodNeverShown })
+      );
+
+      // --- swap to the COW while locked -- never bypassed either. ---
+      const cowCellIndexLocked = await findCowCellIndex(page);
+      await page.getByTestId(`date-strip-cell-${cowCellIndexLocked}`).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      const cowLockedOnSwap = await page.getByTestId('cow-room-locked-card').last().isVisible().catch(() => false);
+      const realCowNeverShownOnSwap = !(await page.getByTestId('cow-hero').last().isVisible().catch(() => false));
+      if (SCREENSHOT_DIR) {
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint6-tuneup3-locked-cow-swap.png') }).catch(() => {});
+      }
+      record(
+        "[checkpoint6-tuneup3/locked-cow-swap-item5] swapping to the COW while locked shows the real COW room's own locked card -- the existing cowsAccess gate, never a bypass",
+        cowLockedOnSwap && realCowNeverShownOnSwap,
+        JSON.stringify({ cowLockedOnSwap, realCowNeverShownOnSwap })
+      );
+
+      // --- swap again, to Thursday -- still locked, never carries over
+      // any stale "already shown once" state from the swap before it. ---
+      await page.getByTestId('date-strip-cell-3').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      const thuLockedOnSwap = await page.getByTestId('week-day-detail-locked-card').last().isVisible().catch(() => false);
+      const thuRealWodNeverShownOnSwap = (await page.getByTestId('week-day-detail-wod-title').count()) === 0;
+      record(
+        '[checkpoint6-tuneup3/locked-thursday-swap-item5] a second, later swap to Thursday still shows the locked card -- the gate is re-checked on every swap, never cached from the first one',
+        thuLockedOnSwap && thuRealWodNeverShownOnSwap,
+        JSON.stringify({ thuLockedOnSwap, thuRealWodNeverShownOnSwap })
+      );
+
+      await context.close();
+    }
+
     // [checkpoint6/url-*]: item 6, every tab and overlay screen gets its
     // own real web address; a reload or the browser's own back/forward
     // buttons restore the same screen, not Community. CHECKPOINT 6 TUNE
