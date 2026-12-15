@@ -32734,16 +32734,26 @@ async function run() {
 
     // [checkpoint6/wod-layout-community-daypanel]: a light spot-check that
     // the identical layout holds on Community's own "DOC'S WORKOUT OF THE
-    // DAY" bar (DayPanel.tsx), reusing the exact fixture and release date
-    // the Round 39/46 wod-video checks already established this screen's
-    // own correct day semantics for (offsetToWeekday(1) -- Community's
-    // date strip is a rolling window starting at today, unlike YOUR
-    // WORKOUTS' own fixed Monday-anchored week).
+    // DAY" bar (DayPanel.tsx). Deliberately its OWN, separate release date
+    // -- never the shared mondayReleaseAt above -- because Community's own
+    // date strip is a rolling window starting at TODAY (getUpcomingDays()),
+    // not a fixed Monday-anchored calendar week the way YOUR WORKOUTS' own
+    // strip is. This test clicks forward to the next real Monday cell
+    // (offsetToWeekday(1), the rolling window's own correct index for
+    // that real date), so the fixture it seeds has to land on that same
+    // forward Monday too -- the opposite direction from the backward fix
+    // above, which exists for a genuinely different screen's own genuinely
+    // different week semantics, not a mistake to reconcile with this one.
+    const communityForwardMondayReleaseAt = dateAtOffsetDays(offsetToWeekday(1), 6, 0).getTime();
     {
       const context = await browser.newContext({ viewport: VIEWPORT });
       const page = await context.newPage();
       await setupMocks(page, USER_ID);
-      await seedContentLibraryFixture(page, { ...CHECKPOINT6_WOD_FIXTURE, id: 'checkpoint6-wod-community' }, mondayReleaseAt);
+      await seedContentLibraryFixture(
+        page,
+        { ...CHECKPOINT6_WOD_FIXTURE, id: 'checkpoint6-wod-community' },
+        communityForwardMondayReleaseAt
+      );
       await seedSignedInSession(page, USER_ID);
       await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
       await page.waitForTimeout(900);
