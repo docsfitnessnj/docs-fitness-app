@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { AppPressable } from './AppPressable';
+import { CompletionCardFullScreenOverlay } from './CompletionCardFullScreenOverlay';
 import { useBadges } from '../context/BadgeContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { DECK_CARDS, DeckCardData } from '../data/deckCards';
@@ -8,6 +10,7 @@ import {
   CARD_WIDTH,
   DECK_CARD_HEIGHT,
   ShareCardPayload,
+  canvasToBlob,
   drawShareCard,
   pickRandomColorway,
 } from '../lib/shareCardRender';
@@ -49,6 +52,10 @@ export function CompletionCardPreview({ variant, title, date, deckCard }: Props)
   const { isComplete: isDeckCardComplete } = useDeckProgress();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [ready, setReady] = useState(false);
+  const [blob, setBlob] = useState<Blob | null>(null);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [fullScreenOpen, setFullScreenOpen] = useState(false);
+  const imageUrlRef = useRef<string | null>(null);
 
   // A fresh colorway once per mount -- this preview opens anew every time
   // the panel opens for a different completion, and shouldn't reshuffle on
@@ -74,6 +81,12 @@ export function CompletionCardPreview({ variant, title, date, deckCard }: Props)
   useEffect(() => {
     if (!canvasRef.current) return;
     setReady(false);
+    setBlob(null);
+    if (imageUrlRef.current) {
+      URL.revokeObjectURL(imageUrlRef.current);
+      imageUrlRef.current = null;
+    }
+    setImageUrl(null);
     let cancelled = false;
     const payload: ShareCardPayload =
       variant === 'deck' && deckCard
@@ -87,8 +100,22 @@ export function CompletionCardPreview({ variant, title, date, deckCard }: Props)
         : { variant: 'standard', colorway: colorwayRef.current, title, date, workoutNumber: totalWorkoutsLogged };
     drawShareCard(canvasRef.current, payload)
       .catch(() => {})
-      .then(() => {
-        if (!cancelled) setReady(true);
+      // TUNE UP 1, item 2: once the real drawShareCard pipeline has
+      // finished, convert the same canvas into a real Blob (canvasToBlob,
+      // the exact function the original completion share card's own
+      // SAVE/SHARE buttons already use) so the full screen overlay can
+      // reuse that same, already-drawn image for both display and SAVE --
+      // never a second draw.
+      .then(() => canvasToBlob(canvasRef.current!))
+      .then((b) => {
+        if (cancelled) return;
+        setReady(true);
+        if (b) {
+          setBlob(b);
+          const url = URL.createObjectURL(b);
+          imageUrlRef.current = url;
+          setImageUrl(url);
+        }
       });
     return () => {
       cancelled = true;
@@ -96,23 +123,45 @@ export function CompletionCardPreview({ variant, title, date, deckCard }: Props)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [variant, title, deckCard, totalWorkoutsLogged]);
 
+  useEffect(() => {
+    return () => {
+      if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+    };
+  }, []);
+
   const previewHeight = (PREVIEW_MAX_WIDTH * (variant === 'deck' ? DECK_CARD_HEIGHT : CARD_HEIGHT)) / CARD_WIDTH;
+  const aspectRatio = CARD_WIDTH / (variant === 'deck' ? DECK_CARD_HEIGHT : CARD_HEIGHT);
 
   return (
-    <View style={styles.wrap} testID="completion-card-preview">
-      <View style={[styles.cardWrap, { width: PREVIEW_MAX_WIDTH, height: previewHeight }]}>
-        <View
-          nativeID="completion-card-preview-canvas-host"
-          style={styles.canvasHost}
-          testID="completion-card-preview-canvas-host"
-        />
-        {!ready && (
-          <View style={styles.loading} testID="completion-card-preview-loading">
-            <ActivityIndicator color={colors.gold} />
-          </View>
-        )}
-      </View>
-    </View>
+    <>
+      <AppPressable
+        style={styles.wrap}
+        onPress={() => setFullScreenOpen(true)}
+        disabled={!ready || !imageUrl}
+        testID="completion-card-preview"
+      >
+        <View style={[styles.cardWrap, { width: PREVIEW_MAX_WIDTH, height: previewHeight }]}>
+          <View
+            nativeID="completion-card-preview-canvas-host"
+            style={styles.canvasHost}
+            testID="completion-card-preview-canvas-host"
+          />
+          {!ready && (
+            <View style={styles.loading} testID="completion-card-preview-loading">
+              <ActivityIndicator color={colors.gold} />
+            </View>
+          )}
+        </View>
+      </AppPressable>
+      <CompletionCardFullScreenOverlay
+        visible={fullScreenOpen}
+        imageUrl={imageUrl}
+        blob={blob}
+        title={title}
+        aspectRatio={aspectRatio}
+        onClose={() => setFullScreenOpen(false)}
+      />
+    </>
   );
 }
 

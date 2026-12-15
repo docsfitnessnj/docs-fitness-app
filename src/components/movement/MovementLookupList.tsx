@@ -17,10 +17,21 @@ export function MovementLookupList({
   movements,
   returnLabel,
   testIDPrefix,
+  onBeforeOpen,
 }: {
   movements: string[];
   returnLabel: string;
   testIDPrefix: string;
+  // Optional -- only ever needed by a caller rendered inside a true
+  // AppModal (DeckCardDetailModal, MyCompletedWorkoutDetailPanel), since
+  // Movement Vault is a ScreenOverlay (zIndex 500) and AppModal's own
+  // shared portal always renders above every ScreenOverlay regardless of
+  // mount order, confirmed directly -- the vault would open uninteractive
+  // underneath an already-open modal unless that modal closes first.
+  // Every existing caller (DayPanel/WeekDayDetail/ContentWorkoutForm) is a
+  // plain in-page card, never a modal, so this stays undefined there with
+  // zero behavior change.
+  onBeforeOpen?: () => void;
 }) {
   const matches = movements
     .map((line) => ({ line, movement: findMovementInText(line) }))
@@ -34,7 +45,10 @@ export function MovementLookupList({
         <AppPressable
           key={`${movement.id}-${index}`}
           style={styles.row}
-          onPress={() => openMovementVault(movement.id, returnLabel)}
+          onPress={() => {
+            onBeforeOpen?.();
+            openMovementVault(movement.id, returnLabel);
+          }}
           testID={`${testIDPrefix}-match-${index}`}
         >
           <Ionicons name="play-circle" size={20} color={colors.green} />

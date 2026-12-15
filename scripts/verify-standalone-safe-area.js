@@ -27563,6 +27563,45 @@ async function run() {
     }
     await page.getByTestId('close-log-results').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
+
+    // TUNE UP 1, item 3, applied everywhere a Deck card shows its own
+    // workout -- not just the MY COMPLETED WORKOUTS panel below, but the
+    // real DeckCardDetailModal itself (THE DECK tab / Search's own DECK
+    // CARDS result), still open right here from logging the completion
+    // above. Bold format, every movement line exactly as typed with no
+    // inline link, and the same LOOK UP A MOVEMENT list a WOD already
+    // shows since Checkpoint 6.
+    const deckModalFormatLocator = page.getByText('For Time or Take Your Time! Rep Ladder 24_20_16_12_8_4', { exact: true }).first();
+    const deckModalFormatVisible = await deckModalFormatLocator.isVisible().catch(() => false);
+    const deckModalFormatFontFamily = await deckModalFormatLocator.evaluate((el) => getComputedStyle(el).fontFamily).catch(() => '');
+    const deckModalMoveLine1 = page.getByTestId('deck-card-move-line-1');
+    const deckModalMoveTextVisible = await deckModalMoveLine1.isVisible().catch(() => false);
+    const deckModalLookupListVisible = await page.getByTestId('deck-card-lookup-matches').isVisible().catch(() => false);
+    const deckModalLookupMatchCount = await page.locator('[data-testid^="deck-card-lookup-match-"]').count().catch(() => 0);
+    // A tap on the plain movement line itself must never open anything --
+    // only the new LOOK UP A MOVEMENT row below does.
+    await deckModalMoveLine1.click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const stillOnDeckModalAfterTappingPlainText = await page.getByTestId('deck-card-close').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-deckcarddetailmodal-movements-${label}.png`) }).catch(() => {});
+    record(
+      `[checkpoint7-tuneup1/deckcarddetailmodal-movements-plain-with-lookup-${label}] the real DeckCardDetailModal (THE DECK tab) shows its own format bold, every movement line exactly as typed with no inline link, and the LOOK UP A MOVEMENT list underneath, matching how a WOD already shows them`,
+      deckModalFormatVisible &&
+        /Bold|700/.test(deckModalFormatFontFamily) &&
+        deckModalMoveTextVisible &&
+        deckModalLookupListVisible &&
+        deckModalLookupMatchCount >= 1 &&
+        stillOnDeckModalAfterTappingPlainText,
+      JSON.stringify({
+        deckModalFormatVisible,
+        deckModalFormatFontFamily,
+        deckModalMoveTextVisible,
+        deckModalLookupListVisible,
+        deckModalLookupMatchCount,
+        stillOnDeckModalAfterTappingPlainText,
+      })
+    );
+
     await page.getByTestId('deck-card-close').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
 
@@ -27669,6 +27708,53 @@ async function run() {
         wodPanelText.includes('Remove this workout'),
       JSON.stringify({ wodResultsLine, wodPanelText })
     );
+
+    // TUNE UP 1, item 1: the date is bigger/bolder, with a real, explicit
+    // gap above the completion card so nothing ever touches or overlaps.
+    const wodDateStyle = await page
+      .getByTestId('detail-panel-date')
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { fontSize: parseFloat(cs.fontSize), fontFamily: cs.fontFamily };
+      })
+      .catch(() => ({ fontSize: 0, fontFamily: '' }));
+    const wodDateBox = await page.getByTestId('detail-panel-date').boundingBox().catch(() => null);
+    const wodCardBox = await page.getByTestId('completion-card-preview').boundingBox().catch(() => null);
+    const wodGap = wodDateBox && wodCardBox ? wodCardBox.y - (wodDateBox.y + wodDateBox.height) : null;
+    record(
+      `[checkpoint7-tuneup1/wod-date-bigger-and-gap-${label}] the date under the WOD's own title is bigger and bolder, with a real gap above the completion card so neither ever touches or overlaps`,
+      wodDateStyle.fontSize >= 16 && /Bold|700/.test(wodDateStyle.fontFamily) && wodGap !== null && wodGap >= 10,
+      JSON.stringify({ wodDateStyle, wodGap })
+    );
+
+    // TUNE UP 1, item 2: tapping the completion card opens it full screen,
+    // with the exact existing SAVE action (useActionCompletion's own
+    // SAVED flash) reused, a real <img> underneath (for native long press
+    // save on iPhone, which a plain RN Image already provides for free),
+    // and a clear close that returns to the panel.
+    await page.getByTestId('completion-card-preview').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const fullScreenVisible = await page.getByTestId('completion-card-fullscreen').isVisible().catch(() => false);
+    const fullScreenImgSrc = await page
+      .getByTestId('completion-card-fullscreen')
+      .locator('img')
+      .first()
+      .getAttribute('src')
+      .catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-fullscreen-card-${label}.png`) }).catch(() => {});
+    await page.getByTestId('completion-card-fullscreen-save').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const saveFlashedSaved = await page.getByTestId('completion-card-fullscreen-save').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-fullscreen-card-saved-${label}.png`) }).catch(() => {});
+    await page.getByTestId('completion-card-fullscreen-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const backOnPanelAfterClose = await page.getByTestId('my-completed-workout-detail-panel').isVisible().catch(() => false);
+    record(
+      `[checkpoint7-tuneup1/wod-fullscreen-card-save-${label}] tapping the completion card opens it full screen with a real image (so a long press on iPhone saves it the normal way) and the existing SAVE action, which flashes SAVED, and the close button returns to the panel`,
+      fullScreenVisible && /^blob:/.test(fullScreenImgSrc) && saveFlashedSaved.includes('SAVED') && backOnPanelAfterClose,
+      JSON.stringify({ fullScreenVisible, fullScreenImgSrc, saveFlashedSaved, backOnPanelAfterClose })
+    );
+
     await page.getByTestId('detail-panel-close').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
 
@@ -27688,6 +27774,24 @@ async function run() {
         cowPanelText.includes('HOW TO SCORE'),
       JSON.stringify({ cowResultsLine, cowPanelTextSnippet: cowPanelText.slice(0, 400) })
     );
+
+    // TUNE UP 1, item 1: the date is bigger/bolder on the COW panel too --
+    // no completion card exists for a COW at all (this app has no
+    // completion-card mechanism for a COW score, confirmed directly), so
+    // there's no gap to check here, only the date's own style.
+    const cowDateStyle = await page
+      .getByTestId('detail-panel-date')
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { fontSize: parseFloat(cs.fontSize), fontFamily: cs.fontFamily };
+      })
+      .catch(() => ({ fontSize: 0, fontFamily: '' }));
+    record(
+      `[checkpoint7-tuneup1/cow-date-bigger-${label}] the date under the COW's own title is bigger and bolder too, matching the WOD and Deck panels`,
+      cowDateStyle.fontSize >= 16 && /Bold|700/.test(cowDateStyle.fontFamily),
+      JSON.stringify({ cowDateStyle })
+    );
+
     await page.getByTestId('detail-panel-close').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
 
@@ -27705,6 +27809,82 @@ async function run() {
         deckResultsLine === '14:30',
       JSON.stringify({ deckResultsLine, deckPanelTextSnippet: deckPanelText.slice(0, 400) })
     );
+
+    // TUNE UP 1, item 1: the Deck panel's own date, bigger/bolder, with a
+    // real gap above the deck-variant completion card -- the exact
+    // crowding bug Doc found on a real iPhone (the card's own top corner
+    // sitting right against the date).
+    const deckDateStyle = await page
+      .getByTestId('detail-panel-date')
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { fontSize: parseFloat(cs.fontSize), fontFamily: cs.fontFamily };
+      })
+      .catch(() => ({ fontSize: 0, fontFamily: '' }));
+    const deckDateBox = await page.getByTestId('detail-panel-date').boundingBox().catch(() => null);
+    const deckCardBox = await page.getByTestId('completion-card-preview').boundingBox().catch(() => null);
+    const deckGap = deckDateBox && deckCardBox ? deckCardBox.y - (deckDateBox.y + deckDateBox.height) : null;
+    record(
+      `[checkpoint7-tuneup1/deck-date-bigger-and-gap-${label}] the date under the Deck card's own title is bigger and bolder, with a real gap so the card's own top corner never touches or overlaps it`,
+      deckDateStyle.fontSize >= 16 && /Bold|700/.test(deckDateStyle.fontFamily) && deckGap !== null && deckGap >= 10,
+      JSON.stringify({ deckDateStyle, deckGap })
+    );
+
+    // TUNE UP 1, item 3: the Deck panel's own WORKOUT section shows its
+    // real format bold, every movement line exactly as typed (no inline
+    // link), and the same LOOK UP A MOVEMENT list a WOD already shows --
+    // "Jen Loves Counting"'s own "Elevators (total)" line genuinely
+    // matches the real canonical Movement Vault entry "Elevators".
+    const deckPanelFormatLocator = page.getByText('For Time or Take Your Time! Rep Ladder 24_20_16_12_8_4', { exact: true }).first();
+    const deckPanelFormatVisible = await deckPanelFormatLocator.isVisible().catch(() => false);
+    const deckPanelFormatFontFamily = await deckPanelFormatLocator.evaluate((el) => getComputedStyle(el).fontFamily).catch(() => '');
+    const deckPanelMoveLine1 = page.getByTestId('detail-panel-move-line-1');
+    const deckPanelMoveTextVisible = await deckPanelMoveLine1.isVisible().catch(() => false);
+    const deckPanelLookupListVisible = await page.getByTestId('detail-panel-deck-lookup-matches').isVisible().catch(() => false);
+    const deckPanelLookupMatchCount = await page.locator('[data-testid^="detail-panel-deck-lookup-match-"]').count().catch(() => 0);
+    // A tap on the plain movement line itself must never open anything.
+    await deckPanelMoveLine1.click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const stillOnDetailPanelAfterTappingPlainText = await page.getByTestId('my-completed-workout-detail-panel').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-deck-panel-movements-${label}.png`) }).catch(() => {});
+    record(
+      `[checkpoint7-tuneup1/deck-panel-movements-plain-with-lookup-${label}] the Deck panel's own format is bold, every movement line renders exactly as typed with no inline link, and the LOOK UP A MOVEMENT list underneath shows the real match`,
+      deckPanelFormatVisible &&
+        /Bold|700/.test(deckPanelFormatFontFamily) &&
+        deckPanelMoveTextVisible &&
+        deckPanelLookupListVisible &&
+        deckPanelLookupMatchCount >= 1 &&
+        stillOnDetailPanelAfterTappingPlainText,
+      JSON.stringify({
+        deckPanelFormatVisible,
+        deckPanelFormatFontFamily,
+        deckPanelMoveTextVisible,
+        deckPanelLookupListVisible,
+        deckPanelLookupMatchCount,
+        stillOnDetailPanelAfterTappingPlainText,
+      })
+    );
+
+    // Confirm the real lookup row, unlike plain text, actually opens
+    // Movement Vault -- the whole point of item 3's "if the Deck card has
+    // linked movements" case -- and that opening it correctly closes
+    // this panel first (the AppModal vs ScreenOverlay zIndex fix), then
+    // restore state by reopening the Deck panel for the remove confirm
+    // flow right after this.
+    await page.getByTestId('detail-panel-deck-lookup-match-0').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const deckVaultBackLabel = await page.getByTestId('movement-detail-back').innerText().catch(() => '');
+    const panelClosedWhenVaultOpened = !(await page.getByTestId('my-completed-workout-detail-panel').isVisible().catch(() => false));
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-deck-lookup-opens-vault-${label}.png`) }).catch(() => {});
+    record(
+      `[checkpoint7-tuneup1/deck-lookup-opens-vault-${label}] tapping the real LOOK UP A MOVEMENT row opens Movement Vault's own detail view, closing this panel first so it never opens uninteractive underneath it`,
+      deckVaultBackLabel.includes('BACK TO DECK CARD') && panelClosedWhenVaultOpened,
+      JSON.stringify({ deckVaultBackLabel, panelClosedWhenVaultOpened })
+    );
+    await page.getByTestId('movement-detail-back').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.locator('[data-testid^="my-workout-deck-"]').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
 
     // --- Item 11's remove confirm, from the still-open Deck panel: CANCEL
     // leaves everything untouched. ---

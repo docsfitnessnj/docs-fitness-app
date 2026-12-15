@@ -5,9 +5,9 @@ import { AppModal } from './AppModal';
 import { JoinBoathouseLock } from './JoinBoathouseLock';
 import { DeckVideoWatchLine } from './DeckVideoWatchLine';
 import { LogResultsModal } from './LogResultsModal';
-import { TappableMovementText } from './movement/TappableMovementText';
+import { MovementLookupList } from './movement/MovementLookupList';
+import { movementAlreadyNumbered, shouldNumberMovements } from '../data/content';
 import { DeckCardData, deckCardLabel, isRedSuit } from '../data/deckCards';
-import { openMovementVault } from '../lib/movementVaultModal';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -77,23 +77,25 @@ export function DeckCardDetailModal({ card, onClose, isComplete, onToggleComplet
 
             <View style={styles.divider} />
 
-            {card.movements.map((move, index) => (
-              <View key={index} style={styles.moveRow}>
-                <View style={[styles.bullet, { backgroundColor: suitColor }]} />
-                <TappableMovementText
-                  style={styles.moveText}
-                  text={move}
-                  // This card renders in a true Modal (portaled above every
-                  // ScreenOverlay — see ModalRootContext), so the vault
-                  // would open uninteractive underneath it unless this
-                  // modal closes first.
-                  onOpenMovement={(movementId) => {
-                    onClose();
-                    openMovementVault(movementId, 'DECK CARD');
-                  }}
-                />
-              </View>
-            ))}
+            {card.movements.map((move, index) => {
+              const numbered = shouldNumberMovements(card.format, undefined);
+              return (
+                <View key={index} style={styles.moveRow} testID={`deck-card-move-line-${index}`}>
+                  {numbered ? (
+                    movementAlreadyNumbered(move) ? (
+                      <Text style={[styles.moveNumber, { color: suitColor }]} testID={`deck-card-move-marker-${index}`} />
+                    ) : (
+                      <Text style={[styles.moveNumber, { color: suitColor }]} testID={`deck-card-move-marker-${index}`}>
+                        {index + 1}.
+                      </Text>
+                    )
+                  ) : (
+                    <View style={[styles.bullet, { backgroundColor: suitColor }]} testID={`deck-card-move-marker-${index}`} />
+                  )}
+                  <Text style={styles.moveText}>{move}</Text>
+                </View>
+              );
+            })}
 
             {card.note ? <Text style={styles.note}>"{card.note}"</Text> : null}
 
@@ -116,6 +118,13 @@ export function DeckCardDetailModal({ card, onClose, isComplete, onToggleComplet
               <Ionicons name="create-outline" size={16} color={colors.textMuted} />
               <Text style={styles.logResultsButtonText}>LOG RESULTS</Text>
             </Pressable>
+
+            <MovementLookupList
+              movements={card.movements}
+              returnLabel="DECK CARD"
+              testIDPrefix="deck-card-lookup"
+              onBeforeOpen={onClose}
+            />
 
             <Text style={[styles.corner, styles.cornerBottomRight, { color: suitColor }]}>{label}</Text>
           </ScrollView>
@@ -190,7 +199,10 @@ const styles = StyleSheet.create({
   },
   format: {
     color: colors.green,
-    fontFamily: fonts.labelSemiBold,
+    // TUNE UP 1, item 3: bold, matching how a WOD's own FORMAT line already
+    // renders (the house rule this round applies to every Deck surface
+    // that shows a workout).
+    fontFamily: fonts.labelBold,
     fontSize: 14,
     lineHeight: 19,
     marginTop: 6,
@@ -210,6 +222,13 @@ const styles = StyleSheet.create({
     borderRadius: 3.5,
     marginTop: 7,
     marginRight: 10,
+  },
+  moveNumber: {
+    width: 20,
+    marginRight: 10,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 15,
+    lineHeight: 20,
   },
   moveText: {
     flex: 1,
