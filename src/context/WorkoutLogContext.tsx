@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuth } from './AuthContext';
+import { formatKettlebellKg } from '../lib/kettlebellDisplay';
 import { MediaAttachment } from '../lib/media';
 import { checkPersonalBest } from '../lib/personalBest';
 import { loadJSON, saveJSON } from '../lib/storage';
@@ -51,20 +52,28 @@ export const EMPTY_WORKOUT_LOG: WorkoutLog = {
   media: null,
 };
 
-// Kettlebell size is free text ("2x24", "16/20", "24kg", plain pounds —
-// never reliably just a number), so nothing here appends a unit of its
-// own on top of whatever was actually typed.
+// CHECKPOINT 7, item 12 -- "Deck and WOD results: show whatever was
+// logged (rounds, time, bells), each only if present, with no stray dots
+// or labels." Returns the plain, label-free score line only (e.g. "14
+// rounds + 3 reps · 9:42 · 24kg") -- notes are deliberately NOT folded in
+// here anymore, since the new MY COMPLETED WORKOUTS detail panel shows
+// results and notes as two separate, clearly distinct pieces (item 11);
+// a caller that wants the member's own notes reads log.notes directly.
+// Never a label ("Rounds:"/"Time:"/"KB:") and never a dot with nothing on
+// one side -- every one of the three parts is included only when it
+// genuinely has a value, matching the COW results line's own established
+// style (see lib/challengeResultsLine.ts) for one consistent look across
+// both kinds of completed-workout result. Kettlebell size is still free
+// text ("2x24", "16/20", "24kg", plain pounds -- never reliably just a
+// number); formatKettlebellKg only ever adds "KG" when the member typed a
+// bare number, never a second unit on top of one already typed.
 export function formatLogSummary(log: WorkoutLog): string {
-  const parts = [
-    log.rounds.trim() && `Rounds: ${log.rounds.trim()}${log.reps.trim() ? ` +${log.reps.trim()}` : ''}`,
-    log.time.trim() && `Time: ${log.time.trim()}`,
-    log.kettlebell.trim() && `KB: ${log.kettlebell.trim()}`,
-  ].filter(Boolean) as string[];
-  const summary = parts.join(' · ');
-  if (log.notes.trim()) {
-    return summary ? `${summary}\n${log.notes.trim()}` : log.notes.trim();
-  }
-  return summary;
+  const rounds = log.rounds.trim()
+    ? `${log.rounds.trim()} rounds${log.reps.trim() ? ` + ${log.reps.trim()} reps` : ''}`
+    : undefined;
+  const time = log.time.trim() || undefined;
+  const kettlebell = log.kettlebell.trim() ? formatKettlebellKg(log.kettlebell.trim()) : undefined;
+  return [rounds, time, kettlebell].filter((p): p is string => !!p).join(' · ');
 }
 
 // Condensed "RESULTS:" line for a workout post — combines bell size(s) and

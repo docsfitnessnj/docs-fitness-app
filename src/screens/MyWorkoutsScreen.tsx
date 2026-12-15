@@ -1,15 +1,17 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from '../components/AppPressable';
 import { ModalHeader } from '../components/ModalHeader';
 import { BackendErrorNotice } from '../components/BackendErrorNotice';
+import { MyCompletedWorkoutDetailPanel, PanelSource } from '../components/MyCompletedWorkoutDetailPanel';
 import { useChallenge } from '../context/ChallengeContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { useDisplayName } from '../context/ProfileContext';
 import { formatLogSummary, useWorkoutLog } from '../context/WorkoutLogContext';
 import { DECK_CARDS, deckCardLabel } from '../data/deckCards';
-import { formatKettlebellLabel } from '../lib/kettlebellDisplay';
+import { hasAnyChallengeResult } from '../lib/challengeResultsLine';
+import { formatHistoryDate } from '../lib/historyDateFormat';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -17,31 +19,35 @@ type Props = {
   onClose: () => void;
 };
 
-type Entry = {
+type SectionKind = 'WOD' | 'COW' | 'DECK';
+
+type Row = {
   key: string;
-  kind: 'WOD' | 'DECK' | 'CHALLENGE';
-  date: string;
   timestamp: number;
   title: string;
-  results: string;
-  // Round 44 — a gold tag, computed and persisted once at save/post time
-  // (see WorkoutLogContext/DeckProgressContext/ChallengeContext's own
-  // is_pb writes). No popup, no card — the tag itself is the celebration.
+  hasResults: boolean;
   isPb: boolean;
-  // EDIT EVERYTHING ROUND, item 3 — set once this entry's own results have
-  // ever been re-saved after their first completion/post. A small "Edited"
-  // label, the same muted treatment every other editable content type in
-  // this round gets.
   edited: boolean;
-  // Item 3/4 — deletes this exact entry, immediate + the shared undo bar
-  // (never a confirm popup) — bound to whichever of the three contexts'
-  // own deleteCompletion/deleteEntry this entry actually came from.
-  onDelete: () => void;
+  source: PanelSource;
 };
 
-function formatEntryDate(ts: number): string {
-  return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase();
-}
+// CHECKPOINT 7, Part B/C. Three collapsible, single-type sections --
+// WODS, COWS, THE DECK, in that order -- replacing the old single mixed
+// list; tapping a row opens the full read-only history panel
+// (MyCompletedWorkoutDetailPanel) instead of showing the row's own
+// results/kind tag/trash can inline. "COW" is this round's own one fixed
+// name for the Challenge of the Week everywhere on this screen -- never
+// "CHALLENGE" (item 7) -- so the section key/label/row prefix all read
+// COW, even though the underlying context is still called useChallenge().
+const SECTION_LABELS: Record<SectionKind, string> = { WOD: 'WODS', COW: 'COWS', DECK: 'THE DECK' };
+const SECTION_ORDER: SectionKind[] = ['WOD', 'COW', 'DECK'];
+// Item 9 -- one short, friendly, plain line per empty section. The COW
+// line is the brief's own worked example, kept word for word.
+const EMPTY_TEXT: Record<SectionKind, string> = {
+  WOD: 'No WODs yet. Mark one complete to see it here.',
+  COW: 'No COWs yet. Wednesday is COW day.',
+  DECK: 'No Deck cards yet. Complete one to see it here.',
+};
 
 export function MyWorkoutsScreen({ visible, onClose }: Props) {
   const { completedWorkouts, deleteCompletion: deleteWodCompletion, error: wodError } = useWorkoutLog();
@@ -56,128 +62,172 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
   const { entries: challengeEntries, deleteEntry: deleteChallengeEntry, error: challengeError } = useChallenge();
   const displayName = useDisplayName();
 
+  // Item 4 -- WODS starts open, the other two start closed.
+  const [openSections, setOpenSections] = useState<Record<SectionKind, boolean>>({ WOD: true, COW: false, DECK: false });
+  const [panelSource, setPanelSource] = useState<PanelSource | null>(null);
+
   if (!visible) return null;
 
   const error = wodError || deckError || challengeError;
   if (error) {
     return (
-      <View style={styles.container}>
+      <View style={styles.container} testID="my-workouts-screen">
         <ModalHeader title="MY COMPLETED WORKOUTS" onBack={onClose} backTestID="close-my-workouts" />
         <BackendErrorNotice message={error} />
       </View>
     );
   }
 
-  const wodEntries: Entry[] = completedWorkouts.map((w) => ({
-    key: `wod-${w.dayKey}`,
-    kind: 'WOD',
-    date: w.dateLabel.toUpperCase(),
-    timestamp: w.completedAt,
-    title: w.workoutTitle,
-    results: formatLogSummary(w.log) || 'No results logged.',
-    isPb: w.isPb,
-    edited: w.editedAt != null,
-    onDelete: () => deleteWodCompletion(w.dayKey),
-  }));
+  const wodRows: Row[] = completedWorkouts
+    .map((w): Row => ({
+      key: `wod-${w.dayKey}`,
+      timestamp: w.completedAt,
+      title: w.workoutTitle,
+      hasResults: !!formatLogSummary(w.log),
+      isPb: w.isPb,
+      edited: w.editedAt != null,
+      source: {
+        kind: 'wod',
+        dayKey: w.dayKey,
+        title: w.workoutTitle,
+        timestamp: w.completedAt,
+        log: w.log,
+        isPb: w.isPb,
+        edited: w.editedAt != null,
+        onRemove: () => deleteWodCompletion(w.dayKey),
+      },
+    }))
+    .sort((a, b) => b.timestamp - a.timestamp);
 
-  const deckEntries: Entry[] = Object.entries(deckCompletedAt).map(([cardId, ts]) => {
-    const card = DECK_CARDS.find((c) => c.id === cardId);
-    // Round 44 — a deck card's own logged results (if any were ever
-    // entered via LOG RESULTS); falls back to the card's own format line
-    // exactly as before when nothing's been logged, so an older
-    // MARK-COMPLETE-only card renders exactly as it always did.
-    const log = getDeckLog(cardId);
-    const summary = formatLogSummary(log);
-    return {
-      key: `deck-${cardId}`,
-      kind: 'DECK',
-      date: formatEntryDate(ts),
-      timestamp: ts,
-      title: card ? `${deckCardLabel(card)} · ${card.title}` : cardId,
-      results: summary || (card?.format ?? ''),
-      isPb: !!pbCardIds[cardId],
-      edited: !!editedCardIds[cardId],
-      onDelete: () => deleteDeckCompletion(cardId),
-    };
-  });
+  const deckRows: Row[] = Object.entries(deckCompletedAt)
+    .map(([cardId, ts]): Row => {
+      const card = DECK_CARDS.find((c) => c.id === cardId);
+      // Item 8 -- the card's own rank+suit (or JOKER) stays in the name,
+      // exactly the way THE DECK itself already labels this card.
+      const title = card ? `${deckCardLabel(card)} · ${card.title}` : cardId;
+      const log = getDeckLog(cardId);
+      return {
+        key: `deck-${cardId}`,
+        timestamp: ts,
+        title,
+        hasResults: !!formatLogSummary(log),
+        isPb: !!pbCardIds[cardId],
+        edited: !!editedCardIds[cardId],
+        source: {
+          kind: 'deck',
+          cardId,
+          title,
+          timestamp: ts,
+          log,
+          isPb: !!pbCardIds[cardId],
+          edited: !!editedCardIds[cardId],
+          onRemove: () => deleteDeckCompletion(cardId),
+        },
+      };
+    })
+    .sort((a, b) => b.timestamp - a.timestamp);
 
-  const challengeEntriesForMe: Entry[] = challengeEntries
+  const cowRows: Row[] = challengeEntries
     .filter((e) => e.author === displayName)
-    .map((e) => ({
-      key: `challenge-${e.id}`,
-      kind: 'CHALLENGE',
-      date: formatEntryDate(e.createdAt),
+    .map((e): Row => ({
+      key: `cow-${e.id}`,
       timestamp: e.createdAt,
       title: e.challengeTitle,
-      // EDIT EVERYTHING ROUND, item 1 -- formatKettlebellLabel never
-      // appends " KB" a second time when the member already typed their
-      // own unit ("24kg" stays "24kg", not "24kg KB") -- see
-      // kettlebellDisplay.ts.
-      results: `${e.time} · ${e.rounds} rounds · ${formatKettlebellLabel(e.kettlebell)}`,
+      hasResults: hasAnyChallengeResult(e),
       isPb: e.isPb,
       edited: e.editedAt != null,
-      onDelete: () => deleteChallengeEntry(e.id),
-    }));
+      source: {
+        kind: 'cow',
+        title: e.challengeTitle,
+        timestamp: e.createdAt,
+        time: e.time,
+        rounds: e.rounds,
+        reps: e.reps,
+        kettlebell: e.kettlebell,
+        isPb: e.isPb,
+        edited: e.editedAt != null,
+        onRemove: () => deleteChallengeEntry(e.id),
+      },
+    }))
+    .sort((a, b) => b.timestamp - a.timestamp);
 
-  const allEntries = [...wodEntries, ...deckEntries, ...challengeEntriesForMe].sort(
-    (a, b) => b.timestamp - a.timestamp
-  );
+  const sections: Record<SectionKind, Row[]> = { WOD: wodRows, COW: cowRows, DECK: deckRows };
 
   return (
-    <View style={styles.container}>
+    <View style={styles.container} testID="my-workouts-screen">
       <ModalHeader title="MY COMPLETED WORKOUTS" onBack={onClose} backTestID="close-my-workouts" />
 
       <ScrollView contentContainerStyle={styles.list}>
-        {allEntries.length === 0 ? (
-          <View style={styles.emptyState}>
-            <Ionicons name="barbell-outline" size={30} color={colors.textMuted} />
-            <Text style={styles.emptyText}>
-              Complete a WOD, a Deck card, or post a Challenge score to see it here.
-            </Text>
-          </View>
-        ) : (
-          allEntries.map((entry) => {
-            return (
-              <View key={entry.key} style={styles.card} testID={`my-workout-${entry.key}`}>
-                <View style={styles.cardTopRow}>
-                  <Text style={styles.date}>{entry.date}</Text>
-                  <View style={styles.cardTopRowRight}>
-                    {/* Round 44 — no popup, no card, the tag itself is the
-                        celebration. */}
-                    {entry.isPb && (
-                      <View style={styles.pbTag} testID={`my-workout-pb-${entry.key}`}>
-                        <Text style={styles.pbTagText}>PB</Text>
-                      </View>
-                    )}
-                    {/* EDIT EVERYTHING ROUND, item 3 */}
-                    {entry.edited && (
-                      <Text style={styles.editedTag} testID={`my-workout-edited-${entry.key}`}>
-                        EDITED
-                      </Text>
-                    )}
-                    <View style={styles.kindTag}>
-                      <Text style={styles.kindTagText}>{entry.kind}</Text>
-                    </View>
-                    {/* EDIT EVERYTHING ROUND, item 3/4 -- deletes right
-                        away, with the shared undo bar as the only safety
-                        net, never a confirm popup. */}
-                    <AppPressable
-                      onPress={entry.onDelete}
-                      hitSlop={8}
-                      testID={`my-workout-delete-${entry.key}`}
-                      aria-label="Delete this entry"
-                    >
-                      <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
-                    </AppPressable>
+        {SECTION_ORDER.map((kind) => {
+          const rows = sections[kind];
+          const open = openSections[kind];
+          const sectionKey = kind.toLowerCase();
+          return (
+            <View key={kind} style={styles.section}>
+              {/* Item 4 -- a header showing the real count, tappable to
+                  open/close that one section. */}
+              <AppPressable
+                style={styles.sectionHeader}
+                onPress={() => setOpenSections((prev) => ({ ...prev, [kind]: !prev[kind] }))}
+                testID={`my-workouts-section-${sectionKey}`}
+              >
+                <Text style={styles.sectionHeaderText}>
+                  {SECTION_LABELS[kind]} · {rows.length}
+                </Text>
+                <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
+              </AppPressable>
+
+              {open &&
+                (rows.length === 0 ? (
+                  <View style={styles.emptyState} testID={`my-workouts-empty-${sectionKey}`}>
+                    <Text style={styles.emptyText}>{EMPTY_TEXT[kind]}</Text>
                   </View>
-                </View>
-                <Text style={styles.title}>{entry.title}</Text>
-                {!!entry.results && <Text style={styles.results}>{entry.results}</Text>}
-              </View>
-            );
-          })
-        )}
+                ) : (
+                  rows.map((row) => (
+                    <AppPressable
+                      key={row.key}
+                      style={styles.card}
+                      onPress={() => setPanelSource(row.source)}
+                      testID={`my-workout-${row.key}`}
+                    >
+                      <View style={styles.cardTopRow}>
+                        <Text style={styles.date}>{formatHistoryDate(row.timestamp)}</Text>
+                        <View style={styles.cardTopRowRight}>
+                          {/* Round 44 -- no popup, no card: the tag itself
+                              is the celebration. */}
+                          {row.isPb && (
+                            <View style={styles.pbTag} testID={`my-workout-pb-${row.key}`}>
+                              <Text style={styles.pbTagText}>PB</Text>
+                            </View>
+                          )}
+                          {row.edited && (
+                            <Text style={styles.editedTag} testID={`my-workout-edited-${row.key}`}>
+                              EDITED
+                            </Text>
+                          )}
+                          {/* Item 5 -- a small mark, nothing else, when
+                              results were logged; no mark at all
+                              otherwise (item 13). */}
+                          {row.hasResults && (
+                            <Ionicons
+                              name="checkmark-circle"
+                              size={16}
+                              color={colors.green}
+                              testID={`my-workout-results-mark-${row.key}`}
+                            />
+                          )}
+                        </View>
+                      </View>
+                      <Text style={styles.title}>{row.title}</Text>
+                    </AppPressable>
+                  ))
+                ))}
+            </View>
+          );
+        })}
       </ScrollView>
+
+      <MyCompletedWorkoutDetailPanel source={panelSource} onClose={() => setPanelSource(null)} />
     </View>
   );
 }
@@ -194,17 +244,30 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: 32,
   },
-  emptyState: {
+  section: {
+    marginBottom: 8,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: 60,
-    paddingHorizontal: 24,
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.hairline,
+  },
+  sectionHeaderText: {
+    color: colors.greenDeep,
+    fontFamily: fonts.labelBold,
+    fontSize: 15,
+    letterSpacing: 1,
+  },
+  emptyState: {
+    paddingVertical: 18,
   },
   emptyText: {
     color: colors.textMuted,
     fontFamily: fonts.body,
     fontSize: 15,
-    textAlign: 'center',
-    marginTop: 12,
     lineHeight: 20,
   },
   card: {
@@ -213,7 +276,7 @@ const styles = StyleSheet.create({
     borderColor: colors.hairline,
     borderRadius: 14,
     padding: 16,
-    marginBottom: 12,
+    marginTop: 12,
   },
   cardTopRow: {
     flexDirection: 'row',
@@ -232,7 +295,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     letterSpacing: 1,
   },
-  // Round 44 — no popup, no card: the tag is the celebration.
+  // Round 44 -- no popup, no card: the tag is the celebration.
   pbTag: {
     backgroundColor: colors.gold,
     borderRadius: 20,
@@ -253,29 +316,10 @@ const styles = StyleSheet.create({
     fontSize: 10,
     letterSpacing: 0.5,
   },
-  kindTag: {
-    backgroundColor: colors.background,
-    borderRadius: 20,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-  },
-  kindTagText: {
-    color: colors.textMuted,
-    fontFamily: fonts.labelBold,
-    fontSize: 10,
-    letterSpacing: 0.8,
-  },
   title: {
     color: colors.text,
     fontFamily: fonts.headline,
     fontSize: 24,
     letterSpacing: 0.5,
-    marginBottom: 6,
-  },
-  results: {
-    color: colors.text,
-    fontFamily: fonts.bodyMedium,
-    fontSize: 15,
-    lineHeight: 20,
   },
 });

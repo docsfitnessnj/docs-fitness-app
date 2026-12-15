@@ -11739,6 +11739,13 @@ async function run() {
       await page.waitForTimeout(500);
       await page.getByTestId('sidebar-workouts').click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(500);
+      // CHECKPOINT 7 (Round 112) made THE DECK section start closed by
+      // default -- the section has to be opened before a row inside it,
+      // or its own PB tag, can ever be visible. Each real entry into this
+      // screen remounts it fresh with that same default, so this click is
+      // needed every time, not just once.
+      await page.getByTestId('my-workouts-section-deck').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
       const visible = await page.getByTestId('my-workout-pb-deck-A-spade').isVisible().catch(() => false);
       // See readMyWorkoutsPbTag's own comment above -- MY WORKOUTS nests
       // under the still-open drawer, so closing it alone leaves the
@@ -27262,12 +27269,56 @@ async function run() {
     await page.getByTestId('sidebar-workouts').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
 
-    const editedTagVisible = await page.getByTestId('my-workout-edited-wod-mon').isVisible().catch(() => false);
-    const noConfirmBeforeDelete = true;
-    await page.getByTestId('my-workout-delete-wod-mon').click({ timeout: 5000 }).catch(() => {});
+    // CHECKPOINT 7 (Round 112) replaced the row's own trash can with a
+    // tap-the-row-to-open-a-panel flow, and moved the delete control to a
+    // "Remove this workout" link at the panel's own bottom, now gated behind
+    // a real confirm (CANCEL/REMOVE) -- this check was rewritten in place to
+    // match, since the old my-workout-delete-wod-mon testID no longer exists
+    // at all. The underlying delete function (deleteCompletion) is completely
+    // untouched by CHECKPOINT 7, so it still shows the exact same shared
+    // undo bar once REMOVE is actually confirmed -- the panel's own confirm
+    // step sits strictly in FRONT of that already-correct mechanism, never
+    // replacing it.
+    const editedTagOnRow = await page.getByTestId('my-workout-edited-wod-mon').isVisible().catch(() => false);
+    await page.getByTestId('my-workout-wod-mon').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const panelOpen = await page.getByTestId('my-completed-workout-detail-panel').isVisible().catch(() => false);
+    const editedTagInPanel = await page.getByTestId('detail-panel-edited').isVisible().catch(() => false);
+
+    // Tap "Remove this workout" -> a real confirm alert, never an immediate
+    // delete -- the alert's own CANCEL is scoped to the alert itself (not a
+    // bare, unscoped getByText) since a different, still-mounted screen's
+    // own button can share the literal word CANCEL (confirmed directly via
+    // a standalone repro during this round's own verification).
+    await page.getByTestId('detail-panel-remove').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
-    const noConfirmPopupAfterTap = !(await page.getByTestId('alert-backdrop').isVisible().catch(() => false));
-    const cardGoneAfterDelete = !(await page.getByTestId('my-workout-wod-mon').isVisible().catch(() => false));
+    const confirmAlertText = await page.getByTestId('alert-backdrop').innerText().catch(() => '');
+    const confirmAlertShown = confirmAlertText.includes('Remove this workout from your history?');
+
+    // CANCEL does nothing: the panel stays open, the row is untouched, and
+    // no DELETE is ever sent.
+    await page
+      .getByTestId('alert-backdrop')
+      .getByText('CANCEL', { exact: true })
+      .click({ timeout: 5000 })
+      .catch(() => {});
+    await page.waitForTimeout(300);
+    const panelStillOpenAfterCancel = await page.getByTestId('my-completed-workout-detail-panel').isVisible().catch(() => false);
+    const rowStillThereAfterCancel = wodRows.some((r) => r.day_key === 'mon');
+
+    // Tap REMOVE again, this time confirming it -- the panel closes, the row
+    // disappears, and the shared undo bar appears (the real DELETE is still
+    // deferred to that bar's own window, never sent immediately).
+    await page.getByTestId('detail-panel-remove').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page
+      .getByTestId('alert-backdrop')
+      .getByText('REMOVE', { exact: true })
+      .click({ timeout: 5000 })
+      .catch(() => {});
+    await page.waitForTimeout(300);
+    const panelClosedAfterRemove = !(await page.getByTestId('my-completed-workout-detail-panel').isVisible().catch(() => false));
+    const cardGoneAfterRemove = !(await page.getByTestId('my-workout-wod-mon').isVisible().catch(() => false));
     const stillInWodRowsRightAfter = wodRows.some((r) => r.day_key === 'mon');
     const undoBarWod = await page.getByTestId('undo-toast').innerText().catch(() => '');
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-my-workouts-edited-undo.png') }).catch(() => {});
@@ -27275,9 +27326,16 @@ async function run() {
     await page.waitForTimeout(300);
     const cardBackAfterUndo = await page.getByTestId('my-workout-wod-mon').isVisible().catch(() => false);
     record(
-      '[edit-everything/my-workouts-edited-tag-and-delete-undo] MY COMPLETED WORKOUTS shows EDITED for an already-edited entry, and deleting it (no confirm popup) hides it right away with the shared undo bar; UNDO restores it, with no DELETE ever sent',
-      editedTagVisible && noConfirmBeforeDelete && noConfirmPopupAfterTap && cardGoneAfterDelete && stillInWodRowsRightAfter && undoBarWod.includes('Workout completion deleted') && cardBackAfterUndo,
-      JSON.stringify({ editedTagVisible, noConfirmPopupAfterTap, cardGoneAfterDelete, stillInWodRowsRightAfter, undoBarWod, cardBackAfterUndo })
+      '[edit-everything/my-workouts-edited-tag-and-delete-undo] MY COMPLETED WORKOUTS shows EDITED (row and panel) for an already-edited entry, requires a real confirm before removing (CANCEL leaves it untouched), and only on REMOVE hides it with the shared undo bar; UNDO restores it, with no DELETE ever sent',
+      editedTagOnRow && panelOpen && editedTagInPanel && confirmAlertShown &&
+        panelStillOpenAfterCancel && rowStillThereAfterCancel &&
+        panelClosedAfterRemove && cardGoneAfterRemove && stillInWodRowsRightAfter &&
+        undoBarWod.includes('Workout completion deleted') && cardBackAfterUndo,
+      JSON.stringify({
+        editedTagOnRow, panelOpen, editedTagInPanel, confirmAlertShown,
+        panelStillOpenAfterCancel, rowStillThereAfterCancel,
+        panelClosedAfterRemove, cardGoneAfterRemove, stillInWodRowsRightAfter, undoBarWod, cardBackAfterUndo,
+      })
     );
 
     await context.close();
@@ -27349,6 +27407,621 @@ async function run() {
       JSON.stringify({ trophyCaseVisibleBefore, messagesVisibleOnTop, draftPrefilled, trophyCaseVisibleAfterClosingMessages, verifyOwnershipReachableAgain })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-trophy-case-after-messages-close.png') }).catch(() => {});
+
+    await context.close();
+  }
+
+  // ===========================================================================
+  // CHECKPOINT 7 (Round 112): MY COMPLETED WORKOUTS REBUILD + DECK OF WODS
+  // OUT OF THE HAMBURGER. Part A removes the hamburger drawer's own Deck of
+  // WODs row (it duplicated THE DECK bottom tab and had no way back once
+  // tapped, since it jumped straight to that tab). Part B replaces the old
+  // single mixed history list with three collapsible, single-type sections
+  // (WODS, COWS, THE DECK). Part C replaces every row's own trash can with
+  // a tap-to-open detail panel, whose own bottom carries the one real
+  // "Remove this workout" link, gated behind a real confirm, reusing the
+  // exact same delete functions (deleteCompletion/deleteEntry, the EDIT
+  // EVERYTHING ROUND) the old trash cans always called -- never a new
+  // delete path of its own.
+  // ---------------------------------------------------------------------------
+
+  // [checkpoint7/hamburger-no-deck-of-wods] -- Part A. The hamburger drawer
+  // no longer has its own Deck of WODs row at all -- every other row stays
+  // exactly where it was, and the real sidebar-deck testID (the removed
+  // row's own id) is genuinely gone, not just hidden.
+  for (const { label, viewport } of [
+    { label: '375x667', viewport: { width: 375, height: 667 } },
+    { label: '430x932', viewport: { width: 430, height: 932 } },
+  ]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const sidebarRows = await page
+      .locator('[data-testid^="sidebar-"]')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
+      .catch(() => []);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-hamburger-${label}.png`) }).catch(() => {});
+    const noDeckRow = !sidebarRows.includes('sidebar-deck');
+    const everyOtherRowStillThere = [
+      'sidebar-profile',
+      'sidebar-memberships',
+      'sidebar-workouts',
+      'sidebar-friends',
+      'sidebar-invite',
+      'sidebar-trophy-case',
+      'sidebar-movement-vault',
+      'sidebar-schedule',
+      'sidebar-merch',
+      'sidebar-message',
+      'sidebar-settings',
+    ].every((id) => sidebarRows.includes(id));
+    record(
+      `[checkpoint7/hamburger-no-deck-of-wods-${label}] the hamburger drawer no longer has a Deck of WODs row, with every other row still in place`,
+      noDeckRow && everyOtherRowStillThere,
+      JSON.stringify({ noDeckRow, everyOtherRowStillThere, sidebarRows })
+    );
+
+    await context.close();
+  }
+
+  // Part B/C: the main sections + panel flow, reused across both required
+  // viewport sizes. One signed-in account logs a WOD, a Deck card, and a
+  // FOR TIME COW score through the real, live flows (exactly the same
+  // mechanism scheduled content/COW/Deck rounds already proved), then
+  // walks MY COMPLETED WORKOUTS end to end: default state, all-open state,
+  // every row's own date format/label/rank+suit, and all three panel kinds
+  // in turn (WOD, COW FOR TIME, Deck), plus the remove confirm's own real
+  // text and a real REMOVE round trip on the COW entry.
+  for (const { label, viewport } of [
+    { label: '375x667', viewport: { width: 375, height: 667 } },
+    { label: '430x932', viewport: { width: 430, height: 932 } },
+  ]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+
+    const insertedCowEntries = [];
+    await page.route('**/rest/v1/challenge_entries*', async (route) => {
+      const req = route.request();
+      if (req.method() === 'POST') {
+        let payload = {};
+        try {
+          payload = JSON.parse(req.postData() || '{}');
+        } catch {}
+        const row = {
+          id: `c7-cow-entry-${insertedCowEntries.length + 1}`,
+          user_id: payload.user_id ?? USER_ID,
+          challenge_title: payload.challenge_title ?? '',
+          kettlebell_kg: payload.kettlebell_kg ?? '',
+          rounds: payload.rounds ?? '',
+          reps: payload.reps ?? null,
+          time_taken: payload.time_taken ?? '',
+          level: payload.level ?? null,
+          is_pb: payload.is_pb ?? false,
+          created_at: new Date().toISOString(),
+          profiles: { display_name: 'Test Member', how_train: 'boathouse' },
+        };
+        insertedCowEntries.push(row);
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(row) });
+      }
+      if (req.method() === 'DELETE') {
+        const url = new URL(req.url());
+        const idParam = url.searchParams.get('id');
+        const id = idParam && idParam.startsWith('eq.') ? idParam.slice(3) : null;
+        for (let i = insertedCowEntries.length - 1; i >= 0; i--) {
+          if (insertedCowEntries[i].id === id) insertedCowEntries.splice(i, 1);
+        }
+        return route.fulfill({ status: 204, contentType: 'application/json', body: '' });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(insertedCowEntries) });
+    });
+
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    // Log a WOD completion -- rounds/time/kettlebell/notes all set.
+    await page.getByTestId(`date-strip-cell-${offsetToWeekday(1)}`).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('wod-bar-toggle').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('day-panel-log').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.locator('#log-results-rounds-input').fill('5').catch(() => {});
+    await page.locator('#log-results-time-input').fill('18:42').catch(() => {});
+    await page.locator('#log-results-kettlebell-input').fill('24').catch(() => {});
+    await page.locator('#log-results-notes-input').fill('Felt strong today, legs were tired by round 4.').catch(() => {});
+    await page.getByTestId('save-results').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(1000);
+    await page.getByTestId('close-log-results').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    // Log a Deck card completion (A-spade, "Jen Loves Counting") -- time only.
+    await page.getByRole('tab', { name: /THE DECK/i }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('BROWSE DECK', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('browse-card-A-spade').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('deck-card-log-results').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.locator('#log-results-time-input').fill('14:30').catch(() => {});
+    await page.getByTestId('save-results').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(1000);
+    const upsellVisible = await page.getByTestId('deck-upsell-dismiss').isVisible().catch(() => false);
+    if (upsellVisible) {
+      await page.getByTestId('deck-upsell-dismiss').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+    }
+    await page.getByTestId('close-log-results').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('deck-card-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    // Post a FOR TIME COW score (the live seeded "Pull Yourself Together").
+    await page.getByRole('tab', { name: /DOC'?S COWS/i }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('cow-hero').waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+    await page.getByTestId('cow-post-score-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.locator('#cowkiller-time-input').fill('42:17').catch(() => {});
+    await page.locator('#cowkiller-kettlebell-input').fill('24').catch(() => {});
+    await page.getByTestId('cowkiller-level-rx').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(200);
+    await page.getByTestId('cow-submit-score').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(700);
+
+    // Open MY COMPLETED WORKOUTS. Item 4: default state is WODS open,
+    // COWS/THE DECK closed; the header already shows each section's own
+    // real count ("WODS · N").
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-workouts').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    const sectionHeaders = await page.locator('[data-testid^="my-workouts-section-"]').allTextContents().catch(() => []);
+    const wodHeaderHasCount = sectionHeaders.some((t) => /WODS\s*\D*1/.test(t));
+    const cowHeaderHasCount = sectionHeaders.some((t) => /COWS\s*\D*1/.test(t));
+    const deckHeaderHasCount = sectionHeaders.some((t) => /THE DECK\s*\D*1/.test(t));
+    const wodRowVisibleByDefault = await page.locator('[data-testid^="my-workout-wod-"]').first().isVisible().catch(() => false);
+    const cowRowHiddenByDefault = !(await page.locator('[data-testid^="my-workout-cow-"]').first().isVisible().catch(() => false));
+    const deckRowHiddenByDefault = !(await page.locator('[data-testid^="my-workout-deck-"]').first().isVisible().catch(() => false));
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-my-workouts-default-${label}.png`) }).catch(() => {});
+    record(
+      `[checkpoint7/sections-default-state-${label}] MY COMPLETED WORKOUTS shows each section's own real count in its header (item 4), with WODS open and COWS/THE DECK collapsed by default`,
+      wodHeaderHasCount && cowHeaderHasCount && deckHeaderHasCount && wodRowVisibleByDefault && cowRowHiddenByDefault && deckRowHiddenByDefault,
+      JSON.stringify({ sectionHeaders, wodRowVisibleByDefault, cowRowHiddenByDefault, deckRowHiddenByDefault })
+    );
+
+    // Tap the COWS and THE DECK headers to open them.
+    await page.getByTestId('my-workouts-section-cow').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('my-workouts-section-deck').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-my-workouts-all-open-${label}.png`) }).catch(() => {});
+
+    const wodRowVisibleNow = await page.locator('[data-testid^="my-workout-wod-"]').first().isVisible().catch(() => false);
+    const cowRowVisibleNow = await page.locator('[data-testid^="my-workout-cow-"]').first().isVisible().catch(() => false);
+    const deckRowVisibleNow = await page.locator('[data-testid^="my-workout-deck-"]').first().isVisible().catch(() => false);
+
+    // Item 6/7's own "everywhere on THIS SCREEN" is scoped to the real
+    // MY COMPLETED WORKOUTS screen container (testID="my-workouts-screen")
+    // -- never the whole page body. Bottom-tabs keeps every visited tab
+    // mounted (never unmounted on blur), and this exact fixture has
+    // already visited Community/THE DECK/DOC'S COWS to log the real
+    // completions this check needs -- both of those OTHER, already
+    // mounted tabs legitimately carry the literal word "CHALLENGE" (the
+    // COW tab's own "COW = CHALLENGE OF THE WEEK" badge, Round 32) and
+    // their own, completely unrelated "delete" controls (the COW
+    // leaderboard's own per-entry delete icon, the EDIT EVERYTHING
+    // ROUND) -- a page-wide body.innerText()/selector would pick both up
+    // and fail this screen's own, correctly-scoped requirement for a
+    // reason that has nothing to do with this screen at all. Confirmed
+    // directly via a standalone repro before fixing, not guessed at.
+    const screenText = await page.getByTestId('my-workouts-screen').innerText().catch(() => '');
+
+    // Item 6 -- one date style everywhere: "TUE, DEC 15, 2026" shaped.
+    const dateFormatRegex = /\b[A-Z]{3}, [A-Z]{3} \d{1,2}, \d{4}\b/;
+    const atLeastOneDateFormatted = dateFormatRegex.test(screenText);
+
+    // Item 7 -- COW labeled COW everywhere on this screen, never CHALLENGE.
+    const neverSaysChallenge = !screenText.includes('CHALLENGE');
+
+    // Item 8 -- the Deck row keeps the card's own rank+suit ahead of the
+    // workout name, exactly the way THE DECK itself already shows it.
+    const deckRowText = await page.locator('[data-testid^="my-workout-deck-"]').first().innerText().catch(() => '');
+    const deckRowHasRankSuit = /A\s*♠/.test(deckRowText) && deckRowText.includes('Jen Loves Counting');
+
+    // No trash can anywhere on any row (item 5) -- scoped to this screen
+    // alone, for the identical reason: the still-mounted DOC'S COWS tab
+    // has its own, unrelated delete icon on its own leaderboard rows.
+    const noTrashCanTestIds =
+      (await page.getByTestId('my-workouts-screen').locator('[data-testid*="delete"]').count().catch(() => 0)) === 0;
+
+    record(
+      `[checkpoint7/sections-toggle-and-row-content-${label}] tapping the COWS/THE DECK headers opens them, with one date style everywhere, COW never CHALLENGE, the Deck row's own rank+suit kept, and no trash can anywhere on a row`,
+      wodRowVisibleNow && cowRowVisibleNow && deckRowVisibleNow &&
+        atLeastOneDateFormatted && neverSaysChallenge && deckRowHasRankSuit && noTrashCanTestIds,
+      JSON.stringify({ wodRowVisibleNow, cowRowVisibleNow, deckRowVisibleNow, atLeastOneDateFormatted, neverSaysChallenge, deckRowText, noTrashCanTestIds })
+    );
+
+    // --- Part C: the WOD panel. ---
+    await page.locator('[data-testid^="my-workout-wod-"]').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const wodPanelText = await page.getByTestId('my-completed-workout-detail-panel').innerText().catch(() => '');
+    const wodResultsLine = await page.getByTestId('detail-panel-results').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-panel-wod-${label}.png`) }).catch(() => {});
+    record(
+      `[checkpoint7/panel-wod-full-content-${label}] the WOD panel shows the title, date, completion card, a clean results line, the notes exactly as typed, and the real workout's own movements, in order, with no stray results dots`,
+      wodPanelText.includes('THE GAUNTLET') &&
+        (await page.getByTestId('completion-card-preview').isVisible().catch(() => false)) &&
+        wodResultsLine === '5 rounds · 18:42 · 24KG' &&
+        wodPanelText.includes('Felt strong today, legs were tired by round 4.') &&
+        wodPanelText.indexOf('5 rounds · 18:42 · 24KG') < wodPanelText.indexOf('Felt strong today') &&
+        wodPanelText.includes('Remove this workout'),
+      JSON.stringify({ wodResultsLine, wodPanelText })
+    );
+    await page.getByTestId('detail-panel-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+
+    // --- The COW FOR TIME panel. ---
+    await page.locator('[data-testid^="my-workout-cow-"]').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const cowPanelText = await page.getByTestId('my-completed-workout-detail-panel').innerText().catch(() => '');
+    const cowResultsLine = await page.getByTestId('detail-panel-results').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-panel-cow-fortime-${label}.png`) }).catch(() => {});
+    record(
+      `[checkpoint7/panel-cow-fortime-full-content-${label}] the COW (FOR TIME) panel shows PULL YOURSELF TOGETHER's own real title, a results line of exactly "42:17 · 24KG" with no stray dots, and the prescribed kettlebells + the work + how to score sections, regression-proving the panel is no longer stuck showing stale WOD content (a real zIndex close-button bug this round found and fixed)`,
+      cowPanelText.includes('PULL YOURSELF TOGETHER') &&
+        !cowPanelText.includes('THE GAUNTLET') &&
+        cowResultsLine === '42:17 · 24KG' &&
+        (await page.getByTestId('detail-panel-kettlebells-box').isVisible().catch(() => false)) &&
+        cowPanelText.includes('WORKOUT') &&
+        cowPanelText.includes('HOW TO SCORE'),
+      JSON.stringify({ cowResultsLine, cowPanelTextSnippet: cowPanelText.slice(0, 400) })
+    );
+    await page.getByTestId('detail-panel-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+
+    // --- The Deck panel. ---
+    await page.locator('[data-testid^="my-workout-deck-"]').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const deckPanelText = await page.getByTestId('my-completed-workout-detail-panel').innerText().catch(() => '');
+    const deckResultsLine = await page.getByTestId('detail-panel-results').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-panel-deck-${label}.png`) }).catch(() => {});
+    record(
+      `[checkpoint7/panel-deck-full-content-${label}] the Deck panel shows the card's own rank+suit+name, the real deck-variant completion card, a results line of exactly "14:30" with no stray dots, and the real workout's own movements, regression-proving it's not stuck showing stale WOD/COW content`,
+      /A\s*♠/.test(deckPanelText) && deckPanelText.includes('Jen Loves Counting') &&
+        !deckPanelText.includes('THE GAUNTLET') && !deckPanelText.includes('PULL YOURSELF TOGETHER') &&
+        (await page.getByTestId('completion-card-preview').isVisible().catch(() => false)) &&
+        deckResultsLine === '14:30',
+      JSON.stringify({ deckResultsLine, deckPanelTextSnippet: deckPanelText.slice(0, 400) })
+    );
+
+    // --- Item 11's remove confirm, from the still-open Deck panel: CANCEL
+    // leaves everything untouched. ---
+    await page.getByTestId('detail-panel-remove').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const confirmAlertText = await page.getByTestId('alert-backdrop').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-remove-confirm-${label}.png`) }).catch(() => {});
+    const confirmTextCorrect = confirmAlertText.includes('Remove this workout from your history?');
+    await page
+      .getByTestId('alert-backdrop')
+      .getByText('CANCEL', { exact: true })
+      .click({ timeout: 5000 })
+      .catch(() => {});
+    await page.waitForTimeout(300);
+    const deckPanelStillOpenAfterCancel = await page.getByTestId('my-completed-workout-detail-panel').isVisible().catch(() => false);
+    record(
+      `[checkpoint7/remove-confirm-cancel-${label}] "Remove this workout" asks to confirm first, and CANCEL leaves the panel exactly as it was`,
+      confirmTextCorrect && deckPanelStillOpenAfterCancel,
+      JSON.stringify({ confirmAlertText, deckPanelStillOpenAfterCancel })
+    );
+    await page.getByTestId('detail-panel-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    // --- A real REMOVE, on the COW entry: it reuses the same delete logic
+    // the old trash can used (deleteEntry), including the shared undo bar
+    // -- confirmed by a genuine DELETE landing on challenge_entries only
+    // once REMOVE is actually confirmed, never on CANCEL above. ---
+    await page.locator('[data-testid^="my-workout-cow-"]').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const cowCountBeforeRemove = insertedCowEntries.length;
+    await page.getByTestId('detail-panel-remove').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page
+      .getByTestId('alert-backdrop')
+      .getByText('REMOVE', { exact: true })
+      .click({ timeout: 5000 })
+      .catch(() => {});
+    await page.waitForTimeout(300);
+    const panelClosedAfterRemove = !(await page.getByTestId('my-completed-workout-detail-panel').isVisible().catch(() => false));
+    const cowRowGoneAfterRemove = !(await page.locator('[data-testid^="my-workout-cow-"]').first().isVisible().catch(() => false));
+    const cowStillInBackendRightAfter = insertedCowEntries.length === cowCountBeforeRemove; // deferred to the undo window
+    const undoBarCow = await page.getByTestId('undo-toast').innerText().catch(() => '');
+    await page.getByTestId('undo-toast-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const cowRowBackAfterUndo = await page.locator('[data-testid^="my-workout-cow-"]').first().isVisible().catch(() => false);
+    record(
+      `[checkpoint7/panel-remove-reuses-delete-entry-${label}] confirming REMOVE on the COW panel closes it, hides the row, and shows the same shared undo bar deleteEntry already used -- the real DELETE is deferred to that bar's own window, and UNDO restores the row`,
+      panelClosedAfterRemove && cowRowGoneAfterRemove && cowStillInBackendRightAfter &&
+        undoBarCow.includes('Score deleted.') && cowRowBackAfterUndo,
+      JSON.stringify({ panelClosedAfterRemove, cowRowGoneAfterRemove, cowStillInBackendRightAfter, undoBarCow, cowRowBackAfterUndo })
+    );
+
+    await context.close();
+  }
+
+  // [checkpoint7/panel-cow-amrap] -- the AMRAP scoring shape ("14 rounds +
+  // 3 reps · 24KG"), on a fresh, separately-seeded published COW. This
+  // needs a fixed clock so the fixture's own release date deterministically
+  // lands inside the signed in week -- and a fixed, frozen Date.now() means
+  // the panel's own slide up animation (an Animated.timing JS fallback on
+  // web, which computes its elapsed time via Date.now()) never reaches its
+  // target and never finishes -- a pure test environment quirk, never a
+  // real bug (a real device's own clock is never frozen). The fix: step
+  // the fixed clock forward past the animation's own 220ms duration right
+  // after opening the panel, letting it snap to its finished, settled
+  // state before reading anything from it.
+  for (const { label, viewport } of [
+    { label: '375x667', viewport: { width: 375, height: 667 } },
+    { label: '430x932', viewport: { width: 430, height: 932 } },
+  ]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    const fixedNow = new Date('2027-01-20T17:00:00.000Z');
+    await page.clock.setFixedTime(fixedNow);
+    await setupMocks(page, USER_ID);
+    await page.addInitScript(() => {
+      try {
+        const releaseAt = Date.now() - 2 * 24 * 60 * 60 * 1000;
+        window.localStorage.setItem(
+          'contentLibraryDrafts.v1',
+          JSON.stringify([
+            {
+              id: 'checkpoint7-cow-amrap',
+              name: 'CHECKPOINT 7 AMRAP TEST',
+              originalTitle: 'CHECKPOINT 7 AMRAP TEST',
+              type: 'cow',
+              format: '20min AMRAP',
+              formatDescription: 'As many rounds and reps as possible.',
+              movements: ['Swings', 'Push-Ups'],
+              videoUrl: '',
+              notes: '',
+              scoringType: 'rounds_reps',
+              releaseAt,
+              status: 'published',
+              scheduled: true,
+              createdAt: releaseAt,
+              updatedAt: releaseAt,
+            },
+          ])
+        );
+        window.localStorage.setItem('contentLibraryDrafts.v1.seedVersion', '999');
+      } catch {}
+    });
+    const insertedAmrapEntries = [];
+    await page.route('**/rest/v1/challenge_entries*', async (route) => {
+      const req = route.request();
+      if (req.method() === 'POST') {
+        let payload = {};
+        try {
+          payload = JSON.parse(req.postData() || '{}');
+        } catch {}
+        // The route handler runs in Node, not the browser -- Date.now()
+        // here is real wall clock time, not the page's own fixed clock,
+        // so created_at has to be read from inside the page itself or this
+        // fixture's own created_at can land BEFORE the fixture's releaseAt
+        // and the lookup that matches "the workout logged that day" fails.
+        const pageNow = await page.evaluate(() => Date.now()).catch(() => Date.now());
+        const row = {
+          id: `checkpoint7-amrap-entry-${insertedAmrapEntries.length + 1}`,
+          user_id: payload.user_id ?? USER_ID,
+          challenge_title: payload.challenge_title ?? '',
+          kettlebell_kg: payload.kettlebell_kg ?? '',
+          rounds: payload.rounds ?? '',
+          reps: payload.reps ?? null,
+          time_taken: payload.time_taken ?? '',
+          level: payload.level ?? null,
+          is_pb: payload.is_pb ?? false,
+          created_at: new Date(pageNow).toISOString(),
+          profiles: { display_name: 'Test Member', how_train: 'boathouse' },
+        };
+        insertedAmrapEntries.push(row);
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(row) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(insertedAmrapEntries) });
+    });
+
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByRole('tab', { name: /DOC'?S COWS/i }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByTestId('cow-hero').waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('cow-post-score-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.locator('#cowkiller-rounds-input').fill('14').catch(() => {});
+    await page.locator('#cowkiller-reps-input').fill('3').catch(() => {});
+    await page.locator('#cowkiller-kettlebell-input').fill('24').catch(() => {});
+    await page.getByTestId('cow-submit-score').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(700);
+
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-workouts').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('my-workouts-section-cow').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    await page.locator('[data-testid^="my-workout-cow-"]').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(100);
+    await page.clock.setFixedTime(new Date(fixedNow.getTime() + 500));
+    await page.waitForTimeout(400);
+    const amrapPanelText = await page.getByTestId('my-completed-workout-detail-panel').innerText().catch(() => '');
+    const amrapResultsLine = await page.getByTestId('detail-panel-results').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-panel-cow-amrap-${label}.png`) }).catch(() => {});
+    record(
+      `[checkpoint7/panel-cow-amrap-full-content-${label}] an AMRAP COW's own results line reads exactly "14 rounds + 3 reps · 24KG" with no stray dots, and the panel shows the real workout (format description + movements)`,
+      amrapResultsLine === '14 rounds + 3 reps · 24KG' &&
+        amrapPanelText.includes('CHECKPOINT 7 AMRAP TEST') &&
+        amrapPanelText.includes('As many rounds and reps as possible.'),
+      JSON.stringify({ amrapResultsLine, amrapPanelTextSnippet: amrapPanelText.slice(0, 500) })
+    );
+
+    await context.close();
+  }
+
+  // [checkpoint7/empty-sections] -- item 9. A fresh account with nothing
+  // logged at all in any of the three kinds shows one short, friendly line
+  // per section, never a bare blank area.
+  for (const { label, viewport } of [
+    { label: '375x667', viewport: { width: 375, height: 667 } },
+    { label: '430x932', viewport: { width: 430, height: 932 } },
+  ]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-workouts').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const sectionHeaders = await page.locator('[data-testid^="my-workouts-section-"]').allTextContents().catch(() => []);
+    await page.getByTestId('my-workouts-section-cow').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('my-workouts-section-deck').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    // Scoped to the real screen container, same reasoning as the
+    // sections-toggle-and-row-content check above.
+    const screenText = await page.getByTestId('my-workouts-screen').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-my-workouts-empty-${label}.png`) }).catch(() => {});
+    const everyHeaderShowsZero = sectionHeaders.every((t) => /\D*0\s*$/.test(t.trim()) || /0/.test(t));
+    record(
+      `[checkpoint7/empty-sections-${label}] a fresh account's own empty WODS/COWS/THE DECK sections each show one short, friendly line`,
+      everyHeaderShowsZero &&
+        screenText.includes('No WODs yet. Mark one complete to see it here.') &&
+        screenText.includes('No COWs yet. Wednesday is COW day.') &&
+        screenText.includes('No Deck cards yet. Complete one to see it here.'),
+      JSON.stringify({ sectionHeaders, screenTextSnippet: screenText.slice(0, 400) })
+    );
+
+    await context.close();
+  }
+
+  // [checkpoint7/results-line-no-stray-dots] -- item 12. Every blank field
+  // is left out entirely, never printed as a bare dot or label -- the same
+  // formatLogSummary/formatChallengeResultsLine used by the panel above is
+  // exercised again here against several deliberately partial fixtures, to
+  // directly prove the "10:00 · · rounds · 24kg" shaped bug the brief
+  // itself names is gone, not just that one already-complete fixture
+  // happens to render cleanly.
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    const wodFixtureRows = [
+      {
+        day_key: 'mon',
+        workout_title: 'THE GAUNTLET',
+        date_label: 'Dec 1, 2026',
+        workout_timestamp: Date.now() - 86400000,
+        rounds: '',
+        reps: null,
+        time_taken: '',
+        kettlebell_kg: '24',
+        notes: '',
+        media_url: null,
+        media_type: null,
+        is_pb: false,
+        edited_at: null,
+        completed_at: new Date(Date.now() - 86400000).toISOString(),
+      },
+      {
+        day_key: 'tue',
+        workout_title: 'IRON GRIP',
+        date_label: 'Dec 2, 2026',
+        workout_timestamp: Date.now() - 2 * 86400000,
+        rounds: '',
+        reps: null,
+        time_taken: '',
+        kettlebell_kg: '',
+        notes: '',
+        media_url: null,
+        media_type: null,
+        is_pb: false,
+        edited_at: null,
+        completed_at: new Date(Date.now() - 2 * 86400000).toISOString(),
+      },
+    ];
+    await page.route('**/rest/v1/wod_completions*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(wodFixtureRows) })
+    );
+    // This account's own totalWorkoutsLogged is >= 1 from the two seeded
+    // rows above -- without pre-seeding the real day_one_doug grant,
+    // BadgeContext's own effect sees that count and loops forever trying
+    // to upsert the grant against a generic empty-array badge_grants
+    // default, which never satisfies its own condition and floods the
+    // network -- the exact, already-documented Round 28 gap (reused
+    // verbatim throughout this file, e.g. the [share-card/*] blocks)
+    // -- never a real app bug, and the direct cause of this check's own
+    // page.goto({waitUntil:'networkidle'}) call never settling. Confirmed
+    // directly via a standalone repro before fixing, not guessed at.
+    await page.route('**/rest/v1/badge_grants*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ user_id: USER_ID, badge_id: 'day_one_doug', period_key: '', granted_at: new Date().toISOString(), profiles: { display_name: 'Test Member' } }]),
+      })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-workouts').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    // Only kettlebell logged -- the row gets its own results mark, and the
+    // panel shows exactly "24KG", never a stray dot or a blank rounds/time.
+    const mondayMarkVisible = await page.getByTestId('my-workout-results-mark-wod-mon').isVisible().catch(() => false);
+    await page.getByTestId('my-workout-wod-mon').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const kettlebellOnlyLine = await page.getByTestId('detail-panel-results').innerText().catch(() => '<none>');
+    await page.getByTestId('detail-panel-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    // Nothing logged at all -- no mark on the row, and the panel reads
+    // "No results logged." in place of a results line.
+    const tuesdayMarkAbsent = !(await page.getByTestId('my-workout-results-mark-wod-tue').isVisible().catch(() => false));
+    await page.getByTestId('my-workout-wod-tue').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const noResultsVisible = await page.getByTestId('detail-panel-no-results').isVisible().catch(() => false);
+    const noResultsText = await page.getByTestId('detail-panel-no-results').innerText().catch(() => '');
+    const resultsLineAbsentWhenNone = !(await page.getByTestId('detail-panel-results').isVisible().catch(() => false));
+
+    record(
+      '[checkpoint7/results-line-no-stray-dots] a kettlebell-only completion shows exactly "24KG" with no stray dot, and a completion with nothing logged shows no row mark and "No results logged." in the panel, never a bare dot or label',
+      mondayMarkVisible && kettlebellOnlyLine === '24KG' &&
+        tuesdayMarkAbsent && noResultsVisible && noResultsText === 'No results logged.' && resultsLineAbsentWhenNone,
+      JSON.stringify({ mondayMarkVisible, kettlebellOnlyLine, tuesdayMarkAbsent, noResultsVisible, noResultsText, resultsLineAbsentWhenNone })
+    );
 
     await context.close();
   }

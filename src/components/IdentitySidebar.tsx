@@ -12,6 +12,7 @@ import { useMembership } from '../context/MembershipContext';
 import { BADGE_MAP, WEEKLY_DISPLAY_ORDER } from '../data/badges';
 import { formatDateKey, isSameDay } from '../data/content';
 import { findNextClass } from '../data/schedule';
+import { formatChallengePrimaryScore } from '../lib/challengeResultsLine';
 import { formatEtTime } from '../lib/challengeSchedule';
 import { MERCH_STORE_URL, LOCATION_MAPS_URL } from '../lib/links';
 import { useClassBooking } from '../lib/useClassBooking';
@@ -44,7 +45,7 @@ function ChallengeModule() {
                 <Text style={styles.leaderName} numberOfLines={1}>
                   {entry.name}
                 </Text>
-                <Text style={styles.leaderTime}>{entry.time}</Text>
+                <Text style={styles.leaderTime}>{formatChallengePrimaryScore(entry, current.scoringType)}</Text>
               </View>
             ))}
           </View>
