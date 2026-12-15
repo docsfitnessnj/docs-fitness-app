@@ -10116,6 +10116,12 @@ async function run() {
       await page.getByTestId('deck-upsell-dismiss').click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(300);
     }
+    // The real DeckCardDetailModal itself (opened via browse-card-A-spade
+    // above) is still open underneath the overlay/upsell -- close it too,
+    // the same way the pre-existing [checkpoint7-tuneup1/deckcarddetailmodal-*]
+    // check above already does, before ever navigating to the sidebar.
+    await page.getByTestId('deck-card-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
 
     const samplePanelCanvasPixelDeckColorFix = async (x, y) =>
       page.evaluate(
@@ -10142,6 +10148,7 @@ async function run() {
     await page.waitForTimeout(500);
     await waitForPanelCardReadyDeckColorFix();
     const deckPanelInkFirstOpenColorFix = await samplePanelCanvasPixelDeckColorFix(4, 756);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-color-deck-history-first-open.png`) }).catch(() => {});
 
     await page.getByTestId('detail-panel-close').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
@@ -10149,7 +10156,7 @@ async function run() {
     await page.waitForTimeout(500);
     await waitForPanelCardReadyDeckColorFix();
     const deckPanelInkSecondOpenColorFix = await samplePanelCanvasPixelDeckColorFix(4, 756);
-    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-color-deck-history-reopen.png`) }).catch(() => {});
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-color-deck-history-second-open.png`) }).catch(() => {});
 
     record(
       `[checkpoint7-tuneup1/color-stable-across-reopen-deck] a Deck card's own ink (already deterministic from its real suit, untouched by this round's own fix) still stays the same color every time its history panel is closed and reopened, matching the color shown right after MARK COMPLETE`,
