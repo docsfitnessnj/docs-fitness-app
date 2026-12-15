@@ -31591,7 +31591,19 @@ async function run() {
     ['se', { width: 375, height: 667 }],
     ['big', { width: 430, height: 932 }],
   ]) {
-    const now = Date.now();
+    // Round 111's own verification found this genuinely flaky near real
+    // midnight, root-caused directly rather than assumed: "now" used to
+    // run on the real Node wall clock, so "2/5 hours ago" could silently
+    // cross into yesterday whenever the suite happened to run between
+    // midnight and 5 AM, leaving nothing in TODAY's own bucket at all.
+    // Pinning both the browser's own clock (via page.clock.setFixedTime,
+    // which the app's own grouping logic reads from) and this fixture's
+    // own "now" to the identical, already-established safe instant (the
+    // exact 17:00 UTC literal the [cow-scoring/*] checks already use for
+    // the same reason) makes every "N hours/days ago" offset land in its
+    // intended bucket regardless of what real time this suite runs at.
+    const FIXED_NOTIF_NOW = new Date('2027-01-20T17:00:00.000Z').getTime();
+    const now = FIXED_NOTIF_NOW;
     const rows = [
       // TODAY, unread -- a new COW notification, the one tab-dot type this
       // same context also exercises.
@@ -31606,6 +31618,7 @@ async function run() {
 
     const context = await browser.newContext({ viewport });
     const page = await context.newPage();
+    await page.clock.setFixedTime(new Date(FIXED_NOTIF_NOW));
     await stubAppBadgeApi(page);
     await setupMocks(page, USER_ID);
     const mock = await registerNotificationsFixture(page, rows);
@@ -32458,14 +32471,22 @@ async function run() {
       }
     }
 
-    // The real upcoming Monday's own date, regardless of what day it
-    // actually is when this suite runs -- DocsWodsScreen's own week array
-    // is always Monday anchored starting at index 0, so a literal 0 is the
-    // correct, day of week independent cell for Monday (the exact fix an
-    // earlier round's own [cow-thumbnail/*] checks already needed for this
-    // identical reason -- see this file's own history for offsetToWeekday
-    // vs. a plain literal index on this one screen's own strip).
-    const mondayReleaseAt = dateAtOffsetDays(offsetToWeekday(1), 6, 0).getTime();
+    // Round 111's own real-device verification caught a genuine, latent
+    // bug here, root-caused directly rather than assumed: offsetToWeekday(1)
+    // finds the NEXT Monday relative to real wall-clock "today" -- correct
+    // only when today already IS Monday (offset 0), but landing a full week
+    // AHEAD of the currently displayed week on every other day, since
+    // date-strip-cell-0 always shows THIS calendar week's own Monday
+    // (DocsWodsScreen's week array is Monday anchored starting at index 0,
+    // which IS day of week independent -- the comment this replaced
+    // conflated that fact with the separate claim that offsetToWeekday(1)
+    // was too, which it never was). The fix goes backward instead of
+    // forward -- to the most recent Monday on or before today, zero days
+    // back when today already is Monday -- so the seeded fixture's own
+    // releaseAt always lands in the one week date-strip-cell-0 actually
+    // shows, regardless of what real weekday this suite happens to run on.
+    const daysSinceMonday = (new Date().getDay() + 6) % 7;
+    const mondayReleaseAt = dateAtOffsetDays(-daysSinceMonday, 6, 0).getTime();
 
     // [checkpoint6/wod-layout-*]: the real WOD card, on YOUR WORKOUTS.
     {
