@@ -1,5 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { AppPressable } from './AppPressable';
+import { CompletionCardFullScreenOverlay } from './CompletionCardFullScreenOverlay';
 import { useBadges } from '../context/BadgeContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { DECK_CARDS, DeckCardData } from '../data/deckCards';
@@ -8,8 +10,9 @@ import {
   CARD_WIDTH,
   DECK_CARD_HEIGHT,
   ShareCardPayload,
+  canvasToBlob,
+  colorwayForKey,
   drawShareCard,
-  pickRandomColorway,
 } from '../lib/shareCardRender';
 import { colors } from '../theme';
 
@@ -23,6 +26,13 @@ type Props = {
   title: string;
   date: Date;
   deckCard?: DeckCardData;
+  // CHECKPOINT 7 TUNE UP 1, item 4: something fixed about THIS real
+  // completion -- a WOD's own dayKey, or a deck card's own id -- so the
+  // card's own background colorway is the same color every time this one
+  // completion is reopened, never a fresh roll per mount. Required, not
+  // optional, since there is no safe "no key" fallback that would still
+  // satisfy "always the same color for the same workout."
+  completionKey: string;
 };
 
 // CHECKPOINT 7, item 11 bullet 2: a read-only render of the real
@@ -44,16 +54,24 @@ type Props = {
 // card already uses everywhere else, rather than inventing a new
 // historical-snapshot storage layer nothing asked for, is the deliberate
 // tradeoff here.
-export function CompletionCardPreview({ variant, title, date, deckCard }: Props) {
+export function CompletionCardPreview({ variant, title, date, deckCard, completionKey }: Props) {
   const { totalWorkoutsLogged } = useBadges();
   const { isComplete: isDeckCardComplete } = useDeckProgress();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [ready, setReady] = useState(false);
+  const [blob, setBlob] = useState<Blob | null>(null);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [fullScreenOpen, setFullScreenOpen] = useState(false);
+  const imageUrlRef = useRef<string | null>(null);
 
-  // A fresh colorway once per mount -- this preview opens anew every time
-  // the panel opens for a different completion, and shouldn't reshuffle on
-  // an unrelated re-render while it's open.
-  const colorwayRef = useRef(pickRandomColorway());
+  // CHECKPOINT 7 TUNE UP 1, item 4: a pure function of completionKey, not
+  // a once-per-mount useRef -- this panel fully unmounts every time it
+  // closes (its own `if (!source) return null` guard), so a useRef
+  // initializer would re-roll a fresh random color on every reopen of the
+  // SAME completion, which was the real bug this round reports and fixes.
+  // colorwayForKey() is deterministic: same key in, same colorway out,
+  // every time, on every device.
+  const colorway = useMemo(() => colorwayForKey(completionKey), [completionKey]);
 
   useEffect(() => {
     const host = document.getElementById('completion-card-preview-canvas-host');
@@ -74,6 +92,12 @@ export function CompletionCardPreview({ variant, title, date, deckCard }: Props)
   useEffect(() => {
     if (!canvasRef.current) return;
     setReady(false);
+    setBlob(null);
+    if (imageUrlRef.current) {
+      URL.revokeObjectURL(imageUrlRef.current);
+      imageUrlRef.current = null;
+    }
+    setImageUrl(null);
     let cancelled = false;
     const payload: ShareCardPayload =
       variant === 'deck' && deckCard
@@ -84,35 +108,71 @@ export function CompletionCardPreview({ variant, title, date, deckCard }: Props)
             workoutNumber: totalWorkoutsLogged,
             deckCardNumber: DECK_CARDS.filter((c) => !c.joker && isDeckCardComplete(c.id)).length,
           }
-        : { variant: 'standard', colorway: colorwayRef.current, title, date, workoutNumber: totalWorkoutsLogged };
+        : { variant: 'standard', colorway, title, date, workoutNumber: totalWorkoutsLogged };
     drawShareCard(canvasRef.current, payload)
       .catch(() => {})
-      .then(() => {
-        if (!cancelled) setReady(true);
+      // TUNE UP 1, item 2: once the real drawShareCard pipeline has
+      // finished, convert the same canvas into a real Blob (canvasToBlob,
+      // the exact function the original completion share card's own
+      // SAVE/SHARE buttons already use) so the full screen overlay can
+      // reuse that same, already-drawn image for both display and SAVE --
+      // never a second draw.
+      .then(() => canvasToBlob(canvasRef.current!))
+      .then((b) => {
+        if (cancelled) return;
+        setReady(true);
+        if (b) {
+          setBlob(b);
+          const url = URL.createObjectURL(b);
+          imageUrlRef.current = url;
+          setImageUrl(url);
+        }
       });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [variant, title, deckCard, totalWorkoutsLogged]);
+  }, [variant, title, deckCard, totalWorkoutsLogged, colorway]);
+
+  useEffect(() => {
+    return () => {
+      if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+    };
+  }, []);
 
   const previewHeight = (PREVIEW_MAX_WIDTH * (variant === 'deck' ? DECK_CARD_HEIGHT : CARD_HEIGHT)) / CARD_WIDTH;
+  const aspectRatio = CARD_WIDTH / (variant === 'deck' ? DECK_CARD_HEIGHT : CARD_HEIGHT);
 
   return (
-    <View style={styles.wrap} testID="completion-card-preview">
-      <View style={[styles.cardWrap, { width: PREVIEW_MAX_WIDTH, height: previewHeight }]}>
-        <View
-          nativeID="completion-card-preview-canvas-host"
-          style={styles.canvasHost}
-          testID="completion-card-preview-canvas-host"
-        />
-        {!ready && (
-          <View style={styles.loading} testID="completion-card-preview-loading">
-            <ActivityIndicator color={colors.gold} />
-          </View>
-        )}
-      </View>
-    </View>
+    <>
+      <AppPressable
+        style={styles.wrap}
+        onPress={() => setFullScreenOpen(true)}
+        disabled={!ready || !imageUrl}
+        testID="completion-card-preview"
+      >
+        <View style={[styles.cardWrap, { width: PREVIEW_MAX_WIDTH, height: previewHeight }]}>
+          <View
+            nativeID="completion-card-preview-canvas-host"
+            style={styles.canvasHost}
+            testID="completion-card-preview-canvas-host"
+          />
+          {!ready && (
+            <View style={styles.loading} testID="completion-card-preview-loading">
+              <ActivityIndicator color={colors.gold} />
+            </View>
+          )}
+        </View>
+      </AppPressable>
+      <CompletionCardFullScreenOverlay
+        visible={fullScreenOpen}
+        imageUrl={imageUrl}
+        blob={blob}
+        title={title}
+        aspectRatio={aspectRatio}
+        onClose={() => setFullScreenOpen(false)}
+      />
+    </>
   );
 }
 

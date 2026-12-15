@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
 import { AppPressable } from './AppPressable';
 import { CompletionCardPreview } from './CompletionCardPreview';
+import { MovementLookupList } from './movement/MovementLookupList';
 import { TappableMovementText } from './movement/TappableMovementText';
 import { WorkoutLog, formatLogSummary } from '../context/WorkoutLogContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
@@ -197,7 +198,14 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
     hasAnyResult = !!resultsLine;
     notes = source.log.notes?.trim() || undefined;
     const historical = findHistoricalWod(source.dayKey, source.timestamp, source.title, scheduledWeeks, contentWorkouts);
-    cardPreview = <CompletionCardPreview variant="standard" title={source.title} date={new Date(source.timestamp)} />;
+    cardPreview = (
+      <CompletionCardPreview
+        variant="standard"
+        title={source.title}
+        date={new Date(source.timestamp)}
+        completionKey={source.dayKey}
+      />
+    );
     body = historical ? (
       <>
         {(!!historical.format || historical.moves.length > 0) && (
@@ -339,24 +347,25 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
     hasAnyResult = !!resultsLine;
     notes = source.log.notes?.trim() || undefined;
     cardPreview = card ? (
-      <CompletionCardPreview variant="deck" title={source.title} date={new Date(source.timestamp)} deckCard={card} />
+      <CompletionCardPreview
+        variant="deck"
+        title={source.title}
+        date={new Date(source.timestamp)}
+        deckCard={card}
+        completionKey={source.cardId}
+      />
     ) : null;
     body = card ? (
       <View style={styles.bodySection}>
         <Text style={styles.sectionHeading}>WORKOUT</Text>
         {!!card.format && <Text style={[styles.bodyText, styles.bodyTextBold]}>{card.format}</Text>}
-        <View style={styles.moveList}>
-          {card.movements.map((move, i) => (
-            <View key={i} style={styles.moveLineRow}>
-              <View style={styles.moveLineDot} />
-              <TappableMovementText
-                style={styles.moveLineText}
-                text={move}
-                onOpenMovement={(movementId) => openMovementVault(movementId, 'DECK CARD')}
-              />
-            </View>
-          ))}
-        </View>
+        <MovementsList moves={card.movements} format={card.format} />
+        <MovementLookupList
+          movements={card.movements}
+          returnLabel="DECK CARD"
+          testIDPrefix="detail-panel-deck-lookup"
+          onBeforeOpen={onClose}
+        />
         {!!card.note && <Text style={styles.deckNote}>"{card.note}"</Text>}
       </View>
     ) : (
@@ -391,7 +400,7 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
             <PbEditedTags isPb={source.isPb} edited={source.edited} />
           </View>
 
-          {cardPreview}
+          {cardPreview && <View style={styles.cardPreviewWrap}>{cardPreview}</View>}
 
           <ResultsBlock line={resultsLine} hasAny={hasAnyResult} />
 
@@ -476,10 +485,18 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   dateText: {
-    color: colors.textMuted,
-    fontFamily: fonts.labelSemiBold,
-    fontSize: 13,
-    letterSpacing: 0.6,
+    color: colors.text,
+    fontFamily: fonts.labelBold,
+    fontSize: 17,
+    letterSpacing: 0.4,
+  },
+  // TUNE UP 1, item 1: a real, explicit gap between the date row and the
+  // completion card preview below it, so a Deck card's own top corner
+  // never touches or overlaps the date text above it -- only renders at
+  // all when there's a real card preview to make room for (never for a
+  // COW, which has none).
+  cardPreviewWrap: {
+    marginTop: 20,
   },
   tagRow: {
     flexDirection: 'row',

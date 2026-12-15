@@ -124,10 +124,10 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
     const wasComplete = isComplete;
     if (wod) {
       toggleCompleted(dayKey, wod.title, dateLabel, day.date.getTime());
-      if (!wasComplete) openCompletionShareCard({ kind: 'wod', title: wod.title, date: day.date });
+      if (!wasComplete) openCompletionShareCard({ kind: 'wod', title: wod.title, date: day.date, dayKey });
     } else if (isSaturday) {
       toggleCompleted(dayKey, STEADY_STATE_SATURDAY_NAME, dateLabel, day.date.getTime());
-      if (!wasComplete) openCompletionShareCard({ kind: 'wod', title: STEADY_STATE_SATURDAY_NAME, date: day.date });
+      if (!wasComplete) openCompletionShareCard({ kind: 'wod', title: STEADY_STATE_SATURDAY_NAME, date: day.date, dayKey });
     }
   };
 

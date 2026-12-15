@@ -9954,6 +9954,224 @@ async function run() {
     await context.close();
   }
 
+  // CHECKPOINT 7 TUNE UP 1, item 4 (owner decision, final): a completed
+  // workout's own completion card must keep ONE color forever, not a
+  // fresh random pick every time it's reopened -- the real report was
+  // "green one time, black the next, for the same workout." The real bug
+  // lived in CompletionCardPreview.tsx: a plain `useRef(pickRandomColorway())`
+  // reruns its own initializer on every genuine component mount, and the
+  // MY COMPLETED WORKOUTS detail panel fully unmounts every time it
+  // closes, so reopening the SAME historical completion re-rolled the
+  // dice every time. colorwayForKey() replaces the random pick with a
+  // deterministic hash of something fixed about the real completion -- a
+  // WOD's own dayKey (wod_completions' own primary key, already in scope
+  // at the real trigger site the identical way MyWorkoutsScreen.tsx's own
+  // history panel-source later reads it back) -- so the SAME completion
+  // always resolves to the SAME colorway, with no database change needed
+  // at all. Driven through a real MARK COMPLETE (never Log Results, which
+  // has never opened the completion share card at all since Round 36),
+  // so this exercises the real, unmodified trigger-site-to-history-panel
+  // path end to end, not a forced fixture standing in for it.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/badge_grants*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ user_id: USER_ID, badge_id: 'day_one_doug', period_key: '', granted_at: new Date().toISOString(), profiles: { display_name: 'Test Member' } }]),
+      })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleColorFix = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleColorFix) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+
+    // Mark a real WOD complete via the real MARK COMPLETE toggle -- this
+    // is "the card a member sees right after logging," the first half of
+    // the required cross-surface match.
+    await page.getByTestId(`date-strip-cell-${offsetToWeekday(1)}`).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('wod-bar-toggle').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('day-panel-complete').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await waitForShareCardReady(page);
+    const overlayDebugColorFix = await readShareCardDebug(page);
+    const overlayBgColorFix = await sampleCanvasPixel(page, 60, 60);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-color-right-after-logging.png`) }).catch(() => {});
+    await page.getByTestId('completion-share-card-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('wod-bar-toggle').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    // drawShareCard() sets canvas.width/height to the fixed CARD_WIDTH/
+    // CARD_HEIGHT intrinsic pixel dimensions unconditionally, regardless
+    // of the on-screen CSS display size -- so (60,60) means the exact
+    // same drawing-space background pixel in CompletionCardPreview's own
+    // canvas as it already does in CompletionShareCardOverlay's.
+    const samplePanelCanvasPixelColorFix = async (x, y) =>
+      page.evaluate(
+        ({ x, y }) => {
+          const canvas = document.querySelector('#completion-card-preview-canvas-host canvas');
+          if (!canvas) return null;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+          const data = ctx.getImageData(x, y, 1, 1).data;
+          return [data[0], data[1], data[2]];
+        },
+        { x, y }
+      );
+    const waitForPanelCardReadyColorFix = async () =>
+      page.getByTestId('completion-card-preview-loading').waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {});
+
+    // Open MY COMPLETED WORKOUTS and the SAME completion's own real
+    // history panel -- the second half of the cross-surface requirement.
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-workouts').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.locator('[data-testid^="my-workout-wod-"]').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await waitForPanelCardReadyColorFix();
+    const panelBgFirstOpenColorFix = await samplePanelCanvasPixelColorFix(60, 60);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-color-history-first-open.png`) }).catch(() => {});
+
+    // Close the panel entirely (the real unmount this bug lived in), then
+    // reopen the SAME completion's own row a second time -- the real
+    // regression this bug report named directly.
+    await page.getByTestId('detail-panel-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.locator('[data-testid^="my-workout-wod-"]').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await waitForPanelCardReadyColorFix();
+    const panelBgSecondOpenColorFix = await samplePanelCanvasPixelColorFix(60, 60);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-color-history-second-open.png`) }).catch(() => {});
+
+    record(
+      `[checkpoint7-tuneup1/color-stable-across-reopen-wod] a WOD's own completion card shows the exact same background color every time its history panel is closed and reopened, matching the color shown right after MARK COMPLETE`,
+      !!overlayBgColorFix &&
+        !!panelBgFirstOpenColorFix &&
+        !!panelBgSecondOpenColorFix &&
+        closeToRgb(panelBgFirstOpenColorFix, overlayBgColorFix, 4) &&
+        closeToRgb(panelBgSecondOpenColorFix, panelBgFirstOpenColorFix, 4) &&
+        overlayDebugColorFix?.variant === 'standard',
+      JSON.stringify({ overlayDebugColorFix, overlayBgColorFix, panelBgFirstOpenColorFix, panelBgSecondOpenColorFix })
+    );
+
+    await context.close();
+  }
+
+  // CHECKPOINT 7 TUNE UP 1, item 4: a Deck card's own ink was already
+  // fully deterministic before this round (drawDeckCard() derives it
+  // from the card's own fixed suit/joker, never from this fix's own
+  // colorway logic -- colorwayForKey() is computed for a deck completion
+  // too, but the real payload for the 'deck' variant never reads it at
+  // all) -- verified, not fixed, that it still stays the same color
+  // across a real close-and-reopen of the SAME deck card's own history
+  // panel, the identical regression shape as the WOD check above.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/badge_grants*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ user_id: USER_ID, badge_id: 'day_one_doug', period_key: '', granted_at: new Date().toISOString(), profiles: { display_name: 'Test Member' } }]),
+      })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleDeckColorFix = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleDeckColorFix) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+
+    await page.getByRole('tab', { name: /THE DECK/i }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByText('BROWSE DECK', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('browse-card-A-spade').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('deck-card-complete-toggle').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await waitForShareCardReady(page);
+    const deckOverlayDebugColorFix = await readShareCardDebug(page);
+    // Same deck-ink sample point [share-card/deck-black-suit] already
+    // uses -- the border stroke's own geometric center on this suit's
+    // real ink, A-spade's own black (#12211C).
+    const deckOverlayInkColorFix = await sampleCanvasPixel(page, 4, 756);
+    await page.getByTestId('completion-share-card-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const upsellVisibleDeckColorFix = await page.getByTestId('deck-upsell-dismiss').isVisible().catch(() => false);
+    if (upsellVisibleDeckColorFix) {
+      await page.getByTestId('deck-upsell-dismiss').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+    }
+    // The real DeckCardDetailModal itself (opened via browse-card-A-spade
+    // above) is still open underneath the overlay/upsell -- close it too,
+    // the same way the pre-existing [checkpoint7-tuneup1/deckcarddetailmodal-*]
+    // check above already does, before ever navigating to the sidebar.
+    await page.getByTestId('deck-card-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    const samplePanelCanvasPixelDeckColorFix = async (x, y) =>
+      page.evaluate(
+        ({ x, y }) => {
+          const canvas = document.querySelector('#completion-card-preview-canvas-host canvas');
+          if (!canvas) return null;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+          const data = ctx.getImageData(x, y, 1, 1).data;
+          return [data[0], data[1], data[2]];
+        },
+        { x, y }
+      );
+    const waitForPanelCardReadyDeckColorFix = async () =>
+      page.getByTestId('completion-card-preview-loading').waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {});
+
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-workouts').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('my-workouts-section-deck').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.locator('[data-testid^="my-workout-deck-"]').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await waitForPanelCardReadyDeckColorFix();
+    const deckPanelInkFirstOpenColorFix = await samplePanelCanvasPixelDeckColorFix(4, 756);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-color-deck-history-first-open.png`) }).catch(() => {});
+
+    await page.getByTestId('detail-panel-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.locator('[data-testid^="my-workout-deck-"]').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await waitForPanelCardReadyDeckColorFix();
+    const deckPanelInkSecondOpenColorFix = await samplePanelCanvasPixelDeckColorFix(4, 756);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-color-deck-history-second-open.png`) }).catch(() => {});
+
+    record(
+      `[checkpoint7-tuneup1/color-stable-across-reopen-deck] a Deck card's own ink (already deterministic from its real suit, untouched by this round's own fix) still stays the same color every time its history panel is closed and reopened, matching the color shown right after MARK COMPLETE`,
+      !!deckOverlayInkColorFix &&
+        !!deckPanelInkFirstOpenColorFix &&
+        !!deckPanelInkSecondOpenColorFix &&
+        closeToRgb(deckPanelInkFirstOpenColorFix, deckOverlayInkColorFix, 4) &&
+        closeToRgb(deckPanelInkSecondOpenColorFix, deckPanelInkFirstOpenColorFix, 4) &&
+        deckOverlayDebugColorFix?.variant === 'deck',
+      JSON.stringify({ deckOverlayDebugColorFix, deckOverlayInkColorFix, deckPanelInkFirstOpenColorFix, deckPanelInkSecondOpenColorFix })
+    );
+
+    await context.close();
+  }
+
   // [share-card/post-100]: the progress bar retires once the target is
   // cleared -- a real wod_completions fixture seeded at 99 rows, then one
   // more real MARK COMPLETE crosses the threshold to exactly 100.
@@ -27563,6 +27781,45 @@ async function run() {
     }
     await page.getByTestId('close-log-results').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
+
+    // TUNE UP 1, item 3, applied everywhere a Deck card shows its own
+    // workout -- not just the MY COMPLETED WORKOUTS panel below, but the
+    // real DeckCardDetailModal itself (THE DECK tab / Search's own DECK
+    // CARDS result), still open right here from logging the completion
+    // above. Bold format, every movement line exactly as typed with no
+    // inline link, and the same LOOK UP A MOVEMENT list a WOD already
+    // shows since Checkpoint 6.
+    const deckModalFormatLocator = page.getByText('For Time or Take Your Time! Rep Ladder 24_20_16_12_8_4', { exact: true }).first();
+    const deckModalFormatVisible = await deckModalFormatLocator.isVisible().catch(() => false);
+    const deckModalFormatFontFamily = await deckModalFormatLocator.evaluate((el) => getComputedStyle(el).fontFamily).catch(() => '');
+    const deckModalMoveLine1 = page.getByTestId('deck-card-move-line-1');
+    const deckModalMoveTextVisible = await deckModalMoveLine1.isVisible().catch(() => false);
+    const deckModalLookupListVisible = await page.getByTestId('deck-card-lookup-matches').isVisible().catch(() => false);
+    const deckModalLookupMatchCount = await page.locator('[data-testid^="deck-card-lookup-match-"]').count().catch(() => 0);
+    // A tap on the plain movement line itself must never open anything --
+    // only the new LOOK UP A MOVEMENT row below does.
+    await deckModalMoveLine1.click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const stillOnDeckModalAfterTappingPlainText = await page.getByTestId('deck-card-close').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-deckcarddetailmodal-movements-${label}.png`) }).catch(() => {});
+    record(
+      `[checkpoint7-tuneup1/deckcarddetailmodal-movements-plain-with-lookup-${label}] the real DeckCardDetailModal (THE DECK tab) shows its own format bold, every movement line exactly as typed with no inline link, and the LOOK UP A MOVEMENT list underneath, matching how a WOD already shows them`,
+      deckModalFormatVisible &&
+        /Bold|700/.test(deckModalFormatFontFamily) &&
+        deckModalMoveTextVisible &&
+        deckModalLookupListVisible &&
+        deckModalLookupMatchCount >= 1 &&
+        stillOnDeckModalAfterTappingPlainText,
+      JSON.stringify({
+        deckModalFormatVisible,
+        deckModalFormatFontFamily,
+        deckModalMoveTextVisible,
+        deckModalLookupListVisible,
+        deckModalLookupMatchCount,
+        stillOnDeckModalAfterTappingPlainText,
+      })
+    );
+
     await page.getByTestId('deck-card-close').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
 
@@ -27669,6 +27926,53 @@ async function run() {
         wodPanelText.includes('Remove this workout'),
       JSON.stringify({ wodResultsLine, wodPanelText })
     );
+
+    // TUNE UP 1, item 1: the date is bigger/bolder, with a real, explicit
+    // gap above the completion card so nothing ever touches or overlaps.
+    const wodDateStyle = await page
+      .getByTestId('detail-panel-date')
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { fontSize: parseFloat(cs.fontSize), fontFamily: cs.fontFamily };
+      })
+      .catch(() => ({ fontSize: 0, fontFamily: '' }));
+    const wodDateBox = await page.getByTestId('detail-panel-date').boundingBox().catch(() => null);
+    const wodCardBox = await page.getByTestId('completion-card-preview').boundingBox().catch(() => null);
+    const wodGap = wodDateBox && wodCardBox ? wodCardBox.y - (wodDateBox.y + wodDateBox.height) : null;
+    record(
+      `[checkpoint7-tuneup1/wod-date-bigger-and-gap-${label}] the date under the WOD's own title is bigger and bolder, with a real gap above the completion card so neither ever touches or overlaps`,
+      wodDateStyle.fontSize >= 16 && /Bold|700/.test(wodDateStyle.fontFamily) && wodGap !== null && wodGap >= 10,
+      JSON.stringify({ wodDateStyle, wodGap })
+    );
+
+    // TUNE UP 1, item 2: tapping the completion card opens it full screen,
+    // with the exact existing SAVE action (useActionCompletion's own
+    // SAVED flash) reused, a real <img> underneath (for native long press
+    // save on iPhone, which a plain RN Image already provides for free),
+    // and a clear close that returns to the panel.
+    await page.getByTestId('completion-card-preview').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const fullScreenVisible = await page.getByTestId('completion-card-fullscreen').isVisible().catch(() => false);
+    const fullScreenImgSrc = await page
+      .getByTestId('completion-card-fullscreen')
+      .locator('img')
+      .first()
+      .getAttribute('src')
+      .catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-fullscreen-card-${label}.png`) }).catch(() => {});
+    await page.getByTestId('completion-card-fullscreen-save').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const saveFlashedSaved = await page.getByTestId('completion-card-fullscreen-save').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-fullscreen-card-saved-${label}.png`) }).catch(() => {});
+    await page.getByTestId('completion-card-fullscreen-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const backOnPanelAfterClose = await page.getByTestId('my-completed-workout-detail-panel').isVisible().catch(() => false);
+    record(
+      `[checkpoint7-tuneup1/wod-fullscreen-card-save-${label}] tapping the completion card opens it full screen with a real image (so a long press on iPhone saves it the normal way) and the existing SAVE action, which flashes SAVED, and the close button returns to the panel`,
+      fullScreenVisible && /^blob:/.test(fullScreenImgSrc) && saveFlashedSaved.includes('SAVED') && backOnPanelAfterClose,
+      JSON.stringify({ fullScreenVisible, fullScreenImgSrc, saveFlashedSaved, backOnPanelAfterClose })
+    );
+
     await page.getByTestId('detail-panel-close').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
 
@@ -27688,6 +27992,24 @@ async function run() {
         cowPanelText.includes('HOW TO SCORE'),
       JSON.stringify({ cowResultsLine, cowPanelTextSnippet: cowPanelText.slice(0, 400) })
     );
+
+    // TUNE UP 1, item 1: the date is bigger/bolder on the COW panel too --
+    // no completion card exists for a COW at all (this app has no
+    // completion-card mechanism for a COW score, confirmed directly), so
+    // there's no gap to check here, only the date's own style.
+    const cowDateStyle = await page
+      .getByTestId('detail-panel-date')
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { fontSize: parseFloat(cs.fontSize), fontFamily: cs.fontFamily };
+      })
+      .catch(() => ({ fontSize: 0, fontFamily: '' }));
+    record(
+      `[checkpoint7-tuneup1/cow-date-bigger-${label}] the date under the COW's own title is bigger and bolder too, matching the WOD and Deck panels`,
+      cowDateStyle.fontSize >= 16 && /Bold|700/.test(cowDateStyle.fontFamily),
+      JSON.stringify({ cowDateStyle })
+    );
+
     await page.getByTestId('detail-panel-close').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
 
@@ -27705,6 +28027,82 @@ async function run() {
         deckResultsLine === '14:30',
       JSON.stringify({ deckResultsLine, deckPanelTextSnippet: deckPanelText.slice(0, 400) })
     );
+
+    // TUNE UP 1, item 1: the Deck panel's own date, bigger/bolder, with a
+    // real gap above the deck-variant completion card -- the exact
+    // crowding bug Doc found on a real iPhone (the card's own top corner
+    // sitting right against the date).
+    const deckDateStyle = await page
+      .getByTestId('detail-panel-date')
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { fontSize: parseFloat(cs.fontSize), fontFamily: cs.fontFamily };
+      })
+      .catch(() => ({ fontSize: 0, fontFamily: '' }));
+    const deckDateBox = await page.getByTestId('detail-panel-date').boundingBox().catch(() => null);
+    const deckCardBox = await page.getByTestId('completion-card-preview').boundingBox().catch(() => null);
+    const deckGap = deckDateBox && deckCardBox ? deckCardBox.y - (deckDateBox.y + deckDateBox.height) : null;
+    record(
+      `[checkpoint7-tuneup1/deck-date-bigger-and-gap-${label}] the date under the Deck card's own title is bigger and bolder, with a real gap so the card's own top corner never touches or overlaps it`,
+      deckDateStyle.fontSize >= 16 && /Bold|700/.test(deckDateStyle.fontFamily) && deckGap !== null && deckGap >= 10,
+      JSON.stringify({ deckDateStyle, deckGap })
+    );
+
+    // TUNE UP 1, item 3: the Deck panel's own WORKOUT section shows its
+    // real format bold, every movement line exactly as typed (no inline
+    // link), and the same LOOK UP A MOVEMENT list a WOD already shows --
+    // "Jen Loves Counting"'s own "Elevators (total)" line genuinely
+    // matches the real canonical Movement Vault entry "Elevators".
+    const deckPanelFormatLocator = page.getByText('For Time or Take Your Time! Rep Ladder 24_20_16_12_8_4', { exact: true }).first();
+    const deckPanelFormatVisible = await deckPanelFormatLocator.isVisible().catch(() => false);
+    const deckPanelFormatFontFamily = await deckPanelFormatLocator.evaluate((el) => getComputedStyle(el).fontFamily).catch(() => '');
+    const deckPanelMoveLine1 = page.getByTestId('detail-panel-move-line-1');
+    const deckPanelMoveTextVisible = await deckPanelMoveLine1.isVisible().catch(() => false);
+    const deckPanelLookupListVisible = await page.getByTestId('detail-panel-deck-lookup-matches').isVisible().catch(() => false);
+    const deckPanelLookupMatchCount = await page.locator('[data-testid^="detail-panel-deck-lookup-match-"]').count().catch(() => 0);
+    // A tap on the plain movement line itself must never open anything.
+    await deckPanelMoveLine1.click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const stillOnDetailPanelAfterTappingPlainText = await page.getByTestId('my-completed-workout-detail-panel').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-deck-panel-movements-${label}.png`) }).catch(() => {});
+    record(
+      `[checkpoint7-tuneup1/deck-panel-movements-plain-with-lookup-${label}] the Deck panel's own format is bold, every movement line renders exactly as typed with no inline link, and the LOOK UP A MOVEMENT list underneath shows the real match`,
+      deckPanelFormatVisible &&
+        /Bold|700/.test(deckPanelFormatFontFamily) &&
+        deckPanelMoveTextVisible &&
+        deckPanelLookupListVisible &&
+        deckPanelLookupMatchCount >= 1 &&
+        stillOnDetailPanelAfterTappingPlainText,
+      JSON.stringify({
+        deckPanelFormatVisible,
+        deckPanelFormatFontFamily,
+        deckPanelMoveTextVisible,
+        deckPanelLookupListVisible,
+        deckPanelLookupMatchCount,
+        stillOnDetailPanelAfterTappingPlainText,
+      })
+    );
+
+    // Confirm the real lookup row, unlike plain text, actually opens
+    // Movement Vault -- the whole point of item 3's "if the Deck card has
+    // linked movements" case -- and that opening it correctly closes
+    // this panel first (the AppModal vs ScreenOverlay zIndex fix), then
+    // restore state by reopening the Deck panel for the remove confirm
+    // flow right after this.
+    await page.getByTestId('detail-panel-deck-lookup-match-0').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const deckVaultBackLabel = await page.getByTestId('movement-detail-back').innerText().catch(() => '');
+    const panelClosedWhenVaultOpened = !(await page.getByTestId('my-completed-workout-detail-panel').isVisible().catch(() => false));
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint7-tuneup1-deck-lookup-opens-vault-${label}.png`) }).catch(() => {});
+    record(
+      `[checkpoint7-tuneup1/deck-lookup-opens-vault-${label}] tapping the real LOOK UP A MOVEMENT row opens Movement Vault's own detail view, closing this panel first so it never opens uninteractive underneath it`,
+      deckVaultBackLabel.includes('BACK TO DECK CARD') && panelClosedWhenVaultOpened,
+      JSON.stringify({ deckVaultBackLabel, panelClosedWhenVaultOpened })
+    );
+    await page.getByTestId('movement-detail-back').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.locator('[data-testid^="my-workout-deck-"]').first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
 
     // --- Item 11's remove confirm, from the still-open Deck panel: CANCEL
     // leaves everything untouched. ---

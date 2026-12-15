@@ -14,8 +14,8 @@ import {
   canvasToBlob,
   deckInkColor,
   deckNoLineText,
+  colorwayForKey,
   drawShareCard,
-  pickRandomColorway,
 } from '../lib/shareCardRender';
 import { saveCardImage, shareCardImage } from '../lib/shareCardSave';
 import { showAlert } from '../lib/alert';
@@ -39,13 +39,23 @@ export function CompletionShareCardOverlay() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [ready, setReady] = useState(false);
 
-  // A fresh colorway every time a NEW standard-card source opens --
-  // `source` is a new object literal on every openCompletionShareCard()
-  // call, so this recomputes exactly once per completion and stays put
-  // across any re-render of that same open instance (e.g. the badge
-  // count arriving a tick later never reshuffles the color underneath
-  // the member).
-  const colorway = useMemo(() => pickRandomColorway(), [source]);
+  // CHECKPOINT 7 TUNE UP 1, item 4: the colorway is keyed off something
+  // fixed about THIS completion, never re-rolled -- a WOD's own dayKey
+  // (wod_completions' own primary key, in scope at the real trigger site
+  // the identical way MyWorkoutsScreen.tsx's own history panel-source
+  // later reads it back) or a deck card's own id, both DB-free and both
+  // byte-identical whichever of the two moments (right after logging,
+  // reopened later in history) computes them. This is what makes "the
+  // card a member sees right after logging must be the exact same color
+  // as the one they later see in MY COMPLETED WORKOUTS" true by
+  // construction: both sides hash the same key through the same function.
+  const completionKey = useMemo(() => {
+    if (!source) return '';
+    if (source.kind === 'deck') return source.card.id;
+    if (source.kind === 'wod') return source.dayKey ?? source.title;
+    return source.title;
+  }, [source]);
+  const colorway = useMemo(() => colorwayForKey(completionKey), [completionKey]);
 
   const deckCardNumber = useMemo(() => {
     if (!source || source.kind !== 'deck') return 0;

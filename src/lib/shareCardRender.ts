@@ -54,8 +54,8 @@ export type StandardColorway = {
 // reference PNGs (design-references/reference-card-{a..e}-*.png) and
 // cross-confirmed against the brief's own color table. Order here is also
 // draw/display order wherever all five are shown together (this round's
-// own screenshot sweep) -- randomized per completion is pickRandomColorway()
-// below, not this array's own order.
+// own screenshot sweep) -- which one a given completion gets is
+// colorwayForKey() below, not this array's own order.
 export const STANDARD_COLORWAYS: StandardColorway[] = [
   {
     id: 'augusta-green',
@@ -137,19 +137,57 @@ export const STANDARD_COLORWAYS: StandardColorway[] = [
   },
 ];
 
+// CHECKPOINT 7 TUNE UP 1, item 4 (owner decision, final -- supersedes
+// Round 33's own "randomized per completion" design): a completed
+// workout's own card must keep ONE color forever, not a fresh one every
+// time it's opened. The real bug this replaces lived in
+// CompletionCardPreview.tsx: a plain `useRef(pickRandomColorway())`
+// reruns its own initializer on every real mount, and the MY COMPLETED
+// WORKOUTS detail panel fully unmounts (its own `if (!source) return
+// null` guard) every time it closes -- so reopening the SAME completion
+// genuinely rolled the dice again. The fix is deterministic, not just
+// cached: the colorway is derived from a plain string hash of something
+// FIXED about the real completion -- its own `day_key` for a WOD
+// (wod_completions' own primary key, propagated unchanged from
+// toggleCompleted()'s own trigger-site `dayKey` all the way through to
+// MyWorkoutsScreen.tsx's own panel-source `dayKey` field, confirmed
+// directly rather than assumed, so the key is byte-identical whichever of
+// the two call sites computes it), or its own deck-card id for a Deck
+// card (DECK_CARDS' own `id`, deck_completions' own primary key the
+// identical way) -- never a per-render Math.random() call. A COW score
+// has no completion-card mechanism of any kind to fix (confirmed
+// directly: Round 36 already removed the one trigger that used to exist
+// for it, and nothing in this app has ever opened one for a COW score
+// since). A Deck card's own ink was already fully deterministic before
+// this round (drawDeckCard() derives it from the card's own fixed
+// suit/joker via deckInkColor(), never from this function at all) -- this
+// fix only changes real behavior for the standard (WOD) card's own
+// background colorway, the one place randomness ever lived.
+//
 // Test-only override: `window.__shareCardForceColorwayIndex` -- the same
 // "force what the real mechanism would produce" technique
 // scripts/verify-standalone-safe-area.js already uses throughout
-// (window.__tourTestForceMissing, forceVisualViewportShrink) -- lets the
-// suite drive each of the five real colorways deterministically instead of
-// retrying Math.random() until the right one comes up. Real app code never
-// reads or writes this.
-export function pickRandomColorway(): StandardColorway {
+// (window.__tourTestForceMissing, forceVisualViewportShrink) -- still
+// wins over the real key-derived choice, unchanged, so the suite's own
+// five-colorway sweep can still force each one deterministically by
+// index. Real app code never reads or writes this override.
+function hashKeyToIndex(key: string, mod: number): number {
+  // A plain, deterministic string hash (djb2-style) -- the exact same
+  // value in, same index out, every time, on every real device, with no
+  // crypto/async step needed for a choice this low-stakes.
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = (Math.imul(hash, 31) + key.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash) % mod;
+}
+
+export function colorwayForKey(key: string): StandardColorway {
   if (typeof window !== 'undefined') {
     const forced = (window as unknown as { __shareCardForceColorwayIndex?: number }).__shareCardForceColorwayIndex;
     if (typeof forced === 'number' && STANDARD_COLORWAYS[forced]) return STANDARD_COLORWAYS[forced];
   }
-  return STANDARD_COLORWAYS[Math.floor(Math.random() * STANDARD_COLORWAYS.length)];
+  return STANDARD_COLORWAYS[hashKeyToIndex(key, STANDARD_COLORWAYS.length)];
 }
 
 // "Fri · Dec 5 · '26" -- weekday abbr, month abbr + day, two-digit year
@@ -778,7 +816,7 @@ async function drawDeckCard(ctx: CanvasRenderingContext2D, payload: DeckCardPayl
   const titleMaxWidth = CONTENT_WIDTH - 160; // extra clearance so the title never collides with the corner indices
   // Test-only override: `window.__shareCardForceJokerTitle` -- the same
   // "force what the real mechanism would produce" technique
-  // pickRandomColorway() above already established. Both real Jokers'
+  // colorwayForKey() above already established. Both real Jokers'
   // own titles ("THE CLOWN PRINCE OF CRIME", "WHY SO SERIOUS?") wrap to
   // two lines at full size under this file's own established "wrap, don't
   // shrink to one line" rule (Round 33 polish), so the suite's own
