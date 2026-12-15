@@ -13197,10 +13197,16 @@ async function run() {
     }
     await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(600);
+    // CHECKPOINT 6 TUNE UP 4 removed the old per-day position counter
+    // (the "5" this check used to look for in a bare "5/5" string) from
+    // every date-strip cell entirely -- confirmed here by its own
+    // absence (no "/" anywhere in the cell's text) rather than by a
+    // specific digit, which a coincidental date number could still
+    // contain.
     const wedFraction = await page.getByTestId('date-strip-cell-2').last().innerText().catch(() => '');
     record(
-      '[scheduled/legacy-unaffected] with no scheduled week loaded, Wednesday still reads as a real 5th WOD day (not COW), fraction unchanged',
-      wedFraction.includes('5') && !wedFraction.includes('COW'),
+      '[scheduled/legacy-unaffected] with no scheduled week loaded, Wednesday still reads as a real legacy WOD day (not COW), and shows no counter',
+      !wedFraction.includes('COW') && !wedFraction.includes('/'),
       JSON.stringify({ wedFraction })
     );
     await page.getByTestId('date-strip-cell-2').last().click({ timeout: 5000 }).catch(() => {});
@@ -13258,10 +13264,16 @@ async function run() {
     await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(600);
 
+    // CHECKPOINT 6 TUNE UP 4 removed the old per-day position counter
+    // entirely -- Monday shows no counter of any kind now, never a
+    // "1/4"-shaped denominator excluding Wednesday, and is never COW
+    // either, confirming the scheduled-week system renders this cell
+    // exactly the same (blank third line) as the legacy, no-week-loaded
+    // case right above checks for.
     const mondayFraction = await page.getByTestId('date-strip-cell-0').last().innerText().catch(() => '');
     record(
-      '[scheduled/covered-week] Monday reads 1/4 (Wednesday excluded from the denominator) once a real scheduled week covers this calendar week',
-      mondayFraction.includes('1') && mondayFraction.includes('4') && !mondayFraction.includes('5'),
+      '[scheduled/covered-week] Monday shows no counter and is never COW, once a real scheduled week covers this calendar week',
+      !mondayFraction.includes('/') && !mondayFraction.includes('COW'),
       JSON.stringify({ mondayFraction })
     );
 
@@ -34060,6 +34072,220 @@ async function run() {
       );
 
       await context.close();
+    }
+
+    // =========================================================================
+    // CHECKPOINT 6 TUNE UP 4: CLEAN UP THE DATE STRIP -- the old per-day
+    // position counter ("1/4", "2/4", "3/4", "4/4") is gone from every
+    // date-strip cell. The gold COW label under Wednesday is the only
+    // label that stays; every other cell's own footer row (DateStrip.tsx)
+    // renders blank instead of the counter rather than disappearing
+    // outright, which is what keeps the chip's own real height exactly
+    // what it already was -- no gap, no taller Wednesday chip. Covers
+    // both real render sites, since both share this one component --
+    // Community's own scrollable booking strip and Your Workouts' plain
+    // 5-7 cell row -- at both of the brief's own required viewport
+    // sizes. Reuses CHECKPOINT6_TUNEUP2_MONDAY/checkpoint6Tuneup2Viewports
+    // and every helper this same enclosing scope already declared for
+    // TUNE UP 2/3, never a second, redeclared copy of any of them.
+    // -------------------------------------------------------------------------
+    async function runDateStripCleanupSuite(tabLabel, gotoTab, viewportLabel, viewport) {
+      const context = await browser.newContext({ viewport });
+      const page = await context.newPage();
+      const SELECTED_CELL_BG = 'rgb(7, 102, 82)';
+      const HIGHLIGHT_BG = 'rgb(251, 251, 249)';
+      const COW_LABEL_COLOR = 'rgb(229, 184, 11)'; // colors.gold
+      // Same dual-mount .last() scoping every other TUNE UP 2/3 helper in
+      // this scope already established -- a tab react-navigation has ever
+      // visited stays mounted, so a "your-workouts" run leaves Community's
+      // own identically-testID'd elements behind it too.
+      const dateCell = (i) => page.getByTestId(`date-strip-cell-${i}`).last();
+
+      async function findCowCellIndex() {
+        for (let i = 0; i < 7; i++) {
+          const cell = dateCell(i);
+          if (await cell.isVisible().catch(() => false)) {
+            const txt = (await cell.innerText().catch(() => '')) || '';
+            if (/COW/i.test(txt)) return i;
+          }
+        }
+        return -1;
+      }
+
+      await page.clock.setFixedTime(CHECKPOINT6_TUNEUP2_MONDAY);
+      await seedSignedInSession(page, USER_ID);
+      await setupMocks(page, USER_ID);
+      await registerThisWeekCardTier(page, {
+        howTrain: 'online',
+        subscription: {
+          user_id: USER_ID,
+          plan: 'monthly',
+          status: 'active',
+          current_period_end: new Date(CHECKPOINT6_TUNEUP2_MONDAY.getTime() + 20 * 86400000).toISOString(),
+          trial_end: null,
+          cancel_at_period_end: false,
+          stripe_customer_id: 'cus_test',
+        },
+      });
+      const monday = thisWeekCardMondayOf(CHECKPOINT6_TUNEUP2_MONDAY);
+      await registerScheduledWeeksMock(page, [
+        makeScheduledWeekRow({
+          id: `tuneup4-${tabLabel}-${viewportLabel}-week`,
+          weekStartDateMs: monday.getTime(),
+          releaseAtMs: monday.getTime() - 86400000,
+          releasedAtMs: monday.getTime() - 86400000,
+          wods: [
+            { dayOfWeek: 'mon', name: 'TUNEUP4 MONDAY' },
+            { dayOfWeek: 'tue', name: 'TUNEUP4 TUESDAY' },
+            { dayOfWeek: 'thu', name: 'TUNEUP4 THURSDAY' },
+            { dayOfWeek: 'fri', name: 'TUNEUP4 FRIDAY' },
+          ],
+          cow: { name: 'TUNEUP4 COW CHALLENGE', scoringType: 'time' },
+        }),
+      ]);
+      await registerNextReleaseMock(page, null);
+      await gotoThisWeekCard(page);
+      await gotoTab(page);
+      await page.waitForTimeout(1200);
+
+      // --- item 1: no cell anywhere in the visible strip shows the old
+      // "N/M" position counter. ---
+      const cellTexts = [];
+      for (let i = 0; i < 7; i++) {
+        const cell = dateCell(i);
+        if (await cell.isVisible().catch(() => false)) {
+          cellTexts.push((await cell.innerText().catch(() => '')) || '');
+        }
+      }
+      const noCounterAnywhere = cellTexts.length > 0 && cellTexts.every((t) => !/\d\s*\/\s*\d/.test(t));
+      record(
+        `[checkpoint6-tuneup4/${tabLabel}-no-counter-${viewportLabel}] no date-strip cell shows the old position counter (1/4, 2/4 ...) anywhere in the row`,
+        noCounterAnywhere,
+        JSON.stringify({ cellTexts })
+      );
+
+      // --- item 2: Wednesday's COW label is still there, still gold. ---
+      const cowCellIndex = await findCowCellIndex();
+      const cowCellText = cowCellIndex >= 0 ? (await dateCell(cowCellIndex).innerText().catch(() => '')) || '' : '';
+      const cowLabelColor =
+        cowCellIndex >= 0
+          ? await dateCell(cowCellIndex)
+              .getByText('COW', { exact: true })
+              .evaluate((n) => getComputedStyle(n).color)
+              .catch(() => '')
+          : '';
+      record(
+        `[checkpoint6-tuneup4/${tabLabel}-cow-label-kept-${viewportLabel}] Wednesday still reads COW, the only label that stays, in the exact same gold it always used`,
+        cowCellIndex >= 0 && cowCellText.includes('COW') && cowLabelColor === COW_LABEL_COLOR,
+        JSON.stringify({ cowCellIndex, cowCellText, cowLabelColor })
+      );
+
+      // --- item 3: with the counter gone, every chip in the row -- the
+      // Wednesday COW chip included -- measures the exact same real
+      // height, never a gap, never a taller Wednesday. ---
+      const mondayCellHeight = await dateCell(0).evaluate((n) => n.getBoundingClientRect().height).catch(() => -1);
+      const tueCellHeight = await dateCell(1).evaluate((n) => n.getBoundingClientRect().height).catch(() => -2);
+      const cowCellHeight =
+        cowCellIndex >= 0 ? await dateCell(cowCellIndex).evaluate((n) => n.getBoundingClientRect().height).catch(() => -3) : -3;
+      record(
+        `[checkpoint6-tuneup4/${tabLabel}-chips-same-height-${viewportLabel}] Monday, Tuesday, and Wednesday's own COW chip all measure the exact same real height -- no gap left where the counter used to be, no taller Wednesday`,
+        mondayCellHeight > 0 &&
+          Math.abs(mondayCellHeight - tueCellHeight) < 1 &&
+          Math.abs(mondayCellHeight - cowCellHeight) < 1,
+        JSON.stringify({ mondayCellHeight, tueCellHeight, cowCellHeight })
+      );
+
+      // --- an ordinary weekday chip still shows its own day name and
+      // date number -- the counter is gone, not the chip's own content. ---
+      const mondayDayLabelVisible = await dateCell(0).getByText('MON', { exact: false }).isVisible().catch(() => false);
+      const mondayDateNumberText = (await dateCell(0).innerText().catch(() => '')) || '';
+      record(
+        `[checkpoint6-tuneup4/${tabLabel}-day-and-date-still-shown-${viewportLabel}] an ordinary weekday chip still shows its own day name and date number, centered, with the counter simply gone, not the whole chip`,
+        mondayDayLabelVisible && mondayDateNumberText.trim().length > 0,
+        JSON.stringify({ mondayDayLabelVisible, mondayDateNumberText })
+      );
+
+      // --- item 5: nothing else changes -- tapping a day still highlights
+      // it and fills its own chip green, exactly as TUNE UP 2/3 already
+      // built it. A weekday selected first (the brief's own required
+      // screenshot), then Wednesday. ---
+      await dateCell(1).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const tueSelectedBg = await dateCell(1).evaluate((n) => getComputedStyle(n).backgroundColor).catch(() => '');
+      const tueRowHighlightedBg = await page
+        .getByTestId('this-week-row-tue')
+        .last()
+        .evaluate((n) => getComputedStyle(n).backgroundColor)
+        .catch(() => '');
+      if (SCREENSHOT_DIR) {
+        await page
+          .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint6-tuneup4-${tabLabel}-weekday-selected-${viewportLabel}.png`) })
+          .catch(() => {});
+      }
+      record(
+        `[checkpoint6-tuneup4/${tabLabel}-weekday-selected-${viewportLabel}] tapping an ordinary weekday still fills its own chip green and highlights its THIS WEEK row, exactly as before this round`,
+        tueSelectedBg === SELECTED_CELL_BG && tueRowHighlightedBg === HIGHLIGHT_BG,
+        JSON.stringify({ tueSelectedBg, tueRowHighlightedBg })
+      );
+
+      await dateCell(cowCellIndex).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      const wedSelectedBg = await dateCell(cowCellIndex).evaluate((n) => getComputedStyle(n).backgroundColor).catch(() => '');
+      const wedRowHighlightedBg = await page
+        .getByTestId('this-week-row-wed')
+        .last()
+        .evaluate((n) => getComputedStyle(n).backgroundColor)
+        .catch(() => '');
+      if (SCREENSHOT_DIR) {
+        await page
+          .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint6-tuneup4-${tabLabel}-wednesday-selected-${viewportLabel}.png`) })
+          .catch(() => {});
+      }
+      record(
+        `[checkpoint6-tuneup4/${tabLabel}-wednesday-selected-${viewportLabel}] tapping Wednesday still fills its own COW chip green and highlights the COW row, the identical mechanism as any other day, COW label and all`,
+        wedSelectedBg === SELECTED_CELL_BG && wedRowHighlightedBg === HIGHLIGHT_BG,
+        JSON.stringify({ wedSelectedBg, wedRowHighlightedBg })
+      );
+
+      // --- item 5, tail end: swapping a day's own workout straight from
+      // the date strip (TUNE UP 3's own mechanism) is still wired exactly
+      // as it was -- opening Tuesday's real workout, then tapping
+      // Wednesday in the strip swaps straight to the COW in place. ---
+      await dateCell(1).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      await page.getByTestId('this-week-row-tue').last().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      const tueOpenTitle = (await page.getByTestId('week-day-detail-wod-title').last().innerText().catch(() => '')) || '';
+      await dateCell(cowCellIndex).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      const cowVisibleAfterSwap = await page.getByTestId('cow-hero').last().isVisible().catch(() => false);
+      const tueGoneAfterSwap = (await page.getByTestId('week-day-detail-wod-title').count()) === 0;
+      record(
+        `[checkpoint6-tuneup4/${tabLabel}-swap-still-works-${viewportLabel}] opening a workout from the list and swapping it from the date strip still works exactly as it did before this round`,
+        tueOpenTitle.includes('TUNEUP4 TUESDAY') && cowVisibleAfterSwap && tueGoneAfterSwap,
+        JSON.stringify({ tueOpenTitle, cowVisibleAfterSwap, tueGoneAfterSwap })
+      );
+
+      await context.close();
+    }
+
+    for (const [viewportLabel, viewport] of checkpoint6Tuneup2Viewports) {
+      await runDateStripCleanupSuite(
+        'community',
+        async (page) => {
+          await page.getByRole('tab', { name: /Community/i }).first().click({ timeout: 8000 }).catch(() => {});
+        },
+        viewportLabel,
+        viewport
+      );
+      await runDateStripCleanupSuite(
+        'your-workouts',
+        async (page) => {
+          await page.getByRole('tab', { name: /YOUR WORKOUTS/i }).first().click({ timeout: 8000 }).catch(() => {});
+        },
+        viewportLabel,
+        viewport
+      );
     }
   }
 

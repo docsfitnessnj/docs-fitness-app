@@ -17,11 +17,11 @@ type Props = {
   isUnlocked: (index: number) => boolean;
   isCompleted: (index: number) => boolean;
   // Round 46: true for Wednesday only when a real released scheduled week
-  // covers this strip's week — that cell shows "COW" instead of a numeric
-  // fraction or "REST," and the fraction's own denominator (below) counts
-  // only real WOD-bearing days, so a 4-WOD covered week correctly reads
-  // 1/4..4/4 instead of 1/5..5/5. Omitted entirely by every caller that
-  // isn't a Mon-Sun week (the booking strip), where it's simply never true.
+  // covers this strip's week — that cell shows "COW" instead of "REST" or
+  // the ordinary blank third line (Round 111 dropped the old per-day
+  // position counter that used to live there). Omitted entirely by every
+  // caller that isn't a Mon-Sun week (the booking strip), where it's
+  // simply never true.
   isCowDayAt?: (index: number) => boolean;
   // Fixed-width, horizontally scrollable cells for a rolling multi-week range
   // (the booking strip) instead of the default 7-cell Mon-Sun row that fills
@@ -88,8 +88,16 @@ export function DateStrip({
         ) : cowDay ? (
           <Text style={[styles.cowLabel, selected && styles.textSelected]}>COW</Text>
         ) : (
+          // Round 111: the old per-day position counter ("1/4", "2/4" ...)
+          // is gone -- tapping a day now highlights its own THIS WEEK row
+          // directly, so the count never added anything a member needed.
+          // This Text still renders (empty, for an ordinary open day) so
+          // the chip's own height stays exactly what it already was --
+          // the same reserved line REST already rendered into, keeping
+          // every chip in the row, Wednesday's COW chip included, the
+          // identical height with no gap left where the counter used to be.
           <Text style={[styles.fractionLabel, selected && styles.textSelected, !hasContent && !selected && styles.textDim]}>
-            {!hasContent ? 'REST' : day.weekendKind ? '' : weekdayFraction(day, index, week, isCowDayAt)}
+            {!hasContent ? 'REST' : ''}
           </Text>
         )}
       </Pressable>
@@ -119,28 +127,6 @@ export function DateStrip({
   }
 
   return <View style={styles.row}>{cells}</View>;
-}
-
-function mondayStartOf(date: Date): number {
-  const d = new Date(date);
-  const jsDay = d.getDay();
-  d.setDate(d.getDate() + (jsDay === 0 ? -6 : 1 - jsDay));
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-}
-
-// "N/5" (legacy) or "N/4" (a real Round 46 scheduled week, Wednesday
-// excluded as COW day) — scoped to THIS day's own Monday-Sunday week, never
-// the full `week` array, since the booking strip's own `week` can span
-// several calendar weeks back to back (a flat position within the whole
-// array would read "6/9" instead of resetting to "1/4" at the next Monday).
-function weekdayFraction(day: WeekDay, index: number, week: WeekDay[], isCowDayAt?: (i: number) => boolean): string {
-  const monday = mondayStartOf(day.date);
-  const sameWeekWodDays = week.filter(
-    (d, i) => !!d.wod && mondayStartOf(d.date) === monday && !(isCowDayAt?.(i) ?? false)
-  );
-  const position = sameWeekWodDays.indexOf(day) + 1;
-  return `${position}/${sameWeekWodDays.length}`;
 }
 
 const styles = StyleSheet.create({
