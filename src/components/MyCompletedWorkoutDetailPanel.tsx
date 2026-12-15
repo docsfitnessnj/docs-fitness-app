@@ -198,7 +198,14 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
     hasAnyResult = !!resultsLine;
     notes = source.log.notes?.trim() || undefined;
     const historical = findHistoricalWod(source.dayKey, source.timestamp, source.title, scheduledWeeks, contentWorkouts);
-    cardPreview = <CompletionCardPreview variant="standard" title={source.title} date={new Date(source.timestamp)} />;
+    cardPreview = (
+      <CompletionCardPreview
+        variant="standard"
+        title={source.title}
+        date={new Date(source.timestamp)}
+        completionKey={source.dayKey}
+      />
+    );
     body = historical ? (
       <>
         {(!!historical.format || historical.moves.length > 0) && (
@@ -340,7 +347,13 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
     hasAnyResult = !!resultsLine;
     notes = source.log.notes?.trim() || undefined;
     cardPreview = card ? (
-      <CompletionCardPreview variant="deck" title={source.title} date={new Date(source.timestamp)} deckCard={card} />
+      <CompletionCardPreview
+        variant="deck"
+        title={source.title}
+        date={new Date(source.timestamp)}
+        deckCard={card}
+        completionKey={source.cardId}
+      />
     ) : null;
     body = card ? (
       <View style={styles.bodySection}>

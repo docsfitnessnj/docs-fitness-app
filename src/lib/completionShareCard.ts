@@ -12,8 +12,15 @@ import { DeckCardData } from '../data/deckCards';
 // context at render time rather than taking them as payload fields, so it
 // always reflects the just-applied optimistic completion, never a number
 // computed a tick too early.
+// CHECKPOINT 7 TUNE UP 1, item 4: `dayKey` is optional, not required, since
+// it only exists for a real wod_completions row (the trigger sites already
+// have it in scope regardless -- DayPanel.tsx/WeekDayDetail.tsx's own
+// `dayKey` local, the exact same string wod_completions stores as its own
+// primary key) -- it is the one fixed, DB-free identifier that lets the
+// card's own colorway stay the same color every time this same completion
+// is opened again later, instead of a fresh random pick per open.
 export type ShareCardSource =
-  | { kind: 'wod'; title: string; date: Date }
+  | { kind: 'wod'; title: string; date: Date; dayKey?: string }
   | { kind: 'logged'; title: string; date: Date }
   | { kind: 'cow'; title: string; date: Date }
   | { kind: 'deck'; card: DeckCardData; date: Date };

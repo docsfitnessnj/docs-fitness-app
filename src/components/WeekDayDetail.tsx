@@ -68,10 +68,10 @@ export function WeekDayDetail({ day, wodUnlocked }: Props) {
     const wasComplete = isComplete;
     if (wod) {
       toggleCompleted(dayKey, wod.title, formatFullDate(day.date), day.date.getTime());
-      if (!wasComplete) openCompletionShareCard({ kind: 'wod', title: wod.title, date: day.date });
+      if (!wasComplete) openCompletionShareCard({ kind: 'wod', title: wod.title, date: day.date, dayKey });
     } else if (isSaturday) {
       toggleCompleted(dayKey, STEADY_STATE_SATURDAY_NAME, formatFullDate(day.date), day.date.getTime());
-      if (!wasComplete) openCompletionShareCard({ kind: 'wod', title: STEADY_STATE_SATURDAY_NAME, date: day.date });
+      if (!wasComplete) openCompletionShareCard({ kind: 'wod', title: STEADY_STATE_SATURDAY_NAME, date: day.date, dayKey });
     }
   };
 
