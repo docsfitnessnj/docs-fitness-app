@@ -1,7 +1,6 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
 import { AppPressable } from './AppPressable';
 import { DocsBadge } from './brand/DocsBadge';
 import { ExternalLinkPressable } from './ExternalLinkPressable';
@@ -66,8 +65,12 @@ type Row = {
 };
 
 // A focused settings space, not a second navigation — no account row, no
-// tab shortcuts. The one nav-shaped exception is "Deck of WODs", carried
-// over from before the tab links existed; it still jumps to that tab.
+// tab shortcuts. CHECKPOINT 7, owner decision, final: this menu used to
+// carry one nav-shaped exception, "Deck of WODs", left over from before
+// the tab links existed — jumping straight to THE DECK bottom tab with no
+// back button, breaking the open-and-back flow every other row in this
+// menu already keeps. Removed outright; THE DECK bottom tab itself is
+// completely untouched, and every other row here is unaffected.
 export function SidebarDrawer({
   visible,
   onClose,
@@ -90,9 +93,8 @@ export function SidebarDrawer({
   onOpenInvite,
   onOpenAddToHomeScreen,
 }: Props) {
-  const navigation = useNavigation<any>();
   const { completedWorkouts } = useWorkoutLog();
-  const { completedCount, totalCount, completedAt: deckCompletedAt } = useDeckProgress();
+  const { completedAt: deckCompletedAt } = useDeckProgress();
   const { entries: challengeEntries } = useChallenge();
   const displayName = useDisplayName();
   const isAdmin = useCanModerate();
@@ -211,13 +213,6 @@ export function SidebarDrawer({
             onPress: () => openNested(onOpenMessages),
           },
         ]),
-    {
-      key: 'deck',
-      label: 'DECK OF WODS',
-      icon: 'albums-outline',
-      meta: `${completedCount}/${totalCount}`,
-      onPress: () => go(() => navigation.navigate('Deck')),
-    },
     ...(isAdmin
       ? [
           {
@@ -284,8 +279,7 @@ export function SidebarDrawer({
     // reopen would otherwise have no real platform specific steps to
     // offer at all). A true full screen takeover, not a nested row, so
     // this one closes the drawer first rather than stacking under it --
-    // the same shape DECK OF WODS's own tab jump and MERCH STORE's own
-    // outside link already use.
+    // the same shape MERCH STORE's own outside link already uses.
     ...(!isStandaloneDisplay() && isMobileHomeScreenGuidePlatform(detectHomeScreenGuidePlatform())
       ? [
           {

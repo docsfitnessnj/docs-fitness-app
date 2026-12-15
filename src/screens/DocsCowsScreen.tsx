@@ -23,6 +23,7 @@ import {
 } from '../context/ChallengeContext';
 import { useMembership } from '../context/MembershipContext';
 import { useCanModerate, useDisplayName } from '../context/ProfileContext';
+import { formatChallengePrimaryScore } from '../lib/challengeResultsLine';
 import { formatEtTime, isChristmasClassicLive } from '../lib/challengeSchedule';
 import { formatKettlebellKg } from '../lib/kettlebellDisplay';
 import { openMovementVault } from '../lib/movementVaultModal';
@@ -69,7 +70,7 @@ function scoresCloseLine(closeAtMs: number): string {
 // the label and the line wrapping to separate lines as two whole flex
 // items the moment they don't both fit on the first line -- which is what
 // the reference's own single-line row relies on.
-function KettlebellLine({ label, levels }: { label: string; levels: KettlebellLevels }) {
+export function KettlebellLine({ label, levels }: { label: string; levels: KettlebellLevels }) {
   return (
     <Text style={styles.kettlebellLine}>
       <Text style={styles.kettlebellLevelLabel}>{label}  </Text>
@@ -98,7 +99,7 @@ function KettlebellLine({ label, levels }: { label: string; levels: KettlebellLe
 // (plus any whitespace before the next label) that was only ever joining
 // the two halves into one sentence -- every other character on both sides,
 // including any OTHER punctuation, stays exactly as typed.
-function splitKettlebellsText(text: string): string[] {
+export function splitKettlebellsText(text: string): string[] {
   const trimmed = text.trim();
   const dudesMatch = /\bdudes\b/i.exec(trimmed);
   const otherMatch = /\b(girls|females)\b/i.exec(trimmed);
@@ -113,7 +114,7 @@ function splitKettlebellsText(text: string): string[] {
 
 // THE WORK's own first line bold, every following line (if any) regular —
 // a plain structural rule, not markup embedded in the stored copy.
-function FirstLineBoldText({ text, style, boldStyle }: { text: string; style: object; boldStyle: object }) {
+export function FirstLineBoldText({ text, style, boldStyle }: { text: string; style: object; boldStyle: object }) {
   const lines = text.split('\n');
   return (
     <Text style={style}>
@@ -126,7 +127,7 @@ function FirstLineBoldText({ text, style, boldStyle }: { text: string; style: ob
 // The finish note's own key phrase (its first sentence) bold, the rest
 // regular — same structural rule as FirstLineBoldText, just split on the
 // first sentence boundary instead of the first line break.
-function FirstSentenceBoldText({ text, style, boldStyle }: { text: string; style: object; boldStyle: object }) {
+export function FirstSentenceBoldText({ text, style, boldStyle }: { text: string; style: object; boldStyle: object }) {
   const boundary = text.indexOf('. ');
   if (boundary === -1) {
     return (
@@ -698,7 +699,6 @@ function LeaderboardAvatar({ name, isMine }: { name: string; isMine: boolean }) 
 // popup.
 function LeaderboardRow({
   entry,
-  isTimeScoring,
   isMine,
   canEdit,
   canDelete,
@@ -707,7 +707,6 @@ function LeaderboardRow({
   onDeleteEntry,
 }: {
   entry: Entry;
-  isTimeScoring: boolean;
   isMine: boolean;
   canEdit: boolean;
   canDelete: boolean;
@@ -741,7 +740,7 @@ function LeaderboardRow({
     );
   }
 
-  const primaryScore = isTimeScoring ? entry.time : `${entry.rounds}${entry.reps ? ` +${entry.reps}` : ''}`;
+  const primaryScore = formatChallengePrimaryScore(entry, scoringType);
   // "DAWN PATROL · RX · 24kg" — team (Round 62, display label only — the
   // stored value stays the plain word) and level each omitted entirely
   // when not picked, never a blank/dangling "· 24kg". The join itself
@@ -790,7 +789,6 @@ function LeaderboardRow({
 
 function Leaderboard({
   entries,
-  isTimeScoring,
   closed,
   myUserId,
   scoringType,
@@ -809,7 +807,6 @@ function Leaderboard({
   onDeleteEntry,
 }: {
   entries: Entry[];
-  isTimeScoring: boolean;
   closed: boolean;
   myUserId?: string;
   scoringType?: ContentCowScoringType | null;
@@ -851,7 +848,6 @@ function Leaderboard({
               <LeaderboardRow
                 key={entry.id}
                 entry={entry}
-                isTimeScoring={isTimeScoring}
                 isMine={isMine}
                 canEdit={canEdit}
                 canDelete={canDelete}
@@ -962,7 +958,6 @@ export function DocsCowsContent() {
         <View style={styles.lockedCardSpacer} />
         <Leaderboard
           entries={entries}
-          isTimeScoring={current.scoringType === 'time' || current.scoringType === null}
           closed={current.isClosed}
           myUserId={user?.id}
           scoringType={current.scoringType}
@@ -1000,7 +995,6 @@ export function DocsCowsContent() {
             (current.isClosed ? <ClosedNotice /> : <PostScoreCard scoringType={current.scoringType} onSubmit={addEntry} />)}
           <Leaderboard
             entries={entries}
-            isTimeScoring={current.scoringType === 'time' || current.scoringType === null}
             closed={current.isClosed}
             myUserId={user?.id}
             scoringType={current.scoringType}
