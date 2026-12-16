@@ -14,6 +14,11 @@
 -- SAFETY LOCK: change the single word NO to YES right below, on the line
 -- that starts with "confirm text". If it is left as NO, this script stops
 -- immediately and changes nothing at all.
+--
+-- DATE LOCK: this script also refuses to run at all on or after January 1,
+-- 2027 (America/New York time), checked before the safety lock above and
+-- before anything else. This cannot be changed or bypassed by editing any
+-- setting in this file.
 -- ============================================================================
 
 begin;
@@ -24,6 +29,10 @@ declare
   v_admin_count integer;
   v_hard_check_ok boolean;
 begin
+  if (now() at time zone 'America/New_York') >= timestamp '2027-01-01 00:00:00' then
+    raise exception 'Clean slate is locked after launch. It can never run on or after January 1, 2027.';
+  end if;
+
   if confirm is distinct from 'YES' then
     raise exception 'Safety lock is on. Change NO to YES on line 1 to run.';
   end if;

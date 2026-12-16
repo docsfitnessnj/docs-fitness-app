@@ -9,6 +9,10 @@
 -- Safe to run even if clean_slate_delete.sql was never run at all, or was
 -- only run with the safety lock left on. In either case this script finds
 -- nothing to restore, says so plainly, and changes nothing.
+--
+-- DATE LOCK: this script also refuses to run at all on or after January 1,
+-- 2027 (America/New York time), checked before anything else. This cannot
+-- be changed or bypassed by editing any setting in this file.
 -- ============================================================================
 
 begin;
@@ -18,6 +22,10 @@ declare
   v_has_backup boolean;
   v_restored_users integer;
 begin
+  if (now() at time zone 'America/New_York') >= timestamp '2027-01-01 00:00:00' then
+    raise exception 'Clean slate is locked after launch. It can never run on or after January 1, 2027.';
+  end if;
+
   v_has_backup := to_regclass('clean_slate_backup.users') is not null;
 
   if v_has_backup then

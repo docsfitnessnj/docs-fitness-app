@@ -52,6 +52,7 @@ begin
   where is_admin = false;
 
   raise notice '============================================================';
+  raise notice 'Note: the delete script is locked on and after January 1, 2027.';
   raise notice 'Admin email found: %  (% admin account(s) total)', v_admin_email, v_admin_count;
   raise notice 'Accounts that will be removed: %', v_non_admin_count;
   raise notice '============================================================';
