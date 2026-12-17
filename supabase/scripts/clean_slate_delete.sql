@@ -15,10 +15,10 @@
 -- that starts with "confirm text". If it is left as NO, this script stops
 -- immediately and changes nothing at all.
 --
--- DATE LOCK: this script also refuses to run at all on or after January 1,
--- 2027 (America/New York time), checked before the safety lock above and
--- before anything else. This cannot be changed or bypassed by editing any
--- setting in this file.
+-- DATE LOCK: this script also refuses to run at all on or after December
+-- 21, 2026 (America/New York time), checked before the safety lock above
+-- and before anything else. This cannot be changed or bypassed by editing
+-- any setting in this file.
 -- ============================================================================
 
 begin;
@@ -29,8 +29,8 @@ declare
   v_admin_count integer;
   v_hard_check_ok boolean;
 begin
-  if (now() at time zone 'America/New_York') >= timestamp '2027-01-01 00:00:00' then
-    raise exception 'Clean slate is locked after launch. It can never run on or after January 1, 2027.';
+  if (now() at time zone 'America/New_York') >= timestamp '2026-12-21 00:00:00' then
+    raise exception 'Clean slate is locked. It can never run on or after December 21, 2026.';
   end if;
 
   if confirm is distinct from 'YES' then
