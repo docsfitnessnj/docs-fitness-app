@@ -35459,6 +35459,236 @@ async function run() {
     await context.close();
   }
 
+  // CHECKPOINT 8 TUNE UP 4, item 1 -- signing in must always land on
+  // Community, never on whatever screen was open the last time this
+  // member was signed in. Drives the REAL sign-in form end to end
+  // (setupMocks()'s own generic `**/auth/v1/token*`/`**/auth/v1/user*`
+  // mocks are enough to carry a genuine supabase.auth.signInWithPassword()
+  // call all the way through, confirmed directly -- no seedSignedInSession
+  // pre-seed here, since that would only simulate an already-signed-in
+  // load, never exercise signInWithPassword/signOut themselves, which is
+  // exactly what this fix lives in). Also covers "a refresh while signed
+  // in stays on the same screen" via the established pushState+popstate
+  // simulated-refresh technique (a real page.reload() against a deep path
+  // 404s on this bare local static server, which has no GitHub-Pages-style
+  // SPA fallback -- the real deployment does).
+  for (const [viewportLabel, viewport] of [
+    ['se', { width: 375, height: 667 }],
+    ['big', { width: 430, height: 932 }],
+  ]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const aboutVisible = await page.getByTestId('about-sign-in-upper').isVisible().catch(() => false);
+    await page.getByTestId('about-sign-in-upper').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sign-in-email').fill('member@example.com').catch(() => {});
+    await page.getByTestId('sign-in-password').fill('correct horse battery staple').catch(() => {});
+    await page.getByTestId('sign-in-submit').click({ timeout: 8000 }).catch(() => {});
+    await page.getByTestId('app-wordmark').waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    const firstSignInOnCommunity = await page.getByTestId('composer-bar').isVisible().catch(() => false);
+
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('sidebar-settings').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const settingsOpenAfterNav = await page.getByTestId('close-settings').isVisible().catch(() => false);
+
+    await page.getByTestId('sign-out').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByText('Sign Out', { exact: true }).last().click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(900);
+    const aboutVisibleAfterSignOut = await page.getByTestId('about-sign-in-upper').isVisible().catch(() => false);
+
+    await page.getByTestId('about-sign-in-upper').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sign-in-email').fill('member@example.com').catch(() => {});
+    await page.getByTestId('sign-in-password').fill('correct horse battery staple').catch(() => {});
+    await page.getByTestId('sign-in-submit').click({ timeout: 8000 }).catch(() => {});
+    await page.getByTestId('app-wordmark').waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    const secondSignInOnCommunity = await page.getByTestId('composer-bar').isVisible().catch(() => false);
+    const settingsStillOpenAfterSecondSignIn = await page.getByTestId('close-settings').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint8-tuneup4-signin-lands-community-${viewportLabel}.png`) })
+        .catch(() => {});
+    }
+    record(
+      `[checkpoint8-tuneup4/signin-lands-on-community-${viewportLabel}] signing in (and signing back in after signing out of Settings) always lands on Community, never reopening a prior screen`,
+      aboutVisible && firstSignInOnCommunity && settingsOpenAfterNav && aboutVisibleAfterSignOut && secondSignInOnCommunity && !settingsStillOpenAfterSecondSignIn,
+      JSON.stringify({ aboutVisible, firstSignInOnCommunity, settingsOpenAfterNav, aboutVisibleAfterSignOut, secondSignInOnCommunity, settingsStillOpenAfterSecondSignIn })
+    );
+
+    // Still signed in: open Settings again, note the real URL, then
+    // simulate a refresh the same way CHECKPOINT 6's own url-sync checks
+    // already do -- and confirm it restores the SAME screen (Settings),
+    // never resetting to Community the way sign-in/sign-out now does.
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('sidebar-settings').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const pathBeforeRefresh = await page.evaluate(() => location.pathname).catch(() => '(err)');
+    await page.evaluate((p) => {
+      window.history.pushState(null, '', p);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, pathBeforeRefresh);
+    await page.waitForTimeout(700);
+    const settingsVisibleAfterSimulatedRefresh = await page.getByTestId('close-settings').isVisible().catch(() => false);
+    const pathAfterSimulatedRefresh = await page.evaluate(() => location.pathname).catch(() => '(err)');
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint8-tuneup4-refresh-stays-on-settings-${viewportLabel}.png`) })
+        .catch(() => {});
+    }
+    record(
+      `[checkpoint8-tuneup4/refresh-stays-on-current-screen-${viewportLabel}] a refresh while signed in restores the exact screen that was open, not Community`,
+      settingsVisibleAfterSimulatedRefresh && pathBeforeRefresh === pathAfterSimulatedRefresh && pathBeforeRefresh.includes('/menu/settings'),
+      JSON.stringify({ pathBeforeRefresh, settingsVisibleAfterSimulatedRefresh, pathAfterSimulatedRefresh })
+    );
+
+    await context.close();
+  }
+
+  // CHECKPOINT 8 TUNE UP 4, item 2 -- the empty-state text inside both
+  // inverted lists (DOC'S GROUP CHAT, MESSAGE DOC) must read right side
+  // up (a real counter scaleY(-1), never the raw mirrored transform the
+  // list's own flip applies) AND land centered in the real, visible list
+  // area -- not the full viewport (which includes the header bar above
+  // and the composer below, both outside the list's own box). Both are
+  // checked directly: the computed CSS transform matrix, and the pixel
+  // offset between the empty-state element's own vertical midpoint and
+  // the list container's (never the raw viewport's).
+  for (const [viewportLabel, viewport] of [
+    ['se', { width: 375, height: 667 }],
+    ['big', { width: 430, height: 932 }],
+  ]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+
+    await page.getByTestId('open-group-chat').click({ timeout: 8000 }).catch(() => {});
+    await page.getByTestId('group-chat-initial-loading').waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    const gcCardVisible = await page.getByTestId('group-chat-welcome-card').isVisible().catch(() => false);
+    const gcTransform = await page
+      .getByTestId('group-chat-welcome-card')
+      .evaluate((el) => getComputedStyle(el).transform)
+      .catch(() => '(err)');
+    const gcListBox = await page.getByTestId('group-chat-list').boundingBox().catch(() => null);
+    const gcCardBox = await page.getByTestId('group-chat-welcome-card').boundingBox().catch(() => null);
+    const gcOffsetFromListCenter =
+      gcListBox && gcCardBox
+        ? Math.abs(gcListBox.y + gcListBox.height / 2 - (gcCardBox.y + gcCardBox.height / 2))
+        : null;
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint8-tuneup4-group-chat-empty-${viewportLabel}.png`) })
+        .catch(() => {});
+    }
+    record(
+      `[checkpoint8-tuneup4/group-chat-empty-text-upright-and-centered-${viewportLabel}] the empty DOC'S GROUP CHAT welcome text reads right side up and is centered in the real list area, never the viewport`,
+      gcCardVisible && gcTransform === 'matrix(1, 0, 0, -1, 0, 0)' && gcOffsetFromListCenter !== null && gcOffsetFromListCenter <= 1,
+      JSON.stringify({ gcCardVisible, gcTransform, gcOffsetFromListCenter })
+    );
+
+    await page.goBack().catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('sidebar-message').click({ timeout: 8000 }).catch(() => {});
+    await page.getByTestId('doc-thread-initial-loading').waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    const threadEmptyVisible = await page.getByTestId('thread-empty-state').isVisible().catch(() => false);
+    const threadTransform = await page
+      .getByTestId('thread-empty-state')
+      .evaluate((el) => getComputedStyle(el).transform)
+      .catch(() => '(err)');
+    const threadListBox = await page.getByTestId('doc-thread-list').boundingBox().catch(() => null);
+    const threadCardBox = await page.getByTestId('thread-empty-state').boundingBox().catch(() => null);
+    const threadOffsetFromListCenter =
+      threadListBox && threadCardBox
+        ? Math.abs(threadListBox.y + threadListBox.height / 2 - (threadCardBox.y + threadCardBox.height / 2))
+        : null;
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint8-tuneup4-doc-thread-empty-${viewportLabel}.png`) })
+        .catch(() => {});
+    }
+    record(
+      `[checkpoint8-tuneup4/doc-thread-empty-text-upright-and-centered-${viewportLabel}] the empty MESSAGE DOC thread text reads right side up and is centered in the real list area, never the viewport`,
+      threadEmptyVisible && threadTransform === 'matrix(1, 0, 0, -1, 0, 0)' && threadOffsetFromListCenter !== null && threadOffsetFromListCenter <= 1,
+      JSON.stringify({ threadEmptyVisible, threadTransform, threadOffsetFromListCenter })
+    );
+
+    await context.close();
+  }
+
+  // CHECKPOINT 8 TUNE UP 4, item 3 -- an admin account must show ADMIN
+  // under CURRENT PLAN on Settings, never a leftover subscription's own
+  // plan label, and must never show CHANGE PLAN or MANAGE / CANCEL --
+  // those two only ever make sense for a real, cancellable Stripe plan,
+  // which an admin account never has.
+  for (const [viewportLabel, viewport] of [
+    ['se', { width: 375, height: 667 }],
+    ['big', { width: 430, height: 932 }],
+  ]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('sidebar-settings').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(600);
+
+    const adminPlanCardVisible = await page.getByTestId('settings-admin-plan').isVisible().catch(() => false);
+    const adminPlanText = await page.getByTestId('settings-admin-plan').innerText().catch(() => '(err)');
+    const changePlanVisible = await page.getByTestId('settings-change-plan').isVisible().catch(() => false);
+    const cancelMembershipVisible = await page.getByTestId('settings-cancel-membership').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint8-tuneup4-admin-settings-${viewportLabel}.png`) })
+        .catch(() => {});
+    }
+    record(
+      `[checkpoint8-tuneup4/admin-settings-shows-admin-${viewportLabel}] an admin account's Settings shows ADMIN under CURRENT PLAN, with no CHANGE PLAN and no MANAGE / CANCEL`,
+      adminPlanCardVisible && /admin/i.test(adminPlanText) && !changePlanVisible && !cancelMembershipVisible,
+      JSON.stringify({ adminPlanCardVisible, adminPlanText, changePlanVisible, cancelMembershipVisible })
+    );
+
+    await context.close();
+  }
+
   await browser.close();
   console.log('\n=== SUMMARY ===');
   const failed = results.filter((r) => !r.pass);

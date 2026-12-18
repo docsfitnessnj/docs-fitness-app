@@ -958,7 +958,16 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
               // this time, so nothing needs hiding while it resolves.
               inverted
               style={styles.list}
-              contentContainerStyle={styles.listContent}
+              // CHECKPOINT 8 TUNE UP 4, item 2 -- the empty state used to
+              // land near the bottom of the screen, since a single flex
+              // child with no flexGrow simply sizes to its own content at
+              // the start of the (inverted, so visually bottom-anchored)
+              // flex column. listContentEmpty centers it in the whole
+              // available area instead, scoped to exactly the one real
+              // case (items.length === 0) that can ever render WelcomeCard
+              // at all -- a populated chat's own ordinary layout is never
+              // touched.
+              contentContainerStyle={items.length === 0 ? [styles.listContent, styles.listContentEmpty] : styles.listContent}
               onScroll={handleScroll}
               scrollEventThrottle={32}
               // Requirement 3's pagination trigger — see handleEndReached's
@@ -1145,6 +1154,27 @@ const styles = StyleSheet.create({
     // breathing room (the iMessage reference) this always had.
     paddingTop: 20,
   },
+  // CHECKPOINT 8 TUNE UP 4, item 2 -- applied ONLY when the list is
+  // genuinely empty (data.length === 0), never merged onto listContent
+  // for an ordinary, populated chat: flexGrow fills the whole available
+  // height (listWrap is flex:1) and justifyContent:'center' then centers
+  // the single ListEmptyComponent cell inside it. A real message list's
+  // own normal "bottom anchored, oldest-first scroll-up" layout is
+  // completely untouched, since this style is never merged in once
+  // itemCount > 0.
+  listContentEmpty: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    // listContent's own paddingTop: 20 (the real, visual bottom-edge gap
+    // after the scaleY(-1) flip, see that style's own comment) is real
+    // but asymmetric -- merged underneath justifyContent:'center' it
+    // would still shift the centered card by half that padding (10px,
+    // confirmed directly by measuring: cardMidY sat 10px off the real
+    // list box's own midpoint before this line existed). paddingTop: 0
+    // here overrides it for exactly the empty case, so the empty area is
+    // genuinely symmetric and the card centers with zero offset.
+    paddingTop: 0,
+  },
   loadingOlderText: {
     color: colors.textMuted,
     fontFamily: fonts.label,
@@ -1153,9 +1183,30 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   welcomeCard: {
-    marginTop: 40,
+    // CHECKPOINT 8 TUNE UP 4, item 2 -- no marginTop here on purpose: the
+    // vertical position is handled entirely by listContentEmpty's own
+    // flexGrow+justifyContent:'center' below, so an asymmetric margin
+    // here would just push the card off true center (and, after the
+    // whole container's own scaleY(-1) flip, in the opposite direction
+    // from whatever it looks like in source).
     marginHorizontal: 24,
     alignItems: 'center',
+    // CHECKPOINT 8 TUNE UP 4, item 2 -- the inverted FlatList's own
+    // VirtualizedList machinery compensates an inverted empty state by
+    // cloning ListEmptyComponent with an extra scaleY(-1) merged onto its
+    // own style prop, which then cancels the whole list's own scaleY(-1)
+    // for that one element's rendered content -- but WelcomeCard is a
+    // plain, no-props function component (`function WelcomeCard() {...}`),
+    // so React silently discards that injected style along with every
+    // other prop, and the compensating flip never reaches this View at
+    // all. The real symptom was exactly this: the outer list's own flip
+    // applies with nothing left to cancel it, so the welcome text renders
+    // upside down and mirrored. A second, explicit scaleY(-1) declared
+    // directly here (this View is always rendered inside this one
+    // specific inverted list, never anywhere else) is the fix -- it
+    // supplies the missing cancelling flip directly, with no dependence
+    // on VirtualizedList's own injection mechanism at all.
+    transform: [{ scaleY: -1 }],
   },
   welcomeText: {
     color: colors.textMuted,

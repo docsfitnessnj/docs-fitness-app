@@ -133,6 +133,15 @@ type MembershipContextValue = {
   hasEverTrialed: boolean;
 
   isAdmin: boolean;
+  // CHECKPOINT 8 TUNE UP 4, item 3 -- whether this is genuinely the real
+  // admin account, regardless of whatever tier is currently being
+  // previewed via the dev-preview toggle (isAdmin above only means
+  // "the previewed tier happens to be 'admin' right now"). The one thing
+  // a real screen should check before showing something that only makes
+  // sense for a genuinely-real plan (e.g. Settings' own CHANGE PLAN /
+  // MANAGE / CANCEL buttons), since a real admin has no real Stripe
+  // subscription behind whatever tier she happens to be previewing.
+  realAdmin: boolean;
   // Full access to Doc's WODs, COWS, The Deck, and Community.
   fullContentAccess: boolean;
   wodAccessLevel: WodAccessLevel;
@@ -521,6 +530,7 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
       hasEverTrialed,
 
       isAdmin: tier === 'admin',
+      realAdmin,
       fullContentAccess,
       wodAccessLevel,
       cowsAccess: fullContentAccess,

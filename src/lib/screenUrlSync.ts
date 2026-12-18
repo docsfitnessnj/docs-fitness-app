@@ -423,6 +423,27 @@ function pushAppPath(path: string): void {
   window.history.pushState({ screenUrlSync: true }, '', full);
 }
 
+// CHECKPOINT 8 TUNE UP 4, item 1: signing out never clears whatever path
+// the address bar happened to be on (the whole point of this file is
+// that it's a one-way MIRROR of state -- it never resets anything on its
+// own), so the next sign in's own restore effect, which only runs once
+// MainApp (re)mounts, would otherwise read back a stale nested path (e.g.
+// /menu/settings) and reopen that exact screen instead of landing on
+// Community. AuthContext's own signOut/signUp/signInWithPassword call
+// this, synchronously, on their own success path, to correct what the
+// CURRENT history entry means -- replaceState, never pushState, since
+// there is nothing meaningful to step back INTO once a member has signed
+// out; a plain refresh or a Stripe checkout return never call any of
+// those three functions at all (the session is already established from
+// getSession() on load), so the restore effect still correctly reads and
+// restores whatever path was already there, exactly the "refresh keeps
+// you on the same screen" behavior this fix must never disturb.
+export function resetScreenUrlToHome(): void {
+  if (typeof window === 'undefined' || typeof window.history?.replaceState !== 'function') return;
+  const full = `${basePath()}/`;
+  window.history.replaceState({ screenUrlSync: true }, '', full);
+}
+
 // The one hook MainApp calls. Two directions, kept deliberately separate
 // so neither can ever fight the other into a push loop: the restore effect
 // only ever READS the address bar and calls state setters, never writes to

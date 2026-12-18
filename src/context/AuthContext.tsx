@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useState } from '
 import type { Session, User } from '@supabase/supabase-js';
 import { dismissAlert } from '../lib/alert';
 import { releaseAllInterruptions } from '../lib/interruptionGate';
+import { resetScreenUrlToHome } from '../lib/screenUrlSync';
 import { markSignedUpThisSession } from '../lib/signupSessionFlag';
 import { supabase } from '../lib/supabaseClient';
 
@@ -159,14 +160,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // point every onboarding door funnels through, so marking it here
         // covers all of them at once.
         if (data.user) markSignedUpThisSession(data.user.id);
+        // CHECKPOINT 8 TUNE UP 4, item 1: a brand new account always lands
+        // on Community, never whatever stale path happened to be in the
+        // address bar from a previous, unrelated signed out session on
+        // this same device/browser.
+        resetScreenUrlToHome();
         return { error: null };
       },
       signInWithPassword: async (email, password) => {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) return { error: friendlyAuthError(error.message) };
+        // CHECKPOINT 8 TUNE UP 4, item 1: an email and password sign in
+        // always lands on Community, never the screen a PRIOR sign out
+        // left in the address bar — see resetScreenUrlToHome's own
+        // comment for why this is safe for a plain refresh/checkout
+        // return, which never call this function at all.
+        resetScreenUrlToHome();
         return { error: null };
       },
       signOut: async () => {
+        // CHECKPOINT 8 TUNE UP 4, item 1: clear the address bar back to
+        // Community BEFORE the real sign out -- MainApp (and its own
+        // useScreenUrlSync restore effect) unmounts the instant signedUp
+        // flips false, so this has to happen here, not on the next sign
+        // in's own mount, or the NEXT sign in would read back whatever
+        // path this sign out leaves behind.
+        resetScreenUrlToHome();
         // Round 31: AlertHost and the shared interruption gate
         // (interruptionGate.ts) are both module-level state, mounted/
         // read above the signed-in/out branch -- a free-tier upgrade
