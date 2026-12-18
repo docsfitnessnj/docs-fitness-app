@@ -281,7 +281,17 @@ export function DocThreadView({
             keyExtractor={(item) => item.id}
             inverted
             style={styles.thread}
-            contentContainerStyle={styles.threadContent}
+            // CHECKPOINT 8 TUNE UP 4, item 2 -- the empty state used to
+            // land near the bottom of the screen, the same shape of bug
+            // DocsGroupChatScreen's own welcome card had: a single flex
+            // child with no flexGrow sizes to its own content at the
+            // start of the (inverted, so visually bottom-anchored) flex
+            // column. threadContentEmpty centers it in the whole
+            // available area instead, scoped to exactly the one real
+            // case (items.length === 0) that can ever render this empty
+            // state at all -- a populated thread's own ordinary layout
+            // is never touched.
+            contentContainerStyle={items.length === 0 ? [styles.threadContent, styles.threadContentEmpty] : styles.threadContent}
             onEndReached={() => {
               if (hasMoreOlder && !loadingOlder) onLoadOlder();
             }}
@@ -447,6 +457,27 @@ const styles = StyleSheet.create({
     // own plain paddingBottom used to provide.
     paddingTop: 20,
   },
+  // CHECKPOINT 8 TUNE UP 4, item 2 -- applied ONLY when the thread is
+  // genuinely empty (data.length === 0), never merged onto threadContent
+  // for an ordinary, populated thread: flexGrow fills the whole
+  // available height (listWrap is flex:1) and justifyContent:'center'
+  // then centers the single ListEmptyComponent cell inside it. A real
+  // message list's own normal "bottom anchored, oldest-first scroll-up"
+  // layout is completely untouched, since this style is never merged in
+  // once itemCount > 0.
+  threadContentEmpty: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    // threadContent's own paddingTop: 20 (the real, visual bottom-edge
+    // gap after the scaleY(-1) flip, see that style's own comment) is
+    // real but asymmetric -- merged underneath justifyContent:'center'
+    // it would still shift the centered empty state by half that
+    // padding (10px, confirmed directly by measuring against the real
+    // list box's own midpoint before this line existed). paddingTop: 0
+    // here overrides it for exactly the empty case, so the empty area
+    // is genuinely symmetric and the text centers with zero offset.
+    paddingTop: 0,
+  },
   listLoadingOverlay: {
     position: 'absolute',
     top: 0,
@@ -468,7 +499,11 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: 14,
     textAlign: 'center',
-    marginTop: 24,
+    // CHECKPOINT 8 TUNE UP 4, item 2 -- no marginTop here on purpose, the
+    // same reasoning as DocsGroupChatScreen's own welcomeCard: vertical
+    // position is handled entirely by threadContentEmpty's own
+    // flexGrow+justifyContent:'center' above.
+    marginHorizontal: 24,
     lineHeight: 20,
   },
   bubble: {

@@ -249,7 +249,28 @@ export function SettingsScreen({ visible, onClose, onOpenMemberships, onOpenAddT
 
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
         <Text style={styles.sectionHeading}>MEMBERSHIP</Text>
-        {MANAGEABLE_TIERS.includes(membership.tier) ? (
+        {/* CHECKPOINT 8 TUNE UP 4, item 3 -- a real admin account's own
+            dev preview tier (membership.tier) is a device local, simulated
+            value used to QA every OTHER tier's own screens; it is never a
+            real Stripe plan for this account, and the real subscriptions
+            table is never even read to derive membership.tier for an
+            admin (MembershipContext's own tier derivation always returns
+            simulatedTier when realAdmin is true, confirmed directly by
+            reading it). membership.realAdmin is the one flag that's
+            always true for the real account regardless of whatever tier
+            is currently being previewed, so a real admin sees ADMIN here
+            with nothing to change or cancel -- never CHANGE PLAN, never
+            MANAGE / CANCEL, since there is no real membership behind it
+            to manage. This branch takes priority over the ordinary
+            MANAGEABLE_TIERS check below and is scoped to this one card
+            only; Memberships and every other dev preview dependent
+            screen are untouched. */}
+        {membership.realAdmin ? (
+          <View style={styles.membershipCard} testID="settings-admin-plan">
+            <Text style={styles.planLabel}>CURRENT PLAN</Text>
+            <Text style={styles.planValue}>{planLabel('admin')}</Text>
+          </View>
+        ) : MANAGEABLE_TIERS.includes(membership.tier) ? (
           <View style={styles.membershipCard}>
             <Text style={styles.planLabel}>CURRENT PLAN</Text>
             <Text style={styles.planValue}>{planLabel(membership.tier)}</Text>
