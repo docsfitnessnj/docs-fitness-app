@@ -66,6 +66,26 @@ end $$;
 -- table's own real primary key, copied in by LIKE ... INCLUDING ALL), so
 -- running this whole script a second time backs up nothing further and
 -- deletes nothing further either.
+--
+-- Every backup table is created with EXCLUDING GENERATED EXCLUDING
+-- IDENTITY. A source table can have a column whose real value is computed
+-- by Postgres itself and can never be written by hand (the real Supabase
+-- auth.users table has exactly one of these, confirmed_at). LIKE ...
+-- INCLUDING ALL alone would copy that column into the backup table as a
+-- still generated column too, and the very next line, which copies the
+-- real rows in with an explicit value for every column, would then fail
+-- trying to write into it. Excluding generated and identity columns from
+-- the backup table's own definition turns each one into a plain column
+-- holding the real stored value, so the backup copy always succeeds, and
+-- every real value, generated or not, is kept.
+--
+-- Every backup table also gets row level security enabled right after it
+-- is created. Supabase's SQL editor offers a "Run and enable RLS" option
+-- that can add its own enable statements on any new table a script
+-- creates; enabling it here too makes this script behave the same way
+-- either way Doc runs it. Row level security never restricts the owner of
+-- a table (the role that created it), which every statement below already
+-- is, so this is a safe, harmless addition, not a behavior change.
 -- ============================================================================
 
 create schema if not exists clean_slate_backup;
@@ -80,7 +100,8 @@ create schema if not exists clean_slate_backup;
 -- ============================================================================
 
 -- 1. community_comment_reactions
-create table if not exists clean_slate_backup.community_comment_reactions (like public.community_comment_reactions including all);
+create table if not exists clean_slate_backup.community_comment_reactions (like public.community_comment_reactions including all excluding generated excluding identity);
+alter table clean_slate_backup.community_comment_reactions enable row level security;
 insert into clean_slate_backup.community_comment_reactions
   select * from public.community_comment_reactions
   where author_id in (select id from public.profiles where is_admin = false)
@@ -89,7 +110,8 @@ delete from public.community_comment_reactions
   where author_id in (select id from public.profiles where is_admin = false);
 
 -- 2. community_reactions
-create table if not exists clean_slate_backup.community_reactions (like public.community_reactions including all);
+create table if not exists clean_slate_backup.community_reactions (like public.community_reactions including all excluding generated excluding identity);
+alter table clean_slate_backup.community_reactions enable row level security;
 insert into clean_slate_backup.community_reactions
   select * from public.community_reactions
   where author_id in (select id from public.profiles where is_admin = false)
@@ -98,7 +120,8 @@ delete from public.community_reactions
   where author_id in (select id from public.profiles where is_admin = false);
 
 -- 3. community_comments (also removes any reply a non admin left on Doc's own posts)
-create table if not exists clean_slate_backup.community_comments (like public.community_comments including all);
+create table if not exists clean_slate_backup.community_comments (like public.community_comments including all excluding generated excluding identity);
+alter table clean_slate_backup.community_comments enable row level security;
 insert into clean_slate_backup.community_comments
   select * from public.community_comments
   where author_id in (select id from public.profiles where is_admin = false)
@@ -107,7 +130,8 @@ delete from public.community_comments
   where author_id in (select id from public.profiles where is_admin = false);
 
 -- 4. community_posts (Doc's own posts are never touched here)
-create table if not exists clean_slate_backup.community_posts (like public.community_posts including all);
+create table if not exists clean_slate_backup.community_posts (like public.community_posts including all excluding generated excluding identity);
+alter table clean_slate_backup.community_posts enable row level security;
 insert into clean_slate_backup.community_posts
   select * from public.community_posts
   where author_id in (select id from public.profiles where is_admin = false)
@@ -116,7 +140,8 @@ delete from public.community_posts
   where author_id in (select id from public.profiles where is_admin = false);
 
 -- 5. stories (Doc's own Daily Stories are never touched here)
-create table if not exists clean_slate_backup.stories (like public.stories including all);
+create table if not exists clean_slate_backup.stories (like public.stories including all excluding generated excluding identity);
+alter table clean_slate_backup.stories enable row level security;
 insert into clean_slate_backup.stories
   select * from public.stories
   where created_by in (select id from public.profiles where is_admin = false)
@@ -125,7 +150,8 @@ delete from public.stories
   where created_by in (select id from public.profiles where is_admin = false);
 
 -- 6. group_chat_cheers
-create table if not exists clean_slate_backup.group_chat_cheers (like public.group_chat_cheers including all);
+create table if not exists clean_slate_backup.group_chat_cheers (like public.group_chat_cheers including all excluding generated excluding identity);
+alter table clean_slate_backup.group_chat_cheers enable row level security;
 insert into clean_slate_backup.group_chat_cheers
   select * from public.group_chat_cheers
   where member_id in (select id from public.profiles where is_admin = false)
@@ -134,7 +160,8 @@ delete from public.group_chat_cheers
   where member_id in (select id from public.profiles where is_admin = false);
 
 -- 7. group_chat_messages (Doc's own messages are never touched here)
-create table if not exists clean_slate_backup.group_chat_messages (like public.group_chat_messages including all);
+create table if not exists clean_slate_backup.group_chat_messages (like public.group_chat_messages including all excluding generated excluding identity);
+alter table clean_slate_backup.group_chat_messages enable row level security;
 insert into clean_slate_backup.group_chat_messages
   select * from public.group_chat_messages
   where sender_id in (select id from public.profiles where is_admin = false)
@@ -143,7 +170,8 @@ delete from public.group_chat_messages
   where sender_id in (select id from public.profiles where is_admin = false);
 
 -- 8. group_chat_reads
-create table if not exists clean_slate_backup.group_chat_reads (like public.group_chat_reads including all);
+create table if not exists clean_slate_backup.group_chat_reads (like public.group_chat_reads including all excluding generated excluding identity);
+alter table clean_slate_backup.group_chat_reads enable row level security;
 insert into clean_slate_backup.group_chat_reads
   select * from public.group_chat_reads
   where member_id in (select id from public.profiles where is_admin = false)
@@ -152,7 +180,8 @@ delete from public.group_chat_reads
   where member_id in (select id from public.profiles where is_admin = false);
 
 -- 9. doc_messages (every Message Doc message on a non admin's own thread, both sides of it)
-create table if not exists clean_slate_backup.doc_messages (like public.doc_messages including all);
+create table if not exists clean_slate_backup.doc_messages (like public.doc_messages including all excluding generated excluding identity);
+alter table clean_slate_backup.doc_messages enable row level security;
 insert into clean_slate_backup.doc_messages
   select * from public.doc_messages
   where member_id in (select id from public.profiles where is_admin = false)
@@ -161,7 +190,8 @@ delete from public.doc_messages
   where member_id in (select id from public.profiles where is_admin = false);
 
 -- 10. doc_threads
-create table if not exists clean_slate_backup.doc_threads (like public.doc_threads including all);
+create table if not exists clean_slate_backup.doc_threads (like public.doc_threads including all excluding generated excluding identity);
+alter table clean_slate_backup.doc_threads enable row level security;
 insert into clean_slate_backup.doc_threads
   select * from public.doc_threads
   where member_id in (select id from public.profiles where is_admin = false)
@@ -170,7 +200,8 @@ delete from public.doc_threads
   where member_id in (select id from public.profiles where is_admin = false);
 
 -- 11. class_bookings
-create table if not exists clean_slate_backup.class_bookings (like public.class_bookings including all);
+create table if not exists clean_slate_backup.class_bookings (like public.class_bookings including all excluding generated excluding identity);
+alter table clean_slate_backup.class_bookings enable row level security;
 insert into clean_slate_backup.class_bookings
   select * from public.class_bookings
   where user_id in (select id from public.profiles where is_admin = false)
@@ -179,7 +210,8 @@ delete from public.class_bookings
   where user_id in (select id from public.profiles where is_admin = false);
 
 -- 12. class_waitlist
-create table if not exists clean_slate_backup.class_waitlist (like public.class_waitlist including all);
+create table if not exists clean_slate_backup.class_waitlist (like public.class_waitlist including all excluding generated excluding identity);
+alter table clean_slate_backup.class_waitlist enable row level security;
 insert into clean_slate_backup.class_waitlist
   select * from public.class_waitlist
   where user_id in (select id from public.profiles where is_admin = false)
@@ -188,7 +220,8 @@ delete from public.class_waitlist
   where user_id in (select id from public.profiles where is_admin = false);
 
 -- 13. class_packs
-create table if not exists clean_slate_backup.class_packs (like public.class_packs including all);
+create table if not exists clean_slate_backup.class_packs (like public.class_packs including all excluding generated excluding identity);
+alter table clean_slate_backup.class_packs enable row level security;
 insert into clean_slate_backup.class_packs
   select * from public.class_packs
   where user_id in (select id from public.profiles where is_admin = false)
@@ -197,7 +230,8 @@ delete from public.class_packs
   where user_id in (select id from public.profiles where is_admin = false);
 
 -- 14. in_person_purchases
-create table if not exists clean_slate_backup.in_person_purchases (like public.in_person_purchases including all);
+create table if not exists clean_slate_backup.in_person_purchases (like public.in_person_purchases including all excluding generated excluding identity);
+alter table clean_slate_backup.in_person_purchases enable row level security;
 insert into clean_slate_backup.in_person_purchases
   select * from public.in_person_purchases
   where user_id in (select id from public.profiles where is_admin = false)
@@ -206,7 +240,8 @@ delete from public.in_person_purchases
   where user_id in (select id from public.profiles where is_admin = false);
 
 -- 15. subscriptions
-create table if not exists clean_slate_backup.subscriptions (like public.subscriptions including all);
+create table if not exists clean_slate_backup.subscriptions (like public.subscriptions including all excluding generated excluding identity);
+alter table clean_slate_backup.subscriptions enable row level security;
 insert into clean_slate_backup.subscriptions
   select * from public.subscriptions
   where user_id in (select id from public.profiles where is_admin = false)
@@ -215,7 +250,8 @@ delete from public.subscriptions
   where user_id in (select id from public.profiles where is_admin = false);
 
 -- 16. founding_fifty_members
-create table if not exists clean_slate_backup.founding_fifty_members (like public.founding_fifty_members including all);
+create table if not exists clean_slate_backup.founding_fifty_members (like public.founding_fifty_members including all excluding generated excluding identity);
+alter table clean_slate_backup.founding_fifty_members enable row level security;
 insert into clean_slate_backup.founding_fifty_members
   select * from public.founding_fifty_members
   where id in (select id from public.profiles where is_admin = false)
@@ -224,7 +260,8 @@ delete from public.founding_fifty_members
   where id in (select id from public.profiles where is_admin = false);
 
 -- 17. wod_completions (Doc's own completions are never touched here)
-create table if not exists clean_slate_backup.wod_completions (like public.wod_completions including all);
+create table if not exists clean_slate_backup.wod_completions (like public.wod_completions including all excluding generated excluding identity);
+alter table clean_slate_backup.wod_completions enable row level security;
 insert into clean_slate_backup.wod_completions
   select * from public.wod_completions
   where user_id in (select id from public.profiles where is_admin = false)
@@ -233,7 +270,8 @@ delete from public.wod_completions
   where user_id in (select id from public.profiles where is_admin = false);
 
 -- 18. deck_completions (Doc's own completions are never touched here)
-create table if not exists clean_slate_backup.deck_completions (like public.deck_completions including all);
+create table if not exists clean_slate_backup.deck_completions (like public.deck_completions including all excluding generated excluding identity);
+alter table clean_slate_backup.deck_completions enable row level security;
 insert into clean_slate_backup.deck_completions
   select * from public.deck_completions
   where user_id in (select id from public.profiles where is_admin = false)
@@ -242,7 +280,8 @@ delete from public.deck_completions
   where user_id in (select id from public.profiles where is_admin = false);
 
 -- 19. deck_browse_order
-create table if not exists clean_slate_backup.deck_browse_order (like public.deck_browse_order including all);
+create table if not exists clean_slate_backup.deck_browse_order (like public.deck_browse_order including all excluding generated excluding identity);
+alter table clean_slate_backup.deck_browse_order enable row level security;
 insert into clean_slate_backup.deck_browse_order
   select * from public.deck_browse_order
   where user_id in (select id from public.profiles where is_admin = false)
@@ -251,7 +290,8 @@ delete from public.deck_browse_order
   where user_id in (select id from public.profiles where is_admin = false);
 
 -- 20. challenge_entries
-create table if not exists clean_slate_backup.challenge_entries (like public.challenge_entries including all);
+create table if not exists clean_slate_backup.challenge_entries (like public.challenge_entries including all excluding generated excluding identity);
+alter table clean_slate_backup.challenge_entries enable row level security;
 insert into clean_slate_backup.challenge_entries
   select * from public.challenge_entries
   where user_id in (select id from public.profiles where is_admin = false)
@@ -260,7 +300,8 @@ delete from public.challenge_entries
   where user_id in (select id from public.profiles where is_admin = false);
 
 -- 21. badge_grants (Doc's own badges are never touched here)
-create table if not exists clean_slate_backup.badge_grants (like public.badge_grants including all);
+create table if not exists clean_slate_backup.badge_grants (like public.badge_grants including all excluding generated excluding identity);
+alter table clean_slate_backup.badge_grants enable row level security;
 insert into clean_slate_backup.badge_grants
   select * from public.badge_grants
   where user_id in (select id from public.profiles where is_admin = false)
@@ -269,7 +310,8 @@ delete from public.badge_grants
   where user_id in (select id from public.profiles where is_admin = false);
 
 -- 22. push_subscriptions (Doc's own device stays registered)
-create table if not exists clean_slate_backup.push_subscriptions (like public.push_subscriptions including all);
+create table if not exists clean_slate_backup.push_subscriptions (like public.push_subscriptions including all excluding generated excluding identity);
+alter table clean_slate_backup.push_subscriptions enable row level security;
 insert into clean_slate_backup.push_subscriptions
   select * from public.push_subscriptions
   where user_id in (select id from public.profiles where is_admin = false)
@@ -278,7 +320,8 @@ delete from public.push_subscriptions
   where user_id in (select id from public.profiles where is_admin = false);
 
 -- 23. announcement_dismissals
-create table if not exists clean_slate_backup.announcement_dismissals (like public.announcement_dismissals including all);
+create table if not exists clean_slate_backup.announcement_dismissals (like public.announcement_dismissals including all excluding generated excluding identity);
+alter table clean_slate_backup.announcement_dismissals enable row level security;
 insert into clean_slate_backup.announcement_dismissals
   select * from public.announcement_dismissals
   where user_id in (select id from public.profiles where is_admin = false)
@@ -287,28 +330,32 @@ delete from public.announcement_dismissals
   where user_id in (select id from public.profiles where is_admin = false);
 
 -- 24. notifications (every row, test noise, including Doc's own)
-create table if not exists clean_slate_backup.notifications (like public.notifications including all);
+create table if not exists clean_slate_backup.notifications (like public.notifications including all excluding generated excluding identity);
+alter table clean_slate_backup.notifications enable row level security;
 insert into clean_slate_backup.notifications
   select * from public.notifications
   on conflict do nothing;
 delete from public.notifications;
 
 -- 25. push_outbox (every row, test noise, including Doc's own)
-create table if not exists clean_slate_backup.push_outbox (like public.push_outbox including all);
+create table if not exists clean_slate_backup.push_outbox (like public.push_outbox including all excluding generated excluding identity);
+alter table clean_slate_backup.push_outbox enable row level security;
 insert into clean_slate_backup.push_outbox
   select * from public.push_outbox
   on conflict do nothing;
 delete from public.push_outbox;
 
 -- 26. push_test_broadcast_dedup (every row, test noise)
-create table if not exists clean_slate_backup.push_test_broadcast_dedup (like public.push_test_broadcast_dedup including all);
+create table if not exists clean_slate_backup.push_test_broadcast_dedup (like public.push_test_broadcast_dedup including all excluding generated excluding identity);
+alter table clean_slate_backup.push_test_broadcast_dedup enable row level security;
 insert into clean_slate_backup.push_test_broadcast_dedup
   select * from public.push_test_broadcast_dedup
   on conflict do nothing;
 delete from public.push_test_broadcast_dedup;
 
 -- 27. stripe_events (every row, test noise, including Doc's own)
-create table if not exists clean_slate_backup.stripe_events (like public.stripe_events including all);
+create table if not exists clean_slate_backup.stripe_events (like public.stripe_events including all excluding generated excluding identity);
+alter table clean_slate_backup.stripe_events enable row level security;
 insert into clean_slate_backup.stripe_events
   select * from public.stripe_events
   on conflict do nothing;
@@ -332,6 +379,7 @@ create table if not exists clean_slate_backup.fk_adjustments (
   old_value uuid not null,
   primary key (table_name, row_id, column_name)
 );
+alter table clean_slate_backup.fk_adjustments enable row level security;
 insert into clean_slate_backup.fk_adjustments (table_name, row_id, column_name, old_value)
   select 'badge_grants', id, 'granted_by', granted_by
   from public.badge_grants
@@ -359,7 +407,8 @@ update public.scheduled_weeks
 -- ============================================================================
 
 -- 30. profiles
-create table if not exists clean_slate_backup.profiles (like public.profiles including all);
+create table if not exists clean_slate_backup.profiles (like public.profiles including all excluding generated excluding identity);
+alter table clean_slate_backup.profiles enable row level security;
 insert into clean_slate_backup.profiles
   select * from public.profiles
   where is_admin = false
@@ -367,7 +416,8 @@ insert into clean_slate_backup.profiles
 
 -- 31. auth.users (the real account. Removing this cascades to profiles,
 -- and to anything else still pointing at it, as a final safety net.)
-create table if not exists clean_slate_backup.users (like auth.users including all);
+create table if not exists clean_slate_backup.users (like auth.users including all excluding generated excluding identity);
+alter table clean_slate_backup.users enable row level security;
 insert into clean_slate_backup.users
   select * from auth.users
   where id in (select id from public.profiles where is_admin = false)
