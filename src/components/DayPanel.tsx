@@ -200,11 +200,28 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
           })}
 
           {pilatesSession && (
+            // CHECKPOINT 8 TUNE UP 5, item 4 -- every regular class time on
+            // this screen is a plain literal string from the real weekly
+            // schedule (row.time), already correct in New Jersey time no
+            // matter the member's own phone. This one Pilates class is the
+            // only one computed from a real timestamp instead, and used to
+            // compute it with the phone's own local clock -- a member
+            // traveling out west would see the wrong hour. Both displays
+            // below now pass `timeZone: 'America/New_York'` to the exact
+            // same toLocaleTimeString call they already had, the same
+            // discipline the class reminder push notification's own
+            // to_char(... at time zone 'America/New_York' ...) already uses
+            // server side.
             <View style={styles.pilatesCard} testID="pilates-class-row">
               <View style={{ flex: 1 }}>
                 <Text style={styles.pilatesTag}>SEPARATE CLASS · NOT INCLUDED IN ANY DOC'S MEMBERSHIP</Text>
                 <Text style={styles.classTime}>
-                  {new Date(pilatesSession.startAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}{' '}
+                  {new Date(pilatesSession.startAt).toLocaleTimeString('en-US', {
+                    timeZone: 'America/New_York',
+                    hour: 'numeric',
+                    minute: '2-digit',
+                    hour12: true,
+                  })}{' '}
                   · {pilatesSession.className}
                 </Text>
                 <Text style={styles.classMeta}>{pilatesSession.classType}</Text>
@@ -223,7 +240,7 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
                     onPress={() =>
                       cancelClass(
                         pilatesSession,
-                        `${pilatesSession.className} · ${weekdayName} · ${new Date(pilatesSession.startAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}`
+                        `${pilatesSession.className} · ${weekdayName} · ${new Date(pilatesSession.startAt).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', hour12: true })}`
                       )
                     }
                     testID="cancel-class-pilates"
@@ -238,7 +255,7 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
                   onPress={() =>
                     signUpForClass(
                       pilatesSession,
-                      `${pilatesSession.className} · ${weekdayName} · ${new Date(pilatesSession.startAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}`
+                      `${pilatesSession.className} · ${weekdayName} · ${new Date(pilatesSession.startAt).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', hour12: true })}`
                     )
                   }
                   testID="sign-up-pilates"

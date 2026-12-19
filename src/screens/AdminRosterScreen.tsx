@@ -522,6 +522,13 @@ function MonthYearPicker({
   );
 }
 
+// CHECKPOINT 8 TUNE UP 5, item 4 -- every class date/time this screen shows
+// is computed from the session's own real start_at/startAt timestamp, with
+// no timeZone set, so it rendered in whatever timezone the signed-in
+// admin's own phone happened to be set to rather than always New Jersey
+// time. All four calls below (this card, and ClassRosterCard's own label
+// further down) now pass `timeZone: 'America/New_York'`, matching the
+// exact output shape they already had.
 function PastClassCard({ item }: { item: PastClass }) {
   const [expanded, setExpanded] = useState(false);
   const booked = item.bookings.filter((b) => b.status === 'booked');
@@ -532,10 +539,18 @@ function PastClassCard({ item }: { item: PastClass }) {
       <View style={styles.classHeader}>
         <View style={{ flex: 1 }}>
           <Text style={styles.classDate}>
-            {new Date(item.session.start_at).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()}
+            {new Date(item.session.start_at)
+              .toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'long', month: 'long', day: 'numeric' })
+              .toUpperCase()}
           </Text>
           <Text style={styles.className}>
-            {new Date(item.session.start_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })} · {item.session.class_name} · {item.session.class_type}
+            {new Date(item.session.start_at).toLocaleTimeString('en-US', {
+              timeZone: 'America/New_York',
+              hour: 'numeric',
+              minute: '2-digit',
+              hour12: true,
+            })}{' '}
+            · {item.session.class_name} · {item.session.class_type}
           </Text>
         </View>
         <View style={styles.headcountBadge}>
@@ -755,8 +770,8 @@ export function AdminRosterScreen({ visible, onClose }: Props) {
               <ClassRosterCard
                 key={session.id}
                 sessionId={session.id}
-                label={`${new Date(session.startAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })} · ${session.className} · ${session.classType}`}
-                dateLabel={new Date(session.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+                label={`${new Date(session.startAt).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', hour12: true })} · ${session.className} · ${session.classType}`}
+                dateLabel={new Date(session.startAt).toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'long', month: 'long', day: 'numeric' })}
                 startAt={session.startAt}
                 capacity={session.capacity}
                 bookedCount={session.bookedCount}
