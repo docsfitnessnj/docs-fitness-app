@@ -253,18 +253,47 @@ function PlatformSteps({ platform }: { platform: HomeScreenGuidePlatform }) {
 // TUNE UP 1, item 2: rewritten to match the real newest iOS flow, confirmed
 // against a real device -- the share sheet's own "..." entry point, not a
 // flat Share-button-then-scroll journey a current iPhone no longer shows.
+//
+// TUNE UP 7: real testers got stuck right here. Safari on iPhone ships
+// three genuinely different bottom bar layouts across real devices/OS
+// versions -- the old step 1 only ever described two of them in WORDS (the
+// "..." case as its own numbered step, the Share-square case buried in a
+// small footnote underneath), and a person staring at their own, third
+// shape of bar had nothing to match it against. The fix: step 1 itself is
+// now just "find your bar, tap the circled button" -- the real
+// instruction moved into three drawn PICTURES below it, one per real bar
+// shape, each a small, deliberately abstract illustration of the WHOLE
+// bottom bar (never a photo of real OS chrome, same reasoning as this
+// file's own top comment), with the one real button to tap circled in the
+// app's own gold and a short label underneath naming what it looks like.
+// Steps 2 through 5 are completely untouched -- testers said those already
+// worked.
 function IosSafariSteps() {
   return (
     <View style={styles.stepList} testID="add-to-home-screen-steps-ios-safari">
-      <View style={styles.stepWithFootnote}>
+      <View style={styles.stepOneBlock}>
         <Step
           number={1}
-          icon="ellipsis-horizontal-circle-outline"
-          text='Tap the "..." button at the bottom right of the screen.'
+          icon="phone-portrait-outline"
+          text="Find your bottom bar below and tap the circled button."
         />
-        <Text style={styles.stepFootnote} testID="add-to-home-screen-step1-footnote">
-          Don't see the three dots? Tap the Share button at the bottom instead, then go to step 3.
-        </Text>
+        <View style={styles.step1Pictures} testID="add-to-home-screen-step1-pictures">
+          <SafariBarPicture
+            variant="dots"
+            label="See three dots? Tap them."
+            testID="add-to-home-screen-step1-picture-dots"
+          />
+          <SafariBarPicture
+            variant="lines"
+            label="See three lines next to the web address? Tap them."
+            testID="add-to-home-screen-step1-picture-lines"
+          />
+          <SafariBarPicture
+            variant="share"
+            label="See the Share square? Tap it, then skip to step 3."
+            testID="add-to-home-screen-step1-picture-share"
+          />
+        </View>
       </View>
       <Step number={2} icon="share-outline" text="Tap Share." />
       <Step number={3} icon="chevron-down-outline" text="Tap View More (the down arrow)." />
@@ -352,6 +381,127 @@ function Step({ number, icon, text }: { number: number; icon: keyof typeof Ionic
         <Text style={styles.stepNumber}>STEP {number}</Text>
         <Text style={styles.stepText}>{text}</Text>
       </View>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// TUNE UP 7: the three real Safari bottom bar shapes, drawn -- never a
+// screenshot, for the same reason this file's own top comment already
+// gives for every other picture in this guide. Each one is a small,
+// abstract illustration of the WHOLE bar a person actually sees, with the
+// one real button to tap circled in the app's own gold and a short,
+// literal label underneath. Built from three small, shared pieces --
+// BarIcon (a plain or gold-circled icon in its own touch-target box) and
+// AddressPill (the fake web address, either bare or carrying its own
+// menu/reload icons for the "three lines" bar) -- so the three real shapes
+// never drift out of sync with each other's own visual language.
+// ---------------------------------------------------------------------------
+
+const FAKE_ADDRESS = 'docsfitnessnj.github.io';
+
+function BarIcon({
+  icon,
+  size = 20,
+  highlighted,
+  testID,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  size?: number;
+  highlighted?: boolean;
+  testID?: string;
+}) {
+  return (
+    <View style={[styles.safariIconBox, highlighted && styles.safariIconBoxHighlight]} testID={testID}>
+      <Ionicons name={icon} size={size} color={colors.text} />
+    </View>
+  );
+}
+
+function AddressPill({
+  withMenuAndReload,
+  circleTestID,
+}: {
+  withMenuAndReload?: boolean;
+  circleTestID?: string;
+}) {
+  if (withMenuAndReload) {
+    // Picture b: the menu icon sits on the pill's OWN left side, the
+    // reload arrow on its own right side -- both inside the same pill the
+    // address text lives in, never outside it.
+    return (
+      <View style={[styles.safariAddressPill, styles.safariAddressPillWide]}>
+        <BarIcon icon="menu-outline" size={16} highlighted testID={circleTestID} />
+        <View style={styles.safariAddressTextWrap}>
+          <Ionicons name="lock-closed-outline" size={10} color={colors.textMuted} />
+          <Text style={styles.safariAddressText} numberOfLines={1}>
+            {FAKE_ADDRESS}
+          </Text>
+        </View>
+        <Ionicons name="refresh-outline" size={16} color={colors.textMuted} />
+      </View>
+    );
+  }
+  return (
+    <View style={styles.safariAddressPill}>
+      <Ionicons name="lock-closed-outline" size={10} color={colors.textMuted} />
+      <Text style={styles.safariAddressText} numberOfLines={1}>
+        {FAKE_ADDRESS}
+      </Text>
+    </View>
+  );
+}
+
+type SafariBarVariant = 'dots' | 'lines' | 'share';
+
+function SafariBarPicture({
+  variant,
+  label,
+  testID,
+}: {
+  variant: SafariBarVariant;
+  label: string;
+  testID: string;
+}) {
+  const circleTestID = `${testID}-circle`;
+  return (
+    <View style={styles.safariBarCard} testID={testID}>
+      {variant === 'dots' && (
+        // a. Back arrow left, the web address in the middle, a "..."
+        // button at the bottom right -- circle the "...".
+        <View style={styles.safariBarRow}>
+          <BarIcon icon="chevron-back" />
+          <AddressPill />
+          <BarIcon icon="ellipsis-horizontal" highlighted testID={circleTestID} />
+        </View>
+      )}
+      {variant === 'lines' && (
+        // b. Back arrow left, then the pill shaped address bar carrying
+        // its own menu icon (left) and reload arrow (right), then a tabs
+        // button (two overlapping squares) at the far right -- no "...",
+        // no Share button anywhere on this bar. Circle the three lines.
+        <View style={styles.safariBarRow}>
+          <BarIcon icon="chevron-back" />
+          <AddressPill withMenuAndReload circleTestID={circleTestID} />
+          <BarIcon icon="copy-outline" size={17} />
+        </View>
+      )}
+      {variant === 'share' && (
+        // c. The web address on its own row on top, a row of buttons
+        // underneath it, the Share button in the middle of that row --
+        // circle the Share button.
+        <View style={styles.safariTwoRowGroup}>
+          <AddressPill />
+          <View style={styles.safariBarRowSpread}>
+            <BarIcon icon="chevron-back" size={18} />
+            <BarIcon icon="chevron-forward" size={18} />
+            <BarIcon icon="share-outline" highlighted testID={circleTestID} />
+            <BarIcon icon="bookmark-outline" size={18} />
+            <BarIcon icon="copy-outline" size={17} />
+          </View>
+        </View>
+      )}
+      <Text style={styles.safariBarLabel}>{label}</Text>
     </View>
   );
 }
@@ -531,20 +681,21 @@ const styles = StyleSheet.create({
   stepList: {
     gap: 18,
   },
-  stepWithFootnote: {
-    gap: 8,
+  // TUNE UP 7: step 1 alone now carries its own three picture cards
+  // directly beneath its numbered instruction row -- the old
+  // stepWithFootnote/stepFootnote pair (a single line of words standing in
+  // for the third real bar shape) is gone, replaced by this block plus the
+  // three SafariBarPicture cards below.
+  stepOneBlock: {
+    gap: 14,
+  },
+  step1Pictures: {
+    gap: 14,
   },
   stepRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-  },
-  stepFootnote: {
-    color: colors.textMuted,
-    fontFamily: fonts.body,
-    fontSize: 13,
-    lineHeight: 18,
-    marginLeft: 70,
   },
   stepIllustration: {
     width: 56,
@@ -586,6 +737,90 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
     marginTop: 20,
     marginBottom: 14,
+  },
+  // TUNE UP 7: the three drawn Safari bottom bar pictures -- one rounded
+  // card per real bar shape, matching this app's own established card
+  // language (colors.card background, a hairline border, 14px radius --
+  // the exact same treatment stepIllustration already uses above, just
+  // sized to hold a whole bar rather than one small glyph).
+  safariBarCard: {
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    borderRadius: 14,
+    padding: 12,
+  },
+  safariBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  safariBarRowSpread: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  safariTwoRowGroup: {
+    gap: 10,
+  },
+  safariBarLabel: {
+    color: colors.text,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 14,
+    lineHeight: 19,
+    textAlign: 'center',
+    marginTop: 10,
+  },
+  // A plain icon's own touch-target box; the highlighted variant below
+  // adds the real gold ring "circled in the app's gold" asks for, plus a
+  // faint matching fill so it reads clearly even at this small a size.
+  safariIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  safariIconBoxHighlight: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 2.5,
+    borderColor: colors.gold,
+    backgroundColor: 'rgba(229, 184, 11, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  safariAddressPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: colors.hairline,
+    borderRadius: 999,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  // Picture b's own pill carries its menu/reload icons inside itself, so
+  // it needs its own tighter internal padding -- BarIcon's own highlighted
+  // box already supplies its own visual margin on the left.
+  safariAddressPillWide: {
+    paddingVertical: 4,
+    paddingHorizontal: 4,
+    justifyContent: 'space-between',
+  },
+  safariAddressTextWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  safariAddressText: {
+    color: colors.textMuted,
+    fontFamily: fonts.body,
+    fontSize: 12,
   },
   copyButton: {
     flexDirection: 'row',
