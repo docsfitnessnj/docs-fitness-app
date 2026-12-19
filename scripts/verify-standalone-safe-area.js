@@ -36226,6 +36226,307 @@ async function run() {
     await context.close();
   }
 
+  // [stripe-webhook-order/*]: CHECKPOINT 8 TUNE UP 6. Stripe does not
+  // guarantee webhook delivery order. customer.subscription.created and
+  // customer.subscription.updated used to write event.data.object (the
+  // event's OWN embedded snapshot) straight into the subscriptions row
+  // -- an older event (the original 'created' event Stripe fires the
+  // instant Checkout starts, always carrying status 'incomplete') could
+  // be delivered AFTER checkout.session.completed had already correctly
+  // written 'active', silently overwriting the correct, live status back
+  // to 'incomplete'. The real, confirmed fix: both handlers now always
+  // call stripe.subscriptions.retrieve(id) first and write THAT, never
+  // the event's own snapshot -- the exact same thing
+  // checkout.session.completed and invoice.payment_failed already did.
+  //
+  // This block drives the real, unmodified, currently-committed
+  // supabase/functions/stripe-webhook/index.ts end to end, through its
+  // own real Deno.serve handler -- a genuine behavioral proof, not a
+  // static regex check, since the brief's own wording ("proving... leaves
+  // the row active") asked for the real outcome. The Deno runtime, and
+  // the esm.sh-imported real Stripe/Supabase SDKs this file's own
+  // _shared/*.ts dependencies pull in, have no browser- or even plain
+  // Node-require-reachable entry point from this harness -- every
+  // _shared/*.ts import is replaced, at check-run time, with a minimal
+  // local stub written to a throwaway temp directory (never the repo),
+  // implementing just enough of the real shape (a fake Deno global
+  // capturing the real handler function; a fake Stripe client whose
+  // subscriptions.retrieve() always returns whatever this test currently
+  // holds as "the real, live truth" and records every call; a fake
+  // Supabase admin client, via a Proxy-based universal chainable stub,
+  // recording every subscriptions-table upsert onto one shared, in-memory
+  // row) -- for the real, unmodified webhook logic to run against
+  // unchanged. require.extensions['.ts'] is registered (and restored
+  // afterward) so every real `import ... from '../_shared/x.ts'`
+  // specifier in the real file resolves without renaming anything.
+  {
+    const os = require('os');
+    const ts = require('typescript');
+
+    const STUB_FILES = {
+      'stripe.ts': `
+export function getStripe() {
+  return {
+    webhooks: {
+      constructEventAsync: async (rawBody) => JSON.parse(rawBody),
+    },
+    subscriptions: {
+      retrieve: async (id) => {
+        globalThis.__STRIPE_WEBHOOK_ORDER_STATE__.retrieveCalls.push(id);
+        return globalThis.__STRIPE_WEBHOOK_ORDER_STATE__.liveSubscription;
+      },
+    },
+  };
+}
+`,
+      'supabaseAdmin.ts': `
+function chain(resolveValue) {
+  return new Proxy(function () {}, {
+    get(_t, prop) {
+      if (prop === 'then') return (res, rej) => Promise.resolve(resolveValue).then(res, rej);
+      if (prop === 'catch') return (rej) => Promise.resolve(resolveValue).catch(rej);
+      if (prop === 'finally') return (fn) => Promise.resolve(resolveValue).finally(fn);
+      return (..._args) => chain(resolveValue);
+    },
+    apply() {
+      return chain(resolveValue);
+    },
+  });
+}
+export function getSupabaseAdmin() {
+  const state = globalThis.__STRIPE_WEBHOOK_ORDER_STATE__;
+  return {
+    from(table) {
+      if (table === 'subscriptions') {
+        return {
+          upsert(payload) {
+            state.dbRow = Object.assign({}, state.dbRow, payload);
+            state.upsertCalls.push(payload);
+            return chain({ data: null, error: null });
+          },
+          update(_payload) {
+            return chain({ data: null, error: null });
+          },
+          select(_cols) {
+            return chain({ data: [], error: null });
+          },
+        };
+      }
+      if (table === 'stripe_events') {
+        return {
+          insert(row) {
+            if (state.loggedEventIds.has(row.id)) return chain({ error: { code: '23505' } });
+            state.loggedEventIds.add(row.id);
+            return chain({ error: null });
+          },
+        };
+      }
+      return chain({ data: [], error: null });
+    },
+    auth: { admin: { getUserById: async () => ({ data: { user: { email: 'test-member@example.com' } } }) } },
+    rpc: async () => ({ data: null, error: null }),
+  };
+}
+`,
+      'prices.ts': `
+export const PRICE_IDS = { in_person_monthly: 'price_test_in_person_monthly' };
+export function planForPriceId(priceId) {
+  if (priceId === PRICE_IDS.in_person_monthly) return 'in_person_monthly';
+  return undefined;
+}
+`,
+      'resend.ts': `export async function sendEmail(_args) { return { ok: true }; }\n`,
+      'memberEmailDispatch.ts': `export async function dispatchToMembers(_subject, _html, _recipients) { return { ok: true, errors: [] }; }\n`,
+      'welcomeEmail.ts': `export function buildWelcomeEmail(_version) { return { subject: 'test', html: '<p>test</p>' }; }\n`,
+      'trialReminderEmail.ts': `export function buildTrialReminderEmail(_trialEndIso) { return { subject: 'test', html: '<p>test</p>' }; }\n`,
+    };
+
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stripe-webhook-order-'));
+    const sharedDir = path.join(tmpRoot, '_shared');
+    const webhookDir = path.join(tmpRoot, 'stripe-webhook');
+    fs.mkdirSync(sharedDir, { recursive: true });
+    fs.mkdirSync(webhookDir, { recursive: true });
+    for (const [name, content] of Object.entries(STUB_FILES)) {
+      fs.writeFileSync(path.join(sharedDir, name), content, 'utf8');
+    }
+    // The real, currently-committed file, copied verbatim -- never a
+    // hand-maintained mirror that could silently drift out of sync with
+    // the real fix.
+    const realWebhookSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'stripe-webhook', 'index.ts'), 'utf8');
+    fs.writeFileSync(path.join(webhookDir, 'index.ts'), realWebhookSrc, 'utf8');
+
+    const previousTsExtension = require.extensions['.ts'];
+    require.extensions['.ts'] = function (mod, filename) {
+      const source = fs.readFileSync(filename, 'utf8');
+      const output = ts.transpileModule(source, {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+        fileName: filename,
+      }).outputText;
+      mod._compile(output, filename);
+    };
+
+    const previousDeno = globalThis.Deno;
+    let capturedHandler = null;
+    globalThis.Deno = {
+      env: { get: (key) => (key === 'STRIPE_WEBHOOK_SECRET' ? 'whsec_fake' : undefined) },
+      serve: (fn) => {
+        capturedHandler = fn;
+      },
+    };
+
+    function fakeRequest(eventObj) {
+      const body = JSON.stringify(eventObj);
+      return {
+        headers: { get: (name) => (name === 'Stripe-Signature' ? 'sig_fake' : null) },
+        text: async () => body,
+      };
+    }
+
+    async function runScenario(events) {
+      globalThis.__STRIPE_WEBHOOK_ORDER_STATE__ = {
+        liveSubscription: {
+          id: 'sub_test_12345',
+          customer: 'cus_test_xyz',
+          status: 'active',
+          current_period_end: Math.floor(Date.now() / 1000) + 2592000,
+          trial_end: null,
+          cancel_at_period_end: false,
+          metadata: { supabase_user_id: 'user_test_abc' },
+          items: { data: [{ price: { id: 'price_test_in_person_monthly' } }] },
+        },
+        retrieveCalls: [],
+        dbRow: {},
+        upsertCalls: [],
+        loggedEventIds: new Set(),
+      };
+      for (const evt of events) {
+        await capturedHandler(fakeRequest(evt));
+      }
+      const state = globalThis.__STRIPE_WEBHOOK_ORDER_STATE__;
+      return { finalStatus: state.dbRow.status, retrieveCallCount: state.retrieveCalls.length };
+    }
+
+    let harnessError = null;
+    let outOfOrderResult = null;
+    let singleStaleEventResult = null;
+    try {
+      delete require.cache[require.resolve(path.join(webhookDir, 'index.ts'))];
+      require(path.join(webhookDir, 'index.ts'));
+      if (typeof capturedHandler !== 'function') {
+        throw new Error('Deno.serve was never called by the real stripe-webhook/index.ts');
+      }
+
+      // [stripe-webhook-order/out-of-order-stale-created-never-overwrites-active]:
+      // the exact scenario the brief describes -- an active
+      // customer.subscription.updated event arrives first, then a STALE
+      // customer.subscription.created event for the SAME subscription
+      // (its own embedded snapshot still reading 'incomplete', the
+      // status Stripe always gives a brand-new subscription object the
+      // instant Checkout starts) is delivered SECOND, out of order. The
+      // row must still read 'active' afterward, and retrieve() must have
+      // genuinely fired on both events -- proving the mechanism, not
+      // just a lucky outcome.
+      outOfOrderResult = await runScenario([
+        {
+          id: 'evt_updated_1',
+          type: 'customer.subscription.updated',
+          data: { object: { id: 'sub_test_12345', customer: 'cus_test_xyz', status: 'active', metadata: { supabase_user_id: 'user_test_abc' }, items: { data: [{ price: { id: 'price_test_in_person_monthly' } }] } } },
+        },
+        {
+          id: 'evt_created_2',
+          type: 'customer.subscription.created',
+          data: { object: { id: 'sub_test_12345', customer: 'cus_test_xyz', status: 'incomplete', metadata: { supabase_user_id: 'user_test_abc' }, items: { data: [{ price: { id: 'price_test_in_person_monthly' } }] } } },
+        },
+      ]);
+
+      // [stripe-webhook-order/retrieve-always-called-never-trusts-snapshot]:
+      // the minimal, isolated case -- a SINGLE stale created event, with
+      // no updated event at all, whose own embedded snapshot says
+      // 'incomplete' while the real, live Stripe truth (what
+      // retrieve() actually returns) is 'active'. The row must end up
+      // 'active', with exactly one retrieve() call -- direct proof the
+      // handler never trusts the event's own snapshot for even a single,
+      // isolated delivery, not only when a second, correcting event
+      // happens to follow it.
+      singleStaleEventResult = await runScenario([
+        {
+          id: 'evt_created_only',
+          type: 'customer.subscription.created',
+          data: { object: { id: 'sub_test_12345', customer: 'cus_test_xyz', status: 'incomplete', metadata: { supabase_user_id: 'user_test_abc' }, items: { data: [{ price: { id: 'price_test_in_person_monthly' } }] } } },
+        },
+      ]);
+    } catch (err) {
+      harnessError = String(err && err.stack ? err.stack : err);
+    } finally {
+      require.extensions['.ts'] = previousTsExtension;
+      globalThis.Deno = previousDeno;
+      delete globalThis.__STRIPE_WEBHOOK_ORDER_STATE__;
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+
+    record(
+      '[stripe-webhook-order/out-of-order-stale-created-never-overwrites-active] a stale customer.subscription.created event (embedded snapshot status incomplete) delivered AFTER an active customer.subscription.updated event for the same subscription leaves the real database row at status active, with stripe.subscriptions.retrieve() genuinely called on both events',
+      !harnessError && outOfOrderResult?.finalStatus === 'active' && outOfOrderResult?.retrieveCallCount === 2,
+      JSON.stringify({ harnessError, outOfOrderResult })
+    );
+    record(
+      '[stripe-webhook-order/retrieve-always-called-never-trusts-snapshot] a single customer.subscription.created event, with its own embedded snapshot reading incomplete while the live Stripe truth is active, still leaves the row at status active -- the handler never trusts the event snapshot even in isolation',
+      !harnessError && singleStaleEventResult?.finalStatus === 'active' && singleStaleEventResult?.retrieveCallCount === 1,
+      JSON.stringify({ harnessError, singleStaleEventResult })
+    );
+  }
+
+  // [stripe-webhook-order/other-handlers-static]: documenting, with a
+  // static source check, why none of the OTHER handlers need the same
+  // fix. checkout.session.completed and invoice.payment_failed already
+  // call stripe.subscriptions.retrieve() before writing (the exact
+  // pattern just proven above for created/updated); customer.subscription.
+  // deleted never calls upsertSubscription/upsertSubscriptionByCustomer
+  // at all -- it does one narrow, directly-keyed
+  // .update({status:'canceled',...}).eq('stripe_subscription_id', id)
+  // write, immune to this bug class by construction, since it is never a
+  // full-row-from-snapshot write; and customer.subscription.trial_will_end
+  // (sendTrialEndingReminderIfDue) only ever writes its own one-time
+  // trial_reminder_sent_at claim column from the snapshot, never status/
+  // plan/any other access-determining field.
+  {
+    const webhookSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'stripe-webhook', 'index.ts'), 'utf8');
+    // Sliced by real, exact source landmarks (one case label / function
+    // signature to the next) rather than a guessed character budget --
+    // a budget that happens to fit today's comment length is exactly the
+    // kind of fragile check this file has had to fix in prior rounds the
+    // moment a later edit makes a comment a little longer or shorter.
+    function sliceBetween(src, startNeedle, endNeedle) {
+      const startIdx = src.indexOf(startNeedle);
+      if (startIdx === -1) return null;
+      const endIdx = endNeedle ? src.indexOf(endNeedle, startIdx + startNeedle.length) : src.length;
+      if (endNeedle && endIdx === -1) return null;
+      return src.slice(startIdx, endIdx === -1 ? src.length : endIdx);
+    }
+    const checkoutBody = sliceBetween(webhookSrc, "case 'checkout.session.completed':", "case 'customer.subscription.created':");
+    const invoiceBody = sliceBetween(webhookSrc, "case 'invoice.payment_failed':", 'default:');
+    const createdUpdatedBody = sliceBetween(webhookSrc, "case 'customer.subscription.created':", "case 'customer.subscription.deleted':");
+    const deletedBody = sliceBetween(webhookSrc, "case 'customer.subscription.deleted':", "case 'customer.subscription.trial_will_end':");
+    const trialWillEndFnBody = sliceBetween(webhookSrc, 'async function sendTrialEndingReminderIfDue', 'Deno.serve(');
+
+    const checkoutRetrievesLive = !!checkoutBody && checkoutBody.includes('stripe.subscriptions.retrieve(');
+    const invoiceRetrievesLive = !!invoiceBody && invoiceBody.includes('stripe.subscriptions.retrieve(');
+    const createdUpdatedRetrievesLive = !!createdUpdatedBody && createdUpdatedBody.includes('stripe.subscriptions.retrieve(event.data.object.id)');
+    const deletedNeverUpsertsFromSnapshot = !!deletedBody && !deletedBody.includes('upsertSubscription');
+    const deletedUsesNarrowKeyedUpdate = !!deletedBody &&
+      deletedBody.includes(".update({ status: 'canceled'") &&
+      deletedBody.includes(".eq('stripe_subscription_id', subscription.id)");
+    const trialWillEndNeverWritesStatusOrPlan = !!trialWillEndFnBody &&
+      trialWillEndFnBody.includes('trial_reminder_sent_at: new Date().toISOString()') &&
+      !/\.update\(\{[^}]*\bstatus:/.test(trialWillEndFnBody) &&
+      !/\.update\(\{[^}]*\bplan:/.test(trialWillEndFnBody);
+    record(
+      '[stripe-webhook-order/other-handlers-static] checkout.session.completed and invoice.payment_failed already retrieve live state before writing (the same fix just proven above), customer.subscription.created/updated do too, customer.subscription.deleted never upserts a full row from a snapshot at all (a narrow, directly-keyed canceled write instead), and customer.subscription.trial_will_end never writes status/plan from the snapshot -- none of the other handlers share this bug class',
+      checkoutRetrievesLive && invoiceRetrievesLive && createdUpdatedRetrievesLive && deletedNeverUpsertsFromSnapshot && deletedUsesNarrowKeyedUpdate && trialWillEndNeverWritesStatusOrPlan,
+      JSON.stringify({ checkoutRetrievesLive, invoiceRetrievesLive, createdUpdatedRetrievesLive, deletedNeverUpsertsFromSnapshot, deletedUsesNarrowKeyedUpdate, trialWillEndNeverWritesStatusOrPlan })
+    );
+  }
+
   await browser.close();
   console.log('\n=== SUMMARY ===');
   const failed = results.filter((r) => !r.pass);
