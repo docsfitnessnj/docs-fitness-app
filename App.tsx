@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -1440,6 +1440,49 @@ function ResponsiveShell({ onLayoutRootView }: ResponsiveShellProps) {
   // this: a mock never errors unless told to.
   const memberStateError = signedUp && (stateError || profileError) ? (stateError ?? profileError ?? null) : null;
 
+  // CHECKPOINT 8 TUNE UP 5, item 3 -- a real fetch failure right after
+  // the app wakes from the background (the exact same transient-network
+  // window item 2's own background-wake bug lives in, and the same
+  // window a backgrounded tab's network connection is most likely to
+  // have genuinely dropped) used to show the full "Couldn't load your
+  // account" screen the moment the very first attempt failed, with
+  // nothing tried again first. A few short, silent retries now run
+  // before that screen ever appears at all -- each one calling the exact
+  // same retryState()/retryProfile() the manual RETRY button already
+  // calls, never a second retry mechanism of its own, so the button's
+  // own behavior is completely unchanged. Only once every silent retry
+  // has also failed does the real error screen show.
+  const MAX_SILENT_ACCOUNT_RETRIES = 3;
+  const SILENT_ACCOUNT_RETRY_DELAY_MS = 1500;
+  const [silentAccountRetryCount, setSilentAccountRetryCount] = useState(0);
+  const retryFnsRef = useRef({ retryState, retryProfile });
+  retryFnsRef.current = { retryState, retryProfile };
+  useEffect(() => {
+    if (!memberStateError) {
+      // A real success (or simply not signed in yet) resets the budget,
+      // so a LATER, separate failure always gets its own fresh set of
+      // silent retries rather than inheriting an already-used-up count.
+      setSilentAccountRetryCount(0);
+      return undefined;
+    }
+    if (silentAccountRetryCount >= MAX_SILENT_ACCOUNT_RETRIES) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setSilentAccountRetryCount((n) => n + 1);
+      retryFnsRef.current.retryState();
+      retryFnsRef.current.retryProfile();
+    }, SILENT_ACCOUNT_RETRY_DELAY_MS);
+    return () => clearTimeout(timer);
+    // retryState/retryProfile are fresh closures every render (this
+    // context has no useMemo of its own) -- read through the ref above
+    // instead of listing them here, so this effect only ever re-runs on
+    // a genuine change to the error itself or the retry count, never on
+    // every single render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memberStateError, silentAccountRetryCount]);
+  const silentAccountRetriesExhausted = silentAccountRetryCount >= MAX_SILENT_ACCOUNT_RETRIES;
+
   // Round 61 Part 2: a real-device screen recording caught Community
   // assembling itself across several visible frames after this loading
   // screen dismissed -- icons popping in, then class rows, then class
@@ -1564,7 +1607,14 @@ function ResponsiveShell({ onLayoutRootView }: ResponsiveShellProps) {
   // painted content, which correctly dismisses the splash) rather than
   // being silently swallowed into an indefinite blank hold. A member can
   // never be stuck behind the splash staring at a hidden error.
-  if (signedUp && showMemberStateLoading && !memberStateError) {
+  // CHECKPOINT 8 TUNE UP 5, item 3 -- while a fresh account-load error is
+  // still within its own silent retry budget (see silentAccountRetryCount
+  // above), this stays exactly like the ordinary loading case: nothing
+  // renders, the splash stays up, and the member never sees anything --
+  // no flash of an error screen a retry is about to quietly clear on its
+  // own a moment later. The real error screen only ever reaches the
+  // member once every silent retry has also failed.
+  if (signedUp && ((showMemberStateLoading && !memberStateError) || (memberStateError && !silentAccountRetriesExhausted))) {
     return null;
   }
 
@@ -1647,9 +1697,17 @@ function ResponsiveShell({ onLayoutRootView }: ResponsiveShellProps) {
               anyone anywhere can summon" mechanisms sitting together. */}
           <UndoToastHost />
           {signedUp ? (
-            memberStateError ? (
+            memberStateError && silentAccountRetriesExhausted ? (
               <MemberStateErrorScreen
                 onRetry={() => {
+                  // Unchanged from before this round -- calls the exact
+                  // same two retry functions the silent retries above
+                  // also call. If this succeeds, memberStateError clears
+                  // and the silent retry count resets to 0 on its own
+                  // (see the effect above); if it fails again, the count
+                  // is already at its max, so the error screen correctly
+                  // shows again immediately, with no new silent delay --
+                  // the button's own behavior is untouched either way.
                   console.log('[memberState:gate] retry pressed', { memberStateError });
                   retryState();
                   retryProfile();

@@ -409,9 +409,17 @@ function CommunityFeed({
   onOpenDetail: (post: Post) => void;
   communityAccess: 'full';
 }) {
-  const { posts, error } = useCommunity();
+  const { posts, error, loading } = useCommunity();
   const { registerTarget } = useTour();
   const canInteract = communityAccess === 'full';
+  // CHECKPOINT 8 TUNE UP 5, item 1 -- an empty community board used to
+  // render nothing at all here, which read as a frozen or broken screen on
+  // a fresh account (every real account right after the clean slate).
+  // Gated on `!loading` so a genuinely empty board still shows this message,
+  // but a board that's merely still fetching its first page never flashes
+  // it first -- the same "don't show empty before you know it's empty"
+  // guard every other list-style empty state in this app already follows.
+  const showEmptyState = !error && !loading && posts.length === 0;
   return (
     <View>
       <ComposerBar onOpen={onOpenComposer} />
@@ -422,6 +430,10 @@ function CommunityFeed({
       <View ref={registerTarget('posts-feed')} testID="posts-feed">
         {error ? (
           <BackendErrorNotice message={error} />
+        ) : showEmptyState ? (
+          <View style={styles.emptyFeed} testID="community-feed-empty-state">
+            <Text style={styles.emptyFeedText}>No posts yet. Be the first to share something.</Text>
+          </View>
         ) : (
           posts.map((post) => (
             <PostCard key={post.id} post={post} canInteract={canInteract} onEdit={onEditPost} onOpenDetail={onOpenDetail} />
@@ -591,8 +603,12 @@ export default function CommunityScreen() {
     if (!pilatesSession) return;
     pilatesIntentHandled.current = true;
     consumePilatesBookingIntent();
+    // CHECKPOINT 8 TUNE UP 5, item 4 -- this label is built from the real
+    // Pilates session timestamp, so it has to read in New Jersey time
+    // regardless of the member's own phone, the same discipline every
+    // other class time in the app already follows.
     const dateObj = new Date(pilatesSession.startAt);
-    const label = `${pilatesSession.className} · ${dateObj.toLocaleDateString('en-US', { weekday: 'long' })} · ${dateObj.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}`;
+    const label = `${pilatesSession.className} · ${dateObj.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'long' })} · ${dateObj.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', hour12: true })}`;
     handleSignUp(pilatesSession, label);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isFocused, memberStateSettled, sessionsLoading, sessions]);
@@ -809,6 +825,16 @@ const styles = StyleSheet.create({
   composerBarDesktop: {
     padding: 16,
     marginBottom: 18,
+  },
+  emptyFeed: {
+    paddingVertical: 28,
+    paddingHorizontal: 16,
+  },
+  emptyFeedText: {
+    color: colors.textMuted,
+    fontFamily: fonts.body,
+    fontSize: 14,
+    textAlign: 'center',
   },
   composerField: {
     flex: 1,

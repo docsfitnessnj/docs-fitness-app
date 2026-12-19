@@ -44,11 +44,18 @@ type DocksideVariant = 'first_time' | 'online_free' | 'booking_only';
 // ClassBookingContext.hasEverBooked, which (unlike the live sessions
 // map) keeps every booking ever made even after it's later cancelled.
 function useDocksideVariant(): DocksideVariant {
-  const { hasEverTrialed, tier } = useMembership();
+  const { hasEverTrialed, hasActivePack, tier } = useMembership();
   const { hasEverBooked } = useClassBookingData();
   const { howTrain } = useProfile();
 
-  if (!hasEverTrialed && !hasEverBooked) return 'first_time';
+  // CHECKPOINT 8 TUNE UP 5, item 5 -- a member who already paid for a real
+  // 10 Class Pack is never "first time," even before they've had an online
+  // trial or booked their first class through the app: "your first class is
+  // free" directly contradicts the real "X of 10 classes left" this same
+  // screen already shows below it. A class pack always routes straight to
+  // 'booking_only', the variant this file's own top comment already names
+  // a class pack for.
+  if (!hasEverTrialed && !hasEverBooked && !hasActivePack) return 'first_time';
   if (tier === 'online_free' && howTrain === 'online') return 'online_free';
   return 'booking_only';
 }

@@ -3654,6 +3654,15 @@ async function run() {
 
     await page.getByTestId('open-group-chat').click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(600);
+    // CHECKPOINT 8 TUNE UP 5, item 2 -- the real fix now requires a
+    // genuinely focused TEXTAREA/INPUT before a visualViewport shrink can
+    // ever be treated as "keyboard open" (see public/index.html's own
+    // comment on this). runKeyboardShellRegimeCheck()'s own FIRST assertion
+    // happens before its own inputSelector click, so the composer has to
+    // already be focused going in -- exactly what a real member does
+    // anyway (tap the composer, then the keyboard opens), never a change to
+    // what's actually being proven here.
+    await page.locator('[data-testid="group-chat-input"]').click({ timeout: 5000 }).catch(() => {});
     for (const regime of KEYBOARD_SHELL_REGIMES) {
       await runKeyboardShellRegimeCheck(page, regime, record, {
         composerRiseId: 'group-chat-composer-keyboard-rise',
@@ -3677,6 +3686,9 @@ async function run() {
     await page.waitForTimeout(400);
     await page.getByTestId('sidebar-message').click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(600);
+    // Same reason as the group-chat block above -- focus the real composer
+    // before the regime check's own first, pre-click assertion runs.
+    await page.locator('#message-draft-input').click({ timeout: 5000 }).catch(() => {});
     await runKeyboardShellRegimeCheck(page, KEYBOARD_SHELL_REGIMES[0], record, {
       composerRiseId: 'doc-thread-composer-keyboard-rise',
       inputSelector: '#message-draft-input',
@@ -5821,6 +5833,13 @@ async function run() {
     const beforeShrink = await page.evaluate(() => window.__lastKeyboardSnapshot || null);
     record('[keyboard-snapshot] no snapshot recorded before any large visualViewport shrink', beforeShrink === null, JSON.stringify({ beforeShrink }));
 
+    // CHECKPOINT 8 TUNE UP 5, item 2 -- a real on-screen keyboard can only
+    // open from a genuinely focused TEXTAREA/INPUT, so the production
+    // mechanism now requires one before treating a visualViewport shrink as
+    // "keyboard open" (see public/index.html). Focusing the real composer
+    // here matches exactly what a real device snapshot would have come
+    // from -- the keyboard is never summoned any other way.
+    await page.locator('[data-testid="group-chat-input"]').click({ timeout: 5000 }).catch(() => {});
     const forced = await forceVisualViewportShrink(page, 300);
     await page.waitForTimeout(300);
 
@@ -20204,6 +20223,22 @@ async function run() {
     const x = box.x + box.width / 2;
     const startY = box.y + 60;
 
+    // CHECKPOINT 8 TUNE UP 5, item 2 -- the real mechanism now requires a
+    // genuinely focused TEXTAREA/INPUT before treating a visualViewport
+    // shrink as "keyboard open" (see public/index.html). This check is
+    // about whether pull-to-refresh is disarmed while the shell is open,
+    // never about how the shell got there, so a small, real, offscreen
+    // input is created purely to be focused -- it's never part of the real
+    // app UI and is never read or asserted on itself.
+    await page.evaluate(() => {
+      const input = document.createElement('input');
+      input.id = 'r-checkpoint8-tuneup5-focus-helper';
+      input.style.position = 'fixed';
+      input.style.top = '-1000px';
+      input.style.left = '-1000px';
+      document.body.appendChild(input);
+      input.focus();
+    });
     await forceVisualViewportShrink(page, 300);
     await page.waitForTimeout(300);
     const shellState = await readKeyboardShellState(page);
@@ -35684,6 +35719,501 @@ async function run() {
       `[checkpoint8-tuneup4/admin-settings-shows-admin-${viewportLabel}] an admin account's Settings shows ADMIN under CURRENT PLAN, with no CHANGE PLAN and no MANAGE / CANCEL`,
       adminPlanCardVisible && /admin/i.test(adminPlanText) && !changePlanVisible && !cancelMembershipVisible,
       JSON.stringify({ adminPlanCardVisible, adminPlanText, changePlanVisible, cancelMembershipVisible })
+    );
+
+    await context.close();
+  }
+
+  // =========================================================================
+  // CHECKPOINT 8 TUNE UP 5: SWEEP FIXES
+  // =========================================================================
+
+  // Item 1 -- with zero real posts (the real, post-clean-slate database's
+  // own actual state), the Community feed must show a clear, friendly,
+  // centered empty state telling a new member what to do next, instead of
+  // a blank area. Community's feed is a plain View.map, never an inverted
+  // list, so "reads right side up" is already true by construction here --
+  // there is nothing to invert in the first place. A second, non-empty
+  // fixture proves the fix never shows that same empty state once a real
+  // post exists.
+  for (const [viewportLabel, viewport] of [
+    ['se', { width: 375, height: 667 }],
+    ['big', { width: 430, height: 932 }],
+  ]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/community_posts*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const emptyStateBoxVisible = await page.getByTestId('community-feed-empty-state').isVisible().catch(() => false);
+    const emptyTextLocator = page.getByText('No posts yet. Be the first to share something.', { exact: true });
+    const emptyTextVisible = await emptyTextLocator.isVisible().catch(() => false);
+    const emptyTextAlign = await emptyTextLocator.evaluate((el) => getComputedStyle(el).textAlign).catch(() => '(err)');
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint8-tuneup5-item1-empty-feed-${viewportLabel}.png`) })
+        .catch(() => {});
+    }
+    record(
+      `[checkpoint8-tuneup5/item1-community-empty-feed-${viewportLabel}] Community's feed shows a clear, centered, friendly empty state when there are no posts yet`,
+      emptyStateBoxVisible && emptyTextVisible && emptyTextAlign === 'center',
+      JSON.stringify({ emptyStateBoxVisible, emptyTextVisible, emptyTextAlign })
+    );
+    await context.close();
+  }
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/community_posts*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            id: 'post-item1-nonempty',
+            title: 'A Real Post',
+            body: 'Great first session today.',
+            category: 'General',
+            kind: 'text',
+            media_url: null,
+            media_type: null,
+            workout_title: null,
+            workout_notes: null,
+            workout_results_line: null,
+            pinned: false,
+            created_at: new Date().toISOString(),
+            author_id: USER_ID,
+            profiles: { display_name: 'Test Member' },
+            community_comments: [],
+            community_reactions: [],
+          },
+        ]),
+      })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const emptyStateVisibleWithPost = await page.getByTestId('community-feed-empty-state').isVisible().catch(() => false);
+    const realPostVisible = await page.getByText('A Real Post', { exact: false }).first().isVisible().catch(() => false);
+    record(
+      '[checkpoint8-tuneup5/item1-nonempty-feed-never-shows-empty-state] a feed with a real post never shows the empty state, and the real post renders',
+      !emptyStateVisibleWithPost && realPostVisible,
+      JSON.stringify({ emptyStateVisibleWithPost, realPostVisible })
+    );
+    await context.close();
+  }
+
+  // Item 2 -- confirms the real fix in public/index.html's
+  // syncKeyboardShellMode(): a forced visualViewport shrink with nothing
+  // genuinely focused must never open the keyboard shell (the exact false
+  // trigger a backgrounded, installed app's own brief bad visualViewport
+  // reading on wake produces), while a forced shrink WITH a real,
+  // genuinely focused text field still correctly opens the shell exactly
+  // as it always did -- proving the fix is purely additive, never a
+  // regression to the legitimate keyboard-opens-the-shell behavior.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await forceStandaloneDisplayMode(page);
+    await setupMocks(page, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await forceVisualViewportShrink(page, 300);
+    await page.waitForTimeout(400);
+    const stateNothingFocused = await readKeyboardShellState(page);
+    record(
+      '[checkpoint8-tuneup5/item2-shrink-with-nothing-focused-never-opens-shell] a forced visualViewport shrink with no text field focused never opens the keyboard shell -- the real-device wake-from-background bug this round fixes',
+      stateNothingFocused.attr !== 'open',
+      JSON.stringify(stateNothingFocused)
+    );
+    await context.close();
+  }
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await forceStandaloneDisplayMode(page);
+    await setupMocks(page, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    await page.getByTestId('open-search').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await forceVisualViewportShrink(page, 300);
+    await page.waitForTimeout(400);
+    const stateFocused = await readKeyboardShellState(page);
+    record(
+      '[checkpoint8-tuneup5/item2-shrink-with-real-field-focused-still-opens-shell] a forced visualViewport shrink WITH a real, focused text field still opens the keyboard shell exactly as before this round -- the fix never breaks the legitimate case',
+      stateFocused.attr === 'open',
+      JSON.stringify(stateFocused)
+    );
+    await context.close();
+  }
+
+  // Item 3 -- before showing "Couldn't load your account," the app now
+  // quietly retries loading the subscription/profile a few times with
+  // short waits (App.tsx's own silentAccountRetryCount effect). A fixture
+  // that fails twice then succeeds proves the member never sees the error
+  // screen at all for a transient blip; a second fixture that fails enough
+  // times to exhaust the retry budget proves the error screen still
+  // correctly appears once every retry has failed, and that its own RETRY
+  // button still recovers the app the moment the backend starts
+  // succeeding again.
+  {
+    let subAttempts = 0;
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', async (route) => {
+      subAttempts += 1;
+      if (subAttempts <= 2) {
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ message: 'simulated transient failure' }),
+        });
+      } else {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              status: 'active',
+              plan: 'in_person_monthly',
+              current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(),
+              trial_end: null,
+              cancel_at_period_end: false,
+              stripe_customer_id: 'cus_test',
+              is_switchover: false,
+            },
+          ]),
+        });
+      }
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(6000);
+    const errorScreenEverVisible = await page.getByTestId('member-state-error').isVisible().catch(() => false);
+    const appLoaded = await page.getByTestId('app-wordmark').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint8-tuneup5-item3-silent-retry-succeeds.png') })
+        .catch(() => {});
+    }
+    record(
+      "[checkpoint8-tuneup5/item3-silent-retry-never-shows-error-for-transient-blip] two failed loads followed by a success never show the Couldn't load your account screen at all, and the app loads normally",
+      !errorScreenEverVisible && appLoaded,
+      JSON.stringify({ subAttempts, errorScreenEverVisible, appLoaded })
+    );
+    await context.close();
+  }
+  {
+    let subAttempts = 0;
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', async (route) => {
+      subAttempts += 1;
+      if (subAttempts <= 4) {
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ message: 'simulated persistent failure' }),
+        });
+      } else {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              status: 'active',
+              plan: 'in_person_monthly',
+              current_period_end: new Date(Date.now() + 20 * 86400000).toISOString(),
+              trial_end: null,
+              cancel_at_period_end: false,
+              stripe_customer_id: 'cus_test',
+              is_switchover: false,
+            },
+          ]),
+        });
+      }
+    });
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-testid="member-state-error"]', { timeout: 15000 }).catch(() => {});
+    const errorVisible = await page.getByTestId('member-state-error').isVisible().catch(() => false);
+    const retryVisible = await page.getByTestId('member-state-error-retry').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint8-tuneup5-item3-error-after-exhausted-retries.png') })
+        .catch(() => {});
+    }
+    record(
+      "[checkpoint8-tuneup5/item3-error-screen-still-shows-once-every-retry-fails] the Couldn't load your account screen still appears once every silent retry has genuinely failed",
+      errorVisible && retryVisible,
+      JSON.stringify({ subAttempts, errorVisible, retryVisible })
+    );
+    await page.getByTestId('member-state-error-retry').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(2500);
+    const recoveredAppLoaded = await page.getByTestId('app-wordmark').isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint8-tuneup5-item3-retry-button-recovers.png') })
+        .catch(() => {});
+    }
+    record(
+      '[checkpoint8-tuneup5/item3-retry-button-still-recovers] tapping RETRY once the backend starts succeeding again still recovers the app exactly as before',
+      recoveredAppLoaded,
+      JSON.stringify({ subAttempts, recoveredAppLoaded })
+    );
+    await context.close();
+  }
+
+  // Item 4 -- Downbeach Pilates's own class time must always read in
+  // America/New_York, exactly like every other class time in the app, no
+  // matter what timezone the member's own phone is set to. A fixed UTC
+  // instant equal to a known Eastern wall-clock time (never
+  // dateAtOffsetDays's own setHours, which sets the hour in this
+  // sandbox's own LOCAL timezone, not Eastern) plus a browser context
+  // whose own device timezone is deliberately NOT Eastern proves this
+  // directly -- December is standard time (EST, UTC-5), so 8:30 AM ET is
+  // exactly 13:30 UTC, and Tokyo (UTC+9) would render that same instant
+  // as 10:30 PM if the bug were still present.
+  {
+    const PILATES_8_30_AM_ET_UTC = '2026-12-23T13:30:00.000Z';
+    const bookingState = createClassBookingState([
+      makeSessionFixture({
+        id: 'sess-pilates-tz-member',
+        classKey: 'pilates-wed-830a',
+        className: 'Downbeach Pilates with Marina',
+        classType: 'Group Mat Pilates',
+        capacity: null,
+        isGuestClass: true,
+        priceCents: 2000,
+        stripePriceId: 'price_1UTjj9K8jMUFAOQwhnr7flRh',
+        date: new Date(PILATES_8_30_AM_ET_UTC),
+      }),
+    ]);
+    const context = await browser.newContext({ viewport: VIEWPORT, timezoneId: 'Asia/Tokyo' });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await registerClassBookingMocks(page, bookingState, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    // Which date-strip cell to tap, computed live in the browser's own
+    // current clock (which under this deliberately non-Eastern
+    // timezoneId can genuinely disagree with this script's own Node
+    // clock on which calendar date is "today") -- this never depends on
+    // guessing which real day this suite happens to run on, or on which
+    // of the two clocks' own "today" is ahead.
+    const targetOffset = await page.evaluate((targetIso) => {
+      const target = new Date(targetIso);
+      const targetLocalMidnight = new Date(target.getFullYear(), target.getMonth(), target.getDate());
+      const now = new Date();
+      const todayLocalMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      return Math.round((targetLocalMidnight.getTime() - todayLocalMidnight.getTime()) / 86400000);
+    }, PILATES_8_30_AM_ET_UTC);
+    await page.getByTestId(`date-strip-cell-${targetOffset}`).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const pilatesRowText = await page.getByTestId('pilates-class-row').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint8-tuneup5-item4-pilates-member-tz.png') })
+        .catch(() => {});
+    }
+    record(
+      '[checkpoint8-tuneup5/item4-pilates-member-card-always-eastern] the member-facing Downbeach Pilates card shows 8:30 AM (America/New_York) even with the device set to a browser timezone that would otherwise show a completely different hour (Asia/Tokyo)',
+      pilatesRowText.includes('8:30 AM') && !pilatesRowText.includes('10:30 PM'),
+      JSON.stringify({ targetOffset, pilatesRowText })
+    );
+    await context.close();
+  }
+  {
+    const PILATES_8_30_AM_ET_UTC = '2026-12-23T13:30:00.000Z';
+    const pilatesRosterSession = makeSessionFixture({
+      id: 'sess-pilates-tz-roster',
+      classKey: 'pilates-wed-830a',
+      className: 'Downbeach Pilates with Marina',
+      classType: 'Group Mat Pilates',
+      capacity: null,
+      isGuestClass: true,
+      priceCents: 2000,
+      stripePriceId: 'price_1UTjj9K8jMUFAOQwhnr7flRh',
+      date: new Date(PILATES_8_30_AM_ET_UTC),
+    });
+    const bookingState = createClassBookingState([pilatesRosterSession]);
+    const context = await browser.newContext({ viewport: VIEWPORT, timezoneId: 'Asia/Tokyo' });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            display_name: 'Test Admin',
+            instagram_handle: '',
+            favorite_quote: '',
+            avatar_url: null,
+            how_train: 'boathouse',
+            is_admin: true,
+            show_tomorrows_workout: true,
+            tour_completed_at: new Date(Date.now() - 30 * 86400000).toISOString(),
+            group_chat_muted: false,
+          },
+        ]),
+      })
+    );
+    await registerClassBookingMocks(page, bookingState, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByText('CLASS ROSTER', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const rosterPilatesText = await page.getByTestId('roster-class-sess-pilates-tz-roster').innerText().catch(() => '');
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint8-tuneup5-item4-pilates-admin-tz.png') })
+        .catch(() => {});
+    }
+    record(
+      "[checkpoint8-tuneup5/item4-pilates-admin-roster-always-eastern] the admin CLASS ROSTER card for Downbeach Pilates also shows 8:30 AM Eastern regardless of the signed-in account's own device timezone",
+      rosterPilatesText.includes('8:30 AM') && !rosterPilatesText.includes('10:30 PM'),
+      JSON.stringify({ rosterPilatesText })
+    );
+    await context.close();
+  }
+
+  // Item 5 -- a brand new member who already has a real, paid 10 Class
+  // Pack (and has never had an online trial or booked a class before)
+  // must never see "YOUR FIRST CLASS AT DOC'S FITNESS IS FREE" -- that
+  // promise is for a genuine first-time visitor who hasn't paid for
+  // anything yet. The real, pre-fix bug needed a subscriptions row
+  // returning nothing at all (status: null), never a canceled one -- the
+  // pre-existing fix-round-pack-only-dockside check already covers the
+  // canceled-subscription shape and was never the scenario this bug
+  // actually came from.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/subscriptions*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) })
+    );
+    await page.route('**/rest/v1/class_packs*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ credits_remaining: 10, expires_at: new Date(Date.now() + 300 * 86400000).toISOString() }]),
+      })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const firstClassFreeVisible = await page
+      .getByText("YOUR FIRST CLASS AT DOC'S FITNESS IS FREE", { exact: true })
+      .isVisible()
+      .catch(() => false);
+    const bookingOnlyVisible = await page
+      .getByText("CLASS BOOKING ONLY · NO DOC'S WODS", { exact: true })
+      .isVisible()
+      .catch(() => false);
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint8-tuneup5-item5-class-pack-no-first-class-free.png') })
+        .catch(() => {});
+    }
+    record(
+      "[checkpoint8-tuneup5/item5-class-pack-member-never-sees-first-class-free] a brand new member with a real 10 Class Pack never sees YOUR FIRST CLASS AT DOC'S FITNESS IS FREE, and sees CLASS BOOKING ONLY instead",
+      !firstClassFreeVisible && bookingOnlyVisible,
+      JSON.stringify({ firstClassFreeVisible, bookingOnlyVisible })
+    );
+    await context.close();
+  }
+
+  // Item 6 -- a long title ("MY COMPLETED WORKOUTS") must shrink to fit
+  // at a narrow 375px wide screen, with no "..." clip, while a short
+  // title ("NOTIFICATIONS") stays at the normal 20px size, and the SAME
+  // long title at a larger, 430px-wide screen needs less shrinking since
+  // it has real room to spare -- confirming the fix never changes how a
+  // title looks once there's enough space for it.
+  for (const [viewportLabel, viewport] of [
+    ['se', { width: 375, height: 667 }],
+    ['big', { width: 430, height: 932 }],
+  ]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.getByTestId('alert-backdrop').isVisible().catch(() => false)) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('sidebar-workouts').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(700);
+    const longTitleText = await page.getByTestId('modal-header-title').innerText().catch(() => '(err)');
+    const longTitleFontSize = await page
+      .getByTestId('modal-header-title')
+      .evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
+      .catch(() => null);
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint8-tuneup5-item6-long-title-${viewportLabel}.png`) })
+        .catch(() => {});
+    }
+    record(
+      `[checkpoint8-tuneup5/item6-long-title-fits-no-ellipsis-${viewportLabel}] MY COMPLETED WORKOUTS' own title shrinks to fit at ${viewport.width}px wide, never truncated, and needs less shrinking once there's more room`,
+      longTitleText === 'MY COMPLETED WORKOUTS' &&
+        longTitleFontSize !== null &&
+        longTitleFontSize <= 20 &&
+        longTitleFontSize >= 13 &&
+        (viewportLabel !== 'big' || longTitleFontSize >= 18),
+      JSON.stringify({ longTitleText, longTitleFontSize, viewportWidth: viewport.width })
+    );
+
+    await page.getByTestId('close-my-workouts').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('open-notifications').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(700);
+    const shortTitleText = await page.getByTestId('modal-header-title').innerText().catch(() => '(err)');
+    const shortTitleFontSize = await page
+      .getByTestId('modal-header-title')
+      .evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
+      .catch(() => null);
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint8-tuneup5-item6-short-title-${viewportLabel}.png`) })
+        .catch(() => {});
+    }
+    record(
+      `[checkpoint8-tuneup5/item6-short-title-unaffected-${viewportLabel}] NOTIFICATIONS' own short title stays at the normal 20px size, untouched by the fix`,
+      shortTitleText === 'NOTIFICATIONS' && shortTitleFontSize === 20,
+      JSON.stringify({ shortTitleText, shortTitleFontSize })
     );
 
     await context.close();
