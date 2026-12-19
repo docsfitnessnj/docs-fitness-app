@@ -36197,7 +36197,14 @@ async function run() {
     );
 
     await page.getByTestId('close-my-workouts').click({ timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(300);
+    // MY COMPLETED WORKOUTS is opened nested under the still-open hamburger
+    // drawer (SidebarDrawer.tsx's own openNested() convention) -- closing it
+    // alone reveals the drawer's own menu list again, which stays mounted
+    // and intercepts a tap on open-notifications underneath it. Close the
+    // drawer too before trying to reach the top bar's bell icon.
+    await page.getByTestId('close-sidebar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
     await page.getByTestId('open-notifications').click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(700);
     const shortTitleText = await page.getByTestId('modal-header-title').innerText().catch(() => '(err)');
