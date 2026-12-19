@@ -540,12 +540,24 @@ Deno.serve(async (req) => {
 
       case 'customer.subscription.created':
       case 'customer.subscription.updated': {
-        const subscription = event.data.object;
-        const userId: string | undefined = subscription.metadata?.supabase_user_id;
+        // TUNE UP 6: Stripe does not guarantee webhook delivery order.
+        // The event's own embedded snapshot (event.data.object) can be an
+        // OLDER state of this exact subscription than what is actually
+        // live right now -- the original customer.subscription.created
+        // event (status 'incomplete', fired the instant Checkout starts)
+        // can be delivered AFTER checkout.session.completed has already
+        // correctly written the live 'active' status, silently
+        // overwriting it back to 'incomplete'. Never trust the event's
+        // own snapshot for the write -- always re-fetch the live
+        // subscription from Stripe by id first, the exact same thing
+        // checkout.session.completed and invoice.payment_failed already
+        // do below.
+        const liveSubscription = await stripe.subscriptions.retrieve(event.data.object.id);
+        const userId: string | undefined = liveSubscription.metadata?.supabase_user_id;
         if (userId) {
-          await upsertSubscription(admin, userId, subscription.customer as string, subscription, undefined);
+          await upsertSubscription(admin, userId, liveSubscription.customer as string, liveSubscription, undefined);
         } else {
-          await upsertSubscriptionByCustomer(admin, subscription.customer as string, subscription);
+          await upsertSubscriptionByCustomer(admin, liveSubscription.customer as string, liveSubscription);
         }
         break;
       }
