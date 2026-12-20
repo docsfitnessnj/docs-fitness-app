@@ -30786,16 +30786,52 @@ async function run() {
       .isVisible()
       .catch(() => false);
 
-    // TUNE UP 1, item 2: the real newest-iOS 5 step flow, confirmed
-    // present verbatim, plus the older-iPhone footnote under step 1.
-    const step1Text = await page
-      .getByText('Tap the "..." button at the bottom right of the screen.', { exact: false })
+    // TUNE UP 7: real testers couldn't match the OLD step 1's own words (the
+    // "..." case written out as its own step, the Share-square case buried
+    // in a tiny footnote underneath) to whichever of the three real bottom
+    // bar shapes their own phone actually showed. The fix moved the real
+    // instruction into three drawn pictures, one per real shape, each with
+    // its own tap target circled in the app's own gold and a short label
+    // naming what it looks like -- confirmed present here, plus a direct
+    // read of each circle's own real computed border color confirming it
+    // genuinely IS the app's gold, never merely some border.
+    const step1InstructionText = await page
+      .getByText('Find your bottom bar below and tap the circled button.', { exact: false })
       .isVisible()
       .catch(() => false);
-    const footnoteText = await page
-      .getByTestId('add-to-home-screen-step1-footnote')
+    const picDotsVisible = await page.getByTestId('add-to-home-screen-step1-picture-dots').isVisible().catch(() => false);
+    const picLinesVisible = await page.getByTestId('add-to-home-screen-step1-picture-lines').isVisible().catch(() => false);
+    const picShareVisible = await page.getByTestId('add-to-home-screen-step1-picture-share').isVisible().catch(() => false);
+    const picDotsLabel = await page.getByText('See three dots? Tap them.', { exact: false }).isVisible().catch(() => false);
+    const picLinesLabel = await page
+      .getByText('See three lines next to the web address? Tap them.', { exact: false })
       .isVisible()
       .catch(() => false);
+    const picShareLabel = await page
+      .getByText('See the Share square? Tap it, then skip to step 3.', { exact: false })
+      .isVisible()
+      .catch(() => false);
+    // The old words-only footnote testID must be genuinely gone, not just
+    // hidden -- count() reads 0 real elements, never a hidden one.
+    const oldFootnoteGone = (await page.getByTestId('add-to-home-screen-step1-footnote').count().catch(() => 1)) === 0;
+
+    const goldComputedColor = await page.evaluate(() => {
+      const probe = document.createElement('div');
+      probe.style.borderColor = '#E5B80B';
+      document.body.appendChild(probe);
+      const rgb = getComputedStyle(probe).borderColor;
+      document.body.removeChild(probe);
+      return rgb;
+    });
+    const readCircleBorderColor = (testId) =>
+      page
+        .getByTestId(testId)
+        .evaluate((el) => getComputedStyle(el).borderColor)
+        .catch(() => '');
+    const dotsCircleGold = (await readCircleBorderColor('add-to-home-screen-step1-picture-dots-circle')) === goldComputedColor;
+    const linesCircleGold = (await readCircleBorderColor('add-to-home-screen-step1-picture-lines-circle')) === goldComputedColor;
+    const shareCircleGold = (await readCircleBorderColor('add-to-home-screen-step1-picture-share-circle')) === goldComputedColor;
+
     const step3Text = await page.getByText('Tap View More (the down arrow).', { exact: false }).isVisible().catch(() => false);
     const step4Text = await page.getByText('Tap "Add to Home Screen."', { exact: false }).isVisible().catch(() => false);
     const step5Text = await page
@@ -30818,9 +30854,37 @@ async function run() {
     );
 
     record(
-      '[add-to-home-screen/ios-safari-real-flow] the real newest iOS 5 step flow (the "..." button, View More, Add to Home Screen, Open as Web App) renders, with the older iPhone footnote under step 1',
-      step1Text && footnoteText && step3Text && step4Text && step5Text,
-      JSON.stringify({ step1Text, footnoteText, step3Text, step4Text, step5Text })
+      '[add-to-home-screen/ios-safari-real-flow] the real newest iOS 5 step flow (find your bar, View More, Add to Home Screen, Open as Web App) renders, step 1 now showing pictures rather than the old words-only footnote',
+      step1InstructionText && step3Text && step4Text && step5Text,
+      JSON.stringify({ step1InstructionText, step3Text, step4Text, step5Text })
+    );
+
+    record(
+      '[add-to-home-screen/step1-pictures] step 1 shows the new instruction plus all three real bottom bar pictures, each with its own label, and the old words-only footnote is genuinely gone',
+      step1InstructionText &&
+        picDotsVisible &&
+        picLinesVisible &&
+        picShareVisible &&
+        picDotsLabel &&
+        picLinesLabel &&
+        picShareLabel &&
+        oldFootnoteGone,
+      JSON.stringify({
+        step1InstructionText,
+        picDotsVisible,
+        picLinesVisible,
+        picShareVisible,
+        picDotsLabel,
+        picLinesLabel,
+        picShareLabel,
+        oldFootnoteGone,
+      })
+    );
+
+    record(
+      "[add-to-home-screen/step1-pictures-circled-gold] each of the three pictures circles its own real tap target in the app's own gold, confirmed via each circle's real computed border color",
+      dotsCircleGold && linesCircleGold && shareCircleGold,
+      JSON.stringify({ dotsCircleGold, linesCircleGold, shareCircleGold })
     );
 
     await page.getByTestId('add-to-home-screen-did-it').click({ timeout: 5000 }).catch(() => {});
@@ -30921,6 +30985,50 @@ async function run() {
     await context.close();
   }
 
+  // TUNE UP 7: real testers got stuck on step 1 at both of the brief's own
+  // required sizes, so the fix's own three new bottom bar pictures (and
+  // their gold circles) are confirmed to actually render at each one, not
+  // just at the suite's own default 390x844 -- this is also where the
+  // required screenshots at exactly 375x667 and 430x932 come from.
+  for (const [label, viewport] of [
+    ['se', { width: 375, height: 667 }],
+    ['big', { width: 430, height: 932 }],
+  ]) {
+    const context = await browser.newContext({ viewport, userAgent: IOS_SAFARI_UA });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    // Scroll the three new pictures fully into view before screenshotting
+    // -- at the smaller SE height especially, the hero above them can push
+    // them below the fold, and the brief's own screenshots need to actually
+    // show the pictures, not just the guide's own top.
+    await page
+      .getByTestId('add-to-home-screen-step1-pictures')
+      .evaluate((el) => el.scrollIntoView({ block: 'start' }))
+      .catch(() => {});
+    await page.waitForTimeout(300);
+
+    const picDotsVisibleHere = await page.getByTestId('add-to-home-screen-step1-picture-dots').isVisible().catch(() => false);
+    const picLinesVisibleHere = await page.getByTestId('add-to-home-screen-step1-picture-lines').isVisible().catch(() => false);
+    const picShareVisibleHere = await page.getByTestId('add-to-home-screen-step1-picture-share').isVisible().catch(() => false);
+
+    if (SCREENSHOT_DIR) {
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, `add-to-home-screen-step1-pictures-${label}.png`) }).catch(() => {});
+    }
+
+    record(
+      `[add-to-home-screen/step1-pictures-render-${label}] at ${viewport.width}x${viewport.height}, all three of the new step 1 bottom bar pictures render`,
+      picDotsVisibleHere && picLinesVisibleHere && picShareVisibleHere,
+      JSON.stringify({ viewport, picDotsVisibleHere, picLinesVisibleHere, picShareVisibleHere })
+    );
+
+    await context.close();
+  }
+
   {
     // [add-to-home-screen/ios-chrome-copy-link-then-safari-steps]
     const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_CHROME_UA });
@@ -30940,10 +31048,17 @@ async function run() {
     // already visible beneath it, nothing requiring the member to come
     // back to read anything.
     const thenInSafariText = await page.getByText('Then, in Safari:', { exact: false }).isVisible().catch(() => false);
+    // TUNE UP 7: this inline copy of the Safari steps is the exact same
+    // IosSafariSteps component, so it picks up the new step 1 pictures
+    // automatically -- confirmed here too, since iPhone Chrome's own
+    // member is reading this exact same screen.
     const step1TextInline = await page
-      .getByText('Tap the "..." button at the bottom right of the screen.', { exact: false })
+      .getByText('Find your bottom bar below and tap the circled button.', { exact: false })
       .isVisible()
       .catch(() => false);
+    const picDotsInline = await page.getByTestId('add-to-home-screen-step1-picture-dots').isVisible().catch(() => false);
+    const picLinesInline = await page.getByTestId('add-to-home-screen-step1-picture-lines').isVisible().catch(() => false);
+    const picShareInline = await page.getByTestId('add-to-home-screen-step1-picture-share').isVisible().catch(() => false);
     const step5TextInline = await page
       .getByText('Make sure "Open as Web App" is on, then tap "Add."', { exact: false })
       .isVisible()
@@ -30963,9 +31078,9 @@ async function run() {
     );
 
     record(
-      '[add-to-home-screen/ios-chrome-whole-journey-one-screen] "Then, in Safari:" plus the real 5 step flow (step 1 through step 5) are all visible on this same screen, with nothing requiring a trip back',
-      thenInSafariText && step1TextInline && step5TextInline,
-      JSON.stringify({ thenInSafariText, step1TextInline, step5TextInline })
+      '[add-to-home-screen/ios-chrome-whole-journey-one-screen] "Then, in Safari:" plus the real 5 step flow (step 1\'s own three bottom bar pictures through step 5) are all visible on this same screen, with nothing requiring a trip back',
+      thenInSafariText && step1TextInline && picDotsInline && picLinesInline && picShareInline && step5TextInline,
+      JSON.stringify({ thenInSafariText, step1TextInline, picDotsInline, picLinesInline, picShareInline, step5TextInline })
     );
 
     await context.close();
