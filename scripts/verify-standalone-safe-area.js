@@ -36671,6 +36671,378 @@ export function planForPriceId(priceId) {
     );
   }
 
+  // CHECKPOINT 8 TUNE UP 8 -- items 4, 5, 7b, 8, 9. One shared post
+  // fixture (one top level comment already on it) backs every check in
+  // this block, since items 4/5/7b/9 all exercise the same PostDetailModal
+  // composer and comment thread.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    const existingComment = {
+      id: 'tuneup8-comment-1',
+      body: 'An existing top level comment.',
+      created_at: new Date(Date.now() - 60000).toISOString(),
+      author_id: 'someone-else',
+      media_url: null,
+      media_type: null,
+      edited_at: null,
+      parent_comment_id: null,
+      profiles: { display_name: 'Doc' },
+      community_comment_reactions: [],
+    };
+    const postRow = {
+      id: 'tuneup8-post-1',
+      title: 'A post to test replies and keyboard behavior on',
+      body: 'Body text.',
+      category: 'General',
+      kind: 'text',
+      media_url: null,
+      media_type: null,
+      workout_title: null,
+      workout_notes: null,
+      workout_results_line: null,
+      is_pb: false,
+      pinned: false,
+      is_weekly_release: false,
+      created_at: new Date(Date.now() - 120000).toISOString(),
+      edited_at: null,
+      author_id: 'someone-else',
+      profiles: { display_name: 'Doc' },
+      community_comments: [existingComment],
+      community_reactions: [],
+    };
+    let lastCommentInsert = null;
+    await page.route('**/rest/v1/community_posts*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([postRow]) })
+    );
+    await page.route('**/rest/v1/community_comments*', async (route) => {
+      const req = route.request();
+      if (req.method() === 'POST') {
+        try {
+          lastCommentInsert = JSON.parse(req.postData() || '{}');
+        } catch {}
+        const newId = 'tuneup8-reply-1';
+        const inserted = {
+          id: newId,
+          body: lastCommentInsert.body,
+          created_at: new Date().toISOString(),
+          author_id: USER_ID,
+          media_url: lastCommentInsert.media_url ?? null,
+          media_type: lastCommentInsert.media_type ?? null,
+          edited_at: null,
+          parent_comment_id: lastCommentInsert.parent_comment_id ?? null,
+          profiles: { display_name: 'Test Member' },
+          community_comment_reactions: [],
+        };
+        postRow.community_comments.push(inserted);
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify([inserted]) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(postRow.community_comments) });
+    });
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+    await page.getByTestId('post-card-tuneup8-post-1').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    // Item 9 -- a REPLY button sits under the existing comment; tapping it
+    // focuses the composer and shows "Replying to NAME" with a cancel X.
+    const replyButtonVisible = await page.getByTestId('comment-reply-tuneup8-comment-1').isVisible().catch(() => false);
+    await page.getByTestId('comment-reply-tuneup8-comment-1').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const replyBannerText = await page.getByTestId('post-detail-reply-banner').innerText().catch(() => '');
+    const composerFocusedAfterReplyTap = await page.evaluate(() => {
+      const el = document.getElementById('post-detail-comment-input-field');
+      return !!el && document.activeElement === el;
+    });
+    record(
+      '[checkpoint8-tuneup8/item9-reply-button-and-banner] a REPLY button sits under the existing comment; tapping it focuses the composer and shows "Replying to Doc" with a cancel X',
+      replyButtonVisible && replyBannerText.includes('Replying to') && replyBannerText.includes('Doc') && composerFocusedAfterReplyTap,
+      JSON.stringify({ replyButtonVisible, replyBannerText, composerFocusedAfterReplyTap })
+    );
+
+    // Cancel X clears the banner without posting anything.
+    await page.getByTestId('cancel-reply').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(200);
+    const bannerGoneAfterCancel = !(await page.getByTestId('post-detail-reply-banner').isVisible().catch(() => false));
+    record(
+      '[checkpoint8-tuneup8/item9-cancel-reply] the X on the reply banner clears it with nothing posted',
+      bannerGoneAfterCancel && postRow.community_comments.length === 1,
+      JSON.stringify({ bannerGoneAfterCancel, commentCount: postRow.community_comments.length })
+    );
+
+    // Post a real reply -- it lands under the comment it answers, slightly
+    // indented, carrying the real parent_comment_id in the insert.
+    await page.getByTestId('comment-reply-tuneup8-comment-1').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(200);
+    await page.getByTestId('post-detail-comment-input').fill('My reply to Doc.').catch(() => {});
+    await page.getByTestId('post-detail-send-comment').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const replyMarginLeft = await page.evaluate(() => {
+      const node = document.getElementById('post-detail-comment-tuneup8-reply-1');
+      return node ? getComputedStyle(node).marginLeft : null;
+    });
+    record(
+      '[checkpoint8-tuneup8/item9-reply-posted-indented] posting a reply sends the real parent_comment_id and renders the reply row with a nonzero left indent under the comment it answers',
+      lastCommentInsert?.parent_comment_id === 'tuneup8-comment-1' && !!replyMarginLeft && parseFloat(replyMarginLeft) > 0,
+      JSON.stringify({ lastCommentInsert, replyMarginLeft })
+    );
+
+    // Replies to a reply attach to the SAME top level comment -- the
+    // client always passes the tapped comment's own id straight through
+    // (migration_060's flatten_comment_reply_depth() is the real,
+    // server side enforcement of the one-level-deep rule; this just
+    // confirms the client sends a sane id either way).
+    const replyToReplyVisible = await page.getByTestId('comment-reply-tuneup8-reply-1').isVisible().catch(() => false);
+    record(
+      '[checkpoint8-tuneup8/item9-reply-to-reply-has-own-reply-button] a reply also carries its own REPLY button (one level deep, matching Instagram)',
+      replyToReplyVisible,
+      JSON.stringify({ replyToReplyVisible })
+    );
+
+    // Item 7a/7b -- the comment box has a green caret and genuinely grows
+    // then shrinks back to one line with real keystrokes.
+    const caretColor = await page.evaluate(() => {
+      const el = document.getElementById('post-detail-comment-input-field');
+      return el ? getComputedStyle(el).caretColor : null;
+    });
+    const heightAtOneLine = await page.evaluate(() => {
+      const el = document.getElementById('post-detail-comment-input-field');
+      return el ? el.getBoundingClientRect().height : null;
+    });
+    await page.getByTestId('post-detail-comment-input').fill('One line.\nTwo lines.\nThree lines.\nFour lines.\nFive lines now, this is long enough to wrap and genuinely grow the box past one line.').catch(() => {});
+    await page.waitForTimeout(150);
+    const heightAfterGrowing = await page.evaluate(() => {
+      const el = document.getElementById('post-detail-comment-input-field');
+      return el ? el.getBoundingClientRect().height : null;
+    });
+    await page.getByTestId('post-detail-comment-input').fill('x').catch(() => {});
+    await page.waitForTimeout(150);
+    const heightAfterShrinking = await page.evaluate(() => {
+      const el = document.getElementById('post-detail-comment-input-field');
+      return el ? el.getBoundingClientRect().height : null;
+    });
+    record(
+      '[checkpoint8-tuneup8/item7-green-caret-and-grow-shrink] the comment box caret is the real app green, starts one line tall, genuinely grows with several real lines, and shrinks back down once the text is cleared to one short line',
+      caretColor === 'rgb(7, 102, 82)' && !!heightAtOneLine && !!heightAfterGrowing && heightAfterGrowing > heightAtOneLine + 20 && !!heightAfterShrinking && heightAfterShrinking < heightAfterGrowing - 20,
+      JSON.stringify({ caretColor, heightAtOneLine, heightAfterGrowing, heightAfterShrinking })
+    );
+    await page.getByTestId('post-detail-comment-input').fill('').catch(() => {});
+    await page.waitForTimeout(150);
+
+    // Item 5 -- focusing the composer scrolls so the most recent comment
+    // sits fully visible directly above it.
+    await page.evaluate(() => document.getElementById('post-detail-comment-input-field')?.blur());
+    await page.waitForTimeout(200);
+    await page.getByTestId('post-detail-comment-input').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const latestCommentId = postRow.community_comments[postRow.community_comments.length - 1].id;
+    const latestCommentInViewOnFocus = await page.evaluate((id) => {
+      const node = document.getElementById(`post-detail-comment-${id}`);
+      if (!node) return false;
+      const rect = node.getBoundingClientRect();
+      return rect.bottom <= window.innerHeight + 10 && rect.top >= -10;
+    }, latestCommentId);
+    record(
+      '[checkpoint8-tuneup8/item5-scroll-latest-comment-on-focus] focusing the composer with no reply target scrolls so the most recent comment sits fully visible, not hidden behind the box or off the top',
+      latestCommentInViewOnFocus,
+      JSON.stringify({ latestCommentId, latestCommentInViewOnFocus })
+    );
+
+    await context.close();
+  }
+
+  // CHECKPOINT 8 TUNE UP 8, item 4 -- the keyboard shell shrink mechanism
+  // now also works in ORDINARY (non-standalone) Safari, not standalone
+  // only, as long as a real text field is genuinely focused. No
+  // forceStandaloneDisplayMode() call here on purpose -- this is testing
+  // the plain browser-tab path public/index.html's own restHeight fix
+  // added.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    const postRow = {
+      id: 'tuneup8-kb-post-1',
+      title: 'Keyboard shell test post',
+      body: 'Body text.',
+      category: 'General',
+      kind: 'text',
+      media_url: null,
+      media_type: null,
+      workout_title: null,
+      workout_notes: null,
+      workout_results_line: null,
+      is_pb: false,
+      pinned: false,
+      is_weekly_release: false,
+      created_at: new Date().toISOString(),
+      edited_at: null,
+      author_id: 'someone-else',
+      profiles: { display_name: 'Doc' },
+      community_comments: [],
+      community_reactions: [],
+    };
+    await page.route('**/rest/v1/community_posts*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([postRow]) })
+    );
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+    await page.getByTestId('post-card-tuneup8-kb-post-1').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('post-detail-comment-input').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(200);
+
+    const beforeShrink = await readKeyboardShellState(page);
+    await forceInnerHeight(page, 844);
+    await forceVisualViewport(page, { height: 460, offsetTop: 0 });
+    await page.waitForTimeout(300);
+    const afterShrink = await readKeyboardShellState(page);
+    const composerVisibleAboveKeyboard = await page.evaluate(() => {
+      const el = document.getElementById('post-detail-comment-input-field');
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      return rect.bottom <= 460 + 5;
+    });
+    record(
+      '[checkpoint8-tuneup8/item4-ordinary-safari-keyboard-shell-opens] with a real comment box focused in an ORDINARY (non-standalone) tab, a genuine visualViewport shrink now opens the keyboard shell (data-keyboard-shell=open) and the comment box sits directly above the shrunk visible area',
+      beforeShrink.attr === null && afterShrink.attr === 'open' && composerVisibleAboveKeyboard,
+      JSON.stringify({ beforeShrink, afterShrink, composerVisibleAboveKeyboard })
+    );
+    await context.close();
+  }
+
+  // CHECKPOINT 8 TUNE UP 8, item 8 -- a notification whose own url code
+  // carries "post:<postId>:<commentId>" (a real comment/reply/mention
+  // notification) opens straight to that exact comment.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    const deepLinkComment = {
+      id: 'tuneup8-deeplink-comment-1',
+      body: 'The exact comment a notification should land on.',
+      created_at: new Date().toISOString(),
+      author_id: 'someone-else',
+      media_url: null,
+      media_type: null,
+      edited_at: null,
+      parent_comment_id: null,
+      profiles: { display_name: 'Doc' },
+      community_comment_reactions: [],
+    };
+    const postRow = {
+      id: 'tuneup8-deeplink-post-1',
+      title: 'A post reached from a comment notification',
+      body: 'Body text.',
+      category: 'General',
+      kind: 'text',
+      media_url: null,
+      media_type: null,
+      workout_title: null,
+      workout_notes: null,
+      workout_results_line: null,
+      is_pb: false,
+      pinned: false,
+      is_weekly_release: false,
+      created_at: new Date(Date.now() - 60000).toISOString(),
+      edited_at: null,
+      author_id: 'someone-else',
+      profiles: { display_name: 'Doc' },
+      community_comments: [deepLinkComment],
+      community_reactions: [],
+    };
+    await page.route('**/rest/v1/community_posts*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([postRow]) })
+    );
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/?notif=post&id=tuneup8-deeplink-post-1&commentId=tuneup8-deeplink-comment-1`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(1200);
+    const postOpened = await page.getByText('A post reached from a comment notification', { exact: false }).first().isVisible().catch(() => false);
+    const targetCommentInView = await page.evaluate(() => {
+      const node = document.getElementById('post-detail-comment-tuneup8-deeplink-comment-1');
+      if (!node) return false;
+      const rect = node.getBoundingClientRect();
+      return rect.top >= -10 && rect.bottom <= window.innerHeight + 10;
+    });
+    record(
+      '[checkpoint8-tuneup8/item8-deep-link-scrolls-to-comment] a notification url carrying post:<postId>:<commentId> opens that exact post with that exact comment already scrolled into view',
+      postOpened && targetCommentInView,
+      JSON.stringify({ postOpened, targetCommentInView })
+    );
+    await context.close();
+  }
+
+  // CHECKPOINT 8 TUNE UP 8, item 4/6 -- required screenshots: the POST
+  // screen with comment composer focused and a forced keyboard, at both
+  // required sizes, in ordinary browser mode and standalone simulation.
+  for (const [label, viewport] of [['375x667', { width: 375, height: 667 }], ['430x932', { width: 430, height: 932 }]]) {
+    for (const standalone of [false, true]) {
+      const context = await browser.newContext({ viewport });
+      const page = await context.newPage();
+      if (standalone) await forceStandaloneDisplayMode(page);
+      await setupMocks(page);
+      const postRow = {
+        id: 'tuneup8-shot-post-1',
+        title: 'Screenshot post',
+        body: 'Body text for the required screenshot.',
+        category: 'General',
+        kind: 'text',
+        media_url: null,
+        media_type: null,
+        workout_title: null,
+        workout_notes: null,
+        workout_results_line: null,
+        is_pb: false,
+        pinned: false,
+        is_weekly_release: false,
+        created_at: new Date(Date.now() - 60000).toISOString(),
+        edited_at: null,
+        author_id: 'someone-else',
+        profiles: { display_name: 'Doc' },
+        community_comments: [
+          {
+            id: 'tuneup8-shot-comment-1',
+            body: 'A comment already on this post.',
+            created_at: new Date().toISOString(),
+            author_id: 'someone-else',
+            media_url: null,
+            media_type: null,
+            edited_at: null,
+            parent_comment_id: null,
+            profiles: { display_name: 'Doc' },
+            community_comment_reactions: [],
+          },
+        ],
+        community_reactions: [],
+      };
+      await page.route('**/rest/v1/community_posts*', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([postRow]) })
+      );
+      await seedSignedInSession(page);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await eeditDismissNudge(page);
+      await page.getByTestId('post-card-tuneup8-shot-post-1').click({ timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.getByTestId('post-detail-comment-input').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(200);
+      await forceInnerHeight(page, viewport.height);
+      await forceVisualViewport(page, { height: Math.round(viewport.height * 0.55), offsetTop: 0 });
+      await page.waitForTimeout(300);
+      if (SCREENSHOT_DIR) {
+        await page
+          .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint8-tuneup8-post-keyboard-${standalone ? 'standalone' : 'ordinary'}-${label}.png`) })
+          .catch(() => {});
+      }
+      await context.close();
+    }
+  }
+
   await browser.close();
   console.log('\n=== SUMMARY ===');
   const failed = results.filter((r) => !r.pass);

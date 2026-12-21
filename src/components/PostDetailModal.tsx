@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,6 +21,10 @@ type Props = {
   post: Post | null;
   onClose: () => void;
   canInteract: boolean;
+  // CHECKPOINT 8 TUNE UP 8, item 8 -- set only when this post was opened
+  // from a comment/reply/mention notification, so it opens with that
+  // exact comment already scrolled into view, not just the post itself.
+  scrollToCommentId?: string;
 };
 
 // One line at rest, grows with content up to ~5 lines then scrolls
@@ -40,7 +44,7 @@ function CategoryTag({ category }: { category: string }) {
 // The full-post view: complete (untruncated) text, full-size media, reactions,
 // and the comment thread — this is where comments are actually read and
 // written, reached by tapping anywhere on a PostCard in the feed.
-export function PostDetailModal({ post, onClose, canInteract }: Props) {
+export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId }: Props) {
   const { addReaction, addComment, updateComment, deleteComment, addCommentReaction } = useCommunity();
   const isAdmin = useCanModerate();
   const displayName = useDisplayName();
@@ -54,6 +58,22 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
   const [replyTarget, setReplyTarget] = useState<Comment | null>(null);
   const commentFocusRing = useFocusRing();
   const commentInputRef = useRef<TextInput>(null);
+
+  // CHECKPOINT 8 TUNE UP 8, item 8 -- a post opened from a comment/reply
+  // notification scrolls straight to that exact comment the moment it's
+  // open, the same "scrollIntoView on this comment's own row" mechanism
+  // startReply()/scrollCommentIntoView() below already use, just fired
+  // once on mount here instead of on a focus/keystroke.
+  useEffect(() => {
+    if (!post || !scrollToCommentId || typeof document === 'undefined') return;
+    const timer = setTimeout(() => {
+      const node = document.getElementById(`post-detail-comment-${scrollToCommentId}`);
+      if (node && typeof node.scrollIntoView === 'function') {
+        node.scrollIntoView({ block: 'end', behavior: 'smooth' });
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [post?.id, scrollToCommentId]);
 
   if (!post) return null;
 

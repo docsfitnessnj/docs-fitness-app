@@ -646,7 +646,7 @@ function MainApp({
   // rule this round's search fixes need to honor.
   const [searchQuery, setSearchQuery] = useState('');
   const [deckCardId, setDeckCardId] = useDeckCardModalState();
-  const [searchPostId, setSearchPostId] = usePostDetailModalState();
+  const [searchPostId, setSearchPostId, searchPostScrollToCommentId] = usePostDetailModalState();
   const [searchMemberId, setSearchMemberId] = useMemberProfileModalState();
   const { posts } = useCommunity();
   const { isComplete: isDeckCardComplete, toggleComplete: toggleDeckCardComplete } = useDeckProgress();
@@ -991,7 +991,7 @@ function MainApp({
     closeAllOverlays();
     if (intent.kind === 'post') {
       navigateToTab('Community');
-      if (intent.id) openPostDetail(intent.id);
+      if (intent.id) openPostDetail(intent.id, intent.commentId);
     } else if (intent.kind === 'cow') {
       navigateToTab('DocsCows');
     } else if (intent.kind === 'memberships') {
@@ -1161,6 +1161,7 @@ function MainApp({
         post={searchPostId ? posts.find((p) => p.id === searchPostId) ?? null : null}
         onClose={() => setSearchPostId(null)}
         canInteract={communityAccess === 'full'}
+        scrollToCommentId={searchPostScrollToCommentId}
       />
       {/* Reuses the exact same ProfileScreen the signed-in member edits
           their own profile with -- passing `memberId` switches it into a
