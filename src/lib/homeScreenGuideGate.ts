@@ -187,6 +187,28 @@ export function resolveHomeScreenGuideTourBlock(): void {
   notifyTourBlockListeners();
 }
 
+// TUNE UP 9, item 3: a member who taps I DID IT from an ordinary browser
+// tab is about to leave it for the real home screen icon, so running the
+// tour here would be wasted on a page they're about to abandon -- it
+// instead runs the first time this same, not-yet-completed account opens
+// the app from the real home screen icon. That needs no new state of its
+// own to persist: a fresh standalone page load never blocks the tour to
+// begin with (isStandaloneDisplay() -> mode 'none' -> tourBlockedByGuide
+// starts false there), and TourContext's own start() gate already checks
+// the account's real tour_completed_at before anything else -- so simply
+// never calling resolveHomeScreenGuideTourBlock() for the rest of THIS
+// session is the entire "defer" mechanism. This releases only the shared
+// interruption slot (so an unrelated later popup -- the trial expiry
+// warning, the free tier nudge -- isn't blocked for the rest of this
+// session just because the guide itself is done showing), while
+// deliberately leaving tourBlockedByGuide untouched -- the one flag that
+// actually keeps the tour from starting here. Exactly one of this or
+// resolveHomeScreenGuideTourBlock ever runs for a given dismissal, decided
+// by which button was tapped and whether the app is already standalone.
+export function keepTourBlockedThisSession(): void {
+  releaseInterruption('addToHomeScreen');
+}
+
 // ---------------------------------------------------------------------------
 // beforeinstallprompt -- Chrome's own real "I can install this" signal
 // (desktop and Android). Captured at plain module scope, not inside a
