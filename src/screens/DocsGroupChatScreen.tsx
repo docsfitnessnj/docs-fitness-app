@@ -31,6 +31,7 @@ import { REACTION_EMOJIS } from '../context/CommunityContext';
 import { useMembership } from '../context/MembershipContext';
 import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileContext';
 import { GroupChatMessage, useGroupChat } from '../lib/useGroupChat';
+import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { MediaAttachment, ViewableMedia } from '../lib/media';
 import { useIsDesktop } from '../lib/responsive';
 import { useFocusRing } from '../lib/useFocusRing';
@@ -322,7 +323,7 @@ const MessageRow = React.memo(function MessageRow({
           <Text style={styles.senderName} numberOfLines={1}>
             {message.senderName}
           </Text>
-          <PostAuthorBadges author={message.senderName} />
+          <PostAuthorBadges author={message.senderName} authorId={message.senderId} />
           {message.pending ? (
             <Ionicons name="time-outline" size={12} color={colors.textMuted} testID={`group-chat-message-pending-${message.id}`} />
           ) : (
@@ -661,6 +662,12 @@ function Composer({
             onChangeText={(v) => {
               setText(v);
               onDismissSendError();
+              syncAutoGrowHeight(
+                'group-chat-input-field',
+                isDesktop ? MIN_INPUT_HEIGHT_DESKTOP : MIN_INPUT_HEIGHT,
+                isDesktop ? MAX_INPUT_HEIGHT_DESKTOP : MAX_INPUT_HEIGHT,
+                setInputContentHeight
+              );
             }}
             onKeyPress={handleKeyPress as any}
             onContentSizeChange={(e) => setInputContentHeight(e.nativeEvent.contentSize.height)}
@@ -702,6 +709,7 @@ function Composer({
             importantForAutofill="no"
             inputMode="text"
             {...({ name: 'group-chat-message-text' } as { name?: string })}
+            nativeID="group-chat-input-field"
             testID="group-chat-input"
             aria-label="Message the group chat"
           />

@@ -11,6 +11,7 @@ import { MediaViewer } from './MediaViewer';
 import { SafeAreaBottomFill } from './SafeAreaBottomFill';
 import { VoiceNotePlayer } from './VoiceNotePlayer';
 import { DocMessage, SendMessageInput, VoiceNote } from '../lib/docsInboxCache';
+import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { formatVoiceClock } from '../lib/voiceNotePlayback';
 import { MediaAttachment } from '../lib/media';
 import { useMediaPicker } from '../lib/useMediaPicker';
@@ -390,7 +391,10 @@ export function DocThreadView({
               <TextInput
                 style={[styles.input, { height: Math.min(MAX_INPUT_HEIGHT, Math.max(MIN_INPUT_HEIGHT, draftHeight)) }]}
                 value={draft}
-                onChangeText={setDraft}
+                onChangeText={(v) => {
+                  setDraft(v);
+                  syncAutoGrowHeight('message-draft-input', MIN_INPUT_HEIGHT, MAX_INPUT_HEIGHT, setDraftHeight);
+                }}
                 onFocus={draftFocusRing.onFocus}
                 onBlur={draftFocusRing.onBlur}
                 placeholder="Type a message..."

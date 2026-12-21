@@ -90,7 +90,7 @@ export function CloseFriendsScreen({ visible, onClose }: Props) {
             friendPosts.map((post) => (
               <View key={post.id} style={styles.postCard}>
                 <View style={styles.postHeader}>
-                  <Avatar name={post.author} />
+                  <Avatar name={post.author} uri={post.authorAvatarUrl ?? undefined} />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.postAuthor}>{post.author}</Text>
                     <Text style={styles.postTime}>{post.timeLabel}</Text>

@@ -28,8 +28,16 @@ export function buildPushDeepLinkUrl(code: string | null | undefined): string {
       return `${APP_URL}/?notif=class`;
     case 'memberships':
       return `${APP_URL}/?notif=memberships`;
-    case 'post':
-      return id ? `${APP_URL}/?notif=post&id=${encodeURIComponent(id)}` : `${APP_URL}/?notif=community`;
+    case 'post': {
+      // CHECKPOINT 8 TUNE UP 8, item 8 -- a comment/reply/mention
+      // notification's own code is now "post:<postId>:<commentId>", so a
+      // tap lands on that exact comment, not just the post. Every other
+      // caller still sends the plain two-part "post:<postId>" shape.
+      if (!id) return `${APP_URL}/?notif=community`;
+      const [postId, commentId] = id.split(':');
+      const base = `${APP_URL}/?notif=post&id=${encodeURIComponent(postId)}`;
+      return commentId ? `${base}&commentId=${encodeURIComponent(commentId)}` : base;
+    }
     case 'announcement':
       return id ? `${APP_URL}/?notif=announcement&id=${encodeURIComponent(id)}` : `${APP_URL}/?notif=community`;
     default:

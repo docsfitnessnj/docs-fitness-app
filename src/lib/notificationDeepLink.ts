@@ -22,7 +22,14 @@
 //     needlessly disruptive) -- handled below by a real
 //     navigator.serviceWorker.onmessage listener that re-parses that same
 //     URL string through the identical parser the module-load path uses.
-export type PushNotificationIntent = { kind: 'class' | 'post' | 'cow' | 'announcement' | 'memberships' | 'community'; id?: string };
+export type PushNotificationIntent = {
+  kind: 'class' | 'post' | 'cow' | 'announcement' | 'memberships' | 'community';
+  id?: string;
+  // CHECKPOINT 8 TUNE UP 8, item 8 -- set only for a 'post' intent that
+  // started life as a comment/reply/mention notification, so the opened
+  // post can scroll straight to that exact comment.
+  commentId?: string;
+};
 
 const SESSION_KEY = 'docsfitness.pushNotificationIntent.v1';
 
@@ -33,7 +40,9 @@ function parseIntentFromSearch(search: string): PushNotificationIntent | null {
     return null;
   }
   const id = params.get('id');
-  return id ? { kind, id } : { kind };
+  const commentId = params.get('commentId');
+  if (!id) return { kind };
+  return commentId ? { kind, id, commentId } : { kind, id };
 }
 
 function writeSessionIntent(intent: PushNotificationIntent | null): void {
@@ -104,8 +113,16 @@ export function parsePushUrlCode(code: string | null | undefined): PushNotificat
       return { kind: 'class' };
     case 'memberships':
       return { kind: 'memberships' };
-    case 'post':
-      return id ? { kind: 'post', id } : { kind: 'community' };
+    case 'post': {
+      // A comment/reply/mention notification's own code is
+      // "post:<postId>:<commentId>" -- split(':') above only ever keeps
+      // the first two parts, so the real id segment (the part after the
+      // first colon) still needs its own split for the commentId.
+      if (!id) return { kind: 'community' };
+      const rest = code.split(':').slice(1).join(':');
+      const [postId, commentId] = rest.split(':');
+      return commentId ? { kind: 'post', id: postId, commentId } : { kind: 'post', id: postId };
+    }
     case 'announcement':
       return id ? { kind: 'announcement', id } : { kind: 'community' };
     default:

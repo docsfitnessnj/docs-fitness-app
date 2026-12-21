@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { BadgeIcon } from './icons/BadgeIcon';
 import { BadgeId, INLINE_BADGE_CAP } from '../data/badges';
@@ -16,9 +16,23 @@ const INLINE_SIZE = 18;
 // workout that a brand-new Crew member hasn't necessarily logged yet) —
 // the badge itself stays fully earned and still shows everywhere else this
 // component is used unfiltered.
-export function PostAuthorBadges({ author, exclude }: { author: string; exclude?: BadgeId[] }) {
-  const { getBadgesForAuthor, getCowChampCount, getLegacyMilestone } = useBadges();
-  const ids = exclude ? getBadgesForAuthor(author).filter((id) => !exclude.includes(id)) : getBadgesForAuthor(author);
+//
+// `authorId` — CHECKPOINT 8 TUNE UP 8, item 10. Pass the author's real
+// account id whenever the caller has one (every post/comment/chat message
+// does) so CREW and FOUNDING 50 resolve from the real, shared server facts
+// for THIS author specifically, not just for the signed-in member. Safe
+// to omit (an older render that genuinely has no id yet), it just means
+// those two badges can't show for someone else in that one render.
+export function PostAuthorBadges({ author, authorId, exclude }: { author: string; authorId?: string; exclude?: BadgeId[] }) {
+  const { getBadgesForAuthor, getCowChampCount, getLegacyMilestone, ensureAuthorAccessKnown } = useBadges();
+
+  useEffect(() => {
+    if (authorId) ensureAuthorAccessKnown(authorId);
+  }, [authorId, ensureAuthorAccessKnown]);
+
+  const ids = exclude
+    ? getBadgesForAuthor(author, authorId).filter((id) => !exclude.includes(id))
+    : getBadgesForAuthor(author, authorId);
 
   if (ids.length === 0) return null;
 

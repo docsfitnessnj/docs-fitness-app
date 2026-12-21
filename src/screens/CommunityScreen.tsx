@@ -250,13 +250,13 @@ function PostCard({
       <View style={styles.postHeader}>
         <Avatar
           name={post.author}
-          uri={post.author === displayName ? photoUri : undefined}
+          uri={post.authorAvatarUrl ?? undefined}
           size={isDesktop ? 44 : 36}
         />
         <View style={{ flex: 1 }}>
           <View style={styles.postNameRow}>
             <Text style={[styles.postName, isDesktop && styles.postNameDesktop]}>{post.author}</Text>
-            <PostAuthorBadges author={post.author} />
+            <PostAuthorBadges author={post.author} authorId={post.authorId} />
           </View>
           <View style={styles.postMetaRow}>
             <Text style={styles.postTime}>{post.timeLabel}</Text>

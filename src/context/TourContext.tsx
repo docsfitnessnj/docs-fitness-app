@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useMemo, useRef, useState } from 'react';
 import { isCheckoutRedirectPending } from '../lib/checkoutRedirectGate';
+import { isHomeScreenGuideBlockingTour } from '../lib/homeScreenGuideGate';
 import { claimTour, releaseInterruption } from '../lib/interruptionGate';
 import { useMembership } from './MembershipContext';
 import { useProfile } from './ProfileContext';
@@ -157,11 +158,30 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
       // open), not a silently-consumed one.
       start: () => {
         const checkoutPending = isCheckoutRedirectPending();
+        // CHECKPOINT 8 TUNE UP 8: a brand new member can have the Add To
+        // Home Screen guide (or any other full screen takeover that
+        // claims this slot) still up the very moment this gets called —
+        // not just from CommunityScreen's own mount effect (which already
+        // checked this itself before calling start() at all, so a blocked
+        // attempt there never burned the one-shot ref), but from
+        // PurchaseCelebrationOverlay's GET STARTED button too, which used
+        // to call start() completely unconditionally the instant the
+        // celebration closed. The guide's own `showFull` state never
+        // changes when the celebration closes — it is only ever cleared
+        // by the guide's own dismiss() — so skipping this check here let
+        // the tour's spotlight start painting on top of a guide that was
+        // still genuinely showing underneath it. Checking it HERE, inside
+        // the tour's own single gated entry point, is what actually makes
+        // every caller safe, not just the one that happens to remember to
+        // check first, which is the whole reason this comment block above
+        // already claimed this was "the one place that decides."
+        const blockedByHomeScreenGuide = isHomeScreenGuideBlockingTour();
         console.log('[memberState:tour] start() called', {
           tourCompletedAt: tourCompletedAt ? tourCompletedAt.toISOString() : null,
           completed,
           checkoutPending,
           memberStateSettled,
+          blockedByHomeScreenGuide,
           profileLoading,
           profileRefetching,
           membershipLoading,
@@ -172,7 +192,9 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
               ? 'BLOCKED (checkout pending)'
               : !memberStateSettled
                 ? 'BLOCKED (member state loading/refetching)'
-                : 'ALLOWED',
+                : blockedByHomeScreenGuide
+                  ? 'BLOCKED (home screen guide still showing)'
+                  : 'ALLOWED',
         });
         if (completed) return;
         if (checkoutPending) return;
@@ -182,6 +204,13 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
         // transient block; this check is defense in depth for any other
         // caller.
         if (!memberStateSettled) return;
+        // Suppressed here, exactly like every other block above, never
+        // burns the once-ever flag — CommunityScreen's own effect is
+        // subscribed to this same flag (useHomeScreenGuideBlockingTour)
+        // and re-fires start() itself the instant the guide is actually
+        // dismissed, so a blocked attempt here always leaves a real,
+        // later chance for the tour to run, never a silently consumed one.
+        if (blockedByHomeScreenGuide) return;
         const built = buildStops();
         // No anchor at all for this tier's whole variant -- an extremely
         // unlikely, almost certainly broken state (every anchor in both
