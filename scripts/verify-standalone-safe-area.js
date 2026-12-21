@@ -2591,6 +2591,63 @@ async function forceStandaloneDisplayMode(page) {
   });
 }
 
+// Round TUNE UP 9's own screenshot-only aid: ordinary Safari (not installed
+// to the home screen) always shows its own native browser chrome -- a top
+// address bar and, on a real iPhone, a bottom toolbar with Back/Forward,
+// Share, Bookmarks and Tabs -- and every real-device screenshot in this
+// round's own brief shows that chrome framing the app underneath it. This
+// injects a plain, fixed, bottom-pinned DOM bar styled to loosely resemble
+// that chrome, purely so a human reviewing a captured screenshot can tell
+// "ordinary Safari" apart from "installed standalone app" at a glance. It
+// is never mixed into a page any functional/measurement assertion still
+// runs against, and it never touches env()/--real-safe-top/--real-safe-
+// bottom or any CSS the app itself reads -- AGENTS.md's own safe-area rule
+// (never read env() directly, never read insets.*, only the two sanctioned
+// CSS vars) is about what the APP reads, and this bar is not the app; it is
+// a screenshot-only overlay painted on top of the already-rendered page.
+async function injectSimulatedSafariBottomBar(page) {
+  await page.evaluate(() => {
+    const existing = document.getElementById('__simulated-safari-bottom-bar');
+    if (existing) existing.remove();
+    const bar = document.createElement('div');
+    bar.id = '__simulated-safari-bottom-bar';
+    bar.setAttribute('aria-hidden', 'true');
+    bar.style.cssText = [
+      'position: fixed',
+      'left: 0',
+      'right: 0',
+      'bottom: 0',
+      'height: 50px',
+      'z-index: 2147483647',
+      'pointer-events: none',
+      'background: rgba(247, 247, 248, 0.94)',
+      'border-top: 1px solid rgba(0, 0, 0, 0.18)',
+      'display: flex',
+      'align-items: center',
+      'justify-content: space-around',
+      'font-family: -apple-system, system-ui, sans-serif',
+      'font-size: 20px',
+      'color: rgba(0, 0, 0, 0.55)',
+      'box-sizing: border-box',
+      'padding-bottom: 2px',
+    ].join(';');
+    const glyphs = ['<', '>', String.fromCharCode(0x25b3), String.fromCharCode(0x2b1a), String.fromCharCode(0x29c9)];
+    glyphs.forEach((g) => {
+      const span = document.createElement('span');
+      span.textContent = g;
+      bar.appendChild(span);
+    });
+    document.body.appendChild(bar);
+  });
+}
+
+async function removeSimulatedSafariBottomBar(page) {
+  await page.evaluate(() => {
+    const existing = document.getElementById('__simulated-safari-bottom-bar');
+    if (existing) existing.remove();
+  });
+}
+
 async function readKeyboardShellState(page) {
   return page.evaluate(() => {
     const html = document.documentElement;
@@ -3121,6 +3178,64 @@ async function hitTestsNth(page, selector, index) {
     { sel: selector, idx: index }
   );
 }
+
+// Round 27's own spotlight-vs-anchor comparison, promoted to top level in
+// Round TUNE UP 9 so both the full-access and limited-access tour checks
+// share one real formula instead of two copies that could quietly drift
+// apart. SPOT_PAD matches TourOverlay.tsx's own SPOTLIGHT_PADDING -- the
+// tour draws its ring as the real target's rect expanded by this many
+// pixels on every side -- so a correct ring is never pixel-identical to
+// its target, it's the target plus this exact, fixed margin.
+const SPOT_PAD = 10;
+const rectsClose = (spotlight, anchor) =>
+  !!spotlight &&
+  !!anchor &&
+  Math.abs(spotlight.x - (anchor.x - SPOT_PAD)) <= 2 &&
+  Math.abs(spotlight.y - (anchor.y - SPOT_PAD)) <= 2 &&
+  Math.abs(spotlight.width - (anchor.width + SPOT_PAD * 2)) <= 2 &&
+  Math.abs(spotlight.height - (anchor.height + SPOT_PAD * 2)) <= 2;
+async function readRect(page, selector) {
+  return page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+  }, selector);
+}
+
+// TUNE UP 9 item 2: TourOverlay.tsx's own measureRealTabRowBand() substitutes
+// the real tab row's own union top/bottom for BOTH the tab-bar stop and the
+// wods-tab stop's own y/height -- the tab marker's own CSS box (#tab-bar-
+// tour-marker / #wods-tab-tour-marker) can disagree with where the real
+// tabs actually render in ordinary Safari/standalone, so the ring has to
+// track the real DOM tabs, never the marker's own box, on that one axis.
+// x/width still come from the marker's own rect unmodified -- only y/height
+// are replaced. readTabRowBand/tabStopRectMatches are the one shared
+// formula for this, reused by both tour variants' own tab-anchored stops.
+async function readTabRowBand(page) {
+  return page.evaluate(() => {
+    const tabs = document.querySelectorAll('[role="tab"]');
+    if (tabs.length === 0) return null;
+    let top = Infinity;
+    let bottom = -Infinity;
+    tabs.forEach((el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) return;
+      top = Math.min(top, r.top);
+      bottom = Math.max(bottom, r.bottom);
+    });
+    if (!Number.isFinite(top) || !Number.isFinite(bottom)) return null;
+    return { top: Math.round(top), bottom: Math.round(bottom) };
+  });
+}
+const tabStopRectMatches = (spotlight, markerRect, band) =>
+  !!spotlight &&
+  !!markerRect &&
+  !!band &&
+  Math.abs(spotlight.x - (markerRect.x - SPOT_PAD)) <= 2 &&
+  Math.abs(spotlight.width - (markerRect.width + SPOT_PAD * 2)) <= 2 &&
+  Math.abs(spotlight.y - (band.top - SPOT_PAD)) <= 2 &&
+  Math.abs(spotlight.y + spotlight.height - (band.bottom + SPOT_PAD)) <= 2;
 
 // Round 10's own regression guard: the tab bar's bottom density. Finds
 // the first tab's own label text node (the deepest element actually
@@ -5197,10 +5312,84 @@ async function run() {
     // at 1500ms) before its first measurement attempt -- give the first
     // stop's NEXT button real room to actually appear.
     await page.waitForTimeout(1800);
-    for (let i = 0; i < 3; i++) {
-      await page.getByTestId('tour-next').click({ timeout: 8000 }).catch(() => {});
-      await page.waitForTimeout(600);
-    }
+    // TUNE UP 9 item 1: before TourOverlay.tsx's own fix, a stop's own
+    // target could sit below the fold (Community is tall for a full-access
+    // member -- the crew banner, the date strip, then THIS WEEK -- so the
+    // composer-bar stop's own anchor never fit on screen at a phone's own
+    // viewport height), and the ring was measured and drawn against
+    // whatever the target's own un-scrolled position happened to be. This
+    // walks all 4 stops of the full-access tour, one real NEXT tap at a
+    // time, and at each one reads the real spotlight rect
+    // (TourOverlay.tsx's own [data-testid="tour-spotlight"]) against that
+    // stop's own real anchor element, confirming the ring is drawn exactly
+    // where the real, scrolled-into-view target now sits -- never a stale
+    // off-screen measurement. Stops 1-3 use the real registerTarget anchor
+    // each one is wired to (story-ring/date-strip/composer-bar); stop 4
+    // (tab-bar) has no registerTarget anchor at all -- it's measured
+    // against the real tab row's own union bounding box directly below,
+    // which is TUNE UP 9 item 2's own regression guard.
+    const stop1Spotlight = await readRect(page, '[data-testid="tour-spotlight"]');
+    const stop1Anchor = await readRect(page, '[data-testid="story-ring-doc"]');
+    record(
+      '[tour/full-access-stop-1] story-ring: the ring is drawn exactly around the real, scrolled-into-view target',
+      rectsClose(stop1Spotlight, stop1Anchor),
+      JSON.stringify({ stop1Spotlight, stop1Anchor })
+    );
+
+    await page.getByTestId('tour-next').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const stop2Spotlight = await readRect(page, '[data-testid="tour-spotlight"]');
+    const stop2Anchor = await readRect(page, '[data-testid="date-strip-scroll-wrap"]');
+    record(
+      '[tour/full-access-stop-2] date-strip: the ring is drawn exactly around the real, scrolled-into-view target',
+      rectsClose(stop2Spotlight, stop2Anchor),
+      JSON.stringify({ stop2Spotlight, stop2Anchor })
+    );
+
+    await page.getByTestId('tour-next').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const stop3Spotlight = await readRect(page, '[data-testid="tour-spotlight"]');
+    const stop3Anchor = await readRect(page, '[data-testid="composer-bar"]');
+    record(
+      '[tour/full-access-stop-3] composer-bar: the ring is drawn exactly around the real, scrolled-into-view target (this is the exact stop the real-device bug report named -- it used to land on the tab bar instead)',
+      rectsClose(stop3Spotlight, stop3Anchor),
+      JSON.stringify({ stop3Spotlight, stop3Anchor })
+    );
+
+    await page.getByTestId('tour-next').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    // TUNE UP 9 item 2: the ring must surround exactly the real tab row,
+    // never sit too high and cut across the content above it. Measured
+    // directly against the real tab row's own union bounding box (every
+    // [role="tab"] element's own top/bottom), the identical real-DOM source
+    // TourOverlay.tsx's own measureRealTabRowBand() reads from -- so this
+    // is a genuine, independent proof the ring lands on the real tabs
+    // themselves, not merely a repeat of whatever TourOverlay.tsx computed.
+    const stop4Spotlight = await readRect(page, '[data-testid="tour-spotlight"]');
+    const realTabRowBand = await page.evaluate(() => {
+      const tabs = document.querySelectorAll('[role="tab"]');
+      if (tabs.length === 0) return null;
+      let top = Infinity;
+      let bottom = -Infinity;
+      tabs.forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) return;
+        top = Math.min(top, r.top);
+        bottom = Math.max(bottom, r.bottom);
+      });
+      if (!Number.isFinite(top) || !Number.isFinite(bottom)) return null;
+      return { top: Math.round(top), bottom: Math.round(bottom) };
+    });
+    const stop4VerticallyAligned =
+      !!stop4Spotlight &&
+      !!realTabRowBand &&
+      Math.abs(stop4Spotlight.y - (realTabRowBand.top - SPOT_PAD)) <= 2 &&
+      Math.abs(stop4Spotlight.y + stop4Spotlight.height - (realTabRowBand.bottom + SPOT_PAD)) <= 2;
+    record(
+      '[tour/full-access-stop-4] tab-bar: the ring vertically surrounds exactly the real tab row (top/bottom), never sitting too high above it',
+      stop4VerticallyAligned,
+      JSON.stringify({ stop4Spotlight, realTabRowBand })
+    );
     const tourCardText = await page.getByTestId('tour-card').innerText().catch(() => '');
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tour-full-access-stop-4-four-rooms.png') }).catch(() => {});
     record(
@@ -5259,6 +5448,50 @@ async function run() {
       '[tab-bar-integrity/tour-stop-4] the tip card sits fully above the tab bar, no overlap',
       !!cardAboveTabBar && cardAboveTabBar.cardBottom <= cardAboveTabBar.tabTop,
       JSON.stringify(cardAboveTabBar)
+    );
+
+    // TUNE UP 9 item 4: finishing or skipping the tour must save to the
+    // member's own ACCOUNT, never only the device/browser -- TourContext.tsx's
+    // own finish() (the ONE function both the final stop's own NEXT/DONE
+    // tap and skip() both call) always calls markTourCompleted(true),
+    // which is ProfileContext.tsx's own real profiles PATCH
+    // (tour_completed_at: <ISO string>), never a localStorage flag of any
+    // kind. Confirmed here by intercepting that exact real network
+    // request, never just by reading the code.
+    let tourPatchBody = null;
+    await page.route('**/rest/v1/profiles*', async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      tourPatchBody = route.request().postDataJSON();
+      route.fulfill({ status: 200, contentType: 'application/json', body: '[{}]' });
+    });
+    // Stop 4 (tab-bar) is the full-access tour's own final stop -- tour-next
+    // here reads DONE and genuinely finishes the whole tour.
+    await page.getByTestId('tour-next').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const tourGoneAfterFinish = !(await page.getByTestId('tour-card').isVisible().catch(() => false));
+    record(
+      '[tour/finish-writes-account-based-flag] tapping DONE on the final stop sends a real profiles PATCH with a real, non-null tour_completed_at -- saved to the account, never a device-only flag',
+      !!tourPatchBody && tourPatchBody.tour_completed_at != null && tourGoneAfterFinish,
+      JSON.stringify({ tourPatchBody, tourGoneAfterFinish })
+    );
+
+    // Restart fresh to prove the SKIP path writes the identical real flag.
+    // resetForTesting() itself fires its own, separate markTourCompleted(false)
+    // PATCH first (clearing the flag so the dev preview can restart) --
+    // re-arm the capture only once that settles, so it's never mistaken
+    // for the real skip write below.
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('dev-reset-tour').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(1800);
+    tourPatchBody = null;
+    await page.getByTestId('tour-skip').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const tourGoneAfterSkip = !(await page.getByTestId('tour-card').isVisible().catch(() => false));
+    record(
+      '[tour/skip-writes-account-based-flag] tapping SKIP sends the exact same real profiles PATCH with a real, non-null tour_completed_at as finishing the whole tour does -- a member who skips in Safari never sees it again in the home screen app either',
+      !!tourPatchBody && tourPatchBody.tour_completed_at != null && tourGoneAfterSkip,
+      JSON.stringify({ tourPatchBody, tourGoneAfterSkip })
     );
 
     await context.close();
@@ -7960,29 +8193,17 @@ async function run() {
     // SPOTLIGHT_PADDING (10px on phone, TourOverlay.tsx) on every side, not
     // a 1:1 copy of it -- this suite's own VIEWPORT is always the phone
     // size, so the expansion is always exactly 10px, never the desktop
-    // +2px variant.
-    const SPOT_PAD = 10;
-    const rectsClose = (spotlight, anchor) =>
-      !!spotlight &&
-      !!anchor &&
-      Math.abs(spotlight.x - (anchor.x - SPOT_PAD)) <= 2 &&
-      Math.abs(spotlight.y - (anchor.y - SPOT_PAD)) <= 2 &&
-      Math.abs(spotlight.width - (anchor.width + SPOT_PAD * 2)) <= 2 &&
-      Math.abs(spotlight.height - (anchor.height + SPOT_PAD * 2)) <= 2;
-    const readRect = (selector) =>
-      page.evaluate((sel) => {
-        const el = document.querySelector(sel);
-        if (!el) return null;
-        const r = el.getBoundingClientRect();
-        return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
-      }, selector);
+    // +2px variant. SPOT_PAD/rectsClose/readRect are the shared, top-level
+    // versions (promoted in TUNE UP 9 so this block and the full-access
+    // tour's own checks share one real formula, never two copies that
+    // could quietly drift apart).
     const readStop = async () => ({
       cardText: await page.getByTestId('tour-card').innerText().catch(() => ''),
-      spotlightRect: await readRect('[data-testid="tour-spotlight"]'),
+      spotlightRect: await readRect(page, '[data-testid="tour-spotlight"]'),
     });
 
     const stop1 = await readStop();
-    const dateStripRect = await readRect('[data-testid="date-strip-scroll-wrap"]');
+    const dateStripRect = await readRect(page, '[data-testid="date-strip-scroll-wrap"]');
     record(
       '[tour/limited-variant] stop 1 (1 OF 3) shows the limited YOUR WEEK LIVES HERE copy and rings the date strip',
       stop1.cardText.includes('1 OF 3') &&
@@ -7996,7 +8217,15 @@ async function run() {
     await page.getByTestId('tour-next').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     const stop2 = await readStop();
-    const wodsTabRect = await readRect('#wods-tab-tour-marker');
+    const wodsTabRect = await readRect(page, '#wods-tab-tour-marker');
+    // TUNE UP 9 item 2: wods-tab's own y/height now track the real tab
+    // row's own union top/bottom, same as the full-access tab-bar stop --
+    // the marker's own CSS box can sit at the wrong height in ordinary
+    // Safari/standalone (the home-indicator safe-area fill), so the ring
+    // has to follow the real, rendered tabs on that axis. x/width still
+    // come from the marker's own rect, since only this one tab's own
+    // horizontal span should ring, never the whole row.
+    const wodsTabBand = await readTabRowBand(page);
     record(
       // ACCESS ROUND: the limited tour's own wods-tab stop no longer
       // promises a free taste -- there is no middle ground left to offer
@@ -8010,8 +8239,8 @@ async function run() {
         stop2.cardText.includes('Every workout lives here, locked until you join the crew.') &&
         !stop2.cardText.includes('A TASTE OF') &&
         !stop2.cardText.includes('free') &&
-        rectsClose(stop2.spotlightRect, wodsTabRect),
-      JSON.stringify({ stop2, wodsTabRect })
+        tabStopRectMatches(stop2.spotlightRect, wodsTabRect, wodsTabBand),
+      JSON.stringify({ stop2, wodsTabRect, wodsTabBand })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'tour-limited-stop-2.png') }).catch(() => {});
 
@@ -8021,7 +8250,7 @@ async function run() {
     await page.getByTestId('tour-next').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     const stop3 = await readStop();
-    const composerRect = await readRect('[data-testid="composer-bar"]');
+    const composerRect = await readRect(page, '[data-testid="composer-bar"]');
     const stop3NextLabel = await page.getByTestId('tour-next').innerText().catch(() => '');
     record(
       '[tour/limited-variant] stop 3 (3 OF 3) shows the folded-in LOG IT. POST IT. copy, its own button reads DONE, and rings the real composer',
@@ -30916,17 +31145,82 @@ async function run() {
       JSON.stringify({ dotsCircleGold, linesCircleGold, shareCircleGold })
     );
 
+    // TUNE UP 9, item 3: tapping I DID IT from an ordinary (not yet
+    // standalone) browser tab means the member is about to leave this
+    // tab entirely for the real home screen icon -- starting the
+    // spotlight tour here would be wasted on a page they're seconds
+    // away from abandoning. The old "I DID IT unblocks the tour right
+    // here" behavior is gone; this is its direct replacement.
     await page.getByTestId('add-to-home-screen-did-it').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(1800);
 
     const guideGoneAfterDidIt = !(await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false));
-    const tourNowStarted = await page.getByTestId('tour-card').isVisible().catch(() => false);
+    const allSetVisible = await page.getByTestId('add-to-home-screen-all-set').isVisible().catch(() => false);
+    const allSetTitle = await page.getByText("You're all set.", { exact: true }).isVisible().catch(() => false);
+    const allSetSubtitle = await page
+      .getByText("Open Doc's from your home screen and sign in once.", { exact: true })
+      .isVisible()
+      .catch(() => false);
+    const tourNeverStartedInSafari = !(await page.getByTestId('tour-card').isVisible().catch(() => false));
     const remindAtNeverSet = (await page.evaluate((k) => window.localStorage.getItem(k), REMIND_LATER_KEY)) === null;
 
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'add-to-home-screen-all-set.png') }).catch(() => {});
+
     record(
-      '[add-to-home-screen/did-it-dismisses-and-unblocks-tour] I DID IT closes the guide, never sets the remind-later timer, and the tour gets its real first attempt right after',
-      guideGoneAfterDidIt && tourNowStarted && remindAtNeverSet,
-      JSON.stringify({ guideGoneAfterDidIt, tourNowStarted, remindAtNeverSet })
+      '[add-to-home-screen/did-it-shows-all-set-never-starts-tour-in-safari] I DID IT in ordinary Safari closes the guide, shows "You\'re all set." with its exact subtitle, never starts the tour here, and never sets the remind-later timer',
+      guideGoneAfterDidIt && allSetVisible && allSetTitle && allSetSubtitle && tourNeverStartedInSafari && remindAtNeverSet,
+      JSON.stringify({ guideGoneAfterDidIt, allSetVisible, allSetTitle, allSetSubtitle, tourNeverStartedInSafari, remindAtNeverSet })
+    );
+
+    // Tapping the all-set screen itself returns to the real app in this
+    // same tab (for a member who doesn't actually switch away), with
+    // nothing from the guide/all-set mechanism left showing -- and the
+    // tour still correctly never starts here, since this tab never
+    // became standalone.
+    await page.getByTestId('add-to-home-screen-all-set').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const allSetGoneAfterTap = !(await page.getByTestId('add-to-home-screen-all-set').isVisible().catch(() => false));
+    const stillNoTourAfterDismiss = !(await page.getByTestId('tour-card').isVisible().catch(() => false));
+    const backInRealApp = await page.getByTestId('composer-bar').isVisible().catch(() => false);
+
+    record(
+      '[add-to-home-screen/all-set-dismiss-returns-to-app] tapping the all-set screen returns to the real app in this same tab, with the tour still never started',
+      allSetGoneAfterTap && stillNoTourAfterDismiss && backInRealApp,
+      JSON.stringify({ allSetGoneAfterTap, stillNoTourAfterDismiss, backInRealApp })
+    );
+
+    await context.close();
+  }
+
+  {
+    // TUNE UP 9, item 3's own real proof of the deferral: the SAME,
+    // still-not-completed account (freshTourProfileFixture, exactly as
+    // above), now opening the app fresh from the real home screen icon
+    // -- a genuinely new standalone page load. isHomeScreenGuideBlockingTour()
+    // is recomputed from scratch, synchronously, the instant THIS
+    // module evaluates (homeScreenGuideGate.ts's own INITIAL_HOME_SCREEN_GUIDE_MODE),
+    // and isStandaloneDisplay() being true here means it resolves to
+    // 'none' -- nothing new has to be persisted anywhere for the tour
+    // to correctly get its real first attempt the moment this load
+    // happens, which is exactly what this proves end to end rather than
+    // just reading the gate's own logic and trusting it.
+    const context = await browser.newContext({ viewport: VIEWPORT, userAgent: IOS_SAFARI_UA });
+    const page = await context.newPage();
+    await forceStandaloneDisplayMode(page);
+    await setupMocks(page, USER_ID);
+    await page.route('**/rest/v1/profiles*', freshTourProfileFixture);
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+
+    const guideNeverShowsStandalone = !(await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false));
+    await page.waitForTimeout(1800);
+    const tourStartsOnFirstStandaloneOpen = await page.getByTestId('tour-card').isVisible().catch(() => false);
+
+    record(
+      '[add-to-home-screen/tour-fires-on-first-standalone-open] the same not-yet-completed account opening the app fresh from the home screen icon gets its real first tour attempt, with no guide of any kind in the way',
+      guideNeverShowsStandalone && tourStartsOnFirstStandaloneOpen,
+      JSON.stringify({ guideNeverShowsStandalone, tourStartsOnFirstStandaloneOpen })
     );
 
     await context.close();
@@ -31484,7 +31778,14 @@ async function run() {
 
     // Dismiss the auto-triggered guide first so this check is purely
     // about the MENU row's own reopen path, not the first-sign-in one.
+    // TUNE UP 9, item 3: I DID IT in this ordinary (not standalone) tab
+    // now shows the "You're all set." screen instead of returning
+    // straight to the app -- dismiss that too, or its own full bleed
+    // overlay would sit on top of the hamburger icon this block still
+    // needs to tap next.
     await page.getByTestId('add-to-home-screen-did-it').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.getByTestId('add-to-home-screen-all-set').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
 
     await page.getByTestId('open-sidebar').click({ timeout: 5000 }).catch(() => {});

@@ -6,6 +6,33 @@ import { colors, fonts } from '../theme';
 
 type Rect = { x: number; y: number; width: number; height: number };
 
+// The tab-bar/wods-tab markers (App.tsx) reserve the right horizontal
+// slice and the right total footprint (including the standalone-only
+// home-indicator fill), but their own vertical box never lines up exactly
+// with where react-navigation actually renders the real [role="tab"]
+// buttons inside that footprint -- confirmed directly: in ordinary Safari
+// the marker's box sits several pixels above and below the real tabs'
+// own rendered top/bottom, so a spotlight padded around the marker alone
+// lands visibly off the real tabs (too high, and overrunning the real
+// viewport edge). Reading the real tab row's own rendered top/bottom
+// directly is immune to that gap in both ordinary and standalone mode,
+// since it's the real element's own position, never a synthetic proxy.
+const measureRealTabRowBand = (): { top: number; bottom: number } | null => {
+  if (typeof document === 'undefined') return null;
+  const tabs = document.querySelectorAll('[role="tab"]');
+  if (tabs.length === 0) return null;
+  let top = Infinity;
+  let bottom = -Infinity;
+  tabs.forEach((el) => {
+    const r = (el as HTMLElement).getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return;
+    top = Math.min(top, r.top);
+    bottom = Math.max(bottom, r.bottom);
+  });
+  if (!Number.isFinite(top) || !Number.isFinite(bottom)) return null;
+  return { top, bottom };
+};
+
 type Stop = {
   key: TourTargetKey;
   title: string;
@@ -234,9 +261,21 @@ export function TourOverlay() {
         if (cancelled) return;
         measureNode(node, rx, ry, (rect) => {
           if (cancelled) return;
-          passesStoryRingSanityCheck(rect, rx, ry, (ok) => {
+          // tab-bar/wods-tab: keep the marker's own x/width (the real
+          // horizontal slice is already correct) but replace y/height with
+          // the real tab row's own rendered band -- see
+          // measureRealTabRowBand's own comment for why the marker's box
+          // alone is never trustworthy here.
+          let finalRect = rect;
+          if (stop.key === 'tab-bar' || stop.key === 'wods-tab') {
+            const band = measureRealTabRowBand();
+            if (band) {
+              finalRect = { ...rect, y: band.top - ry, height: band.bottom - band.top };
+            }
+          }
+          passesStoryRingSanityCheck(finalRect, rx, ry, (ok) => {
             if (cancelled) return;
-            onDone(ok ? rect : null);
+            onDone(ok ? finalRect : null);
           });
         });
       });
@@ -285,6 +324,26 @@ export function TourOverlay() {
     const beginMeasuring = () => {
       if (cancelled || startedMeasuring) return;
       startedMeasuring = true;
+      // Scroll this stop's own target fully into view before ever
+      // measuring it -- a real device found a tall, full-access Community
+      // screen (the YOU'RE PART OF THE CREW banner, the date strip, then
+      // the THIS WEEK card) pushes the composer bar below the fold, so the
+      // old "measure wherever it currently sits" logic drew the ring at
+      // the real, off-screen position, which visually collided with the
+      // fixed tab bar instead. The registered ref is the real underlying
+      // DOM node on web (react-native-web attaches measureInWindow etc.
+      // directly onto hostNode), so it supports scrollIntoView natively --
+      // the browser finds whichever ancestor is actually scrollable on its
+      // own, with nothing here needing to know which one that is. A
+      // target with no scrollable ancestor at all (tab-bar/wods-tab, both
+      // pinned to the screen's own bottom edge outside any ScrollView) is
+      // already fully visible by construction, so this is a correct no-op
+      // for those two.
+      const targetNode = tour.getTargetNode(stop.key);
+      const scrollable = targetNode as unknown as { scrollIntoView?: (opts?: unknown) => void };
+      if (targetNode && typeof scrollable.scrollIntoView === 'function') {
+        scrollable.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      }
       frameId = requestAnimationFrame(tick);
     };
     if (typeof document !== 'undefined' && 'fonts' in document) {

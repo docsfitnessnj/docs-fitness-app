@@ -9,6 +9,8 @@ import {
   detectHomeScreenGuidePlatform,
   HomeScreenGuidePlatform,
   INITIAL_HOME_SCREEN_GUIDE_MODE,
+  isStandaloneDisplay,
+  keepTourBlockedThisSession,
   resolveHomeScreenGuideTourBlock,
   setRemindLater,
   useBeforeInstallPromptEvent,
@@ -54,6 +56,10 @@ type Props = {
 
 export function AddToHomeScreenGuideOverlay({ manualOpen, onCloseManual, onRequestOpen, onFullVisibleChange }: Props) {
   const [autoDismissed, setAutoDismissed] = useState(false);
+  // TUNE UP 9, item 3: shown instead of returning to the app once I DID
+  // IT is tapped from an ordinary browser tab -- see dismiss()'s own
+  // comment below for the full reasoning.
+  const [showAllSet, setShowAllSet] = useState(false);
   const platform = useMemo(() => detectHomeScreenGuidePlatform(), []);
   const { user } = useAuth();
 
@@ -63,40 +69,77 @@ export function AddToHomeScreenGuideOverlay({ manualOpen, onCloseManual, onReque
   // ever mounted.
   const autoMode = INITIAL_HOME_SCREEN_GUIDE_MODE;
 
-  const showFull = manualOpen || (autoMode === 'full' && !autoDismissed);
-  const showBanner = !manualOpen && autoMode === 'banner' && !autoDismissed;
+  const showFull = !showAllSet && (manualOpen || (autoMode === 'full' && !autoDismissed));
+  const showBanner = !showAllSet && !manualOpen && autoMode === 'banner' && !autoDismissed;
 
   // useLayoutEffect, not useEffect -- fires before the browser paints, so
   // MainApp's own tabBarHidden re-render (one state update away) lands in
-  // the same frame as this component's own first "showFull" render,
-  // rather than one tick late. Correctness never depended on this (this
-  // overlay's own fullBleed box already paints over the tab bar's own
-  // area regardless of tabBarHidden's timing), but a late-arriving sync
-  // would otherwise be a real, if brief, visible flash of the real tab
-  // bar poking through on the very first frame the guide shows.
+  // the same frame as this component's own first "showFull"/"showAllSet"
+  // render, rather than one tick late. Correctness never depended on this
+  // (both of this overlay's own fullBleed boxes already paint over the
+  // tab bar's own area regardless of tabBarHidden's timing), but a
+  // late-arriving sync would otherwise be a real, if brief, visible flash
+  // of the real tab bar poking through on the very first frame either one
+  // shows.
   useLayoutEffect(() => {
-    onFullVisibleChange?.(showFull);
+    onFullVisibleChange?.(showFull || showAllSet);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showFull]);
+  }, [showFull, showAllSet]);
 
   const dismiss = (remindLater: boolean) => {
-    if (remindLater) setRemindLater();
+    if (remindLater) {
+      setRemindLater();
+      resolveHomeScreenGuideTourBlock();
+      setAutoDismissed(true);
+      onCloseManual();
+      return;
+    }
+    // I DID IT.
+    //
+    // TUNE UP 9, item 3: tapping this from an ordinary browser tab means
+    // the member is about to leave it entirely for the real home screen
+    // icon -- starting the spotlight tour on a page they're seconds away
+    // from abandoning would be wasted on it. Show one simple "you're all
+    // set" screen instead of returning to the app here, and deliberately
+    // never call resolveHomeScreenGuideTourBlock() for the rest of this
+    // page load, so the tour simply never starts in this tab at all. It
+    // runs normally the first time this same, not-yet-completed account
+    // opens the app from the real home screen icon instead: that's a
+    // fresh page load where isStandaloneDisplay() is true, so the guide
+    // never blocks the tour there to begin with -- nothing new needs
+    // persisting anywhere for that to already work correctly.
+    //
+    // When the guide was instead reopened from the hamburger drawer's own
+    // row while ALREADY running standalone, there's no "leave for your
+    // home screen" step left to take at all -- this behaves exactly as it
+    // always has.
+    if (!isStandaloneDisplay()) {
+      setShowAllSet(true);
+      // CHECKPOINT 3, item 8b: ask right after I DID IT specifically,
+      // never after REMIND ME LATER -- a member who just said "not yet"
+      // plainly isn't ready for a second ask in the same breath. On iOS
+      // Safari this is a safe no-op (isPushSupported() guards it, since
+      // there's no PushManager at all until the app is actually relaunched
+      // from the home screen); on Android it fires the real prompt right
+      // away.
+      if (user) maybeShowPushPermissionPrompt(user.id);
+      return;
+    }
     resolveHomeScreenGuideTourBlock();
     setAutoDismissed(true);
     onCloseManual();
-    // CHECKPOINT 3, item 8b: ask right after I DID IT specifically, never
-    // after REMIND ME LATER — a member who just said "not yet" plainly
-    // isn't ready for a second ask in the same breath.
-    // maybeShowPushPermissionPrompt's own isPushSupported() guard safely
-    // no-ops wherever push genuinely isn't available yet (the common
-    // case right here: still in the same iOS Safari tab, not yet
-    // relaunched from the real home screen icon, where there's no
-    // PushManager at all until that happens) rather than firing a browser
-    // permission prompt that could never actually succeed there. On
-    // Android, or when this guide is reopened from the hamburger menu
-    // while already running standalone, push is already available the
-    // instant this fires and the real prompt shows right away.
-    if (!remindLater && user) maybeShowPushPermissionPrompt(user.id);
+    if (user) maybeShowPushPermissionPrompt(user.id);
+  };
+
+  const dismissAllSet = () => {
+    // Release only the shared interruption slot (so an unrelated later
+    // popup isn't blocked for the rest of this session just because the
+    // guide itself is done showing) -- tourBlockedByGuide itself stays
+    // true, on purpose, for the rest of this page load.
+    keepTourBlockedThisSession();
+    setShowAllSet(false);
+    setAutoDismissed(true);
+    onCloseManual();
   };
 
   return (
@@ -108,8 +151,33 @@ export function AddToHomeScreenGuideOverlay({ manualOpen, onCloseManual, onReque
           onRemindLater={() => dismiss(true)}
         />
       </ScreenOverlay>
+      <ScreenOverlay visible={showAllSet} fullBleed topFillColor={colors.background} topBasePadding={60}>
+        <AddToHomeScreenAllSetContent onDismiss={dismissAllSet} />
+      </ScreenOverlay>
       {showBanner && <AddToHomeScreenBanner onOpen={onRequestOpen} onDismiss={() => setAutoDismissed(true)} />}
     </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// TUNE UP 9, item 3: the "you're all set" screen
+// ---------------------------------------------------------------------------
+//
+// Shown instead of returning to the app the moment I DID IT is tapped from
+// an ordinary browser tab -- the member is about to switch away from this
+// tab entirely for the real home screen icon, so this is the one simple
+// thing left to tell them. Tapping anywhere dismisses it (returning to the
+// app in this same tab, for a member who doesn't actually switch away)
+// without ever unblocking the tour here -- see dismiss()'s own comment
+// above for why that's correct.
+
+function AddToHomeScreenAllSetContent({ onDismiss }: { onDismiss: () => void }) {
+  return (
+    <AppPressable style={styles.allSetWrap} onPress={onDismiss} testID="add-to-home-screen-all-set">
+      <Ionicons name="checkmark-circle" size={56} color={colors.green} style={styles.allSetIcon} />
+      <Text style={styles.allSetTitle}>You're all set.</Text>
+      <Text style={styles.allSetSubtitle}>Open Doc's from your home screen and sign in once.</Text>
+    </AppPressable>
   );
 }
 
@@ -599,6 +667,32 @@ function AddToHomeScreenBanner({ onOpen, onDismiss }: { onOpen: () => void; onDi
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
+  },
+  // TUNE UP 9, item 3.
+  allSetWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 32,
+  },
+  allSetIcon: {
+    marginBottom: 20,
+  },
+  allSetTitle: {
+    color: colors.text,
+    fontFamily: fonts.headline,
+    fontSize: 30,
+    lineHeight: 34,
+    letterSpacing: 0.5,
+    textAlign: 'center',
+    marginBottom: 10,
+  },
+  allSetSubtitle: {
+    color: colors.textMuted,
+    fontFamily: fonts.body,
+    fontSize: 15,
+    lineHeight: 21,
+    textAlign: 'center',
   },
   // TUNE UP 1, item 4: flexGrow:1 here only ever STRETCHES short content to
   // fill the visible area (it never shrinks below natural content height),
