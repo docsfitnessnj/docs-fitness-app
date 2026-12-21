@@ -6,21 +6,25 @@ import { useEffect, useState } from 'react';
 // the Community tab itself to be mounted. CommunityScreen.tsx keeps its own
 // local `detailPostId` state for posts opened from the feed directly;
 // this is the separate "open from anywhere else" entry point.
-let openRef: ((postId: string) => void) | null = null;
+let openRef: ((postId: string, commentId?: string) => void) | null = null;
 
-export function openPostDetail(postId: string) {
-  openRef?.(postId);
+export function openPostDetail(postId: string, commentId?: string) {
+  openRef?.(postId, commentId);
 }
 
 export function usePostDetailModalState() {
   const [postId, setPostId] = useState<string | null>(null);
+  const [scrollToCommentId, setScrollToCommentId] = useState<string | undefined>(undefined);
 
   useEffect(() => {
-    openRef = (id) => setPostId(id);
+    openRef = (id, commentId) => {
+      setScrollToCommentId(commentId);
+      setPostId(id);
+    };
     return () => {
       openRef = null;
     };
   }, []);
 
-  return [postId, setPostId] as const;
+  return [postId, setPostId, scrollToCommentId] as const;
 }

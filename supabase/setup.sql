@@ -5299,6 +5299,61 @@ as $$
    );
 $$;
 
+-- An index on "every reply under this top level comment" -- the
+-- parent_comment_id column itself was part of this table's original base
+-- schema (not added by any numbered migration), but never had an index
+-- of its own until the one level deep replies feature
+-- (CHECKPOINT 8 TUNE UP 8, item 9, migration_060.sql) needed this exact
+-- query shape.
+create index if not exists community_comments_parent_comment_id_idx
+  on public.community_comments (parent_comment_id);
+
+-- Defense in depth: even if a future client bug ever sent a
+-- parent_comment_id that itself already points at a reply, this collapses
+-- it to that reply's own top-level ancestor before the row is ever
+-- written -- the real, permanent guarantee behind "replies to a reply
+-- attach to the same top level comment, one level only." The app's own
+-- client (PostDetailModal.tsx) already does the identical flattening
+-- itself before calling addComment, so this is a backstop, not the only
+-- place the rule is enforced. (CHECKPOINT 8 TUNE UP 8, item 9.)
+create or replace function public.flatten_comment_reply_depth()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_grandparent uuid;
+begin
+  if new.parent_comment_id is not null then
+    select parent_comment_id into v_grandparent
+    from public.community_comments
+    where id = new.parent_comment_id;
+    if v_grandparent is not null then
+      new.parent_comment_id := v_grandparent;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists flatten_comment_reply_depth_trigger on public.community_comments;
+create trigger flatten_comment_reply_depth_trigger
+  before insert on public.community_comments
+  for each row
+  execute function public.flatten_comment_reply_depth();
+
+-- CHECKPOINT 8 TUNE UP 8, item 8/item 9: a plain comment on a post now
+-- reads "New Comment" / "{NAME} commented on your post." -- a genuinely
+-- different type and title from a reply to a comment, which now
+-- correctly reads "New Reply" / "{NAME} replied to your comment." Both
+-- bodies now actually use the commenter's own real display name
+-- (v_author_name was always fetched, but the original version of this
+-- function never read it into either enqueue_push call at all -- both
+-- bodies were a flat, nameless "New reply on your post/comment."). The
+-- url passed to enqueue_push now also carries the new comment's own id
+-- (post:<postId>:<commentId>) so a tap on either notification can open
+-- that exact comment in view, not just the post it lives on.
 create or replace function public.notify_comment_created()
 returns trigger
 language plpgsql
@@ -5310,14 +5365,14 @@ declare
   v_target uuid;
   v_mention uuid;
 begin
-  select display_name into v_author_name from public.profiles where id = new.author_id;
+  select coalesce(display_name, 'Someone') into v_author_name from public.profiles where id = new.author_id;
 
   if new.parent_comment_id is not null then
     select author_id into v_target from public.community_comments where id = new.parent_comment_id;
     if v_target is not null then
       perform public.enqueue_push(
-        v_target, 'reply', 'New Reply', 'New reply on your comment.',
-        'post:' || new.post_id::text, 'reply_comment:' || new.id::text,
+        v_target, 'reply', 'New Reply', v_author_name || ' replied to your comment.',
+        'post:' || new.post_id::text || ':' || new.id::text, 'reply_comment:' || new.id::text,
         'replies', false, new.author_id, now()
       );
     end if;
@@ -5325,8 +5380,8 @@ begin
     select author_id into v_target from public.community_posts where id = new.post_id;
     if v_target is not null then
       perform public.enqueue_push(
-        v_target, 'reply', 'New Reply', 'New reply on your post.',
-        'post:' || new.post_id::text, 'reply_post:' || new.id::text,
+        v_target, 'comment', 'New Comment', v_author_name || ' commented on your post.',
+        'post:' || new.post_id::text || ':' || new.id::text, 'comment_post:' || new.id::text,
         'replies', false, new.author_id, now()
       );
     end if;
@@ -5335,8 +5390,8 @@ begin
   for v_mention in select * from public.find_mentioned_user_ids(new.body, new.author_id) loop
     perform public.enqueue_push(
       v_mention, 'mention', 'You Were Mentioned',
-      coalesce(v_author_name, 'Someone') || ' mentioned you in a comment.',
-      'post:' || new.post_id::text, 'mention_comment:' || new.id::text || ':' || v_mention::text,
+      v_author_name || ' mentioned you in a comment.',
+      'post:' || new.post_id::text || ':' || new.id::text, 'mention_comment:' || new.id::text || ':' || v_mention::text,
       'mentions', false, new.author_id, now()
     );
   end loop;

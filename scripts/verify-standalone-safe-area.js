@@ -98,14 +98,21 @@ const FORCE_INSET_CSS = `html { --real-safe-top: ${FORCED_TOP}px !important; --r
 // "topmost content".
 const TOP_BASELINES = {
   'safe-area-top-fill': 0,
-  'screen-overlay-safe-top-60': 60,
+  // CHECKPOINT 8 TUNE UP 8, item 6 -- these four used to be a flat 60,
+  // never actually calibrated against AppTopBar's own real gap (just
+  // paddingVertical: 10). Measuring directly showed the disparity Doc and
+  // a real device both reported exists in ORDINARY mode too, not just
+  // standalone -- see public/index.html's own comment at
+  // #screen-overlay-safe-top-60 for the full story. Corrected to 10,
+  // matching AppTopBar exactly, in every mode.
+  'screen-overlay-safe-top-60': 10,
   'story-viewer-safe-top': 50,
   'create-post-safe-top': 16,
   'media-viewer-safe-top': 56,
   'invite-friend-safe-top': 48,
-  'story-locked-safe-top': 60,
-  'post-detail-safe-top': 60,
-  'log-results-safe-top': 60,
+  'story-locked-safe-top': 10,
+  'post-detail-safe-top': 10,
+  'log-results-safe-top': 10,
   'sign-in-safe-top': 60,
   'pricing-safe-top': 60,
   'in-person-plans-safe-top': 60,
@@ -3372,6 +3379,22 @@ async function run() {
       await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(400);
       await page.getByText('MEMBERSHIPS', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+    },
+    { topId: 'screen-overlay-safe-top-60' }
+  );
+
+  // CHECKPOINT 8 TUNE UP 8, item 6 -- one of the brief's own two explicitly
+  // named proof targets (the other, Memberships, is directly above --
+  // "UNLOCK EVERYTHING" is this same screen's own headline). Notifications
+  // shares the identical #screen-overlay-safe-top-60 id/CSS rule Memberships
+  // does (both are plain ScreenOverlay topBasePadding={60} screens), so this
+  // is a real, independent confirmation the fix holds there too, not just a
+  // restatement of the Memberships check above.
+  await checkScreen(
+    'Notifications',
+    async (page) => {
+      await page.getByTestId('open-notifications').click({ timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(500);
     },
     { topId: 'screen-overlay-safe-top-60' }
@@ -30771,7 +30794,10 @@ async function run() {
     const guideVisible = await page.getByTestId('add-to-home-screen-guide').isVisible().catch(() => false);
     const title = await page.getByText("ADD DOC'S TO YOUR HOME SCREEN", { exact: false }).isVisible().catch(() => false);
     const why = await page
-      .getByText('Open it with one tap, just like any other app.', { exact: false })
+      // CHECKPOINT 8 TUNE UP 8, item 2a: a real tester got stuck right on
+      // step 1 -- real testers need to actually read every step before
+      // starting, never assume "one tap" covers it.
+      .getByText('Read through each step before starting.', { exact: false })
       .isVisible()
       .catch(() => false);
     const safariSteps = await page.getByTestId('add-to-home-screen-steps-ios-safari').isVisible().catch(() => false);
@@ -30802,13 +30828,16 @@ async function run() {
     const picDotsVisible = await page.getByTestId('add-to-home-screen-step1-picture-dots').isVisible().catch(() => false);
     const picLinesVisible = await page.getByTestId('add-to-home-screen-step1-picture-lines').isVisible().catch(() => false);
     const picShareVisible = await page.getByTestId('add-to-home-screen-step1-picture-share').isVisible().catch(() => false);
-    const picDotsLabel = await page.getByText('See three dots? Tap them.', { exact: false }).isVisible().catch(() => false);
+    const picDotsLabel = await page
+      .getByText('If you see three dots like this, tap them.', { exact: false })
+      .isVisible()
+      .catch(() => false);
     const picLinesLabel = await page
-      .getByText('See three lines next to the web address? Tap them.', { exact: false })
+      .getByText('If you see three lines like this, tap them.', { exact: false })
       .isVisible()
       .catch(() => false);
     const picShareLabel = await page
-      .getByText('See the Share square? Tap it, then skip to step 3.', { exact: false })
+      .getByText('If you see the Share square like this, tap it, then skip to step 3.', { exact: false })
       .isVisible()
       .catch(() => false);
     // The old words-only footnote testID must be genuinely gone, not just

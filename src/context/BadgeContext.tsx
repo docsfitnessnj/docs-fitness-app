@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { useClassBookingData } from './ClassBookingContext';
 import { useCommunity } from './CommunityContext';
@@ -20,9 +20,17 @@ const UPSTAIRS_TARGET = 3;
 export const LEGACY_MILESTONES = [50, 100, 250, 500, 750, 1000];
 
 // THE FOUNDING 50 badge grant itself is out of scope here (it's not in the
-// Tier 1 badge list) — it stays exactly as it was, persisted locally per
-// device, even though FoundingFiftyContext's own capacity/roster (who's
-// actually claimed one of the 50 spots) is now real, shared database data.
+// Tier 1 badge list). CHECKPOINT 8 TUNE UP 8, item 10: this per-device
+// local dict used to be the ONLY source for whether ANY author (including
+// the signed-in member on a different device) shows the Founding 50
+// badge, which is why two different signed-in sessions could disagree
+// about the exact same person. It's kept purely as an optimistic overlay
+// now — set the instant a real checkout succeeds (see checkoutRedirect.ts)
+// so that one device shows the badge immediately, before a refetch of the
+// real roster below could possibly have landed — never the source of
+// truth on its own anymore. The real source of truth for every author,
+// self included, is founding_fifty_members (every viewer reads the exact
+// same table).
 const FOUNDING_FIFTY_STORAGE_KEY = 'docsfitness.foundingFiftyGrants.v1';
 const RECAP_STORAGE_KEY = 'docsfitness.badgeRecap.v1';
 
@@ -128,11 +136,22 @@ type BadgeContextValue = {
   upstairsProgress: { count: number; target: number; earned: boolean };
 
   // Any author's badges, read from the shared badge_grants table (joker,
-  // cow_champ, the 5 computed badges) plus the local Founding 50 grant —
-  // sorted Joker-first, weeklies, then permanents.
-  getBadgesForAuthor: (name: string) => BadgeId[];
+  // cow_champ, the 5 computed badges), the real founding_fifty_members
+  // roster, and (crew only) a live has_full_content_access() lookup for
+  // that one real author id — sorted Joker-first, weeklies, then
+  // permanents. authorId is optional so an older call site that hasn't
+  // been updated with a real id still gets every badge except crew (and,
+  // once the local overlay above has nothing to say either, founding_50
+  // for someone other than the signed-in member) rather than crashing.
+  getBadgesForAuthor: (name: string, authorId?: string) => BadgeId[];
   getJokerGrantedAt: (name: string) => number | null;
   getFoundingFiftyGrantedAt: (name: string) => number | null;
+  // Registers interest in one other real member's own crew access, the
+  // moment a screen first needs to show their badges — PostAuthorBadges
+  // calls this from its own effect (never during render) whenever it's
+  // given a real authorId that isn't the signed-in member. A safe no-op
+  // once that id's answer is already known or already in flight.
+  ensureAuthorAccessKnown: (authorId: string) => void;
   // How many times this author holds COW CHAMP — 0 if never, used to render
   // the "x2"/"x3" stack count next to the badge wherever it renders.
   getCowChampCount: (name: string) => number;
@@ -186,6 +205,15 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     loadJSON(FOUNDING_FIFTY_STORAGE_KEY, {})
   );
   const [lastRecapMonthKey, setLastRecapMonthKey] = useState<string | null>(() => loadJSON(RECAP_STORAGE_KEY, null));
+  // CHECKPOINT 8 TUNE UP 8, item 10 — the real, shared source of truth for
+  // both badges, read once per session (both are small: the roster is
+  // capped at 50 rows ever, and crew access is looked up one real author
+  // id at a time, only for whoever's actually on screen). Keyed by real
+  // user id -> joined_at (ms), so the one fetch also answers "when" for
+  // the Trophy Case's own earned-date display, not just "whether".
+  const [foundingFiftyMembers, setFoundingFiftyMembers] = useState<Record<string, number>>({});
+  const [crewAccessIds, setCrewAccessIds] = useState<Record<string, boolean>>({});
+  const crewAccessInFlightRef = useRef<Set<string>>(new Set());
 
   const refetchGrants = () =>
     supabase
@@ -218,6 +246,21 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
       .maybeSingle()
       .then(({ data }) => {
         if (data) setLegacyStartingCount((data as { legacy_starting_count: number }).legacy_starting_count ?? 0);
+      });
+    // The real Founding 50 roster — readable by any signed-in member
+    // (RLS: "founding fifty roster readable by any signed-in member"),
+    // small enough (capped at 50 rows, ever) to fetch whole rather than
+    // one id at a time. Every viewer who runs this effect reads the exact
+    // same rows, so every viewer agrees on who's earned the badge.
+    supabase
+      .from('founding_fifty_members')
+      .select('id, joined_at')
+      .then(({ data }) => {
+        if (data) {
+          setFoundingFiftyMembers(
+            Object.fromEntries((data as { id: string; joined_at: string }[]).map((row) => [row.id, new Date(row.joined_at).getTime()]))
+          );
+        }
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, user]);
@@ -312,7 +355,13 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     const dayOneDougEarned = !!dayOneDougGrant;
     const hundredDownEarned = !!hundredDownGrant;
     const jokerEarned = myGrantedIds.has('joker');
-    const foundingFiftyEarned = !!foundingFiftyGrants[displayName]?.granted;
+    // Real roster first (the same fact every other viewer sees), the
+    // local optimistic flag second — so a fresh checkout still shows the
+    // badge on THIS device the instant it succeeds, before the roster
+    // fetch above could possibly have landed, and any OTHER device the
+    // member signs into reads the real roster straight away with nothing
+    // device-local left to catch up on.
+    const foundingFiftyEarned = !!(user && foundingFiftyMembers[user.id]) || !!foundingFiftyGrants[displayName]?.granted;
     const crewEarned = fullContentAccess;
     const cowKillerEarned = grants.some(
       (g) => g.user_id === user?.id && g.badge_id === 'cow_killer' && g.period_key === weekPeriodKey
@@ -374,7 +423,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
       return best;
     };
 
-    const getBadgesForAuthor = (name: string): BadgeId[] => {
+    const getBadgesForAuthor = (name: string, authorId?: string): BadgeId[] => {
       if (name === displayName) return sortBadgeIds(myBadgeIds);
       const ids = new Set<BadgeId>();
       for (const g of grants) {
@@ -386,8 +435,39 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
           if (g.period_key === '' || g.period_key === weekPeriodKey) ids.add(g.badge_id);
         }
       }
-      if (foundingFiftyGrants[name]?.granted) ids.add('founding_50');
+      // CHECKPOINT 8 TUNE UP 8, item 10 — crew and founding_50 are both
+      // real, per-account facts (has_full_content_access(), the real
+      // founding_fifty_members roster), never a badge_grants row, so
+      // every viewer resolves them identically for any author given a
+      // real id, not just the signed-in member's own display name. The
+      // local per-device dict is kept only as a fallback for the rare
+      // call site that genuinely has no id to pass (an older cached
+      // render) — never the source of truth once a real id is known.
+      if (authorId) {
+        if (crewAccessIds[authorId]) ids.add('crew');
+        if (foundingFiftyMembers[authorId]) ids.add('founding_50');
+      } else if (foundingFiftyGrants[name]?.granted) {
+        ids.add('founding_50');
+      }
       return sortBadgeIds(Array.from(ids));
+    };
+
+    // Registers interest in one other real member's own crew access the
+    // moment a screen first needs it (called from PostAuthorBadges's own
+    // effect, never during render) — a plain has_full_content_access()
+    // lookup, granted to every signed-in member for exactly this reason.
+    // Safe to call repeatedly: a no-op once the answer is already known
+    // or already in flight.
+    const ensureAuthorAccessKnown = (authorId: string) => {
+      if (!authorId || authorId === user?.id) return;
+      if (authorId in crewAccessIds || crewAccessInFlightRef.current.has(authorId)) return;
+      crewAccessInFlightRef.current.add(authorId);
+      supabase
+        .rpc('has_full_content_access', { p_user_id: authorId })
+        .then(({ data }) => {
+          crewAccessInFlightRef.current.delete(authorId);
+          setCrewAccessIds((prev) => ({ ...prev, [authorId]: !!data }));
+        });
     };
 
     return {
@@ -417,7 +497,15 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
         const grant = grants.find((g) => nameOf(g.profiles) === name && g.badge_id === 'joker');
         return grant ? new Date(grant.granted_at).getTime() : null;
       },
-      getFoundingFiftyGrantedAt: (name) => foundingFiftyGrants[name]?.grantedAt ?? null,
+      getFoundingFiftyGrantedAt: (name) => {
+        // Real server joined_at wins for the signed-in member (fixes
+        // "earned" showing on one device and not another) — the local
+        // dict is the only option left for any other author, since this
+        // function only ever takes a display name, never a real id.
+        if (name === displayName && user && foundingFiftyMembers[user.id]) return foundingFiftyMembers[user.id];
+        return foundingFiftyGrants[name]?.grantedAt ?? null;
+      },
+      ensureAuthorAccessKnown,
       getCowChampCount: (name) => {
         if (name === displayName) return cowChampCount;
         return grants.filter((g) => g.badge_id === 'cow_champ' && nameOf(g.profiles) === name).length;
@@ -456,7 +544,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
       },
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [grants, myGrantedIds, foundingFiftyGrants, displayName, completedWorkouts, posts, totalWorkoutsLogged, fullContentAccess, loading, error, user, weekPeriodKey, realAdmin, legacyStartingCount, myBookings, scheduledCurrentWeek]);
+  }, [grants, myGrantedIds, foundingFiftyGrants, foundingFiftyMembers, crewAccessIds, displayName, completedWorkouts, posts, totalWorkoutsLogged, fullContentAccess, loading, error, user, weekPeriodKey, realAdmin, legacyStartingCount, myBookings, scheduledCurrentWeek]);
 
   // Auto-generate the monthly recap on the 1st, once per month — only when
   // the signed-in member is a real admin, since a recap posted under "Doc"

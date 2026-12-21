@@ -42,6 +42,11 @@ async function uploadCommunityMedia(userId: string, media: MediaAttachment): Pro
 export type Comment = {
   id: string;
   author: string;
+  // CHECKPOINT 8 TUNE UP 8, item 10 — the real author's id and photo, so
+  // every viewer sees the same avatar for a given member's comment, not
+  // just whichever device originally rendered it. See POST_SELECT below.
+  authorId: string;
+  authorAvatarUrl: string | null;
   text: string;
   timeLabel: string;
   // Full five-emoji reaction set (migration_018.sql), replacing the old
@@ -56,6 +61,13 @@ export type Comment = {
   // edited after its own first post (never reset back to false). Shown as
   // a small "Edited" label.
   edited?: boolean;
+  // CHECKPOINT 8 TUNE UP 8, item 9 — null for a top-level comment, set to
+  // that top-level comment's own id for a reply. Always the real top-level
+  // ancestor's id, never a second reply's id — both this app's own client
+  // (see PostDetailModal's replyTarget flattening) and the database's own
+  // flatten_comment_reply_depth() trigger (migration_060.sql) enforce one
+  // level only, the same shape Instagram's own replies use.
+  parentCommentId: string | null;
 };
 
 export type WodPostMeta = {
@@ -75,6 +87,8 @@ export type Post = {
   id: string;
   author: string;
   authorId: string;
+  // CHECKPOINT 8 TUNE UP 8, item 10 — see Comment.authorAvatarUrl above.
+  authorAvatarUrl: string | null;
   timeLabel: string;
   createdAt: number;
   title: string;
@@ -142,7 +156,13 @@ type CommunityContextValue = {
   // otherwise — the ❤️ pill is this feed's "like," using the exact same
   // call as every other emoji.
   addReaction: (postId: string, emoji: string) => void;
-  addComment: (postId: string, author: string, text: string, gifUrl?: string) => void;
+  // CHECKPOINT 8 TUNE UP 8, item 9 — parentCommentId, when set, is always
+  // the real top-level ancestor's id (the comment this reply attaches
+  // under), never a second reply's id. PostDetailModal flattens a
+  // reply-to-a-reply to its own top-level ancestor before calling this;
+  // the database's own flatten_comment_reply_depth() trigger enforces the
+  // identical rule server-side too, as defense in depth.
+  addComment: (postId: string, author: string, text: string, gifUrl?: string, parentCommentId?: string) => void;
   updateComment: (postId: string, commentId: string, text: string) => void;
   // Same immediate-removal + shared undo bar shape as deletePost above.
   deleteComment: (postId: string, commentId: string) => void;
@@ -164,11 +184,21 @@ type CommunityContextValue = {
 
 const CommunityContext = createContext<CommunityContextValue | undefined>(undefined);
 
-type ProfileRef = { display_name: string } | { display_name: string }[] | null;
+// CHECKPOINT 8 TUNE UP 8, item 10 — avatar_url added so every viewer gets
+// the real author's own photo from the database directly, never a
+// per-viewer "is this my own post/comment" guess (see PostDetailModal's
+// old `uri={post.author === displayName ? photoUri : undefined}` pattern,
+// which only ever worked for the signed-in member's own content).
+type ProfileRef = { display_name: string; avatar_url: string | null } | { display_name: string; avatar_url: string | null }[] | null;
 
 function nameOf(ref: ProfileRef): string {
   const profile = Array.isArray(ref) ? ref[0] : ref;
   return profile?.display_name?.trim() || 'Member';
+}
+
+function avatarUrlOf(ref: ProfileRef): string | null {
+  const profile = Array.isArray(ref) ? ref[0] : ref;
+  return profile?.avatar_url ?? null;
 }
 
 type ReactionRow = { emoji: string; author_id: string };
@@ -182,6 +212,11 @@ type CommentRow = {
   // EDIT EVERYTHING ROUND, migration_050 — null until the first edit, then
   // set and never cleared again.
   edited_at: string | null;
+  // CHECKPOINT 8 TUNE UP 8, item 9 — already existed in the schema from
+  // day one (never added by a migration); never read into Comment until
+  // now. Null for a top-level comment, set to the real top-level
+  // ancestor's id for a reply.
+  parent_comment_id: string | null;
   profiles: ProfileRef;
   community_comment_reactions: ReactionRow[];
 };
@@ -223,8 +258,13 @@ type PostRow = {
   community_reactions: ReactionRow[];
 };
 
+// CHECKPOINT 8 TUNE UP 8, item 10 — avatar_url added to both the
+// post-author and comment-author profile embeds (was display_name alone),
+// and parent_comment_id added to the comments embed (item 9) — the one
+// shared select string every read in this file goes through, so both
+// fixes land everywhere a post or comment renders at once.
 const POST_SELECT =
-  'id, title, body, category, kind, media_url, media_type, workout_title, workout_notes, workout_results_line, is_pb, pinned, is_weekly_release, created_at, edited_at, author_id, profiles(display_name), community_comments(id, body, created_at, author_id, media_url, edited_at, profiles(display_name), community_comment_reactions(emoji, author_id)), community_reactions(emoji, author_id)';
+  'id, title, body, category, kind, media_url, media_type, workout_title, workout_notes, workout_results_line, is_pb, pinned, is_weekly_release, created_at, edited_at, author_id, profiles(display_name, avatar_url), community_comments(id, body, created_at, author_id, media_url, edited_at, parent_comment_id, profiles(display_name, avatar_url), community_comment_reactions(emoji, author_id)), community_reactions(emoji, author_id)';
 
 function relativeTimeLabel(ms: number): string {
   const diffMs = Date.now() - ms;
@@ -247,12 +287,15 @@ function rowToPost(row: PostRow, userId: string | undefined, lastViewedAt: Recor
       return {
         id: c.id,
         author: nameOf(c.profiles),
+        authorId: c.author_id,
+        authorAvatarUrl: avatarUrlOf(c.profiles),
         text: c.body,
         timeLabel: relativeTimeLabel(new Date(c.created_at).getTime()),
         reactions: commentReactions.reactions,
         myReactions: commentReactions.myReactions,
         mediaUrl: c.media_url ?? null,
         edited: !!c.edited_at,
+        parentCommentId: c.parent_comment_id ?? null,
       };
     });
 
@@ -263,6 +306,7 @@ function rowToPost(row: PostRow, userId: string | undefined, lastViewedAt: Recor
     id: row.id,
     author: nameOf(row.profiles),
     authorId: row.author_id,
+    authorAvatarUrl: avatarUrlOf(row.profiles),
     timeLabel: relativeTimeLabel(createdAt),
     createdAt,
     title: row.title,
@@ -470,7 +514,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
         }
         refetch();
       },
-      addComment: async (postId, _author, text, gifUrl) => {
+      addComment: async (postId, _author, text, gifUrl, parentCommentId) => {
         if (!user) return;
         await supabase.from('community_comments').insert({
           post_id: postId,
@@ -478,6 +522,13 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
           body: text,
           media_url: gifUrl ?? null,
           media_type: gifUrl ? 'gif' : null,
+          // CHECKPOINT 8 TUNE UP 8, item 9 — null for an ordinary top-level
+          // comment. The caller (PostDetailModal) already flattens a
+          // reply-to-a-reply to its own top-level ancestor before this is
+          // ever called; the database's own flatten_comment_reply_depth()
+          // trigger (migration_060.sql) re-enforces the same rule
+          // server-side regardless of what the client sends.
+          parent_comment_id: parentCommentId ?? null,
         });
         refetch();
       },

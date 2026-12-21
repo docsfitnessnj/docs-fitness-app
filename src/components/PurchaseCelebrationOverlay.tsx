@@ -49,6 +49,15 @@ export function PurchaseCelebrationOverlay({ onGetStarted }: Props) {
     // risk the way a React state update would have.
     clearCheckoutRedirectPending();
     onGetStarted?.();
+    // CHECKPOINT 8 TUNE UP 8: calling this unconditionally is safe even
+    // when the Add To Home Screen guide is still showing full screen
+    // underneath this celebration (its own `showFull` state never
+    // changes just because this overlay closes) -- start() itself now
+    // re-checks that same block before ever setting active, so a call
+    // here while the guide is still up is a correct, silent no-op, never
+    // a spotlight painting over a still-visible guide. CommunityScreen's
+    // own mount effect is what actually starts the tour once the guide is
+    // genuinely dismissed afterward, not this call.
     tour.start();
   };
 

@@ -875,43 +875,78 @@
           var vv = window.visualViewport;
           if (!vv) return;
           var nextMode = 'at-rest';
-          // Standalone only -- in ordinary browser tabs the real layout
-          // viewport already resizes for the keyboard and bottom-anchored
-          // UI already reflows with zero help from this file (see
-          // AGENTS.md's "Round 17" writeup for why this round doesn't
-          // also try to fix something that isn't reported broken).
-          if (window.matchMedia('(display-mode: standalone)').matches) {
-            var lvhProbe = document.getElementById('debug-probe-100lvh');
-            var restHeight = lvhProbe ? parseFloat(getComputedStyle(lvhProbe).height) : NaN;
-            // CHECKPOINT 8 TUNE UP 5, item 2 -- a real on-screen keyboard
-            // can only ever open because of a genuinely focused text
-            // field; nothing else in this app can summon one. Requiring
-            // that here is a sanity check on the single visualViewport
-            // height reading above, never a second mechanism of its own:
-            // right after the installed home-screen app wakes from the
-            // background, iOS can briefly report a too-small
-            // visualViewport.height before its own real geometry has
-            // settled (a real, observed iOS quirk, not something this app
-            // controls) -- this function used to trust that one reading
-            // immediately and shrink #root to match it, leaving the
-            // bottom tab bar and the lower half of the screen blank with
-            // nothing focused and no real keyboard anywhere. With no text
-            // field focused at all, a shrink reading can only ever be
-            // that transient glitch, never a real keyboard, so it's never
-            // treated as "keyboard open" in the first place -- the layout
-            // never shrinks to begin with, so there's nothing to recover
-            // from once the correct height is known a tick later. A
-            // genuine keyboard transition is completely unaffected: every
-            // real one already starts from a focused TEXTAREA/INPUT (the
-            // group chat composer, Message Doc, the post composer,
-            // search, the debug overlay's own test field) -- the exact
-            // same check keepFocusedFieldVisible() and every other
-            // real-field check in this file already use.
-            var activeEl = document.activeElement;
-            var hasFocusedField = !!activeEl && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT');
-            if (hasFocusedField && !isNaN(restHeight) && restHeight - vv.height > KEYBOARD_SHELL_SHRINK_THRESHOLD) {
-              nextMode = 'keyboard';
-            }
+          var isStandaloneMode = window.matchMedia('(display-mode: standalone)').matches;
+          // CHECKPOINT 8 TUNE UP 8, item 4 -- this used to be standalone
+          // only, on the theory that "in ordinary browser tabs the real
+          // layout viewport already resizes for the keyboard and bottom-
+          // anchored UI already reflows with zero help from this file" (see
+          // AGENTS.md's own "Round 17" writeup for that original claim). A
+          // real tester's own ordinary-Safari tab proved that claim wrong
+          // for THIS app's own architecture specifically: every bottom-
+          // anchored composer (group chat, Message Doc, the post detail
+          // comment box) sits inside a position: absolute box -- AppModal's
+          // own portal layer, or ScreenOverlay's own absoluteFill -- that is
+          // sized (top: 0, bottom: X) against #root's own box, never
+          // against the real visible viewport directly. #root's own base
+          // rule is 100dvh, which tracks Safari's own collapsing toolbar
+          // correctly but, confirmed directly (and already documented in
+          // AGENTS.md's own "Keyboard regression" writeup for the
+          // standalone case, true here for exactly the same reason), never
+          // shrinks for the on-screen keyboard at all -- only the real
+          // visualViewport does. So in an ordinary tab, #root stays its
+          // full, un-shrunk height the whole time the keyboard is open, any
+          // absolutely-positioned box sized against it stays that same
+          // full height too, and a composer pinned to the bottom of that
+          // tall box ends up sitting well below the keyboard-shrunk visible
+          // area -- hidden behind the keyboard, exactly the reported bug.
+          // The fix: run the identical shrink-detection/shell-resize
+          // mechanism in ordinary tabs too, the only change being which
+          // "rest height" it compares visualViewport.height against.
+          // Standalone has no toolbar at all, so 100lvh (which never
+          // shrinks for the keyboard OR the nonexistent toolbar) is the
+          // right rest value there, unchanged from before. An ordinary tab
+          // DOES have a real, genuinely collapsing toolbar, so the right
+          // rest value there is window.innerHeight -- the layout viewport's
+          // own height, which already correctly tracks the toolbar the
+          // same way 100dvh does, but (confirmed the same way 100dvh is
+          // confirmed above) never shrinks for the keyboard either. Either
+          // way the comparison is the same: "the real visible area is
+          // sitting well below what it would be with no keyboard open."
+          var restHeight = isStandaloneMode
+            ? (function () {
+                var lvhProbe = document.getElementById('debug-probe-100lvh');
+                return lvhProbe ? parseFloat(getComputedStyle(lvhProbe).height) : NaN;
+              })()
+            : window.innerHeight;
+          // CHECKPOINT 8 TUNE UP 5, item 2 -- a real on-screen keyboard
+          // can only ever open because of a genuinely focused text
+          // field; nothing else in this app can summon one. Requiring
+          // that here is a sanity check on the single visualViewport
+          // height reading above, never a second mechanism of its own:
+          // right after the installed home-screen app wakes from the
+          // background, iOS can briefly report a too-small
+          // visualViewport.height before its own real geometry has
+          // settled (a real, observed iOS quirk, not something this app
+          // controls) -- this function used to trust that one reading
+          // immediately and shrink #root to match it, leaving the
+          // bottom tab bar and the lower half of the screen blank with
+          // nothing focused and no real keyboard anywhere. With no text
+          // field focused at all, a shrink reading can only ever be
+          // that transient glitch, never a real keyboard, so it's never
+          // treated as "keyboard open" in the first place -- the layout
+          // never shrinks to begin with, so there's nothing to recover
+          // from once the correct height is known a tick later. A
+          // genuine keyboard transition is completely unaffected: every
+          // real one already starts from a focused TEXTAREA/INPUT (the
+          // group chat composer, Message Doc, the post composer,
+          // search, the debug overlay's own test field) -- the exact
+          // same check keepFocusedFieldVisible() and every other
+          // real-field check in this file already use. This same guard is
+          // exactly as useful in an ordinary tab, for the identical reason.
+          var activeEl = document.activeElement;
+          var hasFocusedField = !!activeEl && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT');
+          if (hasFocusedField && !isNaN(restHeight) && restHeight - vv.height > KEYBOARD_SHELL_SHRINK_THRESHOLD) {
+            nextMode = 'keyboard';
           }
           if (nextMode === 'keyboard') {
             document.documentElement.style.setProperty('--shell-keyboard-height', Math.round(vv.height) + 'px');
@@ -1249,6 +1284,17 @@
       select:focus {
         outline: none;
       }
+      /* CHECKPOINT 8 TUNE UP 8, item 7: the blinking text cursor was the
+         browser's own default (usually black, or whatever the OS theme
+         picks), nowhere near this app's own green. One global rule, the
+         same "react-native-web renders every TextInput as a plain
+         <input>/<textarea>" reasoning the outline rule above already
+         uses -- reaches every text box in the app, present and future,
+         with no per-component edit needed. */
+      input,
+      textarea {
+        caret-color: #076652;
+      }
       /* These styles make the body full-height, tracking Safari's
          collapsing/expanding toolbar instead of a one-time snapshot --
          see "Round 8" above the inline script for the fallback chain. */
@@ -1462,8 +1508,20 @@
          THIS one shared choke point instead -- a single additive source of
          both the flat breathing-room value and the real inset. See
          ScreenOverlay.tsx's `topBasePadding` prop and AGENTS.md. */
+      /* CHECKPOINT 8 TUNE UP 8, item 6 -- this flat value used to be 60,
+         matching every other screen in the shared "+60" id group below.
+         Measured directly against AppTopBar's own real values (bar's own
+         paddingVertical: 10, with its SafeAreaTopFill contributing nothing
+         beyond var(--real-safe-top)) confirmed the real gap Doc and a real
+         device both reported had nothing to do with standalone mode
+         doubling the inset -- 60 is simply much bigger than AppTopBar's own
+         10, in EVERY mode, with real-safe-top held equal on both sides. 10
+         is the corrected value, additive with the real inset exactly like
+         every rule in this file already is, so the mechanism itself (never
+         a second, independently sized box stacking on top of this one) is
+         completely unchanged -- only the number is. */
       #screen-overlay-safe-top-60 {
-        height: calc(60px + var(--real-safe-top, 0px));
+        height: calc(10px + var(--real-safe-top, 0px));
       }
       /* The remaining full-screen layouts below each already carried their
          own flat paddingTop (the ordinary-browser-chrome breathing-room
@@ -1487,9 +1545,18 @@
       #invite-friend-safe-top {
         padding-top: calc(48px + var(--real-safe-top, 0px)) !important;
       }
+      /* CHECKPOINT 8 TUNE UP 8, item 6 -- split out of the shared group
+         below: these three are signed-in secondary screens with a real
+         Community-tab equivalent to match (the same correction as
+         #screen-overlay-safe-top-60 just above, same reasoning, same new
+         value). The pre-signup screens below (sign in, pricing, etc.) have
+         no signed-in main screen to be "much bigger than" at all, so they
+         keep their own original, unchanged 60. */
       #story-locked-safe-top,
       #post-detail-safe-top,
-      #log-results-safe-top,
+      #log-results-safe-top {
+        padding-top: calc(10px + var(--real-safe-top, 0px)) !important;
+      }
       #sign-in-safe-top,
       #pricing-safe-top,
       #in-person-plans-safe-top,
@@ -1520,6 +1587,20 @@
       #add-to-home-screen-banner-wrap {
         top: calc(68px + var(--real-safe-top, 0px)) !important;
       }
+      /* CHECKPOINT 8 TUNE UP 8, item 6 -- an earlier draft of this fix
+         lived here, as a standalone-only override zeroing the flat
+         baseline back to nothing in standalone mode alone. Measuring
+         AppTopBar's own real values directly (see the corrected comments
+         above #screen-overlay-safe-top-60 and the split-out signed-in
+         group) showed the real disparity Doc and a real device both
+         reported exists in ORDINARY mode too, with real-safe-top equal
+         (and often 0) on both sides -- a standalone-only override could
+         never have fixed that half of it, and would have left standalone's
+         own gap reading smaller than Community's own, the opposite kind of
+         wrong. The real, final fix is the plain, unconditional 10 both
+         rules above now use, additive with the real inset in every mode
+         exactly like every other rule in this file -- nothing mode
+         specific needed here at all. */
       /* Pins WelcomeScreen's (and, same reasoning, AboutScreen onboarding
          variant's) root to a real minimum height equal to the same plain
          `100dvh` #root itself now uses (see "Round 8" above), instead of

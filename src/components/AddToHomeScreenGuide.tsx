@@ -133,7 +133,7 @@ function AddToHomeScreenGuideContent({ platform, onDidIt, onRemindLater }: Conte
     >
       <HomeScreenGuideHero />
       <Text style={styles.title}>ADD DOC'S TO YOUR HOME SCREEN</Text>
-      <Text style={styles.why}>Open it with one tap, just like any other app.</Text>
+      <Text style={styles.why}>Read through each step before starting.</Text>
 
       <PlatformSteps platform={platform} />
 
@@ -280,17 +280,17 @@ function IosSafariSteps() {
         <View style={styles.step1Pictures} testID="add-to-home-screen-step1-pictures">
           <SafariBarPicture
             variant="dots"
-            label="See three dots? Tap them."
+            label="If you see three dots like this, tap them."
             testID="add-to-home-screen-step1-picture-dots"
           />
           <SafariBarPicture
             variant="lines"
-            label="See three lines next to the web address? Tap them."
+            label="If you see three lines like this, tap them."
             testID="add-to-home-screen-step1-picture-lines"
           />
           <SafariBarPicture
             variant="share"
-            label="See the Share square? Tap it, then skip to step 3."
+            label="If you see the Share square like this, tap it, then skip to step 3."
             testID="add-to-home-screen-step1-picture-share"
           />
         </View>
@@ -418,11 +418,48 @@ function BarIcon({
   );
 }
 
+// TUNE UP 8: real Safari draws this icon as three horizontal lines
+// aligned on the LEFT, with the bottom line noticeably shorter than the
+// top two -- Ionicons' own "menu-outline" glyph draws an even, centered
+// hamburger instead, which real testers said does not match what they
+// actually see on their own phone. Drawn from three plain bars rather
+// than hunting for an exact-match icon glyph, the same "build it, don't
+// chase a lookalike" approach this file's own phone mockup grid already
+// uses for the hero illustration.
+function ThreeLinesGlyph({ highlighted, testID }: { highlighted?: boolean; testID?: string }) {
+  return (
+    <View style={[styles.safariIconBox, highlighted && styles.safariIconBoxHighlight]} testID={testID}>
+      <View style={styles.threeLinesGlyph}>
+        <View style={styles.threeLinesBar} />
+        <View style={styles.threeLinesBar} />
+        <View style={[styles.threeLinesBar, styles.threeLinesBarShort]} />
+      </View>
+    </View>
+  );
+}
+
+// TUNE UP 8: the real bar with the three dots also carries its own small
+// page icon on the left side of the address pill itself -- a rounded
+// rectangle sitting above two short lines -- which this guide's own
+// picture (a) never showed at all before now, per a real tester's own
+// report of what their phone actually shows there.
+function PageIconGlyph() {
+  return (
+    <View style={styles.pageIconGlyph} testID="add-to-home-screen-step1-page-icon">
+      <View style={styles.pageIconRect} />
+      <View style={styles.pageIconLine} />
+      <View style={styles.pageIconLine} />
+    </View>
+  );
+}
+
 function AddressPill({
   withMenuAndReload,
+  withPageIcon,
   circleTestID,
 }: {
   withMenuAndReload?: boolean;
+  withPageIcon?: boolean;
   circleTestID?: string;
 }) {
   if (withMenuAndReload) {
@@ -431,7 +468,7 @@ function AddressPill({
     // address text lives in, never outside it.
     return (
       <View style={[styles.safariAddressPill, styles.safariAddressPillWide]}>
-        <BarIcon icon="menu-outline" size={16} highlighted testID={circleTestID} />
+        <ThreeLinesGlyph highlighted testID={circleTestID} />
         <View style={styles.safariAddressTextWrap}>
           <Ionicons name="lock-closed-outline" size={10} color={colors.textMuted} />
           <Text style={styles.safariAddressText} numberOfLines={1}>
@@ -444,6 +481,7 @@ function AddressPill({
   }
   return (
     <View style={styles.safariAddressPill}>
+      {withPageIcon && <PageIconGlyph />}
       <Ionicons name="lock-closed-outline" size={10} color={colors.textMuted} />
       <Text style={styles.safariAddressText} numberOfLines={1}>
         {FAKE_ADDRESS}
@@ -467,11 +505,12 @@ function SafariBarPicture({
   return (
     <View style={styles.safariBarCard} testID={testID}>
       {variant === 'dots' && (
-        // a. Back arrow left, the web address in the middle, a "..."
-        // button at the bottom right -- circle the "...".
+        // a. Back arrow left, the web address in the middle (with its own
+        // small page icon on the left, per TUNE UP 8), a "..." button at
+        // the bottom right -- circle the "...".
         <View style={styles.safariBarRow}>
           <BarIcon icon="chevron-back" />
-          <AddressPill />
+          <AddressPill withPageIcon />
           <BarIcon icon="ellipsis-horizontal" highlighted testID={circleTestID} />
         </View>
       )}
@@ -790,6 +829,42 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(229, 184, 11, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  // TUNE UP 8: the real three lines bar icon -- left aligned, the bottom
+  // bar noticeably shorter than the top two, never a centered, even
+  // hamburger shape.
+  threeLinesGlyph: {
+    alignItems: 'flex-start',
+    gap: 3,
+  },
+  threeLinesBar: {
+    width: 14,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: colors.text,
+  },
+  threeLinesBarShort: {
+    width: 8,
+  },
+  // TUNE UP 8: the small page icon the real three dots bar's own address
+  // pill carries on its left side -- a rounded rectangle above two short
+  // lines, stacked.
+  pageIconGlyph: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  pageIconRect: {
+    width: 10,
+    height: 7,
+    borderRadius: 2,
+    borderWidth: 1,
+    borderColor: colors.textMuted,
+  },
+  pageIconLine: {
+    width: 7,
+    height: 1.5,
+    borderRadius: 1,
+    backgroundColor: colors.textMuted,
   },
   safariAddressPill: {
     flex: 1,

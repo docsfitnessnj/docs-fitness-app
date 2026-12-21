@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,6 +13,7 @@ import { renderWeeklyReleaseBody } from './WeeklyReleasePostBody';
 import { Comment, Post, REACTION_EMOJIS, useCommunity } from '../context/CommunityContext';
 import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileContext';
 import { showAlert } from '../lib/alert';
+import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { useFocusRing } from '../lib/useFocusRing';
 import { colors, fonts } from '../theme';
 
@@ -50,17 +51,54 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
   const [commentContentHeight, setCommentContentHeight] = useState(MIN_COMMENT_HEIGHT);
   const [commentGifUrl, setCommentGifUrl] = useState<string | null>(null);
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
+  const [replyTarget, setReplyTarget] = useState<Comment | null>(null);
   const commentFocusRing = useFocusRing();
+  const commentInputRef = useRef<TextInput>(null);
 
   if (!post) return null;
 
   const interactionBlockedNudge = () => showAlert('Join to Participate', 'Sign up to like, comment, and post in the community.');
+
+  // CHECKPOINT 8 TUNE UP 8, item 5 -- scroll so one specific comment sits
+  // fully visible directly above the composer (scrollIntoView on the
+  // comment's own row, aligned to the end/bottom of the ScrollView's own
+  // scroll container, which the composer sits right below). Fired on focus
+  // and again on every keystroke, since the composer's own height can grow
+  // as the member types, which would otherwise push the target comment back
+  // out of view. The delay is slightly longer than the app wide
+  // useScrollFocusedInputIntoView's own 300ms focus-in scroll (App.tsx),
+  // which would otherwise re-center the plain input a moment later and
+  // undo this one's more specific placement.
+  const scrollCommentIntoView = (commentId: string) => {
+    if (typeof document === 'undefined') return;
+    setTimeout(() => {
+      const node = document.getElementById(`post-detail-comment-${commentId}`);
+      if (node && typeof node.scrollIntoView === 'function') {
+        node.scrollIntoView({ block: 'end', behavior: 'smooth' });
+      }
+    }, 350);
+  };
+
+  const mostRecentCommentId = () => (post.comments.length > 0 ? post.comments[post.comments.length - 1].id : null);
 
   const cancelEdit = () => {
     setEditingComment(null);
     setCommentText('');
     setCommentContentHeight(MIN_COMMENT_HEIGHT);
   };
+
+  // Item 9 -- the reply target is whichever comment's own REPLY button was
+  // tapped, top level or already a reply. Passed straight through as the
+  // parent id; the server side flatten_comment_reply_depth() trigger
+  // (migration_060) rewrites it to the real top level ancestor when the
+  // target is itself a reply, so this always lands one level deep.
+  const startReply = (comment: Comment) => {
+    setReplyTarget(comment);
+    commentInputRef.current?.focus();
+    scrollCommentIntoView(comment.id);
+  };
+
+  const cancelReply = () => setReplyTarget(null);
 
   const submitComment = () => {
     if (!canInteract) return interactionBlockedNudge();
@@ -70,10 +108,11 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
       cancelEdit();
       return;
     }
-    addComment(post.id, displayName, commentText.trim(), commentGifUrl ?? undefined);
+    addComment(post.id, displayName, commentText.trim(), commentGifUrl ?? undefined, replyTarget?.id);
     setCommentText('');
     setCommentGifUrl(null);
     setCommentContentHeight(MIN_COMMENT_HEIGHT);
+    setReplyTarget(null);
   };
 
   // EDIT EVERYTHING ROUND, item 4 -- deleteComment is now the shared
@@ -108,11 +147,11 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
           )}
 
           <View style={styles.postHeader}>
-            <Avatar name={post.author} uri={post.author === displayName ? photoUri : undefined} />
+            <Avatar name={post.author} uri={post.authorAvatarUrl ?? undefined} />
             <View style={{ flex: 1 }}>
               <View style={styles.postNameRow}>
                 <Text style={styles.postName}>{post.author}</Text>
-                <PostAuthorBadges author={post.author} />
+                <PostAuthorBadges author={post.author} authorId={post.authorId} />
               </View>
               <View style={styles.postMetaRow}>
                 <Text style={styles.postTime}>{post.timeLabel}</Text>
@@ -185,72 +224,107 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
           </View>
 
           <View style={styles.commentsBlock}>
-            {post.comments.map((comment) => {
-              const ownComment = comment.author === displayName;
-              return (
-                <View key={comment.id} style={styles.commentRow}>
-                  <Avatar name={comment.author} uri={ownComment ? photoUri : undefined} />
-                  <View style={{ flex: 1 }}>
-                    <View style={styles.commentHeaderRow}>
-                      <View style={styles.commentAuthorRow}>
-                        <Text style={styles.commentAuthor}>{comment.author}</Text>
-                        <PostAuthorBadges author={comment.author} />
-                      </View>
-                      {(isAdmin || ownComment) && (
-                        <AppPressable
-                          onPress={() => openCommentMenu(comment)}
-                          hitSlop={8}
-                          testID={`comment-menu-${comment.id}`}
-                        >
-                          <Ionicons name="ellipsis-horizontal" size={14} color={colors.textMuted} />
-                        </AppPressable>
-                      )}
-                    </View>
-                    {!!comment.text && <Text style={styles.commentText}>{comment.text}</Text>}
-                    {!!comment.mediaUrl && (
-                      <LoadingImage
-                        uri={comment.mediaUrl}
-                        style={styles.commentGifImage}
-                        resizeMode="cover"
-                        testID={`comment-gif-${comment.id}`}
-                      />
-                    )}
-                    <View style={styles.commentReactionRow}>
-                      {REACTION_EMOJIS.map((emoji) => {
-                        const mine = comment.myReactions.includes(emoji);
-                        return (
+            {(() => {
+              // Item 9 -- one level deep, like Instagram: every comment
+              // whose own parentCommentId is set renders indented directly
+              // under its real top level parent, in the order it was
+              // posted. A reply to a reply still attaches here, since the
+              // server side flatten_comment_reply_depth() trigger already
+              // rewrote its own parentCommentId to the top level ancestor.
+              const topLevel = post.comments.filter((c) => !c.parentCommentId);
+              const repliesByParent: Record<string, Comment[]> = {};
+              post.comments.forEach((c) => {
+                if (c.parentCommentId) {
+                  (repliesByParent[c.parentCommentId] ??= []).push(c);
+                }
+              });
+
+              const renderRow = (comment: Comment, isReply: boolean) => {
+                const ownComment = comment.author === displayName;
+                return (
+                  <View
+                    key={comment.id}
+                    style={[styles.commentRow, isReply && styles.replyRow]}
+                    nativeID={`post-detail-comment-${comment.id}`}
+                  >
+                    <Avatar name={comment.author} uri={comment.authorAvatarUrl ?? undefined} size={isReply ? 28 : undefined} />
+                    <View style={{ flex: 1 }}>
+                      <View style={styles.commentHeaderRow}>
+                        <View style={styles.commentAuthorRow}>
+                          <Text style={styles.commentAuthor}>{comment.author}</Text>
+                          <PostAuthorBadges author={comment.author} authorId={comment.authorId} />
+                        </View>
+                        {(isAdmin || ownComment) && (
                           <AppPressable
-                            key={emoji}
-                            style={[styles.commentReactionPill, mine && styles.commentReactionPillActive]}
-                            onPress={() => (canInteract ? addCommentReaction(post.id, comment.id, emoji) : interactionBlockedNudge())}
-                            hitSlop={4}
-                            testID={`comment-reaction-${comment.id}-${emoji}`}
+                            onPress={() => openCommentMenu(comment)}
+                            hitSlop={8}
+                            testID={`comment-menu-${comment.id}`}
                           >
-                            <Text style={styles.commentReactionEmoji}>{emoji}</Text>
-                            {comment.reactions[emoji] > 0 && (
-                              <Text style={[styles.commentReactionCount, mine && styles.commentReactionCountActive]}>
-                                {comment.reactions[emoji]}
-                              </Text>
-                            )}
+                            <Ionicons name="ellipsis-horizontal" size={14} color={colors.textMuted} />
                           </AppPressable>
-                        );
-                      })}
-                    </View>
-                    <View style={styles.commentMetaRow}>
-                      <Text style={styles.commentMeta}>{comment.timeLabel}</Text>
-                      {comment.edited && (
-                        <>
-                          <Text style={styles.commentMeta}>·</Text>
-                          <Text style={styles.editedTagSmall} testID={`comment-edited-${comment.id}`}>
-                            EDITED
-                          </Text>
-                        </>
+                        )}
+                      </View>
+                      {!!comment.text && <Text style={styles.commentText}>{comment.text}</Text>}
+                      {!!comment.mediaUrl && (
+                        <LoadingImage
+                          uri={comment.mediaUrl}
+                          style={styles.commentGifImage}
+                          resizeMode="cover"
+                          testID={`comment-gif-${comment.id}`}
+                        />
                       )}
+                      <View style={styles.commentReactionRow}>
+                        {REACTION_EMOJIS.map((emoji) => {
+                          const mine = comment.myReactions.includes(emoji);
+                          return (
+                            <AppPressable
+                              key={emoji}
+                              style={[styles.commentReactionPill, mine && styles.commentReactionPillActive]}
+                              onPress={() => (canInteract ? addCommentReaction(post.id, comment.id, emoji) : interactionBlockedNudge())}
+                              hitSlop={4}
+                              testID={`comment-reaction-${comment.id}-${emoji}`}
+                            >
+                              <Text style={styles.commentReactionEmoji}>{emoji}</Text>
+                              {comment.reactions[emoji] > 0 && (
+                                <Text style={[styles.commentReactionCount, mine && styles.commentReactionCountActive]}>
+                                  {comment.reactions[emoji]}
+                                </Text>
+                              )}
+                            </AppPressable>
+                          );
+                        })}
+                      </View>
+                      <View style={styles.commentMetaRow}>
+                        <Text style={styles.commentMeta}>{comment.timeLabel}</Text>
+                        {comment.edited && (
+                          <>
+                            <Text style={styles.commentMeta}>·</Text>
+                            <Text style={styles.editedTagSmall} testID={`comment-edited-${comment.id}`}>
+                              EDITED
+                            </Text>
+                          </>
+                        )}
+                        <Text style={styles.commentMeta}>·</Text>
+                        <AppPressable
+                          onPress={() => (canInteract ? startReply(comment) : interactionBlockedNudge())}
+                          hitSlop={8}
+                          testID={`comment-reply-${comment.id}`}
+                        >
+                          <Text style={styles.commentReplyButtonText}>REPLY</Text>
+                        </AppPressable>
+                      </View>
                     </View>
                   </View>
-                </View>
-              );
-            })}
+                );
+              };
+
+              return topLevel.map((comment) => (
+                <React.Fragment key={comment.id}>
+                  {renderRow(comment, false)}
+                  {(repliesByParent[comment.id] ?? []).map((reply) => renderRow(reply, true))}
+                </React.Fragment>
+              ));
+            })()}
             {post.comments.length === 0 && <Text style={styles.noComments}>No comments yet. Be the first.</Text>}
           </View>
         </ScrollView>
@@ -261,6 +335,14 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
             <Text style={styles.editingBarText}>Editing comment</Text>
             <AppPressable onPress={cancelEdit} hitSlop={8} testID="cancel-edit-comment">
               <Text style={styles.editingBarCancel}>CANCEL</Text>
+            </AppPressable>
+          </View>
+        )}
+        {replyTarget && !editingComment && (
+          <View style={styles.editingBar} testID="post-detail-reply-banner">
+            <Text style={styles.editingBarText}>Replying to {replyTarget.author}</Text>
+            <AppPressable onPress={cancelReply} hitSlop={8} testID="cancel-reply">
+              <Ionicons name="close" size={14} color={colors.textMuted} />
             </AppPressable>
           </View>
         )}
@@ -298,12 +380,23 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
           </AppPressable>
           <View style={[styles.commentInputPill, { borderColor: commentFocusRing.borderColor }]}>
             <TextInput
+              ref={commentInputRef}
               style={[
                 styles.commentInput,
                 { height: Math.min(MAX_COMMENT_HEIGHT, Math.max(MIN_COMMENT_HEIGHT, commentContentHeight)) },
               ]}
               value={commentText}
-              onChangeText={setCommentText}
+              onChangeText={(v) => {
+                setCommentText(v);
+                syncAutoGrowHeight('post-detail-comment-input-field', MIN_COMMENT_HEIGHT, MAX_COMMENT_HEIGHT, setCommentContentHeight);
+                // Item 5 -- the composer's own height can grow as the member
+                // types, which would otherwise push the target comment back
+                // out of view a moment after it was first scrolled into
+                // place. Re-run the same scroll on every keystroke so it
+                // stays put the whole time the member is typing.
+                const target = replyTarget?.id ?? mostRecentCommentId();
+                if (target) scrollCommentIntoView(target);
+              }}
               onContentSizeChange={(e) => setCommentContentHeight(e.nativeEvent.contentSize.height)}
               placeholder={canInteract ? 'Write a comment...' : 'Sign up to comment'}
               placeholderTextColor={colors.textMuted}
@@ -316,6 +409,8 @@ export function PostDetailModal({ post, onClose, canInteract }: Props) {
               onFocus={() => {
                 commentFocusRing.onFocus();
                 if (!canInteract) interactionBlockedNudge();
+                const target = replyTarget?.id ?? mostRecentCommentId();
+                if (target) scrollCommentIntoView(target);
               }}
               onBlur={commentFocusRing.onBlur}
               nativeID="post-detail-comment-input-field"
@@ -555,6 +650,12 @@ const styles = StyleSheet.create({
     gap: 10,
     marginBottom: 14,
   },
+  // Item 9 -- a reply sits directly under the comment it answers, slightly
+  // indented, matching Instagram's own one-level-deep reply convention.
+  replyRow: {
+    marginLeft: 30,
+    marginTop: -4,
+  },
   commentHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -585,9 +686,10 @@ const styles = StyleSheet.create({
   // Same five-emoji reaction row as the post's own (reactionRow/reactionPill
   // above), scaled down to match the comment's smaller typography —
   // replaces the old single-heart like (never more than decorative; see
-  // migration_018.sql). Applies uniformly to every row in post.comments,
-  // top-level and threaded replies alike (this view has never visually
-  // distinguished them — both render through this same flat map).
+  // migration_018.sql). Applies the same way to every row in post.comments,
+  // top-level and threaded replies alike -- the one difference between the
+  // two (CHECKPOINT 8 TUNE UP 8, item 9) is the replyRow style's own extra
+  // indent, applied only to a row whose own parentCommentId is set.
   commentReactionRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -628,6 +730,12 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontFamily: fonts.label,
     fontSize: 11,
+  },
+  commentReplyButtonText: {
+    color: colors.green,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 11,
+    letterSpacing: 0.3,
   },
   noComments: {
     color: colors.textMuted,
