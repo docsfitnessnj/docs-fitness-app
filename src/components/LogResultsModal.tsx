@@ -72,14 +72,48 @@ export function LogResultsModal({ visible, onClose, dayKey, workoutTitle, dateLa
   // duplicate FULL BODY BASICS 7.0 post: POST TO COMMUNITY was a plain,
   // unconditional insert, with nothing recording "a post for this
   // completion already exists," on every tap, including a second one from
-  // reopening this exact same screen). A deck card's own `dayKey` is
-  // already a permanent, never-reused card id ('A-spade'), so no date is
-  // needed there -- but a WOD's own dayKey ('mon'..'fri') is reused every
-  // single week (wod_completions is a true singleton per (user, day_key),
-  // overwritten weekly), so the real calendar date has to ride along too,
-  // or a brand-new week's own Monday workout would incorrectly overwrite
-  // last week's already-posted one instead of creating its own post.
-  const occurrenceKey = isDeck ? `deck:${dayKey}` : `wod:${dayKey}:${formatDateKey(date)}`;
+  // reopening this exact same screen). A WOD's own dayKey ('mon'..'fri') is
+  // reused every single week (wod_completions is a true singleton per
+  // (user, day_key), overwritten weekly), so the real calendar date has to
+  // ride along too, or a brand-new week's own Monday workout would
+  // incorrectly overwrite last week's already-posted one instead of
+  // creating its own post.
+  //
+  // CHECKPOINT 8 TUNE UP 11, item 2 -- a deck card's own dayKey ('A-spade')
+  // is a permanent, never-reused card id, but that alone turned out not to
+  // be a safe key either: a member can un-complete a deck card and
+  // complete it again on a LATER date, and that second completion is a
+  // genuinely new occurrence that must get its own new post, never
+  // silently overwrite the first one's. The fix mirrors the WOD key's own
+  // shape exactly -- a real calendar date rides along here too. The real
+  // date to use is deckSource.completedAt[dayKey], the already-persisted
+  // completed_at this exact completion was saved under (set the instant
+  // toggleComplete() first marks the card complete, read back here on
+  // every later open/edit of that same completion) -- never the `date`
+  // prop, which is only ever "right now" at this modal's own mount time
+  // and would silently mismatch across a midnight boundary (complete the
+  // card at 11:59pm, reopen later to edit notes and re-post at 12:05am the
+  // next calendar day -- the completion itself never changed, but a
+  // mount-time "now" would read as a different day and wrongly create a
+  // second post). Falls back to `date` only for the one case completedAt
+  // can't cover yet: a brand-new completion, logged and posted in the same
+  // tap, before markCompleteIfNeeded() (called a moment later, inside this
+  // same POST TO COMMUNITY handler below) has had any chance to actually
+  // set it -- at that exact instant `date` (this modal's own mount time)
+  // and the real completed_at toggleComplete() is about to write are, for
+  // all practical purposes, the same moment, so there's nothing for this
+  // fallback to get wrong. Existing, already-posted deck posts that used
+  // the old, dateless 'deck:CARD' key keep working untouched: they simply
+  // no longer match ANY new key this screen can ever produce (every one
+  // now carries a real date), so re-editing one of them can only ever
+  // create a fresh post going forward, never silently corrupt the old
+  // row -- the old post itself is never read, written, or deleted by this
+  // change.
+  const occurrenceKey = isDeck
+    ? `deck:${dayKey}:${formatDateKey(
+        deckSource.completedAt[dayKey] != null ? new Date(deckSource.completedAt[dayKey]) : date
+      )}`
+    : `wod:${dayKey}:${formatDateKey(date)}`;
 
   // Auto-fills as "WORKOUT NAME · DATE" but stays fully editable so the
   // member can append their own note before posting to the community.

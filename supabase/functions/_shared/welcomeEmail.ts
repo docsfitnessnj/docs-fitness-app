@@ -1,6 +1,8 @@
 import {
+  APP_URL,
   BODY_FONT_STACK,
   HEADER_IMAGE_URL_IN,
+  LABEL_FONT_STACK,
   LIGHT,
   renderEmailDocument,
   renderFooterHtml,
@@ -41,15 +43,29 @@ export function pickWelcomeVersion(signupPath: string | null | undefined): Welco
 
 const SUBJECT = "WELCOME TO DOC'S FITNESS";
 
-// Step 1 is byte-identical between both versions — the "put the app on
-// your home screen" instruction doesn't depend on which door a member
-// came through, so it's written once here and shared by both bodies
-// rather than typed out twice.
-const STEP_1_LEAD = '1. PUT THE APP ON YOUR HOME SCREEN.';
+// TUNE UP 11: a link in an email always opens the system browser (Safari
+// on iPhone), never an already-installed home-screen app -- there is no
+// way for an <a href> to target an installed PWA instead of a browser tab,
+// on any platform. Step 1 now says this plainly, and names exactly where
+// tapping OPEN THE APP actually lands (Safari), so a member who has
+// already added the app to their home screen isn't confused when the
+// button opens a browser tab instead of their icon -- that member's own
+// way out is the new icon+text row right below the button (see
+// renderHomeScreenIconRow() further down), not this step.
+//
+// Step 1 is byte-identical across all three versions — the "put the app
+// on your home screen" instruction doesn't depend on which door a member
+// came through, so it's written once here and shared by every body rather
+// than typed out three times. The step NUMBER is no longer baked into this
+// string at all -- renderStepRow() now renders it as its own small gold
+// label line, matching the in-app ADD DOC'S TO YOUR HOME SCREEN guide's
+// own step styling (see AddToHomeScreenGuide.tsx), so the title text below
+// never repeats it.
+const STEP_1_TITLE = 'PUT THE APP ON YOUR HOME SCREEN.';
 const STEP_1_REST =
-  "Open the app in Safari, tap the Share button, then Add to Home Screen. (On Android: Chrome menu, then Add to Home screen.) Now it's one tap away, every day.";
+  "Tap the button below to open Doc's in Safari, then follow the steps on screen. It takes 30 seconds. (On Android: Chrome menu, then Add to Home screen.)";
 
-// Shared closing line, also byte-identical between both versions.
+// Shared closing line, also byte-identical between all three versions.
 const CLOSING_LINE = 'Questions? Just reply to this email. A real person reads it.';
 
 // EMAIL ROUND: the real fix for the FIX ROUND's own finding above isn't
@@ -61,63 +77,115 @@ const CLOSING_LINE = 'Questions? Just reply to this email. A real person reads i
 // completely unchanged, still exactly what a member gets if access never
 // comes within 30 minutes.
 //
-// THE CREW version copy, final, word for word, per the brief.
+// THE CREW version copy, final, word for word, per the brief. TUNE UP 11
+// adds "inside the app" to step 2's own rest line, the one copy change
+// this round's brief asked for here -- step 3 stays byte-identical.
 const CREW = {
   intro:
     "Welcome to the crew. Your training lives in the app now: the workouts, the Challenge of the Week, the leaderboard, and the community board cheering you on.",
-  step2Lead: "2. CHECK TODAY'S WORKOUT.",
-  step2Rest: "It's waiting on the Community screen.",
-  step3Lead: '3. DO IT, THEN POST IT.',
+  step2Title: "CHECK TODAY'S WORKOUT.",
+  step2Rest: "It's waiting on the Community screen inside the app.",
+  step3Title: 'DO IT, THEN POST IT.',
   step3Rest: 'Your first logged workout earns your first badge. Everybody has a Day One.',
 };
 
 // NEUTRAL -- byte-identical to the FIX ROUND's own 'online' copy, the one
 // real promise this version makes being nothing more than "post on the
 // board" and "visit the Challenge/leaderboard," both genuinely true for a
-// real Dockside account with no workouts at all.
+// real Dockside account with no workouts at all. TUNE UP 11 touches only
+// the LAYOUT this copy renders inside, never this copy itself.
 const NEUTRAL = {
   intro:
     "Welcome to the crew. Your training lives in the app now: the Challenge of the Week, the leaderboard, and the community board cheering you on.",
-  step2Lead: '2. OPEN THE COMMUNITY TAB.',
+  step2Title: 'OPEN THE COMMUNITY TAB.',
   step2Rest: 'Everything that comes with your plan is waiting there.',
-  step3Lead: '3. JUMP IN.',
+  step3Title: 'JUMP IN.',
   step3Rest: 'Say hey in the group chat, or post something on the board. Everybody has a Day One.',
 };
 
+// TUNE UP 11 touches only the LAYOUT this copy renders inside, never this
+// copy itself.
 const IN_PERSON = {
   intro:
     "Welcome to Doc's Fitness. The app is your front door to the gym now: book your classes, see the schedule, and hang with the crew on the community board.",
-  step2Lead: '2. BOOK YOUR CLASS.',
+  step2Title: 'BOOK YOUR CLASS.',
   step2Rest: 'The schedule is right on the Community screen. Tap a day, tap SIGN UP.',
-  step3Lead: '3. SHOW UP.',
+  step3Title: 'SHOW UP.',
   step3Rest: "The crew is upstairs at the boathouse. We'll see you there.",
 };
 
-function renderStepRow(opts: { lead: string; rest: string; borderBottom: boolean }): string {
+// TUNE UP 11: a small gold "STEP N" label on its own line, above the
+// existing bold-title-plus-plain-rest paragraph -- matching the style of
+// the in-app ADD DOC'S TO YOUR HOME SCREEN guide's own Step component
+// (AddToHomeScreenGuide.tsx), per the brief's own explicit instruction.
+// Live inline text color, not a hosted image -- this is small TEXT, never
+// a filled background, which is the one shape of live color this house's
+// own Gmail dark-mode investigation (see weeklyReleaseEmail.ts's own top
+// comment, Rounds 58/59/61) found genuinely unsafe on a real device; a
+// small inline text color carries meaningfully lower, though not zero,
+// risk than the live filled button background that history is actually
+// about. Gold reads clearly against both the light-mode white card
+// (LIGHT.cardBg) and the dark-mode near-black card (DARK.cardBg), so no
+// @media override is needed here -- the same fixed-regardless-of-mode
+// treatment the OPEN THE APP button's own hosted bitmap already gets.
+function renderStepRow(opts: { number: number; title: string; rest: string; borderBottom: boolean }): string {
   const border = opts.borderBottom ? `border-bottom:1px solid ${LIGHT.hairline};` : '';
   return `<tr><td style="padding:10px 0;${border}" class="hairline-border">
-<div class="text-strong" style="color:${LIGHT.text};font-size:15px;line-height:22px;font-family:${BODY_FONT_STACK};"><strong>${opts.lead}</strong> ${opts.rest}</div>
+<div style="color:${LIGHT.gold};font-family:${LABEL_FONT_STACK};font-size:12px;letter-spacing:1px;font-weight:700;margin-bottom:2px;">STEP ${opts.number}</div>
+<div class="text-strong" style="color:${LIGHT.text};font-size:15px;line-height:22px;font-family:${BODY_FONT_STACK};"><strong>${opts.title}</strong> ${opts.rest}</div>
 </td></tr>`;
+}
+
+// TUNE UP 11: directly under the OPEN THE APP button, for a member who
+// has already put the app on their home screen -- the button itself still
+// only ever opens Safari (see STEP_1_REST's own comment above), so this
+// row names the one real way back to the installed app: the icon on their
+// own phone. The icon is the exact real file iOS/Android use for the
+// installed app's own icon (public/apple-touch-icon.png, the same asset
+// public/index.html's own <link rel="apple-touch-icon"> already points
+// at), hosted at the live site root the identical way every other image
+// in this shell already is -- never an attachment, never a data URL. The
+// ~22% corner-radius approximation matches the exact ratio this app's own
+// hero mockup (AddToHomeScreenGuide.tsx, CHECKPOINT 2 TUNE UP 2) already
+// uses for this same real, flat, square-cornered file -- iOS/Android apply
+// their own rounded mask at real display time; this CSS radius is purely
+// a preview approximation of that, the same convention already
+// established for this exact asset. Text color is .text-strong (white in
+// dark mode, the app's own near-black in light mode) per the brief's own
+// explicit "white or the email's main text color, not gray" instruction.
+function renderHomeScreenIconRow(): string {
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px 0;">
+<tr>
+<td width="46" valign="top" style="padding-right:12px;">
+<img src="${APP_URL}/apple-touch-icon.png" width="46" height="46" alt="Doc's Fitness app icon" style="display:block;border:0;outline:none;border-radius:10px;" />
+</td>
+<td valign="middle">
+<div class="text-strong" style="color:${LIGHT.text};font-size:14px;line-height:19px;font-family:${BODY_FONT_STACK};"><strong>Already on your home screen?</strong></div>
+<div class="text-strong" style="color:${LIGHT.text};font-size:14px;line-height:19px;font-family:${BODY_FONT_STACK};">Skip the button and tap this icon on your phone.</div>
+</td>
+</tr>
+</table>`;
 }
 
 // EMAIL ROUND: the "YOU'RE IN." headline no longer repeats here -- it now
 // lives in the green header image alone (HEADER_IMAGE_URL_IN), so the
 // body starts with the next line, the intro paragraph, filling the space
 // the headline div used to take.
-function renderBody(copy: { intro: string; step2Lead: string; step2Rest: string; step3Lead: string; step3Rest: string }): string {
+function renderBody(copy: { intro: string; step2Title: string; step2Rest: string; step3Title: string; step3Rest: string }): string {
   const stepsHtml =
-    renderStepRow({ lead: STEP_1_LEAD, rest: STEP_1_REST, borderBottom: true }) +
-    renderStepRow({ lead: copy.step2Lead, rest: copy.step2Rest, borderBottom: true }) +
-    renderStepRow({ lead: copy.step3Lead, rest: copy.step3Rest, borderBottom: false });
+    renderStepRow({ number: 1, title: STEP_1_TITLE, rest: STEP_1_REST, borderBottom: true }) +
+    renderStepRow({ number: 2, title: copy.step2Title, rest: copy.step2Rest, borderBottom: true }) +
+    renderStepRow({ number: 3, title: copy.step3Title, rest: copy.step3Rest, borderBottom: false });
 
   return `<div class="text-strong" style="color:${LIGHT.text};font-size:15px;line-height:22px;margin-top:4px;margin-bottom:18px;font-family:${BODY_FONT_STACK};">${copy.intro}</div>
 <div class="text-strong" style="color:${LIGHT.text};font-size:15px;line-height:22px;margin-bottom:10px;font-family:${BODY_FONT_STACK};">Here's how to start:</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${stepsHtml}</table>
 ${renderOpenAppButtonHtml()}
-<div class="text-muted" style="color:${LIGHT.textMuted};font-size:13px;line-height:19px;margin-top:20px;text-align:center;font-family:${BODY_FONT_STACK};">${CLOSING_LINE}</div>`;
+${renderHomeScreenIconRow()}
+<div class="text-muted" style="color:${LIGHT.textMuted};font-size:13px;line-height:19px;margin-top:4px;text-align:center;font-family:${BODY_FONT_STACK};">${CLOSING_LINE}</div>`;
 }
 
-const COPY_BY_VERSION: Record<WelcomeEmailVersion, { intro: string; step2Lead: string; step2Rest: string; step3Lead: string; step3Rest: string }> = {
+const COPY_BY_VERSION: Record<WelcomeEmailVersion, { intro: string; step2Title: string; step2Rest: string; step3Title: string; step3Rest: string }> = {
   crew: CREW,
   neutral: NEUTRAL,
   in_person: IN_PERSON,
