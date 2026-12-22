@@ -24526,10 +24526,21 @@ async function run() {
       await context.close();
     }
 
-    // Video post: the same half-width sizing (a fixed 16:9 placeholder
-    // shape, since there is no decodable video frame to measure from a
-    // community post -- confirmed directly, no media_width/height column
-    // exists for this table the way group_chat_messages has since Round 81).
+    // Video post whose own video file cannot actually be decoded (a
+    // genuinely real, if rare, case -- not every uploaded video plays
+    // back correctly): VideoThumbnailBox falls back to its own compact,
+    // clearly-labeled tile rather than ever leaving a large empty box.
+    // This check used to carry a stale comment describing a "fixed 16:9
+    // placeholder shape" design that was never actually built -- the real
+    // fallback tile's own width (Math.min(width, 160)) only numerically
+    // happened to match this card's own half-width value by coincidence,
+    // so the check below now also confirms the real "VIDEO" fallback
+    // label text is genuinely present, proving this is exercising the
+    // real fallback path on purpose, not merely agreeing with a width
+    // that looks right by luck. The real, successful video-thumbnail
+    // path (a genuinely decodable video, sized to its own real aspect
+    // ratio, no fallback at all) is covered separately, in the
+    // CHECKPOINT 8 TUNE UP 10 block further below.
     {
       const context = await browser.newContext({ viewport: VIEWPORT });
       const page = await context.newPage();
@@ -24546,10 +24557,15 @@ async function run() {
       const videoCardInnerWidth = videoCardBox ? videoCardBox.width - 32 : null;
       const videoExpectedWidth = videoCardInnerWidth != null ? videoCardInnerWidth * 0.5 : null;
       const videoWidthMatchesHalf = !!(videoMediaBox && videoExpectedWidth != null && Math.abs(videoMediaBox.width - videoExpectedWidth) < 4);
+      const fallbackLabelVisible = await page
+        .getByTestId('post-media-r2-feed-video-post')
+        .getByText('VIDEO', { exact: true })
+        .isVisible()
+        .catch(() => false);
       record(
-        '[feed-media/video-placeholder-half-width] a video post\'s own placeholder box is also sized to about half the card\'s own content width',
-        videoWidthMatchesHalf,
-        JSON.stringify({ videoCardBox, videoMediaBox, videoExpectedWidth })
+        '[feed-media/video-placeholder-half-width] a video post whose file cannot be decoded falls back to its own compact, labeled tile, also sized to about half the card\'s own content width',
+        videoWidthMatchesHalf && fallbackLabelVisible,
+        JSON.stringify({ videoCardBox, videoMediaBox, videoExpectedWidth, fallbackLabelVisible })
       );
       await context.close();
     }
@@ -37342,6 +37358,395 @@ export function planForPriceId(priceId) {
       }
       await context.close();
     }
+  }
+
+  // -------------------------------------------------------------------
+  // CHECKPOINT 8 TUNE UP 10: real issues from an online tester (Casey)
+  // on a real iPhone -- editing a logged workout that's already posted
+  // must update the SAME post, never create a duplicate; a posted
+  // video must show a real thumbnail with a play button on both the
+  // feed and the POST detail screen, never a large empty box; one tap
+  // must always start playback, with the play button shown again
+  // (never a stuck spinner) if playback is ever refused; and logged
+  // results must render exactly as the member typed them, never forced
+  // into cramped, spaceless capitals.
+
+  // Item 1: posting, then editing and re-posting a logged workout's
+  // results, must update the SAME post in place -- never insert a
+  // second, duplicate one. CommunityContext's own upsertWodPost() now
+  // looks up a real existing post by (author_id, kind='wod',
+  // linked_workout_day_key) before ever inserting, reusing the
+  // already-existing, previously-unused community_posts.
+  // linked_workout_day_key column to carry the stable "which exact
+  // completion is this" key LogResultsModal computes. This mock tracks
+  // real inserts and updates against one, single-row, stateful list --
+  // a plain insert-only mock (like several other checks in this file
+  // use) could never tell a genuine duplicate-post bug apart from a
+  // correct in-place update.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+
+    const state = { rows: [], nextId: 1 };
+    await page.route('**/rest/v1/community_posts*', async (route) => {
+      const req = route.request();
+      const method = req.method();
+      const url = new URL(req.url());
+      if (method === 'GET') {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state.rows) });
+        return;
+      }
+      if (method === 'POST') {
+        let body = {};
+        try {
+          body = JSON.parse(req.postData() || '{}');
+        } catch {}
+        const row = {
+          id: `tuneup10-post-${state.nextId++}`,
+          author_id: USER_ID,
+          created_at: new Date().toISOString(),
+          edited_at: null,
+          profiles: { display_name: 'Test Member' },
+          community_comments: [],
+          community_reactions: [],
+          pinned: false,
+          is_weekly_release: false,
+          ...body,
+        };
+        state.rows.push(row);
+        await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify([row]) });
+        return;
+      }
+      if (method === 'PATCH') {
+        let body = {};
+        try {
+          body = JSON.parse(req.postData() || '{}');
+        } catch {}
+        const targetId = (url.searchParams.get('id') || '').replace('eq.', '');
+        const row = state.rows.find((r) => r.id === targetId);
+        if (row) Object.assign(row, body);
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(row ? [row] : []) });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
+    });
+
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisible1 = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisible1) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+
+    await page.getByTestId(`date-strip-cell-${offsetToWeekday(1)}`).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('wod-bar-toggle').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('day-panel-log').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    await page.locator('#log-results-kettlebell-input').fill('16kg').catch(() => {});
+    await page.locator('#log-results-rounds-input').fill('3').catch(() => {});
+    await page.waitForTimeout(200);
+    await page.getByTestId('post-to-community').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByText('POST IT', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(700);
+    const afterFirstPost = { count: state.rows.length, ids: state.rows.map((r) => r.id) };
+
+    // Edit the kettlebell field (reverting POSTED back to POST TO
+    // COMMUNITY, per the already-established Round 36 rule) and post
+    // again -- Casey's own exact repro.
+    await page.locator('#log-results-kettlebell-input').fill('24kg').catch(() => {});
+    await page.waitForTimeout(200);
+    await page.getByTestId('post-to-community').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByText('POST IT', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(700);
+
+    // Edit and re-post a THIRD time, for extra confidence against
+    // duplicates ever accumulating across repeated edits, not just
+    // the very first one.
+    await page.locator('#log-results-kettlebell-input').fill('28kg').catch(() => {});
+    await page.waitForTimeout(200);
+    await page.getByTestId('post-to-community').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByText('POST IT', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(700);
+
+    const finalRowCount = state.rows.length;
+    const finalRow = state.rows[0];
+    const sameId = afterFirstPost.ids.length === 1 && !!finalRow && finalRow.id === afterFirstPost.ids[0];
+    const editedAtSet = !!finalRow && !!finalRow.edited_at;
+    const latestValueReflected = !!finalRow && typeof finalRow.workout_results_line === 'string' && finalRow.workout_results_line.includes('28kg');
+    const occurrenceKeySet = !!finalRow && typeof finalRow.linked_workout_day_key === 'string' && finalRow.linked_workout_day_key.length > 0;
+    record(
+      "[checkpoint8-tuneup10/item1-edit-never-duplicates] posting a logged workout, then editing and re-posting it twice, never creates a second post -- the same post is updated in place every time",
+      afterFirstPost.count === 1 && finalRowCount === 1 && sameId && editedAtSet && latestValueReflected && occurrenceKeySet,
+      JSON.stringify({ afterFirstPost, finalRowCount, finalRow })
+    );
+
+    await context.close();
+  }
+
+  // Items 2 and 4: a genuinely decodable video posted to Community shows
+  // a real thumbnail, sized to its own real shape, with a play button --
+  // never a large empty box -- on both the feed card and the full POST
+  // detail screen; and a kettlebell size typed with real spacing and
+  // casing (never forced through .toUpperCase()) renders exactly as
+  // typed, next to the small RESULTS label, on both screens too. Both
+  // required viewport sizes get their own context and their own
+  // screenshots, matching the brief's own explicit requirement.
+  for (const [label, viewport] of [
+    ['375x667', { width: 375, height: 667 }],
+    ['430x932', { width: 430, height: 932 }],
+  ]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/storage/v1/object/public/community-media/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'video/mp4', body: STORY_H264_FIXTURE })
+    );
+    const tuneup10Post = {
+      id: 'tuneup10-feed-video',
+      title: 'Full Body Basics 7.0',
+      body: '',
+      category: 'Workout',
+      kind: 'wod',
+      media_url: `${BASE}/storage/v1/object/public/community-media/tuneup10-video.mp4`,
+      media_type: 'video',
+      workout_title: 'Full Body Basics 7.0',
+      workout_notes: null,
+      workout_results_line: "RESULTS: 20kg, 16kg, 12kg x 12kg",
+      is_pb: false,
+      pinned: false,
+      created_at: new Date().toISOString(),
+      author_id: USER_ID,
+      profiles: { display_name: 'Test Member' },
+      community_comments: [],
+      community_reactions: [],
+    };
+    await page.route('**/rest/v1/community_posts*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([tuneup10Post]) })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisible2 = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisible2) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+
+    const feedVideo = await page.evaluate(() => {
+      const box = document.querySelector('[data-testid="post-media-tuneup10-feed-video"]');
+      const video = box ? box.querySelector('video') : null;
+      return video ? { readyState: video.readyState, videoWidth: video.videoWidth, videoHeight: video.videoHeight } : null;
+    });
+    const feedMediaBox = await page.getByTestId('post-media-tuneup10-feed-video').boundingBox().catch(() => null);
+    const feedLoadingGone = (await page.getByTestId('post-media-tuneup10-feed-video-loading').count().catch(() => -1)) === 0;
+    const feedFallbackTextAbsent = !(await page
+      .getByTestId('post-media-tuneup10-feed-video')
+      .getByText('VIDEO', { exact: true })
+      .isVisible()
+      .catch(() => false));
+    const feedRatio = feedMediaBox ? feedMediaBox.width / feedMediaBox.height : null;
+    const feedRatioMatchesVideo = !!(feedVideo && feedRatio != null && Math.abs(feedRatio - feedVideo.videoWidth / feedVideo.videoHeight) < 0.1);
+    const feedResultsValueText = await page
+      .getByTestId('post-media-tuneup10-feed-video-results-value')
+      .innerText()
+      .catch(() => '');
+    const feedResultsExactlyAsTyped = feedResultsValueText.trim() === '20kg, 16kg, 12kg x 12kg';
+    const feedResultsLabelVisible = await page
+      .getByTestId('post-card-tuneup10-feed-video')
+      .getByText('RESULTS', { exact: true })
+      .isVisible()
+      .catch(() => false);
+    if (SCREENSHOT_DIR) {
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint8-tuneup10-feed-video-thumbnail-${label}.png`) }).catch(() => {});
+    }
+    record(
+      `[checkpoint8-tuneup10/item2-feed-video-thumbnail-${label}] a real, decodable video posted to Community shows a real thumbnail sized to its own real shape, with no large empty box and no stuck loading state`,
+      !!feedVideo && feedVideo.readyState >= 2 && feedVideo.videoWidth === 640 && feedVideo.videoHeight === 360 && feedLoadingGone && feedFallbackTextAbsent && feedRatioMatchesVideo,
+      JSON.stringify({ feedVideo, feedMediaBox, feedLoadingGone, feedFallbackTextAbsent, feedRatio })
+    );
+    record(
+      `[checkpoint8-tuneup10/item4-readable-results-feed-${label}] the logged results line renders exactly as typed (real casing and spacing) next to the small RESULTS label on the feed card`,
+      feedResultsExactlyAsTyped && feedResultsLabelVisible,
+      JSON.stringify({ feedResultsValueText, feedResultsLabelVisible })
+    );
+
+    // Opening the post detail screen shows the identical real video
+    // thumbnail, at full card width -- never the old large "VIDEO
+    // ATTACHED" box -- and the identical exactly-as-typed results line.
+    await page.getByTestId('post-card-tuneup10-feed-video').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(700);
+    const detailVideo = await page.evaluate(() => {
+      const box = document.querySelector('[data-testid="post-detail-media-video"]');
+      const video = box ? box.querySelector('video') : null;
+      return video ? { readyState: video.readyState, videoWidth: video.videoWidth, videoHeight: video.videoHeight } : null;
+    });
+    const detailMediaBox = await page.getByTestId('post-detail-media-video').boundingBox().catch(() => null);
+    const detailFallbackTextAbsent = !(await page
+      .getByTestId('post-detail-media-video')
+      .getByText('VIDEO', { exact: true })
+      .isVisible()
+      .catch(() => false));
+    const detailOldLabelAbsent = (await page.getByText('VIDEO ATTACHED', { exact: true }).count().catch(() => -1)) === 0;
+    const detailResultsValueText = await page.getByTestId('post-detail-results-value').innerText().catch(() => '');
+    const detailResultsExactlyAsTyped = detailResultsValueText.trim() === '20kg, 16kg, 12kg x 12kg';
+    const detailResultsLabelVisible = await page.getByText('RESULTS', { exact: true }).first().isVisible().catch(() => false);
+    if (SCREENSHOT_DIR) {
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint8-tuneup10-post-detail-video-thumbnail-${label}.png`) }).catch(() => {});
+    }
+    record(
+      `[checkpoint8-tuneup10/item2-post-detail-video-thumbnail-${label}] the same real video shows its own real thumbnail on the POST detail screen too, never the old large "VIDEO ATTACHED" box`,
+      !!detailVideo &&
+        detailVideo.readyState >= 2 &&
+        detailVideo.videoWidth === 640 &&
+        detailVideo.videoHeight === 360 &&
+        detailFallbackTextAbsent &&
+        detailOldLabelAbsent &&
+        !!detailMediaBox &&
+        detailMediaBox.width > 200,
+      JSON.stringify({ detailVideo, detailMediaBox, detailFallbackTextAbsent, detailOldLabelAbsent })
+    );
+    record(
+      `[checkpoint8-tuneup10/item4-readable-results-detail-${label}] the same exactly-as-typed results line renders on the POST detail screen too`,
+      detailResultsExactlyAsTyped && detailResultsLabelVisible,
+      JSON.stringify({ detailResultsValueText, detailResultsLabelVisible })
+    );
+
+    await context.close();
+  }
+
+  // Item 3: one tap always starts the video -- iOS only allows playback
+  // that starts directly, synchronously, inside the real tap, so
+  // play() is now called from a dedicated effect that runs once the
+  // real DOM <video> element already exists, never from an async setup
+  // callback. If playback is ever refused, the play button is shown
+  // again instead of leaving the loading spinner up forever.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page, USER_ID);
+    await page.route('**/storage/v1/object/public/community-media/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'video/mp4', body: STORY_H264_FIXTURE })
+    );
+    const item3Post = {
+      id: 'item3-video-post',
+      title: 'Test',
+      body: 'Testing one-tap play.',
+      category: 'General',
+      kind: 'text',
+      media_url: `${BASE}/storage/v1/object/public/community-media/item3-video.mp4`,
+      media_type: 'video',
+      workout_title: null,
+      workout_notes: null,
+      workout_results_line: null,
+      is_pb: false,
+      pinned: false,
+      created_at: new Date().toISOString(),
+      author_id: USER_ID,
+      profiles: { display_name: 'Test Member' },
+      community_comments: [],
+      community_reactions: [],
+    };
+    await page.route('**/rest/v1/community_posts*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([item3Post]) })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisible3 = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisible3) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+
+    await page.getByTestId('post-card-item3-video-post').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('post-detail-media').click({ timeout: 5000 }).catch(() => {});
+    const stateAt0 = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="media-viewer"] video');
+      return el ? { paused: el.paused, currentTime: el.currentTime, muted: el.muted } : null;
+    });
+    await page.waitForTimeout(600);
+    const stateAt600 = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="media-viewer"] video');
+      return el ? { paused: el.paused, currentTime: el.currentTime, muted: el.muted, readyState: el.readyState } : null;
+    });
+    const oneTapPlayed =
+      !!stateAt0 && !!stateAt600 && stateAt600.paused === false && stateAt600.currentTime > 0 && stateAt600.currentTime >= stateAt0.currentTime && stateAt600.muted === false;
+    record(
+      '[checkpoint8-tuneup10/item3-one-tap-play-success] a single real tap (no second tap) starts real video playback immediately, with real time genuinely advancing and sound on',
+      oneTapPlayed,
+      JSON.stringify({ stateAt0, stateAt600 })
+    );
+    await context.close();
+  }
+
+  // Item 3's failure path: if a real play() attempt is refused (the
+  // exact shape of a real iOS autoplay refusal), the play button shows
+  // again -- the loading spinner must never stay stuck forever.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      HTMLMediaElement.prototype.play = function () {
+        return Promise.reject(new DOMException("play() failed because the user didn't interact with the document first.", 'NotAllowedError'));
+      };
+    });
+    await setupMocks(page, USER_ID);
+    await page.route('**/storage/v1/object/public/community-media/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'video/mp4', body: STORY_H264_FIXTURE })
+    );
+    const item3RefusedPost = {
+      id: 'item3-refused-video-post',
+      title: 'Test',
+      body: 'Testing a refused autoplay.',
+      category: 'General',
+      kind: 'text',
+      media_url: `${BASE}/storage/v1/object/public/community-media/item3-refused-video.mp4`,
+      media_type: 'video',
+      workout_title: null,
+      workout_notes: null,
+      workout_results_line: null,
+      is_pb: false,
+      pinned: false,
+      created_at: new Date().toISOString(),
+      author_id: USER_ID,
+      profiles: { display_name: 'Test Member' },
+      community_comments: [],
+      community_reactions: [],
+    };
+    await page.route('**/rest/v1/community_posts*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([item3RefusedPost]) })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisible4 = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisible4) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+
+    await page.getByTestId('post-card-item3-refused-video-post').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByTestId('post-detail-media').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(1500);
+    const loadingStuckVisible = await page.getByTestId('media-viewer-video-loading').isVisible().catch(() => false);
+    const playButtonFallbackVisible = await page.getByTestId('media-viewer-video-play-button').isVisible().catch(() => false);
+    record(
+      '[checkpoint8-tuneup10/item3-refused-play-shows-button] when a real play() attempt is refused, the play button is shown again instead of leaving the loading spinner up forever',
+      !loadingStuckVisible && playButtonFallbackVisible,
+      JSON.stringify({ loadingStuckVisible, playButtonFallbackVisible })
+    );
+    await context.close();
   }
 
   await browser.close();

@@ -427,13 +427,41 @@ function useUndecodableVideoDetector(videoEl: HTMLVideoElement | null, uri: stri
 type CodecVerdict = 'checking' | 'known-ok' | 'known-undecodable' | 'unknown';
 
 function VideoPane({ uri, posterUri }: { uri: string; posterUri?: string }) {
-  const player = useVideoPlayer(uri, (p) => {
-    p.play();
-  });
+  // CHECKPOINT 8 TUNE UP 10, item 3 -- `useVideoPlayer`'s own setup
+  // callback runs synchronously inside useMemo, during render, strictly
+  // BEFORE VideoView's own child useEffect has mounted the real <video>
+  // element into expo-video's web player (confirmed directly by reading
+  // expo-video's own web source, VideoPlayer.web.js: VideoPlayerWeb.play()
+  // only ever iterates its own, empty-at-this-point _mountedVideos set,
+  // and mountVideoView() is called from VideoView's own effect, never
+  // during setup). A play() call here used to be a silent, permanent
+  // no-op on the very first open -- exactly the real device bug ("the
+  // first tap on a posted video shows a loading spinner forever; a second
+  // tap is needed"): the member's first tap is what opens this viewer at
+  // all, which is the exact moment this broken setup-time play() ran and
+  // silently failed to start anything; only their SECOND tap, landing on
+  // onTapToPlayFullscreen below (a real, fresh user gesture calling the
+  // real DOM element's own play() directly), ever actually started
+  // playback. The fix moves the real play() attempt into this
+  // component's OWN effect, below -- which, as VideoView's parent, runs
+  // after VideoView's own child effect has already mounted the element,
+  // since React always fires a child's effects before its own parent's.
+  // This is the identical, already-proven pattern this house used for
+  // StoryViewer.tsx's own VideoSegment (Round 66/68), confirmed working
+  // there on a real device for the same unmuted web <video> shape.
+  const player = useVideoPlayer(uri);
   const viewRef = useRef<{ nativeRef?: React.RefObject<HTMLVideoElement> } | null>(null);
   const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
   const [codecVerdict, setCodecVerdict] = useState<CodecVerdict>('checking');
   const [hasInteracted, setHasInteracted] = useState(false);
+  // Set only if the real post-mount play() attempt below is genuinely
+  // refused (rare -- a browser setting, an unusual permissions state).
+  // Swaps the loading spinner for a real, visible play button instead of
+  // leaving the member staring at a spinner with nothing to look at --
+  // the existing, always-present onTapToPlayFullscreen catcher underneath
+  // is unchanged and is still what actually starts playback on the tap
+  // this invites.
+  const [autoplayFailed, setAutoplayFailed] = useState(false);
   const isDesktop = useIsDesktop();
   // POLISH ROUND, item 2 -- "no black or white box while it buffers,"
   // for the one real case this viewer could still show one: a video with
@@ -508,6 +536,38 @@ function VideoPane({ uri, posterUri }: { uri: string; posterUri?: string }) {
       if (posterUri) el.poster = posterUri;
     }
   }, [uri, posterUri]);
+
+  // CHECKPOINT 8 TUNE UP 10, item 3 -- the real, post-mount play()
+  // attempt. This component is VideoView's own parent, so this effect
+  // genuinely runs after VideoView's child effect has already called
+  // mountVideoView() on the player, which is what makes calling play()
+  // here actually succeed (see the long comment on the play() removal
+  // above). Reading the real DOM node and calling its own play()
+  // directly, rather than player.play() (which exists only to fan the
+  // call out to every mounted video and, per expo-video's own web
+  // source, discards the real play() Promise entirely with no catch of
+  // its own), is what lets a genuine refusal be detected here at all.
+  useEffect(() => {
+    setAutoplayFailed(false);
+    const el = viewRef.current?.nativeRef?.current ?? null;
+    if (!el) return;
+    let cancelled = false;
+    let result: Promise<void> | undefined;
+    try {
+      result = el.play();
+    } catch {
+      setAutoplayFailed(true);
+      return;
+    }
+    if (result && typeof result.catch === 'function') {
+      result.catch(() => {
+        if (!cancelled) setAutoplayFailed(true);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [uri]);
 
   useEffect(() => {
     setFirstFrameReady(false);
@@ -606,8 +666,20 @@ function VideoPane({ uri, posterUri }: { uri: string; posterUri?: string }) {
             testID="media-viewer-video-tap-fullscreen"
           />
         )}
-        {!posterUri && !firstFrameReady && !cannotPlay && (
+        {!posterUri && !firstFrameReady && !cannotPlay && !autoplayFailed && (
           <MediaLoadingOverlay tone="dark" testID="media-viewer-video-loading" />
+        )}
+        {/* CHECKPOINT 8 TUNE UP 10, item 3 -- "if playback is ever
+            refused, show the play button again instead of an endless
+            spinner." The real tap target is still onTapToPlayFullscreen
+            above (unchanged); this is purely the visible icon that tells
+            the member there's something there to tap, since the catcher
+            itself has never rendered one of its own. pointerEvents="none"
+            so it can never steal the tap meant for that catcher. */}
+        {!isDesktop && autoplayFailed && !hasInteracted && !cannotPlay && (
+          <View style={styles.playButtonFallback} pointerEvents="none" testID="media-viewer-video-play-button">
+            <Ionicons name="play-circle" size={56} color={colors.white} />
+          </View>
         )}
         {cannotPlay && (
           <View style={styles.undecodableBanner} testID="media-viewer-undecodable" pointerEvents="none">
@@ -710,6 +782,15 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 16,
     bottom: 16,
+  },
+  playButtonFallback: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   undecodableBanner: {
     position: 'absolute',

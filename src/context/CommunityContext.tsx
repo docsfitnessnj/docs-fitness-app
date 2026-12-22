@@ -81,6 +81,18 @@ export type WodPostMeta = {
   // because another member's feed has no way to recompute a PB from the
   // poster's own private completion history.
   isPb?: boolean;
+  // CHECKPOINT 8 TUNE UP 10, item 1 — the real identity of this exact
+  // logged occurrence (e.g. "wod:mon:2026-12-22" or "deck:A-spade"), set by
+  // LogResultsModal. addWodResultPost writes it onto the real,
+  // long-unused community_posts.linked_workout_day_key column and, before
+  // ever inserting, checks whether this author already has a post carrying
+  // this same key — if so, that post is updated in place instead of a new
+  // one being created. Fixes a real, confirmed bug: reopening Log Results
+  // for an already-posted workout (to change results, add a photo/video,
+  // etc.) and tapping POST TO COMMUNITY again used to unconditionally
+  // insert a second, separate post, since nothing recorded "a post for
+  // this completion already exists."
+  occurrenceKey?: string;
 };
 
 export type Post = {
@@ -403,6 +415,44 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
       refetch();
     };
 
+    // CHECKPOINT 8 TUNE UP 10, item 1 — find-or-update for a logged-workout-
+    // result post. `occurrenceKey`, when present, identifies the exact
+    // completion this post came from (see WodPostMeta.occurrenceKey above)
+    // and is stored on the already-existing, previously-unused
+    // community_posts.linked_workout_day_key column. A real existing post
+    // for this author carrying that same key is updated in place (same id,
+    // same reactions, same comments, same feed position — created_at is
+    // never touched) rather than a second post being inserted. No
+    // occurrenceKey at all (shouldn't happen from the one real caller,
+    // LogResultsModal, but kept as a safe fallback) just inserts, matching
+    // the behavior this function always had before this fix.
+    const upsertWodPost = async (fields: NewPostFields, occurrenceKey: string | undefined) => {
+      if (!user) return;
+      if (occurrenceKey) {
+        const { data: existing } = await supabase
+          .from('community_posts')
+          .select('id')
+          .eq('author_id', user.id)
+          .eq('kind', 'wod')
+          .eq('linked_workout_day_key', occurrenceKey)
+          .maybeSingle();
+        if (existing?.id) {
+          // body/category/kind are always the same fixed values for a wod
+          // post, so writing them again alongside the fields that actually
+          // change (title, media, workout_notes, workout_results_line,
+          // is_pb) is harmless -- simpler than destructuring them out.
+          await supabase
+            .from('community_posts')
+            .update({ ...fields, edited_at: new Date().toISOString() })
+            .eq('id', existing.id);
+          refetch();
+          return;
+        }
+      }
+      await supabase.from('community_posts').insert({ author_id: user.id, linked_workout_day_key: occurrenceKey ?? null, ...fields });
+      refetch();
+    };
+
     // Shared by every write path below -- uploads a locally-picked (blob:)
     // attachment to real Storage first, and tells the member plainly if
     // that upload itself fails (a real new failure mode this round
@@ -436,18 +486,21 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
       },
       addWodResultPost: async (_author, title, meta, media = null, isPb = false) => {
         const resolved = await resolveMedia(media);
-        await insertPost({
-          title: title.trim() || meta.workoutTitle,
-          body: '',
-          category: 'Workout',
-          kind: 'wod',
-          media_url: resolved?.uri ?? null,
-          media_type: resolved?.type ?? null,
-          workout_title: meta.workoutTitle,
-          workout_notes: meta.notes,
-          workout_results_line: meta.resultsLine ?? null,
-          is_pb: isPb,
-        });
+        await upsertWodPost(
+          {
+            title: title.trim() || meta.workoutTitle,
+            body: '',
+            category: 'Workout',
+            kind: 'wod',
+            media_url: resolved?.uri ?? null,
+            media_type: resolved?.type ?? null,
+            workout_title: meta.workoutTitle,
+            workout_notes: meta.notes,
+            workout_results_line: meta.resultsLine ?? null,
+            is_pb: isPb,
+          },
+          meta.occurrenceKey
+        );
       },
       updateTextPost: async (postId, title, text, media) => {
         if (!user) return;

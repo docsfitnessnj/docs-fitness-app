@@ -9,7 +9,7 @@ import { useCommunity } from '../context/CommunityContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { useDisplayName } from '../context/ProfileContext';
 import { formatResultsLine, useWorkoutLog, WorkoutLog } from '../context/WorkoutLogContext';
-import { formatShortDate, parseMoveRow } from '../data/content';
+import { formatDateKey, formatShortDate, parseMoveRow } from '../data/content';
 import { showAlert } from '../lib/alert';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { useActionCompletion } from '../lib/useActionCompletion';
@@ -64,6 +64,22 @@ export function LogResultsModal({ visible, onClose, dayKey, workoutTitle, dateLa
   };
 
   const log = getLog(dayKey);
+
+  // CHECKPOINT 8 TUNE UP 10, item 1 -- the real identity of this exact
+  // logged occurrence, so CommunityContext.addWodResultPost can find and
+  // update a community post it already created for it instead of always
+  // inserting a brand-new one (the confirmed root cause of Casey's own
+  // duplicate FULL BODY BASICS 7.0 post: POST TO COMMUNITY was a plain,
+  // unconditional insert, with nothing recording "a post for this
+  // completion already exists," on every tap, including a second one from
+  // reopening this exact same screen). A deck card's own `dayKey` is
+  // already a permanent, never-reused card id ('A-spade'), so no date is
+  // needed there -- but a WOD's own dayKey ('mon'..'fri') is reused every
+  // single week (wod_completions is a true singleton per (user, day_key),
+  // overwritten weekly), so the real calendar date has to ride along too,
+  // or a brand-new week's own Monday workout would incorrectly overwrite
+  // last week's already-posted one instead of creating its own post.
+  const occurrenceKey = isDeck ? `deck:${dayKey}` : `wod:${dayKey}:${formatDateKey(date)}`;
 
   // Auto-fills as "WORKOUT NAME · DATE" but stays fully editable so the
   // member can append their own note before posting to the community.
@@ -191,7 +207,7 @@ export function LogResultsModal({ visible, onClose, dayKey, workoutTitle, dateLa
               return addWodResultPost(
                 displayName,
                 title,
-                { workoutTitle, dateLabel, notes: log.notes.trim(), resultsLine: formatResultsLine(log) },
+                { workoutTitle, dateLabel, notes: log.notes.trim(), resultsLine: formatResultsLine(log), occurrenceKey },
                 log.media,
                 isPb
               );
