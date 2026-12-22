@@ -140,6 +140,8 @@ export function DeckCardDetailModal({ card, onClose, isComplete, onToggleComplet
         dateLabel=""
         date={new Date()}
         movements={card.movements}
+        format={card.format}
+        howToText={card.note || undefined}
       />
     </AppModal>
   );

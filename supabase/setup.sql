@@ -1832,7 +1832,13 @@ create table if not exists public.doc_messages (
   media_type text check (media_type in ('image', 'video')),
   voice_url text,
   voice_duration_ms integer,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  -- CHECKPOINT 8 TUNE UP 12 (migration_061.sql): set the moment the
+  -- sender's own later edit genuinely changes `body` — only the original
+  -- sender may ever do this (see "the sender can edit their own message"
+  -- below and enforce_doc_message_edit_rules()). Null for every message
+  -- that has never been edited.
+  edited_at timestamptz
 );
 
 alter table public.doc_messages enable row level security;
@@ -1857,6 +1863,52 @@ create policy "the sender or admin can unsend a message"
   on public.doc_messages for delete
   to authenticated
   using (sender_id = auth.uid() or public.is_admin(auth.uid()));
+
+-- CHECKPOINT 8 TUNE UP 12 (migration_061.sql) — editing, on top of the
+-- unsend above. Only the original sender may ever change their own
+-- message, in either direction (member's own reply, or Doc's own reply as
+-- admin editing their own words) — admin editing a MEMBER's own message is
+-- deliberately never granted here, matching the brief's own scoping
+-- exactly ("Members can only edit or unsend their own messages").
+drop policy if exists "the sender can edit their own message" on public.doc_messages;
+create policy "the sender can edit their own message"
+  on public.doc_messages for update
+  to authenticated
+  using (sender_id = auth.uid())
+  with check (sender_id = auth.uid());
+
+-- Nothing but `body` may ever change via that policy — enforced here, not
+-- just by convention, the same split every other edit-rules trigger in
+-- this schema already uses.
+create or replace function public.enforce_doc_message_edit_rules()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.member_id is distinct from old.member_id
+     or new.sender_id is distinct from old.sender_id
+     or new.media_url is distinct from old.media_url
+     or new.media_type is distinct from old.media_type
+     or new.voice_url is distinct from old.voice_url
+     or new.voice_duration_ms is distinct from old.voice_duration_ms
+     or new.created_at is distinct from old.created_at then
+    raise exception 'That part of a message can never change.';
+  end if;
+
+  if new.body is distinct from old.body then
+    new.edited_at := now();
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists doc_messages_edit_rules on public.doc_messages;
+create trigger doc_messages_edit_rules
+  before update on public.doc_messages
+  for each row execute function public.enforce_doc_message_edit_rules();
 
 -- MESSAGE DOC ROUND (migration_047) -- speeds up both the per-thread
 -- pagination fetch (useDocThread.ts) and the lateral join inside
@@ -2675,7 +2727,13 @@ create table if not exists public.group_chat_messages (
   -- this app) and for any message sent before this column existed --
   -- both fall back to the app's original fixed-square box.
   media_width integer,
-  media_height integer
+  media_height integer,
+  -- CHECKPOINT 8 TUNE UP 12 (migration_061.sql): set the moment the
+  -- sender's own later edit genuinely changes `body` — never touched by a
+  -- soft delete (the `deleted` flip alone), and never settable by anyone
+  -- but the sender (see enforce_group_chat_message_edit_rules() below).
+  -- Null for every message that has never been edited.
+  edited_at timestamptz
 );
 
 create index if not exists group_chat_messages_created_at_idx
@@ -2709,9 +2767,12 @@ create policy "own message or admin can soft delete"
 -- A member can delete their own message; admin can delete any message —
 -- "delete" is always this soft-delete update, never a real DELETE (no
 -- delete policy exists below, so an actual DELETE is rejected outright).
--- Nothing else about a message may ever change, and a deleted message can't
--- be undeleted.
-create or replace function public.enforce_group_chat_message_delete_only()
+-- CHECKPOINT 8 TUNE UP 12 (migration_061.sql) added real editing on top
+-- of that: the sender — never admin, on their own behalf only — may now
+-- also change `body`, stamping edited_at the moment it genuinely does.
+-- Nothing else about a message may ever change, a deleted message can't be
+-- undeleted, and an already-deleted message can't be edited either.
+create or replace function public.enforce_group_chat_message_edit_rules()
 returns trigger
 language plpgsql
 security definer
@@ -2719,16 +2780,25 @@ set search_path = public
 as $$
 begin
   if new.sender_id is distinct from old.sender_id
-     or new.body is distinct from old.body
      or new.media_url is distinct from old.media_url
      or new.media_type is distinct from old.media_type
      or new.thumbnail_url is distinct from old.thumbnail_url
      or new.created_at is distinct from old.created_at then
-    raise exception 'Group chat messages cannot be edited, only deleted.';
+    raise exception 'That part of a group chat message can never change.';
   end if;
 
   if old.deleted and not new.deleted then
     raise exception 'A deleted group chat message cannot be restored.';
+  end if;
+
+  if new.body is distinct from old.body then
+    if old.deleted then
+      raise exception 'A deleted group chat message cannot be edited.';
+    end if;
+    if auth.uid() is distinct from old.sender_id then
+      raise exception 'Only the sender can edit a group chat message.';
+    end if;
+    new.edited_at := now();
   end if;
 
   return new;
@@ -2736,9 +2806,10 @@ end;
 $$;
 
 drop trigger if exists group_chat_messages_delete_only on public.group_chat_messages;
-create trigger group_chat_messages_delete_only
+drop trigger if exists group_chat_messages_edit_rules on public.group_chat_messages;
+create trigger group_chat_messages_edit_rules
   before update on public.group_chat_messages
-  for each row execute function public.enforce_group_chat_message_delete_only();
+  for each row execute function public.enforce_group_chat_message_edit_rules();
 
 -- Reactions: the same 4-emoji set as the Community feed (🤙 shaka, 🔥 fire,
 -- 💪 flex, ❤️ heart — see REACTION_EMOJIS in CommunityContext.tsx). A

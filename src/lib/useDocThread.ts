@@ -301,8 +301,40 @@ export function useDocThread(memberId: string | null, active: boolean) {
     );
   };
 
+  // TUNE UP 12, item 3 -- the sender's own message, edited in place. Only
+  // the sender can ever reach this (checked both here and, as the real
+  // guarantee, by the doc_messages_edit_rules trigger + the brand-new
+  // "the sender can edit their own message" RLS policy, migration_061 --
+  // never admin-on-someone-else's-message, matching the brief exactly).
+  // Optimistic, same shape as sendMessage/unsendMessage above: update the
+  // local copy right away, restore it if the real write fails.
+  const editMessage = (id: string, newBody: string): boolean => {
+    const trimmed = newBody.trim();
+    if (!trimmed) return false;
+    const original = messages.find((m) => m.id === id);
+    if (!original || !user || original.senderId !== user.id) return false;
+    setMessages((prev) => {
+      const next = prev.map((m) => (m.id === id ? { ...m, text: trimmed, editedAt: Date.now() } : m));
+      persist({ messages: next, hasMoreOlder });
+      return next;
+    });
+    supabase
+      .from('doc_messages')
+      .update({ body: trimmed })
+      .eq('id', id)
+      .then(({ error: updateError }) => {
+        if (!updateError) return;
+        setMessages((prev) => {
+          const next = prev.map((m) => (m.id === id ? original : m));
+          persist({ messages: next, hasMoreOlder });
+          return next;
+        });
+      });
+    return true;
+  };
+
   return useMemo(
-    () => ({ loading, loadingOlder, hasMoreOlder, error, messages, sending, sendMessage, unsendMessage, loadOlder }),
+    () => ({ loading, loadingOlder, hasMoreOlder, error, messages, sending, sendMessage, unsendMessage, editMessage, loadOlder }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [loading, loadingOlder, hasMoreOlder, error, messages, sending]
   );

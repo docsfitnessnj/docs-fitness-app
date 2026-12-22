@@ -35,6 +35,7 @@ export function MessagesScreen({ visible, onClose, initialDraft }: Props) {
         messages={thread.messages}
         onSend={thread.sendMessage}
         onUnsend={thread.unsendMessage}
+        onEdit={thread.editMessage}
         initialDraft={initialDraft}
         emptyStateText="Drop your questions here and Doc will get back to you personally."
         loading={thread.loading}

@@ -19,6 +19,7 @@ import { useMediaPicker } from '../lib/useMediaPicker';
 import { useFocusRing } from '../lib/useFocusRing';
 import { useKeyboardVisible } from '../lib/useKeyboardVisible';
 import { showAlert } from '../lib/alert';
+import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { colors, fonts } from '../theme';
 
 // Measured directly off the (unpadded) TextInput's own content box — the
@@ -38,6 +39,10 @@ type Props = {
   messages: DocMessage[];
   onSend: (input: SendMessageInput) => Promise<boolean>;
   onUnsend: (id: string) => void;
+  // TUNE UP 12, item 3 -- edits the message's own text in place (sender
+  // only; useDocThread.ts's editMessage already checks this, and RLS/the
+  // doc_messages_edit_rules trigger, migration_061, enforce it for real).
+  onEdit: (id: string, newBody: string) => boolean;
   // Prefills the draft and surfaces a photo attachment prompt above the
   // input — used by THE JOKER's VERIFY OWNERSHIP flow, which needs Doc to
   // see a photo of the physical deck.
@@ -88,6 +93,7 @@ export function DocThreadView({
   messages,
   onSend,
   onUnsend,
+  onEdit,
   initialDraft,
   emptyStateText,
   loading,
@@ -116,6 +122,9 @@ export function DocThreadView({
   const [isRecording, setIsRecording] = useState(false);
   const [recordedVoice, setRecordedVoice] = useState<VoiceNote | null>(null);
   const [viewerMedia, setViewerMedia] = useState<MediaAttachment | null>(null);
+  // TUNE UP 12, item 3 -- the message currently being re-typed, if any;
+  // send() routes to onEdit instead of onSend while this is set.
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const listRef = useRef<FlatList<DocMessage>>(null);
   const insets = useSafeAreaInsets();
@@ -137,9 +146,23 @@ export function DocThreadView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const cancelEditing = () => {
+    setEditingId(null);
+    setDraft('');
+    setDraftHeight(MIN_INPUT_HEIGHT);
+  };
+
   const send = async () => {
     if (!draft.trim() && !media) return;
     const text = draft.trim();
+    if (editingId) {
+      const id = editingId;
+      setEditingId(null);
+      setDraft('');
+      setDraftHeight(MIN_INPUT_HEIGHT);
+      if (!onEdit(id, text)) showAlert("Couldn't Save", "That edit didn't go through. Check your connection and try again.");
+      return;
+    }
     const mediaToSend = media;
     setDraft('');
     setDraftHeight(MIN_INPUT_HEIGHT);
@@ -158,15 +181,42 @@ export function DocThreadView({
     }
   };
 
-  // EDIT EVERYTHING ROUND, item 3/4 -- onUnsend is now the shared undo-bar
-  // flow (useDocThread.ts, undoToast.ts), so the old nested "Unsend this
-  // message? Cancel/Unsend" confirm step is gone; picking Unsend here
-  // unsends right away, with the undo bar as the only safety net.
-  const openMessageMenu = (id: string) => {
-    showAlert('Message', undefined, [
-      { text: 'Unsend', style: 'destructive', onPress: () => onUnsend(id) },
-      { text: 'Cancel', style: 'cancel' },
-    ]);
+  // TUNE UP 12, item 3 -- the long-press menu, and the existing three-dot
+  // menu (openMenu in DocsGroupChatScreen's own case; here the same
+  // openMessageMenu is reached both ways, see the renderItem onLongPress
+  // below) both land here. Unsend now asks once first, per the brief
+  // ("Unsend message?" / Unsend / Cancel) -- a deliberate step back from
+  // the EDIT EVERYTHING ROUND's own no-confirm-at-all design, kept as a
+  // judgment call: the confirm the brief asks for sits in FRONT of the
+  // exact same undo-toast-backed onUnsend that round already built, so the
+  // safety net underneath is unchanged, only the one extra tap in front of
+  // it is new. Edit only ever shows for the sender's own message -- never
+  // for admin on someone else's, matching "Members can only edit or unsend
+  // their own messages" exactly (admin's own unsend-anyone reach is
+  // untouched below).
+  const openMessageMenu = (message: DocMessage) => {
+    const options: { text: string; style?: 'default' | 'cancel' | 'destructive'; onPress?: () => void }[] = [];
+    if (message.mine) {
+      options.push({
+        text: 'Edit',
+        onPress: () => {
+          setEditingId(message.id);
+          setDraft(message.text);
+        },
+      });
+    }
+    options.push({
+      text: 'Unsend',
+      style: 'destructive',
+      onPress: () => {
+        showAlert('Unsend message?', undefined, [
+          { text: 'Unsend', style: 'destructive', onPress: () => onUnsend(message.id) },
+          { text: 'Cancel', style: 'cancel' },
+        ]);
+      },
+    });
+    options.push({ text: 'Cancel', style: 'cancel' });
+    showAlert('Message', undefined, options);
   };
 
   const startRecording = async () => {
@@ -229,7 +279,7 @@ export function DocThreadView({
   const renderItem = ({ item: message }: { item: DocMessage }) => (
     <AppPressable
       style={[styles.bubble, message.mine ? styles.bubbleMe : styles.bubbleDoc]}
-      onLongPress={() => (message.mine || isAdmin) && openMessageMenu(message.id)}
+      onLongPress={() => (message.mine || isAdmin) && openMessageMenu(message)}
       testID={`message-bubble-${message.id}`}
     >
       {message.media && (
@@ -258,6 +308,11 @@ export function DocThreadView({
         />
       )}
       {message.text.length > 0 && <Text style={[styles.bubbleText, message.mine && styles.bubbleTextMe]}>{message.text}</Text>}
+      {message.editedAt != null && (
+        <Text style={[styles.editedTag, message.mine && styles.editedTagMe]} testID={`message-edited-${message.id}`}>
+          Edited
+        </Text>
+      )}
     </AppPressable>
   );
 
@@ -330,6 +385,15 @@ export function DocThreadView({
       )}
 
       <View nativeID="doc-thread-composer-keyboard-rise" style={[styles.bottomArea, { paddingBottom: inputAreaBottomPadding }]}>
+        {editingId != null && (
+          <View style={styles.editingBanner} testID="editing-message-banner">
+            <Text style={styles.editingBannerText}>Editing message</Text>
+            <AppPressable {...preventBlurOnPress} onPress={cancelEditing} hitSlop={8} testID="editing-message-cancel">
+              <Ionicons name="close" size={16} color={colors.textMuted} />
+            </AppPressable>
+          </View>
+        )}
+
         {photoPromptVisible && (
           <Text style={styles.photoHint} testID="verify-photo-prompt">
             ADD A PHOTO OF YOUR DECK OF WODS
@@ -352,7 +416,7 @@ export function DocThreadView({
               </View>
             )}
             {!sendingMedia && (
-              <AppPressable style={styles.mediaPreviewRemove} onPress={() => setMedia(null)} testID="message-media-remove">
+              <AppPressable {...preventBlurOnPress} style={styles.mediaPreviewRemove} onPress={() => setMedia(null)} testID="message-media-remove">
                 <Ionicons name="close" size={12} color={colors.white} />
               </AppPressable>
             )}
@@ -361,21 +425,21 @@ export function DocThreadView({
 
         {isRecording ? (
           <View style={styles.recordingRow} testID="voice-recording-row">
-            <AppPressable onPress={cancelRecording} hitSlop={8} style={styles.recordingCancelButton} testID="voice-cancel-button">
+            <AppPressable {...preventBlurOnPress} onPress={cancelRecording} hitSlop={8} style={styles.recordingCancelButton} testID="voice-cancel-button">
               <Ionicons name="trash-outline" size={20} color={colors.textMuted} />
             </AppPressable>
             <View style={styles.recordingIndicator}>
               <View style={styles.recordingDot} />
               <Text style={styles.recordingTime}>{formatVoiceClock((recorderState.durationMillis ?? 0) / 1000)}</Text>
             </View>
-            <AppPressable onPress={stopRecording} hitSlop={8} style={styles.sendButton} pressedStyle={styles.sendButtonPressed} testID="voice-stop-button">
+            <AppPressable {...preventBlurOnPress} onPress={stopRecording} hitSlop={8} style={styles.sendButton} pressedStyle={styles.sendButtonPressed} testID="voice-stop-button">
               <Ionicons name="stop" size={18} color={colors.white} />
             </AppPressable>
           </View>
         ) : recordedVoice ? (
           <View style={styles.recordingRow} testID="voice-review-row">
             {!sendingVoice && (
-              <AppPressable onPress={discardRecordedVoice} hitSlop={8} style={styles.recordingCancelButton} testID="voice-review-discard">
+              <AppPressable {...preventBlurOnPress} onPress={discardRecordedVoice} hitSlop={8} style={styles.recordingCancelButton} testID="voice-review-discard">
                 <Ionicons name="trash-outline" size={20} color={colors.textMuted} />
               </AppPressable>
             )}
@@ -384,14 +448,14 @@ export function DocThreadView({
               {sendingVoice && <MediaLoadingOverlay testID="voice-review-sending" size={20} />}
             </View>
             {!sendingVoice && (
-              <AppPressable onPress={sendRecordedVoice} hitSlop={8} style={styles.sendButton} pressedStyle={styles.sendButtonPressed} testID="voice-review-send">
+              <AppPressable {...preventBlurOnPress} onPress={sendRecordedVoice} hitSlop={8} style={styles.sendButton} pressedStyle={styles.sendButtonPressed} testID="voice-review-send">
                 <Ionicons name="send" size={18} color={colors.white} />
               </AppPressable>
             )}
           </View>
         ) : (
           <View style={styles.inputRow}>
-            <AppPressable onPress={pick} hitSlop={8} style={styles.attachButton} testID="attach-media-button">
+            <AppPressable {...preventBlurOnPress} onPress={pick} hitSlop={8} style={styles.attachButton} testID="attach-media-button">
               <Ionicons name="camera-outline" size={20} color={colors.text} />
             </AppPressable>
             <View style={[styles.inputPill, { borderColor: draftFocusRing.borderColor }]}>
@@ -422,11 +486,11 @@ export function DocThreadView({
               />
             </View>
             {hasDraftContent ? (
-              <AppPressable onPress={send} hitSlop={8} style={styles.sendButton} pressedStyle={styles.sendButtonPressed} testID="send-message-button">
+              <AppPressable {...preventBlurOnPress} onPress={send} hitSlop={8} style={styles.sendButton} pressedStyle={styles.sendButtonPressed} testID="send-message-button">
                 <Ionicons name="send" size={18} color={colors.white} />
               </AppPressable>
             ) : (
-              <AppPressable onPress={startRecording} hitSlop={8} style={styles.micButton} testID="voice-note-button">
+              <AppPressable {...preventBlurOnPress} onPress={startRecording} hitSlop={8} style={styles.micButton} testID="voice-note-button">
                 <Ionicons name="mic-outline" size={20} color={colors.text} />
               </AppPressable>
             )}
@@ -542,6 +606,36 @@ const styles = StyleSheet.create({
   },
   bubbleTextMe: {
     color: colors.white,
+  },
+  // TUNE UP 12, item 3 -- a small, quiet tag under an edited message's own
+  // text, matching the group chat's identical treatment.
+  editedTag: {
+    color: colors.textMuted,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  editedTagMe: {
+    color: 'rgba(255,255,255,0.7)',
+  },
+  // TUNE UP 12, item 3 -- the "Editing message" banner above the composer,
+  // shown only while editingId is set; its own cancel X calls
+  // cancelEditing(), which clears both editingId and the draft text.
+  editingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.background,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 8,
+  },
+  editingBannerText: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 12,
+    letterSpacing: 0.5,
   },
   bubbleImage: {
     // A fixed width rather than '100%' — a media-only bubble (no caption)

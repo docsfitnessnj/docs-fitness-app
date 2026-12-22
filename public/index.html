@@ -602,11 +602,30 @@
         window.__lastEditorSession = null;
         var editorSessionLog = [];
         var EDITOR_SESSION_MAX_ENTRIES = 24;
-        function recordEditorSession(trigger) {
-          var el = document.activeElement;
-          if (!el || el.tagName !== 'TEXTAREA') return;
+        // CHECKPOINT 8 TUNE UP 12, item 2 -- recordEditorSession() and
+        // updateLiveEditorState() used to each independently recompute the
+        // exact same expensive geometry (findScrollAncestor's own ancestor
+        // walk, caretRectInTextArea's own hidden-mirror-div creation and
+        // forced layout read, a getBoundingClientRect call, and a
+        // getComputedStyle read) on every single focus of a multiline
+        // composer -- the global capture-phase focusin listener below
+        // calls syncKeyboardShellMode() (which always tail-calls
+        // updateLiveEditorState()) and then immediately calls
+        // recordEditorSession('focus') in the same synchronous turn, so a
+        // member tapping "Say something" was paying for this whole
+        // sequence TWICE before the keyboard even had a chance to animate
+        // open. measureEditorSnapshot() does the real work exactly once
+        // and is cached for the rest of the current synchronous turn (the
+        // cache clears itself on the very next microtask, so a later
+        // focusin, a later 250ms interval tick, or any other call that
+        // isn't back-to-back with this one always gets a genuinely fresh
+        // read, never stale data).
+        var __editorSnapshotCacheEl = null;
+        var __editorSnapshotCache = null;
+        function measureEditorSnapshot(el) {
+          if (__editorSnapshotCacheEl === el && __editorSnapshotCache) return __editorSnapshotCache;
           var scrollParent = findScrollAncestor(el);
-          if (!scrollParent) return;
+          if (!scrollParent) return null;
           var vv = window.visualViewport;
           var caretTop = null;
           if (typeof el.selectionStart === 'number') {
@@ -615,10 +634,7 @@
             var padTop = parseFloat(getComputedStyle(el).paddingTop) || 0;
             caretTop = Math.round(elRect.top + padTop + caret.top - el.scrollTop);
           }
-          pushEditorSessionEntry({
-            at: new Date().toISOString(),
-            trigger: trigger,
-            shellMode: keyboardShellMode,
+          var snapshot = {
             vvHeight: vv ? Math.round(vv.height) : null,
             vvOffsetTop: vv ? Math.round(vv.offsetTop) : null,
             scrollTop: Math.round(scrollParent.scrollTop),
@@ -626,6 +642,33 @@
             clientHeight: scrollParent.clientHeight,
             caretTop: caretTop,
             isUserScrolling: isUserScrolling(),
+          };
+          __editorSnapshotCacheEl = el;
+          __editorSnapshotCache = snapshot;
+          Promise.resolve().then(function () {
+            if (__editorSnapshotCacheEl === el) {
+              __editorSnapshotCacheEl = null;
+              __editorSnapshotCache = null;
+            }
+          });
+          return snapshot;
+        }
+        function recordEditorSession(trigger) {
+          var el = document.activeElement;
+          if (!el || el.tagName !== 'TEXTAREA') return;
+          var snapshot = measureEditorSnapshot(el);
+          if (!snapshot) return;
+          pushEditorSessionEntry({
+            at: new Date().toISOString(),
+            trigger: trigger,
+            shellMode: keyboardShellMode,
+            vvHeight: snapshot.vvHeight,
+            vvOffsetTop: snapshot.vvOffsetTop,
+            scrollTop: snapshot.scrollTop,
+            scrollHeight: snapshot.scrollHeight,
+            clientHeight: snapshot.clientHeight,
+            caretTop: snapshot.caretTop,
+            isUserScrolling: snapshot.isUserScrolling,
           });
         }
         // Round 38, STEP 1 of the brief: a per-drag diagnostic, one
@@ -745,28 +788,20 @@
             window.__liveEditorState = null;
             return;
           }
-          var scrollParent = findScrollAncestor(el);
-          if (!scrollParent) {
+          var snapshot = measureEditorSnapshot(el);
+          if (!snapshot) {
             window.__liveEditorState = null;
             return;
           }
-          var vv = window.visualViewport;
-          var caretTop = null;
-          if (typeof el.selectionStart === 'number') {
-            var caret = caretRectInTextArea(el);
-            var elRect = el.getBoundingClientRect();
-            var padTop = parseFloat(getComputedStyle(el).paddingTop) || 0;
-            caretTop = Math.round(elRect.top + padTop + caret.top - el.scrollTop);
-          }
           window.__liveEditorState = {
             shellMode: keyboardShellMode,
-            vvHeight: vv ? Math.round(vv.height) : null,
-            vvOffsetTop: vv ? Math.round(vv.offsetTop) : null,
-            scrollTop: Math.round(scrollParent.scrollTop),
-            scrollHeight: scrollParent.scrollHeight,
-            clientHeight: scrollParent.clientHeight,
-            caretTop: caretTop,
-            isUserScrolling: isUserScrolling(),
+            vvHeight: snapshot.vvHeight,
+            vvOffsetTop: snapshot.vvOffsetTop,
+            scrollTop: snapshot.scrollTop,
+            scrollHeight: snapshot.scrollHeight,
+            clientHeight: snapshot.clientHeight,
+            caretTop: snapshot.caretTop,
+            isUserScrolling: snapshot.isUserScrolling,
             lastCorrection: window.__lastCorrectionLog,
           };
         }

@@ -7,6 +7,7 @@ import { WorkoutVideoBreakdown } from './WorkoutVideoBreakdown';
 import { MovementLookupList } from './movement/MovementLookupList';
 import { useWorkoutLog } from '../context/WorkoutLogContext';
 import {
+  combineHowToText,
   filterWodNotesForMembers,
   formatFullDate,
   movementAlreadyNumbered,
@@ -291,6 +292,12 @@ export function WeekDayDetail({ day, wodUnlocked }: Props) {
           dateLabel={formatFullDate(day.date)}
           date={day.date}
           movements={wod ? wod.moves : saturdayContent!.movements}
+          format={wod ? wod.format : saturdayContent?.format}
+          howToText={
+            wod
+              ? combineHowToText(wod.formatDescription, wod.notes)
+              : combineHowToText(saturdayContent?.description, saturdayContent?.notes)
+          }
         />
       )}
     </View>

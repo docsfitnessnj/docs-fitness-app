@@ -300,3 +300,16 @@ export function filterWodNotesForMembers(notes: string | undefined): string {
   while (start < lines.length && lines[start].trim() === '') start++;
   return lines.slice(start).join('\n');
 }
+
+// CHECKPOINT 8 TUNE UP 12, item 4 -- LOG RESULTS' own "HOW TO DO IT" row
+// needs the exact same text the live workout screen already shows under
+// that same heading (see DayPanel.tsx/WeekDayDetail.tsx): the format
+// description first, then Doc's own notes with the "Doc's WOD:" label line
+// filtered out, joined with a blank line between them when both exist.
+// Returns '' when there is nothing at all to show, so the row never
+// appears for a workout that genuinely has no how-to text.
+export function combineHowToText(formatDescription: string | undefined, notes: string | undefined): string {
+  const filteredNotes = filterWodNotesForMembers(notes);
+  const parts = [formatDescription?.trim(), filteredNotes.trim()].filter((part): part is string => !!part);
+  return parts.join('\n\n');
+}

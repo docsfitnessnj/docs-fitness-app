@@ -39,6 +39,7 @@ import { useKeyboardVisible } from '../lib/useKeyboardVisible';
 import { useMediaPicker } from '../lib/useMediaPicker';
 import { showAlert } from '../lib/alert';
 import { openMemberships } from '../lib/membershipsModal';
+import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -253,6 +254,7 @@ const MessageRow = React.memo(function MessageRow({
   myName,
   pickerOpen,
   onDelete,
+  onStartEdit,
   onTogglePicker,
   onReact,
   onOpenViewer,
@@ -262,6 +264,11 @@ const MessageRow = React.memo(function MessageRow({
   myName: string;
   pickerOpen: boolean;
   onDelete: (id: string) => void;
+  // TUNE UP 12, item 3 -- opens the composer in edit mode for this exact
+  // message (mine only; useGroupChat.ts's editMessage, and the real
+  // group_chat_messages_edit_rules trigger, migration_061, both enforce
+  // this server side regardless of what this screen offers).
+  onStartEdit: (message: GroupChatMessage) => void;
   onTogglePicker: (id: string) => void;
   onReact: (message: GroupChatMessage, emoji: string) => void;
   onOpenViewer: (message: GroupChatMessage) => void;
@@ -304,15 +311,39 @@ const MessageRow = React.memo(function MessageRow({
   const [photoLoaded, setPhotoLoaded] = useState(false);
   const [thumbLoaded, setThumbLoaded] = useState(false);
 
-  // EDIT EVERYTHING ROUND, item 3/4 -- deleteMessage is now the shared
-  // undo-bar flow (useGroupChat.ts, undoToast.ts), so the old "Delete This
-  // Message? Keep Message/Delete" confirm step is gone; tapping Delete here
-  // deletes right away, with the undo bar as the only safety net.
+  // EDIT EVERYTHING ROUND, item 3/4 -- deleteMessage is the shared
+  // undo-bar flow (useGroupChat.ts, undoToast.ts): Unsend below still
+  // routes to it, with the undo bar as the only safety net underneath.
+  //
+  // TUNE UP 12, item 3 -- Edit and Unsend, the same long-press menu shape
+  // DocThreadView.tsx's own openMessageMenu already established for
+  // Message Doc (this is the identical function, reached here both by a
+  // long-press on the message and by the existing three-dot ellipsis,
+  // see renderItem's onLongPress wiring below). Unsend now asks once
+  // first ("Unsend message?" / Unsend / Cancel), sitting in FRONT of the
+  // existing undo-bar deleteMessage call, never replacing it. Edit only
+  // ever shows for the sender's own message -- never for admin on
+  // someone else's, matching "Members can only edit or unsend their own
+  // messages" exactly; admin's own unsend-anyone reach (canShowMenu =
+  // isMine || canModerate, which already governs whether this menu can
+  // even be reached at all) is untouched.
   const openMenu = () => {
-    showAlert(message.senderName, undefined, [
-      { text: 'Delete', style: 'destructive', onPress: () => onDelete(message.id) },
-      { text: 'Cancel', style: 'cancel' },
-    ]);
+    const buttons: { text: string; style?: 'default' | 'cancel' | 'destructive'; onPress?: () => void }[] = [];
+    if (isMine) {
+      buttons.push({ text: 'Edit', onPress: () => onStartEdit(message) });
+    }
+    buttons.push({
+      text: 'Unsend',
+      style: 'destructive',
+      onPress: () => {
+        showAlert('Unsend message?', undefined, [
+          { text: 'Unsend', style: 'destructive', onPress: () => onDelete(message.id) },
+          { text: 'Cancel', style: 'cancel' },
+        ]);
+      },
+    });
+    buttons.push({ text: 'Cancel', style: 'cancel' });
+    showAlert(message.senderName, undefined, buttons);
   };
 
   return (
@@ -346,7 +377,20 @@ const MessageRow = React.memo(function MessageRow({
         {hasMedia ? (
           <>
             {!!message.text && <Text style={styles.messageText}>{message.text}</Text>}
-            <AppPressable onPress={() => onOpenViewer(message)} testID={`group-chat-message-media-${message.id}`}>
+            {message.editedAt != null && (
+              <Text style={styles.editedTag} testID={`group-chat-message-edited-${message.id}`}>
+                Edited
+              </Text>
+            )}
+            {/* TUNE UP 12, item 3 -- a media message had no long-press of its
+                own before this (only onPress, to open the viewer); this is
+                purely additive, reaching the exact same openMenu the
+                ellipsis and the text-only branch below both already use. */}
+            <AppPressable
+              onPress={() => onOpenViewer(message)}
+              onLongPress={canShowMenu ? openMenu : undefined}
+              testID={`group-chat-message-media-${message.id}`}
+            >
               {message.mediaType === 'video' ? (
                 // The list NEVER loads the actual video file (FIX 3) — only
                 // this lightweight poster frame, captured client-side at
@@ -408,10 +452,19 @@ const MessageRow = React.memo(function MessageRow({
           <>
             <AppPressable
               onPress={() => onTogglePicker(message.id)}
-              onLongPress={() => onTogglePicker(message.id)}
+              // TUNE UP 12, item 3 -- a long-press on your own message (or
+              // any message, for admin) now opens Edit/Unsend instead of
+              // the reaction picker; everyone else's long-press is
+              // unchanged, still toggling the picker exactly as before.
+              onLongPress={() => (canShowMenu ? openMenu() : onTogglePicker(message.id))}
               testID={`group-chat-message-body-${message.id}`}
             >
               {!!message.text && <Text style={styles.messageText}>{message.text}</Text>}
+              {message.editedAt != null && (
+                <Text style={styles.editedTag} testID={`group-chat-message-edited-${message.id}`}>
+                  Edited
+                </Text>
+              )}
             </AppPressable>
             <ActiveReactionRow message={message} onReact={onReact} />
             {pickerOpen && (
@@ -485,10 +538,16 @@ function PinnedPromptEditor({
         testID="group-chat-pinned-prompt-input"
       />
       <View style={styles.promptEditorRow}>
-        <AppPressable style={styles.promptEditorCancel} onPress={onCancel} testID="group-chat-pinned-prompt-cancel">
+        <AppPressable
+          {...preventBlurOnPress}
+          style={styles.promptEditorCancel}
+          onPress={onCancel}
+          testID="group-chat-pinned-prompt-cancel"
+        >
           <Text style={styles.promptEditorCancelText}>CANCEL</Text>
         </AppPressable>
         <AppPressable
+          {...preventBlurOnPress}
           style={styles.promptEditorSave}
           onPress={() => onSave(value.trim())}
           testID="group-chat-pinned-prompt-save"
@@ -515,12 +574,25 @@ function Composer({
   isDesktop,
   onSend,
   onDismissSendError,
+  editingMessage,
+  onCancelEdit,
+  onEditSave,
 }: {
   muted: boolean;
   sendError: string | null;
   isDesktop: boolean;
   onSend: (text: string, media: ViewableMedia | null) => Promise<boolean>;
   onDismissSendError: () => void;
+  // TUNE UP 12, item 3 -- while editingMessage is set, this composer shows
+  // the "Editing message" banner, prefills its own text from the message
+  // being edited, and its own send button calls onEditSave instead of the
+  // normal onSend flow. Mirrors DocThreadView's own editingId/cancelEditing
+  // shape exactly, just owned here by the parent (DocsGroupChatScreen)
+  // rather than by this component, since the long-press menu that starts an
+  // edit lives on MessageRow, a sibling of this component, not inside it.
+  editingMessage: GroupChatMessage | null;
+  onCancelEdit: () => void;
+  onEditSave: (id: string, newBody: string) => boolean;
 }) {
   const [text, setText] = useState('');
   const [media, setMedia] = useState<MediaAttachment | null>(null);
@@ -535,10 +607,42 @@ function Composer({
   // never sends on its own; only this panel's SEND button does.
   const [selectedGifUrl, setSelectedGifUrl] = useState<string | null>(null);
   const focusRing = useFocusRing();
+  const inputRef = useRef<TextInput>(null);
   const { pick } = useMediaPicker((picked) => {
     setMedia(picked);
     onDismissSendError();
   });
+
+  // TUNE UP 12, item 3 -- the moment a long-press's own Edit tap sets
+  // editingMessage (DocsGroupChatScreen's own state, passed down as a
+  // prop), prefill this composer's text with that exact message's current
+  // body and focus the input, same as DocThreadView's own
+  // setEditingId/setDraft pair does inline from its menu handler -- done
+  // here, in an effect, rather than there, because the menu that starts an
+  // edit lives on a sibling component (MessageRow), not this one.
+  useEffect(() => {
+    if (!editingMessage) return;
+    setText(editingMessage.text);
+    syncAutoGrowHeight(
+      'group-chat-input-field',
+      isDesktop ? MIN_INPUT_HEIGHT_DESKTOP : MIN_INPUT_HEIGHT,
+      isDesktop ? MAX_INPUT_HEIGHT_DESKTOP : MAX_INPUT_HEIGHT,
+      setInputContentHeight
+    );
+    inputRef.current?.focus();
+    // editingMessage.id, not the whole object, as the dep -- a Realtime echo
+    // of this exact edit (useGroupChat's own UPDATE listener) replaces the
+    // message object in place with a new reference carrying the same id,
+    // which must never re-trigger this effect and stomp whatever the
+    // member has typed since.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingMessage?.id]);
+
+  const cancelEditing = () => {
+    onCancelEdit();
+    setText('');
+    setInputContentHeight(MIN_INPUT_HEIGHT);
+  };
 
   const closeGifFlow = () => {
     setGifPickerOpen(false);
@@ -564,6 +668,22 @@ function Composer({
 
   const handleSend = async () => {
     if (!canSend) return;
+    // TUNE UP 12, item 3 -- while editing, this button saves the edit in
+    // place instead of sending a new message. onEditSave is synchronous
+    // (useGroupChat's own editMessage applies the optimistic update and
+    // fires the real write itself, matching deleteMessage's own shape) so
+    // there's nothing to await here; a false return (a trimmed-empty body,
+    // or the sender check failing -- it never should, since this composer
+    // only ever enters edit mode via the sender's own long-press) just
+    // leaves the text in place rather than silently clearing it.
+    if (editingMessage) {
+      const id = editingMessage.id;
+      const newBody = text;
+      if (onEditSave(id, newBody)) {
+        cancelEditing();
+      }
+      return;
+    }
     // Optimistic (FIX 2): clear immediately rather than waiting on the
     // send to resolve — the message already appears in the list via
     // useGroupChat's own optimistic update the instant onSend is called.
@@ -594,8 +714,16 @@ function Composer({
 
   return (
     <View style={[styles.composerWrap, isDesktop && styles.composerWrapDesktop]}>
+      {editingMessage != null && (
+        <View style={styles.editingBanner} testID="editing-message-banner">
+          <Text style={styles.editingBannerText}>Editing message</Text>
+          <AppPressable {...preventBlurOnPress} onPress={cancelEditing} hitSlop={8} testID="editing-message-cancel">
+            <Ionicons name="close" size={16} color={colors.textMuted} />
+          </AppPressable>
+        </View>
+      )}
       {sendError && (
-        <AppPressable onPress={onDismissSendError} testID="group-chat-send-error">
+        <AppPressable {...preventBlurOnPress} onPress={onDismissSendError} testID="group-chat-send-error">
           <Text style={styles.sendErrorText}>{sendError}</Text>
         </AppPressable>
       )}
@@ -608,7 +736,12 @@ function Composer({
           ) : (
             <LoadingImage uri={media.uri} style={styles.composerMediaImage} />
           )}
-          <AppPressable style={styles.composerMediaRemove} onPress={() => setMedia(null)} testID="group-chat-remove-photo">
+          <AppPressable
+            {...preventBlurOnPress}
+            style={styles.composerMediaRemove}
+            onPress={() => setMedia(null)}
+            testID="group-chat-remove-photo"
+          >
             <Ionicons name="close" size={12} color={colors.white} />
           </AppPressable>
         </View>
@@ -616,12 +749,23 @@ function Composer({
       {gifPickerOpen &&
         (selectedGifUrl ? (
           <View style={styles.gifSelectedPanel} testID="group-chat-gif-selected">
-            <AppPressable onPress={() => setSelectedGifUrl(null)} hitSlop={8} style={styles.gifBackRow} testID="group-chat-gif-back">
+            <AppPressable
+              {...preventBlurOnPress}
+              onPress={() => setSelectedGifUrl(null)}
+              hitSlop={8}
+              style={styles.gifBackRow}
+              testID="group-chat-gif-back"
+            >
               <Ionicons name="chevron-back" size={16} color={colors.textMuted} />
               <Text style={styles.gifBackText}>BACK TO GIFS</Text>
             </AppPressable>
             <LoadingImage uri={selectedGifUrl} style={styles.gifSelectedImage} resizeMode="contain" />
-            <AppPressable style={styles.gifSelectedSend} onPress={handleSendSelectedGif} testID="group-chat-send-gif">
+            <AppPressable
+              {...preventBlurOnPress}
+              style={styles.gifSelectedSend}
+              onPress={handleSendSelectedGif}
+              testID="group-chat-send-gif"
+            >
               <Text style={styles.gifSelectedSendText}>SEND</Text>
             </AppPressable>
           </View>
@@ -629,10 +773,17 @@ function Composer({
           <GifPicker onClose={closeGifFlow} onSelect={(gif) => setSelectedGifUrl(gif.sendUrl)} />
         ))}
       <View style={styles.composerRow}>
-        <AppPressable onPress={pick} hitSlop={8} style={styles.composerAttach} testID="group-chat-attach-photo">
+        <AppPressable
+          {...preventBlurOnPress}
+          onPress={pick}
+          hitSlop={8}
+          style={styles.composerAttach}
+          testID="group-chat-attach-photo"
+        >
           <Ionicons name="camera-outline" size={20} color={colors.green} />
         </AppPressable>
         <AppPressable
+          {...preventBlurOnPress}
           onPress={() => (gifPickerOpen ? closeGifFlow() : setGifPickerOpen(true))}
           hitSlop={8}
           style={styles.composerAttach}
@@ -648,6 +799,7 @@ function Composer({
           ]}
         >
           <TextInput
+            ref={inputRef}
             style={[
               styles.composerInput,
               isDesktop && styles.composerInputDesktop,
@@ -715,6 +867,7 @@ function Composer({
           />
         </View>
         <AppPressable
+          {...preventBlurOnPress}
           style={[styles.sendButton, !canSend && styles.sendButtonDisabled]}
           pressedStyle={styles.sendButtonPressed}
           onPress={handleSend}
@@ -753,6 +906,11 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
   const [editingPrompt, setEditingPrompt] = useState(false);
   const [pickerMessageId, setPickerMessageId] = useState<string | null>(null);
   const [viewerMedia, setViewerMedia] = useState<ViewableMedia | null>(null);
+  // TUNE UP 12, item 3 -- the message currently being re-typed, if any.
+  // Composer (below) reads this to prefill its own text and show the
+  // "Editing message" banner; its own send button routes to
+  // chat.editMessage instead of the normal send flow while this is set.
+  const [editingMessage, setEditingMessage] = useState<GroupChatMessage | null>(null);
 
   const listRef = useRef<FlatList<ListItem>>(null);
   const insets = useSafeAreaInsets();
@@ -866,6 +1024,7 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
         myName={myName}
         pickerOpen={pickerMessageId === item.message.id}
         onDelete={chat.deleteMessage}
+        onStartEdit={setEditingMessage}
         onTogglePicker={(id) => setPickerMessageId((prev) => (prev === id ? null : id))}
         onReact={(message, emoji) => {
           chat.toggleReaction(message, emoji);
@@ -1038,6 +1197,9 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
             isDesktop={isDesktop}
             onSend={chat.sendMessage}
             onDismissSendError={chat.clearSendError}
+            editingMessage={editingMessage}
+            onCancelEdit={() => setEditingMessage(null)}
+            onEditSave={chat.editMessage}
           />
           {/* insets.bottom above is always 0 on web (react-native-web has no
               OS bridge feeding it) -- this covers the real home-indicator
@@ -1276,6 +1438,18 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 20,
   },
+  // TUNE UP 12, item 3 -- shown only once this message's own edited_at is
+  // set (group_chat_messages_edit_rules trigger, migration_061, stamps it
+  // the moment a real edit lands). No "mine"/"theirs" variant is needed
+  // here, unlike DocThreadView.tsx's own editedTag/editedTagMe pair --
+  // this screen has no left/right bubble distinction at all, every
+  // message sits in the same plain, avatar-on-the-left row.
+  editedTag: {
+    color: colors.textMuted,
+    fontFamily: fonts.label,
+    fontSize: 11,
+    marginTop: 2,
+  },
   // Wraps the photo so the pending-upload overlay (a sibling, not nested
   // inside the Image) has a positioned, correctly-rounded box to anchor
   // and clip against — the video bubble already gets this for free from
@@ -1475,6 +1649,22 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: 12,
     marginBottom: 8,
+  },
+  editingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.background,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 8,
+  },
+  editingBannerText: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 12,
+    letterSpacing: 0.5,
   },
   composerMediaPreview: {
     position: 'relative',
