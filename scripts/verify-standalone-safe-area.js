@@ -37561,7 +37561,7 @@ export function planForPriceId(priceId) {
       .catch(() => '');
     const feedResultsExactlyAsTyped = feedResultsValueText.trim() === '20kg, 16kg, 12kg x 12kg';
     const feedResultsLabelVisible = await page
-      .getByTestId('post-media-tuneup10-feed-video')
+      .getByTestId('post-card-tuneup10-feed-video')
       .getByText('RESULTS', { exact: true })
       .isVisible()
       .catch(() => false);
