@@ -17152,35 +17152,94 @@ async function run() {
     const crewIntroExact = welcomeEmailSrc.includes(
       "Welcome to the crew. Your training lives in the app now: the workouts, the Challenge of the Week, the leaderboard, and the community board cheering you on."
     );
+    // TUNE UP 11: CREW's own step 2 rest line gained the one-word addition
+    // "inside the app" -- the one real copy change this round's own brief
+    // asked for beyond the shared step 1/layout work. Step titles no longer
+    // carry a leading "2. "/"3. " digit-and-period at all, since the step
+    // NUMBER now renders as its own small gold label line (checked
+    // separately below) rather than being baked into the title string.
     const crewStep2And3Exact =
-      welcomeEmailSrc.includes("2. CHECK TODAY'S WORKOUT.") &&
-      welcomeEmailSrc.includes("It's waiting on the Community screen.") &&
-      welcomeEmailSrc.includes('3. DO IT, THEN POST IT.') &&
+      welcomeEmailSrc.includes("CHECK TODAY'S WORKOUT.") &&
+      !welcomeEmailSrc.includes("2. CHECK TODAY'S WORKOUT.") &&
+      welcomeEmailSrc.includes("It's waiting on the Community screen inside the app.") &&
+      welcomeEmailSrc.includes('DO IT, THEN POST IT.') &&
+      !welcomeEmailSrc.includes('3. DO IT, THEN POST IT.') &&
       welcomeEmailSrc.includes('Your first logged workout earns your first badge. Everybody has a Day One.');
     const neutralIntroExact = welcomeEmailSrc.includes(
       "Welcome to the crew. Your training lives in the app now: the Challenge of the Week, the leaderboard, and the community board cheering you on."
     );
+    // NEUTRAL's own copy is untouched by TUNE UP 11 beyond the digit prefix
+    // moving out of the title string -- confirmed by also asserting the old
+    // numbered form is genuinely gone.
     const neutralStep2And3Exact =
-      welcomeEmailSrc.includes('2. OPEN THE COMMUNITY TAB.') &&
+      welcomeEmailSrc.includes('OPEN THE COMMUNITY TAB.') &&
+      !welcomeEmailSrc.includes('2. OPEN THE COMMUNITY TAB.') &&
       welcomeEmailSrc.includes('Everything that comes with your plan is waiting there.') &&
-      welcomeEmailSrc.includes('3. JUMP IN.') &&
+      welcomeEmailSrc.includes('JUMP IN.') &&
+      !welcomeEmailSrc.includes('3. JUMP IN.') &&
       welcomeEmailSrc.includes('Say hey in the group chat, or post something on the board. Everybody has a Day One.');
     const inPersonIntroExact = welcomeEmailSrc.includes(
       "Welcome to Doc's Fitness. The app is your front door to the gym now: book your classes, see the schedule, and hang with the crew on the community board."
     );
+    // IN_PERSON's own copy is untouched by TUNE UP 11 the identical way.
     const inPersonStep2And3Exact =
-      welcomeEmailSrc.includes('2. BOOK YOUR CLASS.') &&
+      welcomeEmailSrc.includes('BOOK YOUR CLASS.') &&
+      !welcomeEmailSrc.includes('2. BOOK YOUR CLASS.') &&
       welcomeEmailSrc.includes('The schedule is right on the Community screen. Tap a day, tap SIGN UP.') &&
-      welcomeEmailSrc.includes('3. SHOW UP.') &&
+      welcomeEmailSrc.includes('SHOW UP.') &&
+      !welcomeEmailSrc.includes('3. SHOW UP.') &&
       welcomeEmailSrc.includes("The crew is upstairs at the boathouse. We'll see you there.");
+    // TUNE UP 11: step 1 is rewritten entirely, shared byte-for-byte across
+    // all three versions -- it now says plainly that the button below opens
+    // Safari (never an already-installed home screen app, which no <a
+    // href> can ever target directly on any platform), since that's the
+    // whole reason the new icon+text row below the button exists at all.
+    // The old "Share button, then Add to Home Screen" sentence is gone
+    // outright, replaced by the new step's own real text; both checked for
+    // directly rather than assuming one implies the other's absence.
     const sharedStep1Exact =
-      welcomeEmailSrc.includes("1. PUT THE APP ON YOUR HOME SCREEN.") &&
+      welcomeEmailSrc.includes('PUT THE APP ON YOUR HOME SCREEN.') &&
+      !welcomeEmailSrc.includes('1. PUT THE APP ON YOUR HOME SCREEN.') &&
       welcomeEmailSrc.includes(
-        "Open the app in Safari, tap the Share button, then Add to Home Screen. (On Android: Chrome menu, then Add to Home screen.) Now it's one tap away, every day."
-      );
+        "Tap the button below to open Doc's in Safari, then follow the steps on screen. It takes 30 seconds. (On Android: Chrome menu, then Add to Home screen.)"
+      ) &&
+      !welcomeEmailSrc.includes('Open the app in Safari, tap the Share button, then Add to Home Screen.');
     const sharedClosingExact = welcomeEmailSrc.includes('Questions? Just reply to this email. A real person reads it.');
     const sharedHeadingExact = welcomeEmailSrc.includes("YOU'RE IN.");
     const sharedHowToStartExact = welcomeEmailSrc.includes("Here's how to start:");
+    // TUNE UP 11: the step number itself now renders as its own small gold
+    // ("STEP ${opts.number}") label line above the bold-title-plus-rest
+    // paragraph, matching the in-app ADD DOC'S TO YOUR HOME SCREEN guide's
+    // own step styling, per the brief's own explicit instruction -- checked
+    // directly against the real template literal and color reference
+    // inside renderStepRow(), not merely inferred from the digit-stripped
+    // title strings above.
+    const goldStepLabelExact =
+      welcomeEmailSrc.includes('function renderStepRow(') &&
+      welcomeEmailSrc.includes('STEP ${opts.number}') &&
+      welcomeEmailSrc.includes('color:${LIGHT.gold}');
+    const goldStepLabelCalledWithRightNumbers =
+      welcomeEmailSrc.includes('renderStepRow({ number: 1,') &&
+      welcomeEmailSrc.includes('renderStepRow({ number: 2,') &&
+      welcomeEmailSrc.includes('renderStepRow({ number: 3,');
+    // TUNE UP 11: directly under the (completely unchanged) OPEN THE APP
+    // button, a new row with the real, hosted app icon on the left (never
+    // an attachment or a data URL -- a live https URL built from the exact
+    // same APP_URL every other hosted image in this shell already uses)
+    // and the brief's own exact two lines of text on the right, in the
+    // shell's existing .text-strong class (white in dark mode, near-black
+    // in light mode -- never gray, per the brief's own explicit color
+    // rule).
+    const iconRowFunctionExact =
+      welcomeEmailSrc.includes('function renderHomeScreenIconRow(') &&
+      welcomeEmailSrc.includes('${APP_URL}/apple-touch-icon.png') &&
+      welcomeEmailSrc.includes('Already on your home screen?') &&
+      welcomeEmailSrc.includes('Skip the button and tap this icon on your phone.') &&
+      welcomeEmailSrc.includes('border-radius:10px') &&
+      welcomeEmailSrc.includes('width="46" height="46"') &&
+      welcomeEmailSrc.includes('class="text-strong"');
+    const iconRowCalledAfterButton =
+      /renderOpenAppButtonHtml\(\)\}\s*\n\s*\$\{renderHomeScreenIconRow\(\)\}/.test(welcomeEmailSrc);
     // crewIntroExact and neutralIntroExact are each real substring
     // presence checks against genuinely different text (CREW's intro
     // includes "the workouts," immediately before "the Challenge of the
@@ -17188,7 +17247,7 @@ async function run() {
     // two copy objects are actually distinct, not a coincidence worth a
     // separate assertion.
     record(
-      "[email/welcome/copy-verbatim] the exact subject and all three bodies' copy strings (CREW, NEUTRAL, IN PERSON) are present verbatim in welcomeEmail.ts, word for word, not rewritten",
+      "[email/welcome/copy-verbatim] the exact subject and all three bodies' copy strings (CREW, NEUTRAL, IN PERSON) are present verbatim in welcomeEmail.ts, word for word, not rewritten, and the new TUNE UP 11 gold step labels plus home-screen icon row both genuinely shipped",
       subjectExact &&
         crewIntroExact &&
         crewStep2And3Exact &&
@@ -17199,7 +17258,11 @@ async function run() {
         sharedStep1Exact &&
         sharedClosingExact &&
         sharedHeadingExact &&
-        sharedHowToStartExact,
+        sharedHowToStartExact &&
+        goldStepLabelExact &&
+        goldStepLabelCalledWithRightNumbers &&
+        iconRowFunctionExact &&
+        iconRowCalledAfterButton,
       JSON.stringify({
         subjectExact,
         crewIntroExact,
@@ -17212,6 +17275,10 @@ async function run() {
         sharedClosingExact,
         sharedHeadingExact,
         sharedHowToStartExact,
+        goldStepLabelExact,
+        goldStepLabelCalledWithRightNumbers,
+        iconRowFunctionExact,
+        iconRowCalledAfterButton,
       })
     );
 
@@ -37745,6 +37812,374 @@ export function planForPriceId(priceId) {
       '[checkpoint8-tuneup10/item3-refused-play-shows-button] when a real play() attempt is refused, the play button is shown again instead of leaving the loading spinner up forever',
       !loadingStuckVisible && playButtonFallbackVisible,
       JSON.stringify({ loadingStuckVisible, playButtonFallbackVisible })
+    );
+    await context.close();
+  }
+
+  {
+    // CHECKPOINT 8 TUNE UP 11, item 2 -- a Deck of WODs card's own post key
+    // must carry a real calendar date, the same way the weekly workout
+    // key already does (Round 125's own upsertWodPost() is completely
+    // untouched here -- it is a plain, exact-string lookup against
+    // linked_workout_day_key, so the whole fix lives in how
+    // LogResultsModal.tsx builds that key for the deck path). This drives
+    // the real app end to end through the real deck flow, with a real
+    // stateful community_posts mock, and reads the real key/value the app
+    // actually sent, rather than re-deriving the fix's own logic a second
+    // time to check itself.
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    const DATE_A = new Date('2027-02-08T18:00:00.000Z');
+    await page.clock.setFixedTime(DATE_A);
+    await setupMocks(page, USER_ID);
+    const deckKeyState = { rows: [], nextId: 1 };
+    await page.route('**/rest/v1/community_posts*', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (req.method() === 'POST') {
+        let body = {};
+        try {
+          body = JSON.parse(req.postData() || '{}');
+        } catch {}
+        const row = {
+          id: `deck-key-post-${deckKeyState.nextId++}`,
+          title: body.title ?? '',
+          body: body.body ?? '',
+          category: body.category ?? 'Workout',
+          kind: body.kind ?? 'wod',
+          media_url: body.media_url ?? null,
+          media_type: body.media_type ?? null,
+          workout_title: body.workout_title ?? null,
+          workout_notes: body.workout_notes ?? null,
+          workout_results_line: body.workout_results_line ?? null,
+          linked_workout_day_key: body.linked_workout_day_key ?? null,
+          is_pb: body.is_pb ?? false,
+          pinned: false,
+          created_at: new Date().toISOString(),
+          edited_at: null,
+          author_id: USER_ID,
+          profiles: { display_name: 'Test Member' },
+          community_comments: [],
+          community_reactions: [],
+        };
+        deckKeyState.rows.push(row);
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify([row]) });
+      }
+      if (req.method() === 'PATCH') {
+        const idParam = url.searchParams.get('id');
+        const id = idParam ? idParam.replace('eq.', '') : null;
+        let body = {};
+        try {
+          body = JSON.parse(req.postData() || '{}');
+        } catch {}
+        const row = deckKeyState.rows.find((r) => r.id === id);
+        if (row) Object.assign(row, body);
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(row ? [row] : []) });
+      }
+      if (req.method() === 'GET') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(deckKeyState.rows) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    });
+    // A real, stateful deck_completions mock -- the real root cause of this
+    // block's own earlier failures, found by directly reproducing the
+    // clock-jump scenario and screenshotting it: DeckProgressContext's own
+    // fetch effect is keyed on [authReady, user], the exact same dependency
+    // every other member-state context already shares, and a 2-real-day
+    // clock jump genuinely triggers Supabase's own session/token refresh,
+    // which changes that `user` object's identity and legitimately re-fires
+    // every one of those effects, DeckProgressContext included -- correct,
+    // intentional behavior a real device would show too after real time
+    // passes. Without a stateful mock here, that real refetch asked an
+    // unmocked deck_completions table, fell through to this file's own
+    // generic empty-array fallback, and silently wiped the very completion
+    // Step 1 just created, which is what made Step 2b/3 below fail -- a gap
+    // in this test's own mock, never a bug in the app. This mock persists
+    // exactly what the real app's own upsert/update/delete calls send, so a
+    // refetch mid-test reads back the same real state a live backend would.
+    const deckCompletionsState = { rows: [] };
+    await page.route('**/rest/v1/deck_completions*', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (req.method() === 'GET') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(deckCompletionsState.rows) });
+      }
+      if (req.method() === 'POST') {
+        let body = {};
+        try {
+          body = JSON.parse(req.postData() || '{}');
+        } catch {}
+        const cardId = body.card_id;
+        const row = {
+          card_id: cardId,
+          rounds: body.rounds ?? null,
+          reps: body.reps ?? null,
+          time_taken: body.time_taken ?? null,
+          kettlebell_kg: body.kettlebell_kg ?? null,
+          notes: body.notes ?? null,
+          media_url: body.media_url ?? null,
+          media_type: body.media_type ?? null,
+          is_pb: body.is_pb ?? false,
+          edited_at: body.edited_at ?? null,
+          completed_at: body.completed_at ?? new Date().toISOString(),
+        };
+        const existingIdx = deckCompletionsState.rows.findIndex((r) => r.card_id === cardId);
+        if (existingIdx >= 0) deckCompletionsState.rows[existingIdx] = row;
+        else deckCompletionsState.rows.push(row);
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify([row]) });
+      }
+      if (req.method() === 'PATCH') {
+        const cardIdParam = url.searchParams.get('card_id');
+        const cardId = cardIdParam ? cardIdParam.replace('eq.', '') : null;
+        let body = {};
+        try {
+          body = JSON.parse(req.postData() || '{}');
+        } catch {}
+        const idx = deckCompletionsState.rows.findIndex((r) => r.card_id === cardId);
+        if (idx >= 0) Object.assign(deckCompletionsState.rows[idx], body);
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(idx >= 0 ? [deckCompletionsState.rows[idx]] : []) });
+      }
+      if (req.method() === 'DELETE') {
+        const cardIdParam = url.searchParams.get('card_id');
+        const cardId = cardIdParam ? cardIdParam.replace('eq.', '') : null;
+        deckCompletionsState.rows = deckCompletionsState.rows.filter((r) => r.card_id !== cardId);
+        return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    });
+    // Same badge-grant infinite-upsert gap documented elsewhere in this file
+    // (search [search-deep-link/*]): a persistently nonzero deck_completions
+    // row makes BadgeContext try to grant "day one doug" on every render
+    // until badge_grants reflects it -- answer it directly, the same way,
+    // so the long clock-jump test below never floods the network with it.
+    await page.route('**/rest/v1/badge_grants*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ user_id: USER_ID, badge_id: 'day_one_doug', period_key: '', granted_at: new Date().toISOString(), profiles: { display_name: 'Test Member' } }]),
+      })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleDk = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleDk) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+
+    const openSpadeCardDk = async () => {
+      await page.getByRole('tab', { name: /THE DECK/i }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.getByText('BROWSE DECK', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.getByTestId('browse-card-A-spade').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+    };
+    const dismissDeckUpsellIfShownDk = async () => {
+      await page.waitForTimeout(300);
+      const upsellVisible = await page.getByTestId('deck-upsell-dismiss').isVisible().catch(() => false);
+      if (upsellVisible) {
+        await page.getByTestId('deck-upsell-dismiss').click({ timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(300);
+      }
+    };
+    const dismissShareCardIfShownDk = async () => {
+      await page.waitForTimeout(300);
+      const shareCardVisible = await page.getByTestId('completion-share-card-close').isVisible().catch(() => false);
+      if (shareCardVisible) {
+        await page.getByTestId('completion-share-card-close').click({ timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(300);
+      }
+    };
+    const postDeckResultDk = async (timeValue) => {
+      await page.locator('#log-results-time-input').fill(timeValue).catch(() => {});
+      await page.getByTestId('post-to-community').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      await page.getByText('POST IT', { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(1200);
+    };
+
+    // Step 1: the very first completion + post, under DATE_A.
+    await openSpadeCardDk();
+    await page.getByTestId('deck-card-log-results').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await postDeckResultDk('10:00');
+    await dismissDeckUpsellIfShownDk();
+    const rowsAfterFirstPost = deckKeyState.rows.length;
+    const keyAfterFirstPost = deckKeyState.rows[0]?.linked_workout_day_key ?? null;
+    const valueAfterFirstPost = deckKeyState.rows[0]?.workout_results_line ?? null;
+    const idAfterFirstPost = deckKeyState.rows[0]?.id ?? null;
+
+    // Step 2: edit the SAME completion's results and repost, with no date
+    // change and no un-complete at all, inside the SAME still-open modal.
+    // This must update the one existing post in place, never create a
+    // second one.
+    await postDeckResultDk('10:05');
+    const rowsAfterEdit = deckKeyState.rows.length;
+    const keyAfterEdit = deckKeyState.rows[0]?.linked_workout_day_key ?? null;
+    const valueAfterEdit = deckKeyState.rows[0]?.workout_results_line ?? null;
+    const idAfterEdit = deckKeyState.rows[0]?.id ?? null;
+    record(
+      '[checkpoint8-tuneup11/item2-same-completion-edit-updates-in-place] editing and reposting the SAME deck completion, with no date change, stays at one post and updates it in place',
+      rowsAfterFirstPost === 1 &&
+        rowsAfterEdit === 1 &&
+        idAfterEdit === idAfterFirstPost &&
+        keyAfterEdit === keyAfterFirstPost &&
+        typeof keyAfterFirstPost === 'string' &&
+        keyAfterFirstPost.startsWith('deck:A-spade:') &&
+        valueAfterEdit !== valueAfterFirstPost,
+      JSON.stringify({ rowsAfterFirstPost, rowsAfterEdit, idAfterFirstPost, idAfterEdit, keyAfterFirstPost, keyAfterEdit, valueAfterFirstPost, valueAfterEdit })
+    );
+    await page.getByTestId('close-log-results').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('deck-card-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    // Step 2b: reopen the modal fresh at a genuinely LATER wall-clock
+    // moment (two real days later -- far enough to change the local
+    // calendar date under any real timezone), WITHOUT un-completing the
+    // card. The real completion never changed, so the key must still be
+    // driven by the real, already-persisted completedAt, never by this
+    // later mount time -- proving the fix reads the real completion
+    // timestamp rather than "right now."
+    const DATE_A2 = new Date(DATE_A.getTime() + 2 * 24 * 60 * 60 * 1000);
+    await page.clock.setFixedTime(DATE_A2);
+    // A discontinuous, multi-day clock jump like this one can leave an
+    // in-flight, JS-driven Animated.timing() sequence permanently stuck --
+    // BrowseCard's own card-flip animation (started under the OLD frozen
+    // clock, on the very first, not-yet-completed click) reads Date.now()
+    // for its own elapsed-time math, and once its second leg's start time
+    // gets pinned to the same frozen, just-jumped instant, that leg's own
+    // elapsed time reads 0 forever, since nothing advances the clock again
+    // -- confirmed directly with a standalone repro: the card's own real
+    // rendered width collapses to exactly 0 right after this exact jump,
+    // and recovers the instant one more small clock nudge lets that stuck
+    // leg observe a real, nonzero elapsed delta. The same CHECKPOINT 7
+    // technique already established for an Animated.timing-driven panel
+    // under a frozen clock applies here: let one real frame see the jump,
+    // then nudge the clock forward again so the stuck leg can settle.
+    await page.waitForTimeout(50);
+    await page.clock.setFixedTime(new Date(DATE_A2.getTime() + 500));
+    await page.waitForTimeout(400);
+    await openSpadeCardDk();
+    await page.getByTestId('deck-card-log-results').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await postDeckResultDk('10:10');
+    const rowsAfterRemount = deckKeyState.rows.length;
+    const keyAfterRemount = deckKeyState.rows[0]?.linked_workout_day_key ?? null;
+    const valueAfterRemount = deckKeyState.rows[0]?.workout_results_line ?? null;
+    record(
+      '[checkpoint8-tuneup11/item2-remount-same-completion-still-updates-in-place] reopening the SAME still-complete card two real days later, with no un-complete, still finds and updates the one existing post -- the key is driven by the real completion date, not by when the screen happens to be reopened',
+      rowsAfterRemount === 1 &&
+        keyAfterRemount === keyAfterEdit &&
+        valueAfterRemount !== valueAfterEdit,
+      JSON.stringify({ rowsAfterRemount, keyAfterEdit, keyAfterRemount, valueAfterEdit, valueAfterRemount })
+    );
+    await page.getByTestId('close-log-results').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('deck-card-close').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+
+    // Step 3: un-complete the card, advance the clock to a genuinely new,
+    // far-later date, then complete and post again. This real second
+    // completion must create a brand-new, separate post, never overwrite
+    // the first one's content.
+    await openSpadeCardDk();
+    await page.getByTestId('deck-card-complete-toggle').click({ timeout: 5000 }).catch(() => {});
+    // Un-completing a deck card routes through the shared EDIT EVERYTHING
+    // ROUND undo bar (src/lib/undoToast.ts) -- a real, opaque pill that sits
+    // low on screen for a 6 second auto-commit window and genuinely covers
+    // the log-results modal's own POST TO COMMUNITY button once it reopens
+    // (confirmed directly via elementFromPoint: the click lands on
+    // "undo-toast", not the real button underneath it). Wait for the toast
+    // to clear on its own commit timer -- never tap its own UNDO button,
+    // which would literally restore the completion we just removed -- so
+    // the click below lands on the real button, not the toast.
+    await page.getByTestId('undo-toast').waitFor({ state: 'hidden', timeout: 7000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const DATE_B = new Date(DATE_A.getTime() + 40 * 24 * 60 * 60 * 1000);
+    await page.clock.setFixedTime(DATE_B);
+    await page.getByTestId('deck-card-log-results').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await postDeckResultDk('9:30');
+    await dismissDeckUpsellIfShownDk();
+    await page.getByTestId('close-log-results').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await dismissShareCardIfShownDk();
+    const rowsAfterSecondCompletion = deckKeyState.rows.length;
+    const keyAfterSecondCompletion = deckKeyState.rows[1]?.linked_workout_day_key ?? null;
+    const firstRowUntouched = deckKeyState.rows[0]?.workout_results_line === valueAfterRemount;
+    record(
+      '[checkpoint8-tuneup11/item2-different-date-creates-new-post] completing and posting the same deck card again on a genuinely new, far-later date creates a brand new, separate post, and never overwrites the first one',
+      rowsAfterSecondCompletion === 2 &&
+        typeof keyAfterSecondCompletion === 'string' &&
+        keyAfterSecondCompletion.startsWith('deck:A-spade:') &&
+        keyAfterSecondCompletion !== keyAfterRemount &&
+        firstRowUntouched,
+      JSON.stringify({
+        rowsAfterSecondCompletion,
+        keyAfterRemount,
+        keyAfterSecondCompletion,
+        firstRowUntouched,
+        rows: deckKeyState.rows.map((r) => ({ id: r.id, key: r.linked_workout_day_key, value: r.workout_results_line })),
+      })
+    );
+    await context.close();
+  }
+
+  {
+    // CHECKPOINT 8 TUNE UP 11, item 2 -- a post created before this fix
+    // shipped, carrying the OLD, dateless "deck:CARD" key, must still read
+    // and render completely normally. The fix never reads, writes, or
+    // deletes a row of this old shape at all -- it only changes what key a
+    // brand-new completion is saved under going forward -- so this is a
+    // pure backward-compatibility render check, with zero error of any
+    // kind, never an expectation that re-editing one of these old rows
+    // will auto-match it (a deliberate choice, see the AGENTS.md entry for
+    // this round).
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    const oldKeyPageErrors = [];
+    page.on('pageerror', (e) => oldKeyPageErrors.push(String(e)));
+    await setupMocks(page, USER_ID);
+    const oldKeyedPost = {
+      id: 'pre-fix-deck-post',
+      title: 'Jen Loves Counting',
+      body: '',
+      category: 'Workout',
+      kind: 'wod',
+      media_url: null,
+      media_type: null,
+      workout_title: 'Jen Loves Counting',
+      workout_notes: null,
+      workout_results_line: 'RESULTS: 24kg, 10 rounds',
+      linked_workout_day_key: 'deck:A-spade',
+      is_pb: false,
+      pinned: false,
+      created_at: new Date().toISOString(),
+      edited_at: null,
+      author_id: USER_ID,
+      profiles: { display_name: 'Test Member' },
+      community_comments: [],
+      community_reactions: [],
+    };
+    await page.route('**/rest/v1/community_posts*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([oldKeyedPost]) })
+    );
+    await seedSignedInSession(page, USER_ID);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    const nudgeVisibleOld = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    if (nudgeVisibleOld) {
+      await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+    const oldPostCardVisible = await page.getByTestId('post-card-pre-fix-deck-post').isVisible().catch(() => false);
+    record(
+      '[checkpoint8-tuneup11/item2-old-dateless-key-still-renders] a pre-fix post carrying the old, dateless deck key still reads and renders with zero errors',
+      oldPostCardVisible && oldKeyPageErrors.length === 0,
+      JSON.stringify({ oldPostCardVisible, pageErrors: oldKeyPageErrors })
     );
     await context.close();
   }
