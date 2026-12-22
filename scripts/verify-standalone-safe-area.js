@@ -37877,7 +37877,21 @@ export function planForPriceId(priceId) {
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(row ? [row] : []) });
       }
       if (req.method() === 'GET') {
-        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(deckKeyState.rows) });
+        // upsertWodPost() looks up an existing post by author_id + kind='wod'
+        // + an exact linked_workout_day_key match, via .maybeSingle() -- a
+        // mock that ignores this filter and always hands back every seeded
+        // row would make that lookup "find" the wrong post regardless of
+        // which real key the app actually sent, silently hiding exactly the
+        // bug this block exists to catch (an update to the old post instead
+        // of a genuine new one). Honor the real filter the app's own query
+        // sends, the same way Postgres/PostgREST actually would.
+        const keyFilter = url.searchParams.get('linked_workout_day_key');
+        let rows = deckKeyState.rows;
+        if (keyFilter) {
+          const wanted = keyFilter.replace('eq.', '');
+          rows = rows.filter((r) => r.linked_workout_day_key === wanted);
+        }
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
     });
