@@ -9,6 +9,7 @@ import { LoadingImage } from './LoadingImage';
 import { MediaLoadingOverlay } from './MediaLoadingOverlay';
 import { MediaViewer } from './MediaViewer';
 import { SafeAreaBottomFill } from './SafeAreaBottomFill';
+import { VideoThumbnailBox } from './VideoThumbnailBox';
 import { VoiceNotePlayer } from './VoiceNotePlayer';
 import { DocMessage, SendMessageInput, VoiceNote } from '../lib/docsInboxCache';
 import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
@@ -236,9 +237,15 @@ export function DocThreadView({
           {message.media.type === 'image' ? (
             <LoadingImage uri={message.media.uri} style={styles.bubbleImage} />
           ) : (
-            <View style={styles.bubbleVideo}>
-              <Ionicons name="play-circle" size={40} color={colors.white} />
-            </View>
+            <VideoThumbnailBox
+              uri={message.media.uri}
+              width={200}
+              maxHeight={260}
+              borderRadius={10}
+              playIconSize={40}
+              testID={`message-media-${message.id}-video`}
+              style={styles.bubbleVideoMargin}
+            />
           )}
         </AppPressable>
       )}
@@ -546,14 +553,13 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     backgroundColor: colors.background,
   },
-  bubbleVideo: {
-    width: 200,
-    aspectRatio: 1,
-    borderRadius: 10,
+  // CHECKPOINT 8 TUNE UP 10 item 2: VideoThumbnailBox already computes its
+  // own width/aspectRatio/colors from the real video's own shape -- this
+  // style only ever adds the matching marginBottom the photo bubble's own
+  // bubbleImage style already carries, never a fixed box that would
+  // clobber it.
+  bubbleVideoMargin: {
     marginBottom: 8,
-    backgroundColor: colors.greenDeep,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   photoHint: {
     color: colors.textMuted,

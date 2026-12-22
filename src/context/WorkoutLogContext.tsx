@@ -80,14 +80,42 @@ export function formatLogSummary(log: WorkoutLog): string {
 // score. Returns undefined when no result fields are filled, since results
 // are optional and a post can be subject + notes only.
 export function formatResultsLine(log: WorkoutLog): string | undefined {
+  // CHECKPOINT 8 TUNE UP 10 item 4: this used to force every member-typed
+  // field through .toUpperCase() before storing it, which is why a member's
+  // own "20kg, 16kg, 12kg x 12kg" ended up stored (and later displayed) as
+  // "20KG, 16KG, 12KG X 12KG" -- a member's own text is never rewritten
+  // here anymore, only app-controlled words ("rounds") stay lowercase to
+  // match formatLogSummary's own already-correct style. The "RESULTS: "
+  // prefix is kept exactly as before so every already-saved post's own
+  // stored string has the identical shape a brand new one gets -- see
+  // splitResultsLine below, the one place that prefix is ever read back.
   const parts = [
-    log.kettlebell.trim() && log.kettlebell.trim().toUpperCase(),
-    log.rounds.trim() &&
-      `${log.rounds.trim().toUpperCase()} ROUNDS${log.reps.trim() ? ` +${log.reps.trim().toUpperCase()}` : ''}`,
-    log.time.trim() && log.time.trim().toUpperCase(),
+    log.kettlebell.trim(),
+    log.rounds.trim() && `${log.rounds.trim()} rounds${log.reps.trim() ? ` + ${log.reps.trim()}` : ''}`,
+    log.time.trim(),
   ].filter(Boolean) as string[];
   if (parts.length === 0) return undefined;
   return `RESULTS: ${parts.join(' · ')}`;
+}
+
+/**
+ * CHECKPOINT 8 TUNE UP 10 item 4: the one shared, display-time helper every
+ * screen that renders a stored resultsLine reads through, so the small
+ * "RESULTS" label and the member's own actual text are always split the
+ * same way, regardless of which screen is showing it. Works on both a
+ * brand new line (built by formatResultsLine above, member casing intact)
+ * and an older, already-saved line from before this fix (which may still
+ * carry the old, all-caps member text) -- neither case is rewritten here,
+ * this only ever separates the fixed "RESULTS:" label from whatever comes
+ * after it, never touches the member's own characters.
+ */
+export function splitResultsLine(line: string): { label: string; value: string } {
+  const trimmed = line.trim();
+  const match = trimmed.match(/^results:\s*/i);
+  if (match) {
+    return { label: 'RESULTS', value: trimmed.slice(match[0].length) };
+  }
+  return { label: '', value: trimmed };
 }
 
 type WorkoutLogContextValue = {

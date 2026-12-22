@@ -12,10 +12,12 @@ import { PostAuthorBadges } from './PostAuthorBadges';
 import { renderWeeklyReleaseBody } from './WeeklyReleasePostBody';
 import { Comment, Post, REACTION_EMOJIS, useCommunity } from '../context/CommunityContext';
 import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileContext';
+import { splitResultsLine } from '../context/WorkoutLogContext';
 import { showAlert } from '../lib/alert';
 import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { useFocusRing } from '../lib/useFocusRing';
 import { colors, fonts } from '../theme';
+import { VideoThumbnailBox } from './VideoThumbnailBox';
 
 type Props = {
   post: Post | null;
@@ -194,7 +196,18 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
               <Text style={styles.wodBadge}>WORKOUT COMPLETE</Text>
               <Text style={styles.wodTitle}>{post.title}</Text>
               {!!post.meta.notes && <Text style={styles.wodNotes}>{post.meta.notes}</Text>}
-              {!!post.meta.resultsLine && <Text style={styles.wodResults}>{post.meta.resultsLine}</Text>}
+              {!!post.meta.resultsLine &&
+                (() => {
+                  const parsed = splitResultsLine(post.meta.resultsLine);
+                  return (
+                    <View style={styles.wodResultsRow}>
+                      {!!parsed.label && <Text style={styles.wodResultsLabel}>{parsed.label}</Text>}
+                      <Text style={styles.wodResultsValue} testID="post-detail-results-value">
+                        {parsed.value}
+                      </Text>
+                    </View>
+                  );
+                })()}
             </View>
           ) : (
             <>
@@ -210,10 +223,14 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
               {post.media.type === 'image' ? (
                 <LoadingImage uri={post.media.uri} style={styles.media} resizeMode="cover" />
               ) : (
-                <View style={styles.mediaVideo}>
-                  <Ionicons name="play-circle" size={48} color={colors.white} />
-                  <Text style={styles.mediaVideoText}>VIDEO ATTACHED</Text>
-                </View>
+                <VideoThumbnailBox
+                  uri={post.media.uri}
+                  width="100%"
+                  borderRadius={12}
+                  playIconSize={48}
+                  testID="post-detail-media-video"
+                  style={styles.mediaVideoMargin}
+                />
               )}
             </AppPressable>
           )}
@@ -587,12 +604,28 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     marginBottom: 8,
   },
-  wodResults: {
+  // CHECKPOINT 8 TUNE UP 10 item 4: "RESULTS" itself stays small, bold, and
+  // letter-spaced (it's a fixed app word, not member text); the member's
+  // own value renders in normal, comfortable body text beside it, their own
+  // casing and spacing kept exactly as typed -- see splitResultsLine.
+  wodResultsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'baseline',
+    columnGap: 6,
+    marginTop: 4,
+  },
+  wodResultsLabel: {
     color: colors.green,
     fontFamily: fonts.labelBold,
-    fontSize: 13,
+    fontSize: 12,
     letterSpacing: 0.8,
-    textTransform: 'uppercase',
+  },
+  wodResultsValue: {
+    color: colors.text,
+    fontFamily: fonts.body,
+    fontSize: 15,
+    lineHeight: 20,
   },
   media: {
     width: '100%',
@@ -601,21 +634,12 @@ const styles = StyleSheet.create({
     marginTop: 14,
     backgroundColor: colors.card,
   },
-  mediaVideo: {
-    width: '100%',
-    aspectRatio: 16 / 10,
-    borderRadius: 12,
+  // CHECKPOINT 8 TUNE UP 10 item 2: VideoThumbnailBox already computes its
+  // own width/aspectRatio/colors from the real video's own shape -- this
+  // style only ever adds the matching marginTop a photo's own `media`
+  // style already carries, never a fixed box size that would clobber it.
+  mediaVideoMargin: {
     marginTop: 14,
-    backgroundColor: colors.greenDeep,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  mediaVideoText: {
-    color: colors.white,
-    fontFamily: fonts.labelSemiBold,
-    fontSize: 12,
-    letterSpacing: 1,
   },
   reactionRow: {
     flexDirection: 'row',

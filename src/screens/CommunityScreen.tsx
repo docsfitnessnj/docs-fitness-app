@@ -10,6 +10,7 @@ import { CreatePostModal } from '../components/CreatePostModal';
 import { LoadingImage } from '../components/LoadingImage';
 import { PostAuthorBadges } from '../components/PostAuthorBadges';
 import { PostDetailModal } from '../components/PostDetailModal';
+import { VideoThumbnailBox } from '../components/VideoThumbnailBox';
 import { renderWeeklyReleaseBody } from '../components/WeeklyReleasePostBody';
 import { CommunityPullToRefresh } from '../components/CommunityPullToRefresh';
 import { StatusBanner } from '../components/StatusBanner';
@@ -28,6 +29,7 @@ import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileCo
 import { useScheduledContent } from '../context/ScheduledContentContext';
 import { useStories } from '../context/StoriesContext';
 import { useTour } from '../context/TourContext';
+import { splitResultsLine } from '../context/WorkoutLogContext';
 import {
   dateForWeekdayKey,
   getUpcomingDays,
@@ -82,14 +84,17 @@ function ComposerBar({ onOpen }: { onOpen: () => void }) {
 // whose `target` goes stale one microtask after decode, confirmed directly
 // in that round), Image.getSize() on native, falling back to a sensible
 // default ratio if it never resolves so the box is never blank. A video
-// has no decodable frame to measure from here at all (no stored thumbnail
-// exists for a community post, confirmed directly -- community_posts
-// carries no media_width/media_height the way group_chat_messages does
-// since Round 81), so a video box uses a fixed 16:9 placeholder shape
-// instead of a measured one.
+// used a fixed 16:9 placeholder box with only a plain camera icon, no real
+// thumbnail at all, confirmed since Round 81 -- community_posts carries no
+// media_width/media_height the way group_chat_messages does, and no
+// migration this round means there is still nowhere new to store either.
+// CHECKPOINT 8 TUNE UP 10, item 2 fixes this: VideoThumbnailBox renders the
+// real, already-posted video file itself inline, muted and never played,
+// sized by its own real decoded aspect ratio the instant it's known, with
+// a play button already on top -- see that component's own comment for why
+// this needs no CORS header and no migration either.
 const FEED_MEDIA_WIDTH_FRACTION = 0.5;
 const FEED_MEDIA_DEFAULT_RATIO = 4 / 3;
-const FEED_MEDIA_VIDEO_RATIO = 16 / 9;
 const FEED_MEDIA_MAX_HEIGHT = 240;
 
 function FeedMediaThumbnail({
@@ -140,13 +145,21 @@ function FeedMediaThumbnail({
   const width = containerWidth > 0 ? containerWidth * FEED_MEDIA_WIDTH_FRACTION : 160;
 
   if (media.type === 'video') {
+    // Deliberately not reusing feedMediaWrap here -- its own
+    // backgroundColor: colors.background would win over
+    // VideoThumbnailBox's own colors.greenDeep fallback fill, since style
+    // is merged last. Only the shared marginTop carries over; the
+    // component's own borderRadius/overflow props cover the rest.
     return (
-      <View
-        style={[styles.feedMediaWrap, styles.feedMediaVideo, { width, aspectRatio: FEED_MEDIA_VIDEO_RATIO, maxHeight: FEED_MEDIA_MAX_HEIGHT }]}
+      <VideoThumbnailBox
+        uri={media.uri}
+        width={width}
+        maxHeight={FEED_MEDIA_MAX_HEIGHT}
+        borderRadius={8}
+        playIconSize={28}
         testID={testID}
-      >
-        <Ionicons name="videocam-outline" size={22} color={colors.textMuted} />
-      </View>
+        style={styles.feedMediaMargin}
+      />
     );
   }
 
@@ -319,7 +332,18 @@ function PostCard({
                 {post.meta.notes}
               </Text>
             )}
-            {!!post.meta.resultsLine && <Text style={styles.wodResults}>{post.meta.resultsLine}</Text>}
+            {!!post.meta.resultsLine &&
+              (() => {
+                const parsed = splitResultsLine(post.meta.resultsLine);
+                return (
+                  <View style={styles.wodResultsRow}>
+                    {!!parsed.label && <Text style={styles.wodResultsLabel}>{parsed.label}</Text>}
+                    <Text style={styles.wodResultsValue} testID={`post-media-${post.id}-results-value`}>
+                      {parsed.value}
+                    </Text>
+                  </View>
+                );
+              })()}
             {post.media && (
               <FeedMediaThumbnail media={post.media} containerWidth={cardWidth} testID={`post-media-${post.id}`} />
             )}
@@ -1026,9 +1050,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
     overflow: 'hidden',
   },
-  feedMediaVideo: {
-    alignItems: 'center',
-    justifyContent: 'center',
+  feedMediaMargin: {
+    marginTop: 10,
   },
   feedMediaImage: {
     width: '100%',
@@ -1088,12 +1111,27 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     marginBottom: 6,
   },
-  wodResults: {
+  // CHECKPOINT 8 TUNE UP 10 item 4: "RESULTS" itself stays small, bold, and
+  // letter-spaced (a fixed app word, not member text); the member's own
+  // value renders in normal, comfortable body text beside it, their own
+  // casing and spacing kept exactly as typed -- see splitResultsLine.
+  wodResultsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'baseline',
+    columnGap: 6,
+  },
+  wodResultsLabel: {
     color: colors.green,
     fontFamily: fonts.labelBold,
-    fontSize: 12,
+    fontSize: 11,
     letterSpacing: 0.8,
-    textTransform: 'uppercase',
+  },
+  wodResultsValue: {
+    color: colors.text,
+    fontFamily: fonts.body,
+    fontSize: 14,
+    lineHeight: 19,
   },
   reactionRow: {
     flexDirection: 'row',
