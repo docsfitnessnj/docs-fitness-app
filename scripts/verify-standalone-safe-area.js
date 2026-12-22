@@ -27971,6 +27971,17 @@ async function run() {
     await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
     const adminUnsendOfMembersMessageSucceeded = !(await page.getByTestId('message-bubble-dmadmin-1').isVisible().catch(() => false));
+    // useDocThread.ts's own unsendMessage() is the exact EDIT EVERYTHING
+    // ROUND undo bar shape -- gone from the list right away, but the real
+    // DELETE is deferred to the bar's own onCommit, which only runs once
+    // its 6000ms window elapses with nothing tapped. Wait for the bar to
+    // genuinely disappear (the real signal the commit ran), never a flat
+    // timeout, matching the already-established house convention (e.g.
+    // [edit-everything/cow-score-delete-commits-after-window]) -- a first
+    // version of this check read dmState.rows only 300ms after the
+    // confirm tap and always found the row still there, a pure test
+    // timing bug, never an app bug.
+    await page.getByTestId('undo-toast').waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
     const removedRow = dmState.rows.find((r) => r.id === 'dmadmin-1');
 
     await context.close();
@@ -38537,8 +38548,8 @@ export function planForPriceId(priceId) {
     await context.close();
     record(
       `[checkpoint8-tuneup12/group-chat-one-tap-send-keeps-keyboard-${label}] with the keyboard forced open, one tap on send both sends the message and keeps the composer focused`,
-      shellState.shellMode === 'keyboard' && messageSentAfterOneTap && fieldStillFocusedAfterSend,
-      JSON.stringify({ shellMode: shellState.shellMode, rowCountBeforeTap, rowCountAfterOneTap, messageSentAfterOneTap, fieldStillFocusedAfterSend })
+      shellState.attr === 'open' && messageSentAfterOneTap && fieldStillFocusedAfterSend,
+      JSON.stringify({ shellAttr: shellState.attr, rowCountBeforeTap, rowCountAfterOneTap, messageSentAfterOneTap, fieldStillFocusedAfterSend })
     );
   }
 
@@ -38591,8 +38602,10 @@ export function planForPriceId(priceId) {
     const page = await context.newPage();
     const postRow = {
       id: 'posttap-1',
+      title: 'A real post',
+      body: 'A real post to comment on',
+      category: 'General',
       kind: 'text',
-      text: 'A real post to comment on',
       media_url: null,
       media_type: null,
       workout_title: null,
@@ -38610,6 +38623,16 @@ export function planForPriceId(priceId) {
       community_reactions: [],
     };
     let commentCount = 0;
+    // setupMocks has to run FIRST here, never after -- its own generic
+    // **/rest/v1/** catch-all has no branch for community_posts/
+    // community_comments and falls through to an unconditional `[]` fulfill
+    // with no route.continue(), so if it were registered after these two
+    // routes it would win Playwright's own most-recently-registered-wins
+    // precedence and silently shadow both of them, exactly the already
+    // documented bug class this file has hit before. The established
+    // convention everywhere else in this file is setupMocks first, then a
+    // check's own overrides registered after it.
+    await setupMocks(page);
     await page.route('**/rest/v1/community_posts*', (route) => {
       if (route.request().method() === 'GET') {
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([postRow]) });
@@ -38628,7 +38651,6 @@ export function planForPriceId(priceId) {
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
     });
-    await setupMocks(page);
     await seedSignedInSession(page);
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(900);
@@ -38750,8 +38772,10 @@ export function planForPriceId(priceId) {
     const page = await context.newPage();
     const postRow = {
       id: 'postfocus-1',
+      title: 'A real post',
+      body: 'A real post to comment on',
+      category: 'General',
       kind: 'text',
-      text: 'A real post to comment on',
       media_url: null,
       media_type: null,
       workout_title: null,
@@ -38768,13 +38792,18 @@ export function planForPriceId(priceId) {
       community_comments: [],
       community_reactions: [],
     };
+    // setupMocks first, same reason as the one-tap-send check right above
+    // this one -- its own generic catch-all has no community_posts branch
+    // and would otherwise win Playwright's most-recently-registered-wins
+    // precedence over this check's own override, silently serving an empty
+    // array and leaving the post card with nothing real to open.
+    await setupMocks(page);
     await page.route('**/rest/v1/community_posts*', (route) => {
       if (route.request().method() === 'GET') {
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([postRow]) });
       }
       return route.continue();
     });
-    await setupMocks(page);
     await seedSignedInSession(page);
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(900);
