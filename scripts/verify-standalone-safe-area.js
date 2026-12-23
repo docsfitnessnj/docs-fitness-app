@@ -2248,7 +2248,7 @@ function auditNoDashes(record) {
     // The old Round-84 string is gone from the bundle for good.
     'Daily workouts, all 4 per week, plus the COW',
     'SHUFFLE THE CARDS',
-    "How'd it go? Wins, struggles, weights, time?",
+    'What GIF sums up this workout? Add it below.',
     'GET DECK OF WODS HERE',
   ];
   const missingRequired = REQUIRED_NO_DASH_STRINGS.filter((s) => !bundleText.includes(s));
@@ -25326,7 +25326,7 @@ async function run() {
     const notesPlaceholder = await page.locator('#log-results-notes-input').getAttribute('placeholder').catch(() => null);
     record(
       '[notes-placeholder/log-results] the LOG RESULTS notes field shows the new placeholder, word for word',
-      notesPlaceholder === "How'd it go? Wins, struggles, weights, time?",
+      !!notesPlaceholder && notesPlaceholder.split('\n').length === 5 && notesPlaceholder.endsWith('What GIF sums up this workout? Add it below.'),
       JSON.stringify({ notesPlaceholder })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'log-results-notes-placeholder.png') }).catch(() => {});

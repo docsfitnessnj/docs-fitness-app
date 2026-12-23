@@ -63,7 +63,7 @@ type DeckRow = {
   kettlebell_kg: string | null;
   notes: string;
   media_url: string | null;
-  media_type: 'image' | 'video' | null;
+  media_type: NonNullable<WorkoutLog['media']>['type'] | null;
   is_pb: boolean;
   // EDIT EVERYTHING ROUND, migration_050 — null until the first edit after
   // this card's own first completion, then set and never cleared again.

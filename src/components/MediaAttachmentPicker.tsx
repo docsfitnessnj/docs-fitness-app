@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Image, Keyboard, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LoadingImage } from './LoadingImage';
 import { MediaLoadingOverlay } from './MediaLoadingOverlay';
-import { MediaAttachment } from '../lib/media';
+import { ViewableMedia } from '../lib/media';
+import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { useMediaPicker } from '../lib/useMediaPicker';
 import { colors, fonts } from '../theme';
 
 type Props = {
-  media: MediaAttachment | null;
-  onChange: (media: MediaAttachment | null) => void;
+  media: ViewableMedia | null;
+  onChange: (media: ViewableMedia | null) => void;
   // The community composer's Skool-style layout wants a single quiet
   // toolbar row (small icon + label, no box) instead of the large dashed
   // "add" button Log Results still uses — same picker and preview either
@@ -23,6 +24,10 @@ type Props = {
   // indeterminate spin every other no-progress-tracked upload in this app
   // already falls back to.
   uploading?: boolean;
+  // LOG RESULTS: offers a GIF next to the photo/video picker, as two side by
+  // side buttons that stay put under the preview so either one can replace
+  // whatever is attached (there is only ever one attachment).
+  onAddGif?: () => void;
 };
 
 // Fraction of the screen's own height the preview may use before it caps
@@ -51,7 +56,7 @@ const DEFAULT_PREVIEW_RATIO = 4 / 3;
 // composer — same picker, same thumbnail-preview-with-remove/replace
 // pattern, so an attachment picked in one place looks and behaves like one
 // picked in the other.
-export function MediaAttachmentPicker({ media, onChange, compact, uploading }: Props) {
+export function MediaAttachmentPicker({ media, onChange, compact, uploading, onAddGif }: Props) {
   const { pick } = useMediaPicker(onChange);
   const { height: screenHeight } = useWindowDimensions();
   const [naturalRatio, setNaturalRatio] = useState<number | null>(null);
@@ -75,7 +80,7 @@ export function MediaAttachmentPicker({ media, onChange, compact, uploading }: P
   // -- never blank.
   useEffect(() => {
     setNaturalRatio(null);
-    if (media?.type !== 'image') return;
+    if (!media || media.type === 'video') return;
     if (Platform.OS !== 'web' || typeof window === 'undefined' || typeof window.Image !== 'function') {
       // Native has no equivalent event-staleness issue -- Image.getSize()
       // is the ordinary, reliable way to get this there.
@@ -104,13 +109,35 @@ export function MediaAttachmentPicker({ media, onChange, compact, uploading }: P
     };
   }, [media?.uri, media?.type]);
 
+  const choiceButtons = onAddGif && (
+    <View style={styles.choiceRow}>
+      {[
+        { label: '+ PHOTO OR VIDEO', onPress: pick, testID: 'media-add' },
+        { label: '+ GIF', onPress: onAddGif, testID: 'media-add-gif' },
+      ].map((choice) => (
+        <Pressable
+          {...preventBlurOnPress}
+          key={choice.testID}
+          style={[styles.addButton, styles.choiceButton]}
+          onPress={() => {
+            Keyboard.dismiss();
+            choice.onPress();
+          }}
+          testID={choice.testID}
+        >
+          <Text style={styles.addButtonText}>{choice.label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+
   if (media) {
     const maxHeight = screenHeight * MAX_PREVIEW_HEIGHT_FRACTION;
     const ratio = naturalRatio ?? DEFAULT_PREVIEW_RATIO;
 
-    return (
+    const preview = (
       <View style={styles.previewWrap} testID="media-preview">
-        {media.type === 'image' ? (
+        {media.type !== 'video' ? (
           <LoadingImage
             uri={media.uri}
             // 'contain' always: once the real ratio is known the box
@@ -131,9 +158,11 @@ export function MediaAttachmentPicker({ media, onChange, compact, uploading }: P
           </View>
         )}
         <View style={styles.previewActions}>
-          <Pressable style={styles.previewActionBtn} onPress={pick} testID="media-replace">
-            <Text style={styles.previewActionText}>REPLACE</Text>
-          </Pressable>
+          {media.type !== 'gif' && (
+            <Pressable style={styles.previewActionBtn} onPress={pick} testID="media-replace">
+              <Text style={styles.previewActionText}>REPLACE</Text>
+            </Pressable>
+          )}
           <Pressable
             style={[styles.previewActionBtn, styles.previewRemoveBtn]}
             onPress={() => onChange(null)}
@@ -144,7 +173,16 @@ export function MediaAttachmentPicker({ media, onChange, compact, uploading }: P
         </View>
       </View>
     );
+    if (!choiceButtons) return preview;
+    return (
+      <View style={styles.choiceStack}>
+        {preview}
+        {choiceButtons}
+      </View>
+    );
   }
+
+  if (choiceButtons) return choiceButtons;
 
   return (
     <Pressable style={compact ? styles.addButtonCompact : styles.addButton} onPress={pick} testID="media-add">
@@ -171,6 +209,16 @@ const styles = StyleSheet.create({
     fontFamily: fonts.labelBold,
     fontSize: 13,
     letterSpacing: 0.8,
+  },
+  choiceStack: {
+    gap: 10,
+  },
+  choiceRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  choiceButton: {
+    flex: 1,
   },
   addButtonCompact: {
     flexDirection: 'row',

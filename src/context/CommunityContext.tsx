@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuth } from './AuthContext';
-import { MediaAttachment } from '../lib/media';
+import { ViewableMedia } from '../lib/media';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 import { showAlert } from '../lib/alert';
@@ -25,7 +25,7 @@ const LAST_VIEWED_STORAGE_KEY = 'docsfitness.communityLastViewed.v1';
 // through untouched -- there's nothing local left to upload.
 const COMMUNITY_MEDIA_BUCKET = 'community-media';
 
-async function uploadCommunityMedia(userId: string, media: MediaAttachment): Promise<MediaAttachment> {
+async function uploadCommunityMedia(userId: string, media: ViewableMedia): Promise<ViewableMedia> {
   if (!media.uri.startsWith('blob:')) return media;
   const response = await fetch(media.uri);
   const blob = await response.blob();
@@ -108,7 +108,7 @@ export type Post = {
   title: string;
   text: string;
   category: string;
-  media?: MediaAttachment | null;
+  media?: ViewableMedia | null;
   reactions: Record<string, number>;
   // Which of REACTION_EMOJIS this viewer has already placed — drives the
   // "active" pill styling and lets a tap toggle a reaction off (see
@@ -153,15 +153,15 @@ type CommunityContextValue = {
   // `author` is accepted for compatibility with existing call sites, but
   // ignored — the real author is always the signed-in member (author_id =
   // auth.uid(), enforced by RLS), never whatever string is passed in.
-  addTextPost: (author: string, title: string, text: string, category?: string, media?: MediaAttachment | null, mentionedIds?: string[]) => Promise<void>;
-  addWodResultPost: (author: string, title: string, meta: WodPostMeta, media?: MediaAttachment | null, isPb?: boolean) => Promise<void>;
-  updateTextPost: (postId: string, title: string, text: string, media?: MediaAttachment | null) => Promise<void>;
+  addTextPost: (author: string, title: string, text: string, category?: string, media?: ViewableMedia | null, mentionedIds?: string[]) => Promise<void>;
+  addWodResultPost: (author: string, title: string, meta: WodPostMeta, media?: ViewableMedia | null, isPb?: boolean) => Promise<void>;
+  updateTextPost: (postId: string, title: string, text: string, media?: ViewableMedia | null) => Promise<void>;
   // EDIT EVERYTHING ROUND, item 3 — a logged-workout-result post's own
   // editable fields: its title and notes (the free text a member typed),
   // never the structured resultsLine, which is a snapshot of the real
   // completion row, not something retyped here. Same media-upload handling
   // as updateTextPost.
-  updateWodPostNotes: (postId: string, title: string, notes: string, media?: MediaAttachment | null) => Promise<void>;
+  updateWodPostNotes: (postId: string, title: string, notes: string, media?: ViewableMedia | null) => Promise<void>;
   // Immediate, local-only removal + the shared undo bar — the real DELETE
   // only runs if the bar's own window expires with no undo (see
   // undoToast.ts). Never a confirm-before-delete popup.
@@ -256,7 +256,7 @@ type PostRow = {
   category: string;
   kind: 'text' | 'wod';
   media_url: string | null;
-  media_type: 'image' | 'video' | null;
+  media_type: ViewableMedia['type'] | null;
   workout_title: string | null;
   workout_notes: string | null;
   workout_results_line: string | null;
@@ -404,7 +404,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
       category: string;
       kind: 'text' | 'wod';
       media_url?: string | null;
-      media_type?: 'image' | 'video' | null;
+      media_type?: ViewableMedia['type'] | null;
       workout_title?: string | null;
       workout_notes?: string | null;
       workout_results_line?: string | null;
@@ -467,7 +467,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
     // introduces, distinct from the write afterward) rather than silently
     // posting with no media or leaving them guessing why POST never
     // completed.
-    const resolveMedia = async (media: MediaAttachment | null | undefined): Promise<MediaAttachment | null> => {
+    const resolveMedia = async (media: ViewableMedia | null | undefined): Promise<ViewableMedia | null> => {
       if (!media || !user) return media ?? null;
       try {
         return await uploadCommunityMedia(user.id, media);

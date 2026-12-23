@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { formatKettlebellKg } from '../lib/kettlebellDisplay';
-import { MediaAttachment } from '../lib/media';
+import { ViewableMedia } from '../lib/media';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { describeChatFailure, isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 import { showUndoToast } from '../lib/undoToast';
@@ -22,7 +22,7 @@ export type WorkoutLog = {
   time: string;
   kettlebell: string;
   notes: string;
-  media: MediaAttachment | null;
+  media: ViewableMedia | null;
 };
 
 export type CompletedWorkout = {
@@ -85,6 +85,12 @@ export function formatLogSummary(log: WorkoutLog): string {
 // Condensed "RESULTS:" line for a workout post — combines bell size(s) and
 // score. Returns undefined when no result fields are filled, since results
 // are optional and a post can be subject + notes only.
+// Whether anything at all was logged with a completion. Notes and an
+// attachment count: since Checkpoint 8 Tune Up 15 they are all a new log has.
+export function hasLoggedResults(log: WorkoutLog): boolean {
+  return !!formatLogSummary(log) || !!log.notes.trim() || !!log.media;
+}
+
 export function formatResultsLine(log: WorkoutLog): string | undefined {
   // CHECKPOINT 8 TUNE UP 10 item 4: this used to force every member-typed
   // field through .toUpperCase() before storing it, which is why a member's
@@ -129,7 +135,7 @@ type WorkoutLogContextValue = {
   error: string | null;
   getLog: (dayKey: string) => WorkoutLog;
   updateLog: (dayKey: string, field: 'rounds' | 'reps' | 'time' | 'kettlebell' | 'notes', value: string) => void;
-  setLogMedia: (dayKey: string, media: MediaAttachment | null) => void;
+  setLogMedia: (dayKey: string, media: ViewableMedia | null) => void;
   isCompleted: (dayKey: string) => boolean;
   toggleCompleted: (dayKey: string, workoutTitle: string, dateLabel: string, timestamp: number) => void;
   // EDIT EVERYTHING ROUND, item 3/4 — removes this day's own completion
@@ -166,7 +172,7 @@ type Row = {
   kettlebell_kg: string | null;
   notes: string;
   media_url: string | null;
-  media_type: 'image' | 'video' | null;
+  media_type: ViewableMedia['type'] | null;
   is_pb: boolean;
   // EDIT EVERYTHING ROUND, migration_050 — null until the first edit after
   // this row's own first completion, then set and never cleared again.

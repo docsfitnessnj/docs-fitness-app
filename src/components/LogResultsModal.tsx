@@ -3,6 +3,7 @@ import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-n
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from './AppPressable';
 import { AppModal } from './AppModal';
+import { GifPicker } from './GifPicker';
 import { MediaAttachmentPicker } from './MediaAttachmentPicker';
 import { ModalHeader } from './ModalHeader';
 import { TappableMovementText } from './movement/TappableMovementText';
@@ -77,6 +78,7 @@ export function LogResultsModal({
   logSource = 'wod',
 }: Props) {
   const [howToOpen, setHowToOpen] = useState(false);
+  const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const displayName = useDisplayName();
   const { addWodResultPost } = useCommunity();
   const wodSource = useWorkoutLog();
@@ -184,6 +186,7 @@ export function LogResultsModal({
     setSaved(false);
     setPosted(false);
     setHowToOpen(false);
+    setGifPickerOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dayKey]);
 
@@ -320,7 +323,7 @@ export function LogResultsModal({
       <View style={styles.container} nativeID="log-results-safe-top">
         <ModalHeader title="LOG RESULTS" onBack={onClose} backTestID="close-log-results" />
 
-        <ScrollView contentContainerStyle={styles.body}>
+        <ScrollView style={styles.scroll} contentContainerStyle={styles.body}>
           <Text style={styles.workoutTitle}>{workoutTitle}</Text>
           <Text style={styles.dateLabel}>{dateLabel}</Text>
 
@@ -406,7 +409,7 @@ export function LogResultsModal({
             aria-label="Notes"
           />
 
-          <Text style={styles.label}>PHOTO / VIDEO</Text>
+          <Text style={styles.label}>PHOTO / VIDEO / GIF</Text>
           <View style={styles.mediaWrap}>
             {/* POLISH ROUND, item 3 -- only POST TO COMMUNITY (runPost,
                 via addWodResultPost -> resolveMedia) genuinely re-uploads
@@ -414,7 +417,12 @@ export function LogResultsModal({
                 directly with no Storage upload at all (a real, separate,
                 pre-existing gap -- see AGENTS.md's Round 28 writeup), so
                 `uploading` is deliberately scoped to postStatus alone. */}
-            <MediaAttachmentPicker media={log.media} onChange={handleMediaChange} uploading={postStatus === 'busy' && !!log.media} />
+            <MediaAttachmentPicker
+              media={log.media}
+              onChange={handleMediaChange}
+              uploading={postStatus === 'busy' && !!log.media}
+              onAddGif={() => setGifPickerOpen(true)}
+            />
           </View>
 
           <View style={styles.actionRow}>
@@ -442,6 +450,18 @@ export function LogResultsModal({
             </AppPressable>
           </View>
         </ScrollView>
+        {gifPickerOpen && (
+          <View style={styles.gifPanel} nativeID="log-results-gif-panel">
+            <GifPicker
+              style={styles.gifPicker}
+              onClose={() => setGifPickerOpen(false)}
+              onSelect={(gif) => {
+                handleMediaChange({ uri: gif.sendUrl, type: 'gif' });
+                setGifPickerOpen(false);
+              }}
+            />
+          </View>
+        )}
         <MentionPicker matches={mentions.matches} onSelect={mentions.select} />
       </View>
     </AppModal>
@@ -457,6 +477,24 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
     paddingTop: 60,
+  },
+  scroll: {
+    flex: 1,
+  },
+  // Docked under the form, where the group chat docks it above its message
+  // box, so searching never puts it behind the keyboard. It only gives up
+  // height when the keyboard leaves too little room.
+  gifPanel: {
+    flexShrink: 1,
+    minHeight: 0,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: colors.hairline,
+  },
+  gifPicker: {
+    flexShrink: 1,
+    minHeight: 0,
   },
   body: {
     paddingHorizontal: 20,

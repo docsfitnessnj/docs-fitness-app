@@ -40,7 +40,9 @@ export function syncAutoGrowHeight(
   const previousWrapperHeight = wrapper ? wrapper.style.height : '';
   if (wrapper) wrapper.style.height = `${wrapper.getBoundingClientRect().height}px`;
   el.style.height = `${minHeight}px`;
-  const needed = Math.min(maxHeight, Math.max(minHeight, el.scrollHeight));
+  // scrollHeight leaves out the box's own border, but its height includes it.
+  const border = el.offsetHeight - el.clientHeight;
+  const needed = Math.min(maxHeight, Math.max(minHeight, el.scrollHeight + border));
   el.style.height = `${needed}px`;
   if (wrapper) wrapper.style.height = previousWrapperHeight;
   setHeight(needed);

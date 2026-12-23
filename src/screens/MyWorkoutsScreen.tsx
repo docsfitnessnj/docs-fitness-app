@@ -8,7 +8,7 @@ import { MyCompletedWorkoutDetailPanel, PanelSource } from '../components/MyComp
 import { useChallenge } from '../context/ChallengeContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { useDisplayName } from '../context/ProfileContext';
-import { formatLogSummary, useWorkoutLog } from '../context/WorkoutLogContext';
+import { hasLoggedResults, useWorkoutLog } from '../context/WorkoutLogContext';
 import { DECK_CARDS, deckCardLabel } from '../data/deckCards';
 import { hasAnyChallengeResult } from '../lib/challengeResultsLine';
 import { formatHistoryDate } from '../lib/historyDateFormat';
@@ -83,7 +83,7 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
       key: `wod-${w.dayKey}`,
       timestamp: w.completedAt,
       title: w.workoutTitle,
-      hasResults: !!formatLogSummary(w.log),
+      hasResults: hasLoggedResults(w.log),
       isPb: w.isPb,
       edited: w.editedAt != null,
       source: {
@@ -110,7 +110,7 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
         key: `deck-${cardId}`,
         timestamp: ts,
         title,
-        hasResults: !!formatLogSummary(log),
+        hasResults: hasLoggedResults(log),
         isPb: !!pbCardIds[cardId],
         edited: !!editedCardIds[cardId],
         source: {
