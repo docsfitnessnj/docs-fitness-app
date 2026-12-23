@@ -542,10 +542,10 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.getByTestId('wod-bar-toggle').click();
       await page.getByTestId('day-panel-log').click();
       const notes = await pickJordanSmith(page, 'log-results-notes-input', () => shot(page, `mention-log-results-${size}`));
-      await page.evaluate(() => document.activeElement.blur());
-      await setKeyboard(page, 0);
-      await page.waitForTimeout(400);
+      // Tapped with the keyboard still up, on purpose: this tap used to be lost.
       await page.getByTestId('post-to-community').click();
+      // The dialog settles within 50ms of the keyboard closing; no thumb is faster.
+      await page.waitForTimeout(300);
       await page.getByTestId('alert-backdrop').getByText('POST IT', { exact: true }).click();
       await page.waitForTimeout(700);
       return {
