@@ -28273,8 +28273,7 @@ async function run() {
   }
 
   // [edit-everything/message-doc-edit-unsend-menu] -- CHECKPOINT 8 TUNE UP
-  // 12 item 3: a long press on my own message (the real onLongPress
-  // gesture, driven via a held mouse down, not a tap) opens a menu titled
+  // 12 item 3: the three dot button on my own message opens a menu titled
   // "Message" (never the sender's own name, unlike group chat) offering
   // Edit and Unsend; Unsend asks once more ("Unsend message?" / Unsend or
   // Cancel) before the real soft-delete fires, then defers the real DELETE
@@ -28294,13 +28293,7 @@ async function run() {
     await page.getByTestId('sidebar-message').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     const bubble = page.getByTestId('message-bubble-eedit-dm-1');
-    const box = await bubble.boundingBox().catch(() => null);
-    if (box) {
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down();
-      await page.waitForTimeout(700);
-      await page.mouse.up();
-    }
+    await bubble.locator('[data-testid^="message-menu-"]').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
     // Message Doc's own first-level menu title is the literal word
     // "Message" -- DocThreadView.tsx's own openMessageMenu() calls
@@ -28323,7 +28316,7 @@ async function run() {
     await page.waitForTimeout(300);
     const bubbleBackAfterUndo = await page.getByTestId('message-bubble-eedit-dm-1').isVisible().catch(() => false);
     record(
-      '[edit-everything/message-doc-edit-unsend-menu] a real long press on my own message opens "Message" with Edit and Unsend; Unsend asks once more, then removes the bubble right away with the real DELETE deferred and UNDO bringing it back',
+      '[edit-everything/message-doc-edit-unsend-menu] the three dot button on my own message opens "Message" with Edit and Unsend; Unsend asks once more, then removes the bubble right away with the real DELETE deferred and UNDO bringing it back',
       menuTitleIsLiteralMessage && editButtonInMenu && unsendMenuVisible && secondConfirmTitle && bubbleStillThereBeforeSecondTap && bubbleGoneAfterUnsend && stillInRowsRightAfter && undoBarDm.includes('Message deleted') && bubbleBackAfterUndo,
       JSON.stringify({ menuTitleIsLiteralMessage, editButtonInMenu, unsendMenuVisible, secondConfirmTitle, bubbleStillThereBeforeSecondTap, bubbleGoneAfterUnsend, stillInRowsRightAfter, undoBarDm, bubbleBackAfterUndo })
     );
@@ -28421,9 +28414,8 @@ async function run() {
   }
 
   // [checkpoint8-tuneup12/message-doc-edit-flow] -- item 3: the identical
-  // edit flow in Message Doc, reached via a real long press rather than a
-  // three dot button (this screen never had one of its own -- the long
-  // press is the one entry point, confirmed directly in DocThreadView.tsx).
+  // edit flow in Message Doc, reached via its own three dot button (TUNE UP
+  // 14, item 1 replaced the old long press with it).
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
@@ -28439,13 +28431,7 @@ async function run() {
     await page.getByTestId('sidebar-message').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     const bubble = page.getByTestId('message-bubble-dmedit-1');
-    const box = await bubble.boundingBox().catch(() => null);
-    if (box) {
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down();
-      await page.waitForTimeout(700);
-      await page.mouse.up();
-    }
+    await bubble.locator('[data-testid^="message-menu-"]').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
     await page.getByTestId('alert-backdrop').getByText('Edit', { exact: true }).click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
@@ -28465,14 +28451,14 @@ async function run() {
 
     await context.close();
     record(
-      '[checkpoint8-tuneup12/message-doc-edit-flow] a real long press, then Edit, fills the composer with the real text; saving updates the same message in place with an Edited tag, never a second message',
+      '[checkpoint8-tuneup12/message-doc-edit-flow] the three dot menu, then Edit, fills the composer with the real text; saving updates the same message in place with an Edited tag, never a second message',
       bannerVisible && composerPrefilled === 'My first draft' && bannerGoneAfterSave && newTextVisible && editedTagVisible && rowCountAfterSave === rowCountBeforeSave && savedRow && savedRow.body === 'My final answer',
       JSON.stringify({ bannerVisible, composerPrefilled, bannerGoneAfterSave, newTextVisible, editedTagVisible, rowCountBeforeSave, rowCountAfterSave, savedBody: savedRow && savedRow.body })
     );
   }
 
   // [checkpoint8-tuneup12/message-doc-admin-unsend-not-edit] -- item 3:
-  // Doc, viewing a member's own thread from DOCS INBOX, can long press and
+  // Doc, viewing a member's own thread from DOCS INBOX, can open the menu and
   // unsend the MEMBER's own message, but Edit never shows for it -- the
   // database's own pre existing "sender or admin can unsend" policy stays
   // the real backstop; only Edit is sender only.
@@ -28498,13 +28484,7 @@ async function run() {
     await page.getByTestId(`docs-inbox-thread-${MEMBER_FIXTURE_ID}`).click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
     const bubble = page.getByTestId('message-bubble-dmadmin-1');
-    const box = await bubble.boundingBox().catch(() => null);
-    if (box) {
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down();
-      await page.waitForTimeout(700);
-      await page.mouse.up();
-    }
+    await bubble.locator('[data-testid^="message-menu-"]').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
     const menuOpenedForMembersMessage = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
     const editOfferedForMembersMessage = await page.getByTestId('alert-backdrop').getByText('Edit', { exact: true }).isVisible().catch(() => false);
@@ -28536,11 +28516,10 @@ async function run() {
   }
 
   // [checkpoint8-tuneup12/message-doc-member-no-menu-on-docs-message] --
-  // item 3: a plain member long pressing one of Doc's own messages inside
-  // their own thread gets no menu at all -- message.mine is false (Doc is
-  // the sender, not them) and isAdmin is never passed true for the member
-  // facing MessagesScreen usage, so (message.mine || isAdmin) is false and
-  // openMessageMenu is never reached.
+  // TUNE UP 14, item 1: every message now carries the three dot button, so a
+  // member can open the menu on Doc's own message too, but message.mine and
+  // isAdmin are both false there, so it holds only Copy and Cancel. (The
+  // check keeps its TUNE UP 12 name, from when there was no menu at all.)
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
@@ -28556,22 +28535,17 @@ async function run() {
     await page.getByTestId('sidebar-message').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     const bubble = page.getByTestId('message-bubble-dmdoc-1');
-    const box = await bubble.boundingBox().catch(() => null);
-    if (box) {
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down();
-      await page.waitForTimeout(700);
-      await page.mouse.up();
-    }
+    await bubble.locator('[data-testid^="message-menu-"]').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
-    const noMenuOpenedOnDocsMessage = !(await page.getByTestId('alert-backdrop').isVisible().catch(() => false));
+    const menuLines = (await page.getByTestId('alert-backdrop').innerText().catch(() => '')).split('\n').map((line) => line.trim());
+    const offered = ['Edit', 'Copy', 'Unsend', 'Cancel'].filter((label) => menuLines.includes(label));
     const messageStillThere = await page.getByTestId('message-bubble-dmdoc-1').isVisible().catch(() => false);
 
     await context.close();
     record(
-      '[checkpoint8-tuneup12/message-doc-member-no-menu-on-docs-message] a member long pressing Doc\'s own message in their own thread gets no menu at all',
-      noMenuOpenedOnDocsMessage && messageStillThere,
-      JSON.stringify({ noMenuOpenedOnDocsMessage, messageStillThere })
+      '[checkpoint8-tuneup12/message-doc-member-no-menu-on-docs-message] the three dot menu on Doc\'s own message offers a member only Copy and Cancel, never Edit or Unsend',
+      offered.join() === 'Copy,Cancel' && messageStillThere,
+      JSON.stringify({ offered, messageStillThere })
     );
   }
 
@@ -39129,6 +39103,10 @@ export function planForPriceId(priceId) {
     );
     await context.close();
   }
+
+  // CHECKPOINT 8 TUNE UP 14, items 1, 2, 3 and 5 -- these live in their own
+  // file so they can also run alone in about a minute.
+  await require('./verify-composer-and-menus.js').run(browser, record, { base: BASE, screenshotDir: SCREENSHOT_DIR });
 
   // [checkpoint8-tuneup12/group-chat-one-tap-send-keeps-keyboard] -- item 1:
   // with the keyboard genuinely forced open (a real focused composer field
