@@ -1,8 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuth } from './AuthContext';
-import { WorkoutLog, EMPTY_WORKOUT_LOG } from './WorkoutLogContext';
+import { WorkoutLog, EMPTY_WORKOUT_LOG, withoutNumbers } from './WorkoutLogContext';
 import { DECK_CARDS } from '../data/deckCards';
-import { checkPersonalBest } from '../lib/personalBest';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { describeChatFailure, isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 import { showUndoToast } from '../lib/undoToast';
@@ -81,19 +80,6 @@ function rowToLog(row: DeckRow): WorkoutLog {
     notes: row.notes,
     media: row.media_url ? { uri: row.media_url, type: row.media_type ?? 'image' } : null,
   };
-}
-
-// Round 44 — "the same deck card, before this edit" for PB comparison.
-// deck_completions carries exactly one row per (user, card_id) ever (the
-// table's own unique constraint), so there is no multi-attempt history to
-// accumulate the way a recurring WOD title naturally builds across
-// different weeks — the only "prior" a singleton-per-card model can ever
-// have is whatever was in that one row immediately before this edit.
-// Round 44.5 (owner decision, final): weight no longer plays any part in
-// this comparison, so kettlebell_kg isn't read here at all.
-function priorScoreForCard(existing: DeckRow | undefined) {
-  if (!existing) return [];
-  return [{ time: existing.time_taken, rounds: existing.rounds, reps: existing.reps ?? undefined }];
 }
 
 type DeckProgressContextValue = {
@@ -234,19 +220,11 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
 
     // Round 44 — same shape as WorkoutLogContext's syncCompletedRow: saves
     // an already-complete card's edited log (optimistic, rolled back on a
-    // failed write), recomputing is_pb against this exact card's own prior
-    // state every time rather than only once at first completion. Round
-    // 44.5 (owner decision, final): weight no longer plays any part in
-    // this comparison.
+    // failed write). is_pb is left exactly as saved, for the same reason.
     const syncCompletedRow = async (cardId: string, log: WorkoutLog) => {
       if (!user) return;
       const existing = rowsByCard.get(cardId);
       if (!existing) return; // not completed yet — nothing to sync, stays a local draft
-      const history = priorScoreForCard(existing);
-      const { isPb } = checkPersonalBest(
-        { time: log.time, rounds: log.rounds, reps: log.reps },
-        history
-      );
       const patch = {
         rounds: log.rounds,
         reps: log.reps.trim() || null,
@@ -255,7 +233,6 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
         notes: log.notes,
         media_url: log.media?.uri ?? null,
         media_type: log.media?.type ?? null,
-        is_pb: isPb,
         edited_at: new Date().toISOString(),
       };
       setRows((prev) => prev.map((r) => (r.card_id === cardId ? { ...r, ...patch } : r)));
@@ -332,7 +309,7 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
           deleteCompletion(id);
         } else {
           const now = Date.now();
-          const log = drafts[id] ?? EMPTY_WORKOUT_LOG;
+          const log = withoutNumbers(drafts[id] ?? EMPTY_WORKOUT_LOG);
           // Round 44 — a card is a one-row-per-card singleton, so a brand
           // new completion has no prior history by definition and can
           // never be a PB on its own first save.

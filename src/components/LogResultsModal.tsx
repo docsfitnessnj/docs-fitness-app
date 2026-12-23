@@ -15,22 +15,9 @@ import { showAlert } from '../lib/alert';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { MentionPicker } from './MentionPicker';
 import { useMentionPicker } from '../lib/useMentionPicker';
-import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { useActionCompletion } from '../lib/useActionCompletion';
 import { colors, fonts } from '../theme';
-
-// Free text ("2x24", "16/20 kg", pounds, or several movement+weight pairs
-// like "Swings 24kg, Snatches 16kg, TGU 12kg") — no format validation, just
-// a generous ceiling (Checkpoint 8 Tune Up 13: raised from 40 so a member
-// can actually write more than one movement's own weight here).
-const KETTLEBELL_SIZE_MAX_LENGTH = 160;
-// The kettlebell field grows from one line up to roughly three as a member
-// types, the exact [min, max] clamped auto-grow pattern PostDetailModal.tsx's
-// comment box already uses (syncAutoGrowHeight) — sized against styles.input's
-// own fontSize 16 / paddingVertical 10 baseline (one line ≈ 44px).
-const KETTLEBELL_MIN_HEIGHT = 44;
-const KETTLEBELL_MAX_HEIGHT = 96;
 
 type Props = {
   visible: boolean;
@@ -94,15 +81,23 @@ export function LogResultsModal({
   const updateLogEntry = isDeck ? deckSource.updateLog : wodSource.updateLog;
   const setLogMedia = isDeck ? deckSource.setLogMedia : wodSource.setLogMedia;
   const isCompleted = isDeck ? deckSource.isComplete : wodSource.isCompleted;
-  const isPbNow = isDeck
-    ? !!deckSource.pbCardIds[dayKey]
-    : !!wodSource.completedWorkouts.find((w) => w.dayKey === dayKey)?.isPb;
   const toggleCompletedForSource = () => {
     if (isDeck) deckSource.toggleComplete(dayKey);
     else wodSource.toggleCompleted(dayKey, workoutTitle, dateLabel, Date.now());
   };
 
   const log = getLog(dayKey);
+
+  // This screen no longer asks for rounds, reps, time or a kettlebell size
+  // (CHECKPOINT 8 TUNE UP 15), so the only numbers a post may carry are ones
+  // already saved with THIS completion. A leftover draft, or last week's row
+  // still sitting in the same weekday slot, can hold numbers the member can
+  // no longer see or clear, so those never reach a new post.
+  const savedCompletion = wodSource.completedWorkouts.find((w) => w.dayKey === dayKey);
+  const hasOwnSavedNumbers = isDeck ? isCompleted(dayKey) : savedCompletion?.dateLabel === dateLabel;
+  const isPbNow = isDeck
+    ? !!deckSource.pbCardIds[dayKey]
+    : !!savedCompletion?.isPb && hasOwnSavedNumbers;
 
   // CHECKPOINT 8 TUNE UP 10, item 1 -- the real identity of this exact
   // logged occurrence, so CommunityContext.addWodResultPost can find and
@@ -171,18 +166,11 @@ export function LogResultsModal({
   const [saved, setSaved] = useState(false);
   const [posted, setPosted] = useState(false);
 
-  // Checkpoint 8 Tune Up 13, item 4: the kettlebell field's own measured
-  // height, grown/shrunk live as the member types (syncAutoGrowHeight),
-  // reset back to one line whenever this modal switches to a different
-  // day's log, the same way every other per-day field above already resets.
-  const [kettlebellContentHeight, setKettlebellContentHeight] = useState(KETTLEBELL_MIN_HEIGHT);
-
   useEffect(() => {
     setTitle(defaultTitle);
     setSaved(false);
     setPosted(false);
     setHowToOpen(false);
-    setKettlebellContentHeight(KETTLEBELL_MIN_HEIGHT);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dayKey]);
 
@@ -192,13 +180,13 @@ export function LogResultsModal({
     setPosted(false);
   };
 
-  const updateLog = (field: 'rounds' | 'reps' | 'time' | 'kettlebell' | 'notes', value: string) => {
-    updateLogEntry(dayKey, field, value);
+  const updateNotes = (value: string) => {
+    updateLogEntry(dayKey, 'notes', value);
     setSaved(false);
     setPosted(false);
   };
 
-  const mentions = useMentionPicker('log-results-notes-input', log.notes, (next) => updateLog('notes', next));
+  const mentions = useMentionPicker('log-results-notes-input', log.notes, updateNotes);
 
   const handleMediaChange = (media: Parameters<typeof setLogMedia>[1]) => {
     setLogMedia(dayKey, media);
@@ -294,7 +282,7 @@ export function LogResultsModal({
               return addWodResultPost(
                 displayName,
                 title,
-                { workoutTitle, dateLabel, notes: log.notes.trim(), resultsLine: formatResultsLine(log), occurrenceKey, mentionedIds: mentions.mentionedIds(log.notes) },
+                { workoutTitle, dateLabel, notes: log.notes.trim(), resultsLine: hasOwnSavedNumbers ? formatResultsLine(log) : undefined, occurrenceKey, mentionedIds: mentions.mentionedIds(log.notes) },
                 log.media,
                 isPb
               );
@@ -379,95 +367,12 @@ export function LogResultsModal({
             testID="log-results-title"
           />
 
-          <View style={styles.logRow}>
-            <View style={styles.logField}>
-              <Text nativeID="log-results-rounds-label" style={styles.label}>ROUNDS</Text>
-              <TextInput
-                style={styles.input}
-                value={log.rounds}
-                onChangeText={(v) => updateLog('rounds', v)}
-                placeholder="e.g. 5"
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                spellCheck={false}
-                nativeID="log-results-rounds-input"
-                aria-label="Rounds"
-              />
-            </View>
-            {/* Round 44 — an AMRAP's partial-round reps, alongside Rounds.
-                Always shown, same "no WOD/deck scoring-type exists to gate
-                on" reasoning the overall ROUNDS/TIME fields already use —
-                see AGENTS.md's Round 44 writeup. */}
-            <View style={styles.logField}>
-              <Text nativeID="log-results-reps-label" style={styles.label}>+ REPS</Text>
-              <TextInput
-                style={styles.input}
-                value={log.reps}
-                onChangeText={(v) => updateLog('reps', v)}
-                placeholder="e.g. 8"
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                spellCheck={false}
-                nativeID="log-results-reps-input"
-                aria-label="Partial-round reps"
-                testID="log-results-reps"
-              />
-            </View>
-            <View style={styles.logField}>
-              <Text nativeID="log-results-time-label" style={styles.label}>TIME</Text>
-              <TextInput
-                style={styles.input}
-                value={log.time}
-                onChangeText={(v) => updateLog('time', v)}
-                placeholder="e.g. 9:42"
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                spellCheck={false}
-                nativeID="log-results-time-input"
-                aria-label="Time"
-              />
-            </View>
-          </View>
-
-          <Text nativeID="log-results-kettlebell-label" style={styles.label}>KETTLEBELL SIZE</Text>
-          <TextInput
-            style={[
-              styles.input,
-              {
-                height: Math.min(KETTLEBELL_MAX_HEIGHT, Math.max(KETTLEBELL_MIN_HEIGHT, kettlebellContentHeight)),
-                textAlignVertical: 'top',
-              },
-            ]}
-            value={log.kettlebell}
-            onChangeText={(v) => {
-              updateLog('kettlebell', v);
-              syncAutoGrowHeight(
-                'log-results-kettlebell-input',
-                KETTLEBELL_MIN_HEIGHT,
-                KETTLEBELL_MAX_HEIGHT,
-                setKettlebellContentHeight
-              );
-            }}
-            placeholder="e.g. 16 or 2x12"
-            placeholderTextColor={colors.textMuted}
-            multiline
-            autoCapitalize="none"
-            autoCorrect={false}
-            spellCheck={false}
-            maxLength={KETTLEBELL_SIZE_MAX_LENGTH}
-            nativeID="log-results-kettlebell-input"
-            aria-label="Kettlebell size"
-          />
-
           <Text nativeID="log-results-notes-label" style={styles.label}>NOTES</Text>
           <TextInput
             style={[styles.input, styles.notesInput]}
             value={log.notes}
             onChangeText={(v) => {
-              updateLog('notes', v);
+              updateNotes(v);
               mentions.track(v);
             }}
             onBlur={mentions.close}
@@ -619,13 +524,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     letterSpacing: 0.5,
     marginLeft: 12,
-  },
-  logRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  logField: {
-    flex: 1,
   },
   label: {
     color: colors.textMuted,
