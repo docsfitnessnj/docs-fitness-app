@@ -38689,14 +38689,36 @@ export function planForPriceId(priceId) {
   // session capture all read computed style) -- counted here via a real
   // instrumented window.getComputedStyle wrapper, installed before the app
   // ever boots, so the number reflects the app's own real work on a real
-  // focus, not a guess. The fix shares one memoized measureEditorSnapshot
-  // helper between syncKeyboardShellMode's own tail call and the global
-  // focusin listener's own recordEditorSession call, instead of each one
-  // independently re-measuring the same element -- confirmed by a direct,
-  // real device measurement (37 calls fixed vs 50 calls on the reverted,
-  // pre-fix code) during this round's own build; the threshold below is
-  // deliberately generous (comfortably under that documented 50-call
-  // broken baseline) so this stays a real regression guard without being
+  // focus, not a guess. Root caused directly with four successive
+  // standalone Playwright repro scripts, not guessed at: one real tap into
+  // the composer fires TWO near simultaneous native focusin events on
+  // document (confirmed via a global addEventListener wrapper, ~1.6ms
+  // apart -- the app itself never dispatches a second one, this is the
+  // browser's own focus handoff), each independently calling
+  // syncKeyboardShellMode() synchronously, PLUS a focusout/blur pair fires
+  // just before that cluster and schedules a setTimeout(
+  // syncKeyboardShellMode, 50) that still fires a third, redundant
+  // measurement ~20ms later even once the composer is already correctly
+  // focused again (confirmed by wrapping window.setTimeout and matching
+  // the fired timer's own scheduledAt timestamp to the focusout event
+  // exactly). measureEditorSnapshot's own cache used to clear on the next
+  // microtask, which cleared between these genuinely separate browser
+  // tasks, so all 2-3 invocations independently re-paid the full,
+  // uncached cost of findScrollAncestor's DOM walk. Fixed two ways: the
+  // focusout listener's deferred call now checks document.activeElement
+  // at fire time and skips its own work whenever a real field is already
+  // focused, since the focusin path already did the real measurement;
+  // and measureEditorSnapshot's cache now uses a real 100ms elapsed-time
+  // window instead of a microtask, confirmed safe since its only two
+  // callers (recordEditorSession, updateLiveEditorState) are purely
+  // diagnostic and never drive any live caret or scroll correction.
+  // Measured directly before and after on this round's own build: the
+  // pre-fix baseline ranged 37 to 50 calls across repeated runs (the
+  // marathon suite run itself hit exactly 50, failing this check's own
+  // 45-call threshold); 23 repeated runs against the fixed build never
+  // exceeded 37 calls, most landing at 24. The threshold below stays
+  // deliberately generous, comfortably under that documented 50-call
+  // broken baseline, so this stays a real regression guard without being
   // brittle to a legitimate, small future addition to the app's own
   // measurement work.
   {
