@@ -1,4 +1,4 @@
-// CHECKPOINT 8 TUNE UP 14 -- items 1, 2, 3 and 5: three dot menus,
+// CHECKPOINT 8 TUNE UP 14 -- items 1, 2, 3, 5 and 6: @mentions, three dot menus,
 // reactions and timestamps in Message Doc and Doc's Inbox, and composers
 // that never move the content above them on a plain keystroke.
 //
@@ -11,7 +11,9 @@ const PROJECT_REF = 'qooezwnskaqvmquydijg';
 const MEMBER = '99999999-9999-9999-9999-999999999999';
 const OTHER = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const DOC = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
-const NAMES = { [MEMBER]: 'Test Member', [OTHER]: 'Other Member', [DOC]: 'Doc' };
+const JORDAN_SMITH = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+const JORDAN_STONE = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+const NAMES = { [JORDAN_SMITH]: 'Jordan Smith', [JORDAN_STONE]: 'Jordan Stone', [MEMBER]: 'Test Member', [OTHER]: 'Other Member', [DOC]: 'Doc' };
 const SIZES = [
   ['375x667', { width: 375, height: 667 }],
   ['430x932', { width: 430, height: 932 }],
@@ -23,7 +25,23 @@ const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
 const eq = (url, key) => (url.searchParams.get(key) || '').replace(/^eq\./, '') || null;
 
 function createBackend() {
-  return { doc_messages: [], doc_message_cheers: [], group_chat_messages: [], group_chat_cheers: [], posts: [] };
+  return { doc_messages: [], doc_message_cheers: [], group_chat_messages: [], group_chat_cheers: [], posts: [], notifications: [], inserts: [] };
+}
+
+// The same rule migration_062 applies on insert: picked ids are the whole
+// answer, and only without any does a first or full name typed by hand count.
+function notifyMentions(db, row, author, text, where) {
+  const typed = [...text.matchAll(/@([A-Za-z0-9_]+)/g)].map((m) => m[1].toLowerCase());
+  const ids = row.mentioned_user_ids?.length
+    ? row.mentioned_user_ids
+    : Object.keys(NAMES).filter((id) => typed.includes(NAMES[id].split(' ')[0].toLowerCase()));
+  for (const id of new Set(ids)) {
+    if (id === author) continue;
+    db.notifications.push({
+      user_id: id, id: `n${db.notifications.length}`, type: 'mention', title: 'You Were Mentioned',
+      body: `${NAMES[author]} mentioned you in ${where}.`, url: 'community', created_at: ago(0), read_at: null,
+    });
+  }
 }
 
 function docMessage(id, sender, body, min) {
@@ -61,6 +79,9 @@ async function openAs(browser, db, userId, base, viewport) {
 
     if (table === 'profiles') {
       const id = eq(url, 'id') || userId;
+      if (url.searchParams.get('select') === 'id,display_name,avatar_url' && !eq(url, 'id')) {
+        return json(route, Object.keys(NAMES).map((k) => ({ id: k, display_name: NAMES[k], avatar_url: null })));
+      }
       return json(route, [{
         id, display_name: NAMES[id] || 'Test Member', instagram_handle: '', favorite_quote: '', avatar_url: null,
         how_train: 'boathouse', is_admin: id === DOC, show_tomorrows_workout: true,
@@ -77,6 +98,25 @@ async function openAs(browser, db, userId, base, viewport) {
         last_text: last.body, last_has_voice: false, last_media_type: null, last_sender_id: last.sender_id,
         last_created_at: last.created_at, member_last_read_at: null, admin_last_read_at: null,
       }] : []);
+    }
+    if (table === 'notifications') return json(route, db.notifications.filter((n) => n.user_id === userId));
+    if ((table === 'community_posts' || table === 'community_comments') && method === 'POST') {
+      db.inserts.push(body);
+      const base = { created_at: ago(0), edited_at: null, profiles: { display_name: NAMES[userId] }, ...body };
+      if (table === 'community_posts') {
+        const row = {
+          workout_title: null, workout_notes: null, workout_results_line: null, is_pb: false, pinned: false,
+          is_weekly_release: false, community_comments: [], community_reactions: [], ...base, id: `post${db.posts.length}`,
+        };
+        db.posts.unshift(row);
+        notifyMentions(db, row, userId, body.body, 'a post');
+      } else {
+        const post = db.posts.find((x) => x.id === body.post_id);
+        const row = { ...base, id: `comment${post.community_comments.length}`, community_comment_reactions: [] };
+        post.community_comments.push(row);
+        notifyMentions(db, row, userId, body.body, 'a comment');
+      }
+      return json(route, [], 201);
     }
     if (table === 'community_posts') return json(route, db.posts);
     if (table === 'next_scheduled_release_at') return json(route, null);
@@ -98,6 +138,10 @@ async function openAs(browser, db, userId, base, viewport) {
       if (method === 'POST') {
         const row = { ...(table === 'doc_messages' ? docMessage('', userId, '', 0) : chatMessage('', userId, '', 0)), ...body, id: `live-${Date.now()}-${Math.random()}` };
         db[table].push(row);
+        if (table === 'group_chat_messages') {
+          db.inserts.push(body);
+          notifyMentions(db, row, userId, body.body, "Doc's Group Chat");
+        }
         return json(route, live(row), 201);
       }
       const id = eq(url, 'id');
@@ -226,6 +270,43 @@ async function typeAndTrack(page, { inputId, rowSelector, text }) {
     }
     return { frames: t.frames.length, jitter, worst, grew, first: t.frames[0], last: t.frames[t.frames.length - 1] };
   });
+}
+
+const optionNames = (page) => page.locator('[data-testid^="mention-option-"]').allInnerTexts().then((all) => all.map((t) => t.split('\n').pop()));
+
+// Types a few letters, picks Jordan Smith, finishes the sentence. Reports
+// what the list showed and whether it was fully in view above the keyboard.
+async function pickJordanSmith(page, inputId, onOpen) {
+  await page.locator(`#${inputId}`).click();
+  await page.keyboard.type('Hey @', { delay: 20 });
+  const closedOnBareAt = !(await page.getByTestId('mention-picker').isVisible());
+  await page.keyboard.type('j', { delay: 20 });
+  await page.getByTestId('mention-picker').waitFor({ timeout: 4000 });
+  await setKeyboard(page, 300);
+  await page.waitForTimeout(500);
+  const both = await optionNames(page);
+  const inView = await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="mention-picker"]');
+    const box = el.getBoundingClientRect();
+    const onTop = (y) => el.contains(document.elementFromPoint(box.left + 60, y));
+    return box.top >= 40 && box.bottom <= window.visualViewport.height + 1 && onTop(box.top + 20) && onTop(box.bottom - 20);
+  });
+  if (onOpen) await onOpen();
+  await page.keyboard.type('ordan sm', { delay: 20 });
+  const narrowed = await optionNames(page);
+  await page.getByTestId(`mention-option-${JORDAN_SMITH}`).click();
+  await page.waitForTimeout(150);
+  await page.keyboard.type('nice work', { delay: 20 });
+  const value = await page.locator(`#${inputId}`).inputValue();
+  return {
+    closedOnBareAt,
+    listsBoth: both.join() === 'Jordan Smith,Jordan Stone',
+    inView,
+    narrows: narrowed.join() === 'Jordan Smith',
+    inserted: value === 'Hey @Jordan Smith nice work',
+    listCloses: !(await page.getByTestId('mention-picker').isVisible()),
+    keepsFocus: await isFocused(page, inputId),
+  };
 }
 
 const isFocused = (page, id) => page.evaluate((i) => document.activeElement?.id === i, id);
@@ -405,6 +486,73 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         focusKept: await isFocused(page, 'post-detail-comment-input-field'),
         ...(await sendAndReset(page, 'post-detail-comment-input-field', 'post-detail-send-comment')),
         _: { r, before, after },
+      };
+    });
+
+    check(`item6-mention-picker-two-accounts-${size}`, 'picking a member in a post, a comment, a reply and the group chat notifies exactly that member, never the other one with the same first name', async (open) => {
+      const db = createBackend();
+      db.group_chat_messages = [chatMessage('g1', OTHER, 'Morning crew', 9)];
+      const page = await open(db, MEMBER, viewport);
+
+      await page.getByTestId('composer-bar').click();
+      await page.locator('#compose-post-title-input').fill('Monday');
+      const post = await pickJordanSmith(page, 'compose-post-body-input', () => shot(page, `mention-post-${size}`));
+      await page.getByTestId('compose-submit').click();
+      await page.getByTestId('compose-submit').waitFor({ state: 'hidden' });
+      await setKeyboard(page, 0);
+
+      await page.getByTestId('post-card-post0').click();
+      const comment = await pickJordanSmith(page, 'post-detail-comment-input-field', () => shot(page, `mention-comment-${size}`));
+      await page.getByTestId('post-detail-send-comment').click();
+      await page.getByTestId('comment-reply-comment0').click();
+      const reply = await pickJordanSmith(page, 'post-detail-comment-input-field', () => shot(page, `mention-reply-${size}`));
+      await page.getByTestId('post-detail-send-comment').click();
+      await page.waitForTimeout(500);
+      await setKeyboard(page, 0);
+      await page.waitForTimeout(400);
+      await shot(page, `mention-posted-${size}`);
+      const styles = await page.locator('[data-testid="mention"]').evaluateAll((els) => els.map((el) => {
+        const s = getComputedStyle(el);
+        return [el.textContent, s.color, s.fontFamily].join('|');
+      }));
+      await page.getByTestId('close-post-detail').click();
+
+      await openScreen(page, 'chat');
+      const chat = await pickJordanSmith(page, 'group-chat-input-field', () => shot(page, `mention-chat-${size}`));
+      await page.getByTestId('group-chat-send').click();
+      await page.waitForTimeout(400);
+      await shot(page, `mention-chat-sent-${size}`);
+      const picked = db.inserts.map((i) => (i.mentioned_user_ids || []).join());
+      const replyParent = db.inserts[2].parent_comment_id;
+
+      // By hand, without the list: nothing is recorded, so the server's own
+      // name matching still decides, exactly as before.
+      await page.locator('#group-chat-input-field').click();
+      await page.keyboard.type('@test @other thanks');
+      const selfListed = (await optionNames(page)).includes('Test Member');
+      await page.getByTestId('group-chat-send').click();
+      await page.waitForTimeout(400);
+
+      const smith = await open(db, JORDAN_SMITH, viewport);
+      await smith.getByTestId('open-notifications').click();
+      await smith.waitForTimeout(600);
+      const smithRows = await smith.locator('[data-testid^="notification-row-"]').allInnerTexts();
+      await shot(smith, `mention-notification-${size}`);
+      const stone = await open(db, JORDAN_STONE, viewport);
+      await stone.getByTestId('open-notifications').click();
+      await stone.waitForTimeout(600);
+
+      const surfaces = { post, comment, reply, chat };
+      return {
+        everySurface: Object.values(surfaces).every((x) => Object.values(x).every(Boolean)),
+        recordsExactId: picked.length === 4 && picked.every((x) => x === JORDAN_SMITH),
+        replyIsAReply: replyParent === 'comment0',
+        boldGreen: styles.length >= 3 && styles.every((x) => x.startsWith('@Jordan Smith|rgb(7, 102, 82)|') && x.includes('PublicSans_700Bold')),
+        pickedMemberNotified: smithRows.length === 4 && smithRows.every((t) => t.includes('You Were Mentioned')),
+        otherJordanNotNotified: await stone.getByTestId('notifications-empty-state').isVisible(),
+        byHandUnchanged: !('mentioned_user_ids' in db.inserts[4]) && db.notifications.filter((n) => n.user_id === OTHER).length === 1,
+        neverSelf: !selfListed && !db.notifications.some((n) => n.user_id === MEMBER),
+        _: { surfaces, picked, styles, smithRows },
       };
     });
 

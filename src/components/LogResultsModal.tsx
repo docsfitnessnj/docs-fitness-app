@@ -12,6 +12,8 @@ import { useDisplayName } from '../context/ProfileContext';
 import { formatResultsLine, useWorkoutLog, WorkoutLog } from '../context/WorkoutLogContext';
 import { formatDateKey, formatShortDate, parseMoveRow } from '../data/content';
 import { showAlert } from '../lib/alert';
+import { MentionPicker } from './MentionPicker';
+import { useMentionPicker } from '../lib/useMentionPicker';
 import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { useActionCompletion } from '../lib/useActionCompletion';
@@ -195,6 +197,8 @@ export function LogResultsModal({
     setPosted(false);
   };
 
+  const mentions = useMentionPicker('log-results-notes-input', log.notes, (next) => updateLog('notes', next));
+
   const handleMediaChange = (media: Parameters<typeof setLogMedia>[1]) => {
     setLogMedia(dayKey, media);
     setSaved(false);
@@ -285,7 +289,7 @@ export function LogResultsModal({
               return addWodResultPost(
                 displayName,
                 title,
-                { workoutTitle, dateLabel, notes: log.notes.trim(), resultsLine: formatResultsLine(log), occurrenceKey },
+                { workoutTitle, dateLabel, notes: log.notes.trim(), resultsLine: formatResultsLine(log), occurrenceKey, mentionedIds: mentions.mentionedIds(log.notes) },
                 log.media,
                 isPb
               );
@@ -457,7 +461,11 @@ export function LogResultsModal({
           <TextInput
             style={[styles.input, styles.notesInput]}
             value={log.notes}
-            onChangeText={(v) => updateLog('notes', v)}
+            onChangeText={(v) => {
+              updateLog('notes', v);
+              mentions.track(v);
+            }}
+            onBlur={mentions.close}
             placeholder="How'd it go? Wins, struggles, weights, time?"
             placeholderTextColor={colors.textMuted}
             multiline
@@ -502,6 +510,7 @@ export function LogResultsModal({
             </AppPressable>
           </View>
         </ScrollView>
+        <MentionPicker matches={mentions.matches} onSelect={mentions.select} />
       </View>
     </AppModal>
   );

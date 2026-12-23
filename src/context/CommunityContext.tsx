@@ -93,6 +93,8 @@ export type WodPostMeta = {
   // insert a second, separate post, since nothing recorded "a post for
   // this completion already exists."
   occurrenceKey?: string;
+  // TUNE UP 14, item 6 -- members picked from the @mention list in NOTES.
+  mentionedIds?: string[];
 };
 
 export type Post = {
@@ -151,7 +153,7 @@ type CommunityContextValue = {
   // `author` is accepted for compatibility with existing call sites, but
   // ignored — the real author is always the signed-in member (author_id =
   // auth.uid(), enforced by RLS), never whatever string is passed in.
-  addTextPost: (author: string, title: string, text: string, category?: string, media?: MediaAttachment | null) => Promise<void>;
+  addTextPost: (author: string, title: string, text: string, category?: string, media?: MediaAttachment | null, mentionedIds?: string[]) => Promise<void>;
   addWodResultPost: (author: string, title: string, meta: WodPostMeta, media?: MediaAttachment | null, isPb?: boolean) => Promise<void>;
   updateTextPost: (postId: string, title: string, text: string, media?: MediaAttachment | null) => Promise<void>;
   // EDIT EVERYTHING ROUND, item 3 — a logged-workout-result post's own
@@ -174,7 +176,7 @@ type CommunityContextValue = {
   // reply-to-a-reply to its own top-level ancestor before calling this;
   // the database's own flatten_comment_reply_depth() trigger enforces the
   // identical rule server-side too, as defense in depth.
-  addComment: (postId: string, author: string, text: string, gifUrl?: string, parentCommentId?: string) => void;
+  addComment: (postId: string, author: string, text: string, gifUrl?: string, parentCommentId?: string, mentionedIds?: string[]) => void;
   updateComment: (postId: string, commentId: string, text: string) => void;
   // Same immediate-removal + shared undo bar shape as deletePost above.
   deleteComment: (postId: string, commentId: string) => void;
@@ -409,9 +411,15 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
       is_pb?: boolean;
     };
 
-    const insertPost = async (fields: NewPostFields) => {
+    // TUNE UP 14, item 6 -- the exact members the author picked. Left out
+    // entirely when nobody was, so the server's own by-hand name matching
+    // (migration_062) still applies, and only ever sent on an insert: an
+    // edit never notifies anyone.
+    const mentionField = (ids?: string[]) => (ids && ids.length > 0 ? { mentioned_user_ids: ids } : {});
+
+    const insertPost = async (fields: NewPostFields, mentionedIds?: string[]) => {
       if (!user) return;
-      await supabase.from('community_posts').insert({ author_id: user.id, ...fields });
+      await supabase.from('community_posts').insert({ author_id: user.id, ...fields, ...mentionField(mentionedIds) });
       refetch();
     };
 
@@ -426,7 +434,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
     // occurrenceKey at all (shouldn't happen from the one real caller,
     // LogResultsModal, but kept as a safe fallback) just inserts, matching
     // the behavior this function always had before this fix.
-    const upsertWodPost = async (fields: NewPostFields, occurrenceKey: string | undefined) => {
+    const upsertWodPost = async (fields: NewPostFields, occurrenceKey: string | undefined, mentionedIds?: string[]) => {
       if (!user) return;
       if (occurrenceKey) {
         const { data: existing } = await supabase
@@ -449,7 +457,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
           return;
         }
       }
-      await supabase.from('community_posts').insert({ author_id: user.id, linked_workout_day_key: occurrenceKey ?? null, ...fields });
+      await supabase.from('community_posts').insert({ author_id: user.id, linked_workout_day_key: occurrenceKey ?? null, ...fields, ...mentionField(mentionedIds) });
       refetch();
     };
 
@@ -473,7 +481,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
       loading,
       error,
       posts,
-      addTextPost: async (_author, title, text, category = 'General', media = null) => {
+      addTextPost: async (_author, title, text, category = 'General', media = null, mentionedIds) => {
         const resolved = await resolveMedia(media);
         await insertPost({
           title: title.trim() || text.trim().slice(0, 60),
@@ -482,7 +490,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
           kind: 'text',
           media_url: resolved?.uri ?? null,
           media_type: resolved?.type ?? null,
-        });
+        }, mentionedIds);
       },
       addWodResultPost: async (_author, title, meta, media = null, isPb = false) => {
         const resolved = await resolveMedia(media);
@@ -499,7 +507,8 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
             workout_results_line: meta.resultsLine ?? null,
             is_pb: isPb,
           },
-          meta.occurrenceKey
+          meta.occurrenceKey,
+          meta.mentionedIds
         );
       },
       updateTextPost: async (postId, title, text, media) => {
@@ -567,7 +576,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
         }
         refetch();
       },
-      addComment: async (postId, _author, text, gifUrl, parentCommentId) => {
+      addComment: async (postId, _author, text, gifUrl, parentCommentId, mentionedIds) => {
         if (!user) return;
         await supabase.from('community_comments').insert({
           post_id: postId,
@@ -582,6 +591,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
           // trigger (migration_060.sql) re-enforces the same rule
           // server-side regardless of what the client sends.
           parent_comment_id: parentCommentId ?? null,
+          ...mentionField(mentionedIds),
         });
         refetch();
       },

@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { MentionPicker } from './MentionPicker';
+import { useMentionPicker } from '../lib/useMentionPicker';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
@@ -60,6 +62,7 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
   const [body, setBody] = useState('');
   const [media, setMedia] = useState<MediaAttachment | null>(null);
   const [bodyHeight, setBodyHeight] = useState(MIN_BODY_HEIGHT);
+  const mentions = useMentionPicker('compose-post-body-input', body, setBody);
 
   React.useEffect(() => {
     if (visible) {
@@ -72,6 +75,7 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
   }, [visible, editingPost]);
 
   const reset = () => {
+    mentions.reset();
     setTitle('');
     setBody('');
     setMedia(null);
@@ -99,7 +103,7 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
       if (editingPost) {
         return updateTextPost(editingPost.id, title, body.trim(), media);
       }
-      return addTextPost(displayName, title, body.trim(), undefined, media);
+      return addTextPost(displayName, title, body.trim(), undefined, media, mentions.mentionedIds(body));
     }, () => {
       reset();
       onClose();
@@ -176,7 +180,11 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
           <TextInput
             style={[styles.composeBodyInput, { height: Math.max(MIN_BODY_HEIGHT, bodyHeight) }, NO_OUTLINE, CURSOR_GREEN]}
             value={body}
-            onChangeText={setBody}
+            onChangeText={(v) => {
+              setBody(v);
+              mentions.track(v);
+            }}
+            onBlur={mentions.close}
             placeholder={isWodEdit ? 'Notes' : 'Write something'}
             placeholderTextColor={colors.textMuted}
             multiline
@@ -208,6 +216,7 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
           </View>
           </View>
         </ScrollView>
+        <MentionPicker matches={mentions.matches} onSelect={mentions.select} />
       </View>
     </AppModal>
   );

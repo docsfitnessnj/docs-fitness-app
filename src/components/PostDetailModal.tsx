@@ -14,6 +14,9 @@ import { Comment, Post, REACTION_EMOJIS, useCommunity } from '../context/Communi
 import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileContext';
 import { splitResultsLine } from '../context/WorkoutLogContext';
 import { showAlert } from '../lib/alert';
+import { MentionPicker } from './MentionPicker';
+import { MentionText } from './MentionText';
+import { useMentionPicker } from '../lib/useMentionPicker';
 import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { useFocusRing } from '../lib/useFocusRing';
@@ -64,6 +67,12 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
   const [replyTarget, setReplyTarget] = useState<Comment | null>(null);
   const commentFocusRing = useFocusRing();
   const commentInputRef = useRef<TextInput>(null);
+  const growCommentInput = () =>
+    syncAutoGrowHeight('post-detail-comment-input-field', MIN_COMMENT_HEIGHT, MAX_COMMENT_HEIGHT, setCommentContentHeight);
+  const mentions = useMentionPicker('post-detail-comment-input-field', commentText, (next) => {
+    setCommentText(next);
+    requestAnimationFrame(growCommentInput);
+  });
 
   // CHECKPOINT 8 TUNE UP 8, item 8 -- a post opened from a comment/reply
   // notification scrolls straight to that exact comment the moment it's
@@ -134,6 +143,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
   };
 
   const cancelEdit = () => {
+    mentions.reset();
     setEditingComment(null);
     setCommentText('');
     setCommentContentHeight(MIN_COMMENT_HEIGHT);
@@ -160,7 +170,8 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
       cancelEdit();
       return;
     }
-    addComment(post.id, displayName, commentText.trim(), commentGifUrl ?? undefined, replyTarget?.id);
+    addComment(post.id, displayName, commentText.trim(), commentGifUrl ?? undefined, replyTarget?.id, mentions.mentionedIds(commentText));
+    mentions.reset();
     setCommentText('');
     setCommentGifUrl(null);
     setCommentContentHeight(MIN_COMMENT_HEIGHT);
@@ -225,7 +236,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
             <View style={styles.wodBlock}>
               <Text style={styles.wodBadge}>WORKOUT COMPLETE</Text>
               <Text style={styles.wodTitle}>{post.title}</Text>
-              {!!post.meta.notes && <Text style={styles.wodNotes}>{post.meta.notes}</Text>}
+              {!!post.meta.notes && <Text style={styles.wodNotes}><MentionText text={post.meta.notes} /></Text>}
               {!!post.meta.resultsLine &&
                 (() => {
                   const parsed = splitResultsLine(post.meta.resultsLine);
@@ -243,7 +254,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
             <>
               <Text style={styles.postTitle}>{post.title}</Text>
               <Text style={styles.postText}>
-                {post.isWeeklyRelease ? renderWeeklyReleaseBody(post.text, onClose) : post.text}
+                {post.isWeeklyRelease ? renderWeeklyReleaseBody(post.text, onClose) : <MentionText text={post.text} />}
               </Text>
             </>
           )}
@@ -331,7 +342,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
                           </AppPressable>
                         )}
                       </View>
-                      {!!comment.text && <Text style={styles.commentText}>{comment.text}</Text>}
+                      {!!comment.text && <Text style={styles.commentText}><MentionText text={comment.text} /></Text>}
                       {!!comment.mediaUrl && (
                         <LoadingImage
                           uri={comment.mediaUrl}
@@ -373,6 +384,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
                         )}
                         <Text style={styles.commentMeta}>·</Text>
                         <AppPressable
+                          {...preventBlurOnPress}
                           onPress={() => (canInteract ? startReply(comment) : interactionBlockedNudge())}
                           hitSlop={8}
                           testID={`comment-reply-${comment.id}`}
@@ -397,6 +409,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
         </ScrollView>
 
         <View nativeID="post-detail-composer-keyboard-rise">
+        <MentionPicker matches={mentions.matches} onSelect={mentions.select} floating />
         {editingComment && (
           <View style={styles.editingBar}>
             <Text style={styles.editingBarText}>Editing comment</Text>
@@ -457,7 +470,8 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
               value={commentText}
               onChangeText={(v) => {
                 setCommentText(v);
-                syncAutoGrowHeight('post-detail-comment-input-field', MIN_COMMENT_HEIGHT, MAX_COMMENT_HEIGHT, setCommentContentHeight);
+                growCommentInput();
+                mentions.track(v);
               }}
               onContentSizeChange={(e) => setCommentContentHeight(e.nativeEvent.contentSize.height)}
               placeholder={canInteract ? 'Write a comment...' : 'Sign up to comment'}
@@ -474,7 +488,10 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
                 const target = replyTarget?.id ?? mostRecentCommentId();
                 if (target) scrollCommentIntoView(target);
               }}
-              onBlur={commentFocusRing.onBlur}
+              onBlur={() => {
+                commentFocusRing.onBlur();
+                mentions.close();
+              }}
               nativeID="post-detail-comment-input-field"
               aria-label="Write a comment"
               testID="post-detail-comment-input"

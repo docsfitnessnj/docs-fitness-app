@@ -31,6 +31,9 @@ import { REACTION_EMOJIS } from '../context/CommunityContext';
 import { useMembership } from '../context/MembershipContext';
 import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileContext';
 import { GroupChatMessage, useGroupChat } from '../lib/useGroupChat';
+import { MentionPicker } from '../components/MentionPicker';
+import { MentionText } from '../components/MentionText';
+import { useMentionPicker } from '../lib/useMentionPicker';
 import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { MediaAttachment, ViewableMedia } from '../lib/media';
 import { useIsDesktop } from '../lib/responsive';
@@ -401,7 +404,7 @@ const MessageRow = React.memo(function MessageRow({
             picker, so the two affordances don't fight over the same tap. */}
         {hasMedia ? (
           <>
-            {!!message.text && <Text style={[styles.messageText, noTextSelect]}>{message.text}</Text>}
+            {!!message.text && <Text style={[styles.messageText, noTextSelect]}><MentionText text={message.text} /></Text>}
             {message.editedAt != null && (
               <Text style={[styles.editedTag, noTextSelect]} testID={`group-chat-message-edited-${message.id}`}>
                 Edited
@@ -475,7 +478,7 @@ const MessageRow = React.memo(function MessageRow({
                 as before, and the three-dot button above is the one way
                 to reach Edit/Copy/Unsend. */}
             <AppPressable onPress={() => onTogglePicker(message.id)} testID={`group-chat-message-body-${message.id}`}>
-              {!!message.text && <Text style={[styles.messageText, noTextSelect]}>{message.text}</Text>}
+              {!!message.text && <Text style={[styles.messageText, noTextSelect]}><MentionText text={message.text} /></Text>}
               {message.editedAt != null && (
                 <Text style={[styles.editedTag, noTextSelect]} testID={`group-chat-message-edited-${message.id}`}>
                   Edited
@@ -597,7 +600,7 @@ function Composer({
   muted: boolean;
   sendError: string | null;
   isDesktop: boolean;
-  onSend: (text: string, media: ViewableMedia | null) => Promise<boolean>;
+  onSend: (text: string, media: ViewableMedia | null, mentionedIds?: string[]) => Promise<boolean>;
   onDismissSendError: () => void;
   // TUNE UP 12, item 3 -- while editingMessage is set, this composer shows
   // the "Editing message" banner, prefills its own text from the message
@@ -624,6 +627,17 @@ function Composer({
   const [selectedGifUrl, setSelectedGifUrl] = useState<string | null>(null);
   const focusRing = useFocusRing();
   const inputRef = useRef<TextInput>(null);
+  const growInput = () =>
+    syncAutoGrowHeight(
+      'group-chat-input-field',
+      isDesktop ? MIN_INPUT_HEIGHT_DESKTOP : MIN_INPUT_HEIGHT,
+      isDesktop ? MAX_INPUT_HEIGHT_DESKTOP : MAX_INPUT_HEIGHT,
+      setInputContentHeight
+    );
+  const mentions = useMentionPicker('group-chat-input-field', text, (next) => {
+    setText(next);
+    requestAnimationFrame(growInput);
+  });
   const { pick } = useMediaPicker((picked) => {
     setMedia(picked);
     onDismissSendError();
@@ -708,11 +722,13 @@ function Composer({
     // blocking on an alert.
     const sentText = text;
     const sentMedia = media;
+    const mentionedIds = mentions.mentionedIds(sentText);
+    mentions.reset();
     setText('');
     setMedia(null);
     setInputContentHeight(MIN_INPUT_HEIGHT);
     setSending(true);
-    await onSend(sentText, sentMedia);
+    await onSend(sentText, sentMedia, mentionedIds);
     setSending(false);
   };
 
@@ -730,6 +746,7 @@ function Composer({
 
   return (
     <View style={[styles.composerWrap, isDesktop && styles.composerWrapDesktop]}>
+      <MentionPicker matches={mentions.matches} onSelect={mentions.select} floating />
       {editingMessage != null && (
         <View style={styles.editingBanner} testID="editing-message-banner">
           <Text style={styles.editingBannerText}>Editing message</Text>
@@ -830,17 +847,16 @@ function Composer({
             onChangeText={(v) => {
               setText(v);
               onDismissSendError();
-              syncAutoGrowHeight(
-                'group-chat-input-field',
-                isDesktop ? MIN_INPUT_HEIGHT_DESKTOP : MIN_INPUT_HEIGHT,
-                isDesktop ? MAX_INPUT_HEIGHT_DESKTOP : MAX_INPUT_HEIGHT,
-                setInputContentHeight
-              );
+              growInput();
+              mentions.track(v);
             }}
             onKeyPress={handleKeyPress as any}
             onContentSizeChange={(e) => setInputContentHeight(e.nativeEvent.contentSize.height)}
             onFocus={focusRing.onFocus}
-            onBlur={focusRing.onBlur}
+            onBlur={() => {
+              focusRing.onBlur();
+              mentions.close();
+            }}
             // Without this, the browser's own default of rows="2" inflates
             // the very first onContentSizeChange reading before any text is
             // typed, so the pill would start a line taller than it should.
