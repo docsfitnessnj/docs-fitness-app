@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Linking, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Keyboard, KeyboardAvoidingView, Linking, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
@@ -259,6 +259,8 @@ export function DocThreadView({
   const send = async () => {
     if (!draft.trim() && !media) return;
     const text = draft.trim();
+    // The keyboard closes so the message is seen landing.
+    Keyboard.dismiss();
     if (editingId) {
       const id = editingId;
       setEditingId(null);
@@ -275,6 +277,7 @@ export function DocThreadView({
     // whole real upload -- only cleared on a genuine success, so a
     // failure never has to "restore" anything it never actually lost.
     setSendingMedia(true);
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
     const ok = await onSend({ text, media: mediaToSend });
     setSendingMedia(false);
     if (ok) {

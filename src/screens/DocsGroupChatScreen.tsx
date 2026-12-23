@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -683,6 +684,7 @@ function Composer({
   const handleSendSelectedGif = () => {
     if (!selectedGifUrl) return;
     const url = selectedGifUrl;
+    Keyboard.dismiss();
     closeGifFlow();
     void onSend('', { uri: url, type: 'gif' });
   };
@@ -699,6 +701,8 @@ function Composer({
 
   const handleSend = async () => {
     if (!canSend) return;
+    // The keyboard closes so the message is seen landing.
+    Keyboard.dismiss();
     // TUNE UP 12, item 3 -- while editing, this button saves the edit in
     // place instead of sending a new message. onEditSave is synchronous
     // (useGroupChat's own editMessage applies the optimistic update and
@@ -1021,7 +1025,7 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
   };
 
   // The ONE deliberate, member-requested scroll in this whole screen — a
-  // tap on the NEW MESSAGES pill below. Never fired automatically by
+  // tap on the NEW MESSAGES pill below, or sending a message of your own. Never fired automatically by
   // anything arriving on its own; see requirement 2's own "no
   // scrollToEnd, no jump, ever" and the pill's own comment further down
   // for why this is the one exception that was always meant to exist.
@@ -1229,7 +1233,10 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
             muted={chat.muted}
             sendError={chat.sendError}
             isDesktop={isDesktop}
-            onSend={chat.sendMessage}
+            onSend={(...args) => {
+              jumpToNewest();
+              return chat.sendMessage(...args);
+            }}
             onDismissSendError={chat.clearSendError}
             editingMessage={editingMessage}
             onCancelEdit={() => setEditingMessage(null)}

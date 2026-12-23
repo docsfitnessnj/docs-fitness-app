@@ -11,7 +11,8 @@
 // PressResponder.js directly) -- so canceling the input's own
 // default blur-on-mousedown here costs nothing: the click, and therefore
 // onPress, still fires exactly as before, on the very first tap, and the
-// keyboard never closes first. See AGENTS.md's CHECKPOINT 8 TUNE UP 12
+// keyboard never closes first. A send button then closes the keyboard itself,
+// with Keyboard.dismiss() inside onPress, once the tap has landed. See AGENTS.md's CHECKPOINT 8 TUNE UP 12
 // entry for the full writeup.
 export const preventBlurOnPress = {
   onMouseDown: (e: { preventDefault: () => void }) => e.preventDefault(),
