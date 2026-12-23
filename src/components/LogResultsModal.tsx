@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from './AppPressable';
 import { AppModal } from './AppModal';
 import { MediaAttachmentPicker } from './MediaAttachmentPicker';
@@ -29,6 +30,20 @@ type Props = {
   // The workout's movement list, shown read-only above the entry fields so
   // the member never has to leave this screen to remember what it was.
   movements: string[];
+  // CHECKPOINT 8 TUNE UP 12, item 4 -- the workout's own bold format line
+  // ("30 Minute AMQRAP"), shown directly under the title/date exactly as it
+  // appears on the live workout screen, so a member never has to leave this
+  // screen to remember what they were going for.
+  format?: string;
+  // CHECKPOINT 8 TUNE UP 12, item 4 -- the workout's own "how to do it"
+  // text, shown collapsed behind a small toggle row directly under the
+  // format line. For a weekly workout this is built from the format
+  // description plus Doc's own notes via combineHowToText (content.ts), the
+  // exact same text the live workout screen already shows under its own
+  // "HOW TO DO IT" heading. For a deck card, which has no long form how-to
+  // field of its own, this is that card's short italic note instead -- the
+  // only "how to do this" text a deck card carries at all.
+  howToText?: string;
   // Round 44 — which context actually owns this log. 'deck' reuses this
   // exact same form for a deck card's Log Results (see DeckCardDetailModal)
   // — deck cards had no results-logging flow of any kind before this
@@ -37,7 +52,19 @@ type Props = {
   logSource?: 'wod' | 'deck';
 };
 
-export function LogResultsModal({ visible, onClose, dayKey, workoutTitle, dateLabel, date, movements, logSource = 'wod' }: Props) {
+export function LogResultsModal({
+  visible,
+  onClose,
+  dayKey,
+  workoutTitle,
+  dateLabel,
+  date,
+  movements,
+  format,
+  howToText,
+  logSource = 'wod',
+}: Props) {
+  const [howToOpen, setHowToOpen] = useState(false);
   const displayName = useDisplayName();
   const { addWodResultPost } = useCommunity();
   const wodSource = useWorkoutLog();
@@ -136,6 +163,7 @@ export function LogResultsModal({ visible, onClose, dayKey, workoutTitle, dateLa
     setTitle(defaultTitle);
     setSaved(false);
     setPosted(false);
+    setHowToOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dayKey]);
 
@@ -262,6 +290,34 @@ export function LogResultsModal({ visible, onClose, dayKey, workoutTitle, dateLa
         <ScrollView contentContainerStyle={styles.body}>
           <Text style={styles.workoutTitle}>{workoutTitle}</Text>
           <Text style={styles.dateLabel}>{dateLabel}</Text>
+
+          {!!format && (
+            <Text style={styles.formatLine} testID="log-results-format">
+              {format}
+            </Text>
+          )}
+
+          {!!howToText && (
+            <View style={styles.howToSection}>
+              <AppPressable
+                style={styles.howToToggle}
+                onPress={() => setHowToOpen((open) => !open)}
+                testID="log-results-how-to-toggle"
+              >
+                <Text style={styles.howToToggleText}>HOW TO DO IT</Text>
+                <Ionicons
+                  name={howToOpen ? 'chevron-up' : 'chevron-down'}
+                  size={16}
+                  color={colors.textMuted}
+                />
+              </AppPressable>
+              {howToOpen && (
+                <Text style={styles.howToText} testID="log-results-how-to-text">
+                  {howToText}
+                </Text>
+              )}
+            </View>
+          )}
 
           {movements.length > 0 && (
             <View style={styles.movementsBlock} testID="log-results-movements">
@@ -447,6 +503,39 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     marginTop: 2,
     marginBottom: 20,
+  },
+  // CHECKPOINT 8 TUNE UP 12, item 4 -- the bold format line and the
+  // collapsible HOW TO DO IT row, matching the live workout screen's own
+  // bodyText/bodyTextBold/sectionHeading visual language exactly (see
+  // DayPanel.tsx's WORKOUT/HOW TO DO IT body sections).
+  formatLine: {
+    color: colors.text,
+    fontFamily: fonts.bodyBold,
+    fontSize: 15,
+    lineHeight: 21,
+    marginBottom: 14,
+  },
+  howToSection: {
+    marginBottom: 20,
+  },
+  howToToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+  },
+  howToToggleText: {
+    color: colors.greenDeep,
+    fontFamily: fonts.labelBold,
+    fontSize: 13,
+    letterSpacing: 1,
+  },
+  howToText: {
+    color: colors.text,
+    fontFamily: fonts.body,
+    fontSize: 15,
+    lineHeight: 21,
+    marginTop: 10,
   },
   movementsBlock: {
     backgroundColor: colors.background,

@@ -42,6 +42,11 @@ export type GroupChatMessage = {
   mediaWidth: number | null;
   mediaHeight: number | null;
   createdAt: number;
+  // TUNE UP 12, item 3 — set the instant the sender edits this message's
+  // own text (migration_061.sql's group_chat_messages_edit_rules trigger
+  // stamps it server side); a small "Edited" tag renders whenever this is
+  // non-null, the same convention docsInboxCache.ts's DocMessage carries.
+  editedAt?: number | null;
   reactions: Record<string, number>;
   myReactions: string[];
   pending?: boolean;
@@ -71,13 +76,14 @@ export type MessageRow = {
   media_width: number | null;
   media_height: number | null;
   created_at: string;
+  edited_at: string | null;
   deleted: boolean;
   profiles: ProfileRef;
   group_chat_cheers: CheerRow[];
 };
 
 export const MESSAGE_SELECT =
-  'id, sender_id, body, media_url, media_type, thumbnail_url, media_width, media_height, created_at, deleted, profiles(display_name, avatar_url), group_chat_cheers(member_id, emoji)';
+  'id, sender_id, body, media_url, media_type, thumbnail_url, media_width, media_height, created_at, edited_at, deleted, profiles(display_name, avatar_url), group_chat_cheers(member_id, emoji)';
 
 export function reactionsOf(rows: CheerRow[] | undefined, viewerId: string | undefined): { reactions: Record<string, number>; myReactions: string[] } {
   const reactions: Record<string, number> = {};
@@ -108,6 +114,7 @@ export function rowToMessage(row: MessageRow, viewerId: string | undefined, name
     mediaWidth: row.media_width,
     mediaHeight: row.media_height,
     createdAt: new Date(row.created_at).getTime(),
+    editedAt: row.edited_at ? new Date(row.edited_at).getTime() : null,
     reactions,
     myReactions,
   };

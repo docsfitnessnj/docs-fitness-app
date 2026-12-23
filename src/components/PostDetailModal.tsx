@@ -15,6 +15,7 @@ import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileCo
 import { splitResultsLine } from '../context/WorkoutLogContext';
 import { showAlert } from '../lib/alert';
 import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
+import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { useFocusRing } from '../lib/useFocusRing';
 import { colors, fonts } from '../theme';
 import { VideoThumbnailBox } from './VideoThumbnailBox';
@@ -370,7 +371,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
         {editingComment && (
           <View style={styles.editingBar}>
             <Text style={styles.editingBarText}>Editing comment</Text>
-            <AppPressable onPress={cancelEdit} hitSlop={8} testID="cancel-edit-comment">
+            <AppPressable {...preventBlurOnPress} onPress={cancelEdit} hitSlop={8} testID="cancel-edit-comment">
               <Text style={styles.editingBarCancel}>CANCEL</Text>
             </AppPressable>
           </View>
@@ -378,7 +379,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
         {replyTarget && !editingComment && (
           <View style={styles.editingBar} testID="post-detail-reply-banner">
             <Text style={styles.editingBarText}>Replying to {replyTarget.author}</Text>
-            <AppPressable onPress={cancelReply} hitSlop={8} testID="cancel-reply">
+            <AppPressable {...preventBlurOnPress} onPress={cancelReply} hitSlop={8} testID="cancel-reply">
               <Ionicons name="close" size={14} color={colors.textMuted} />
             </AppPressable>
           </View>
@@ -387,6 +388,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
           <View style={styles.commentGifPreview} testID="post-detail-gif-preview">
             <LoadingImage uri={commentGifUrl} style={styles.commentGifPreviewImage} />
             <AppPressable
+              {...preventBlurOnPress}
               style={styles.commentGifPreviewRemove}
               onPress={() => setCommentGifUrl(null)}
               testID="post-detail-remove-gif"
@@ -408,6 +410,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
         )}
         <View style={styles.commentInputRow}>
           <AppPressable
+            {...preventBlurOnPress}
             onPress={() => (canInteract ? setGifPickerOpen((v) => !v) : interactionBlockedNudge())}
             hitSlop={8}
             style={styles.commentGifButton}
@@ -455,7 +458,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
               testID="post-detail-comment-input"
             />
           </View>
-          <AppPressable onPress={submitComment} hitSlop={8} style={styles.commentSendButton} testID="post-detail-send-comment">
+          <AppPressable {...preventBlurOnPress} onPress={submitComment} hitSlop={8} style={styles.commentSendButton} testID="post-detail-send-comment">
             <Ionicons name={editingComment ? 'checkmark' : 'send'} size={18} color={colors.green} />
           </AppPressable>
         </View>

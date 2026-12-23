@@ -361,7 +361,15 @@ export function useGroupChat(active: boolean) {
         const row = payload.new as MessageRow;
         if (row.deleted) {
           setMessages((prev) => prev.filter((m) => m.id !== row.id));
+          return;
         }
+        // TUNE UP 12, item 3 -- the Realtime echo of an edit, ours or someone
+        // else's. editMessage above already applies this optimistically for
+        // the editor's own session; for every OTHER member's open app, this
+        // is the only place the edited text and its own Edited tag ever land.
+        setMessages((prev) =>
+          prev.map((m) => (m.id === row.id ? { ...m, text: row.body, editedAt: row.edited_at ? new Date(row.edited_at).getTime() : null } : m))
+        );
       })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'group_chat_cheers' }, (payload) => {
         const row = payload.new as { message_id: string; member_id: string; emoji: string };
@@ -742,6 +750,32 @@ export function useGroupChat(active: boolean) {
   // for real rather than leaving it soft-deleted with a stale local copy.
   // On a failed write, restored immediately with a quiet note, same
   // pattern as a failed send.
+  // TUNE UP 12, item 3 -- the sender's own message, edited in place. Same
+  // optimistic shape as deleteMessage below: update the local copy right
+  // away, roll it back if the real write fails. Only the sender can ever
+  // reach this (checked here, and, as the real guarantee, by the
+  // group_chat_messages_edit_rules trigger, migration_061 -- never admin
+  // on a member's own message, matching the brief exactly; admin's own
+  // unsend-anyone reach is untouched in deleteMessage).
+  const editMessage = (id: string, newBody: string): boolean => {
+    const trimmed = newBody.trim();
+    if (!trimmed) return false;
+    const original = messages.find((m) => m.id === id);
+    if (!original || !user || original.senderId !== user.id) return false;
+    setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: trimmed, editedAt: Date.now() } : m)));
+    supabase
+      .from('group_chat_messages')
+      .update({ body: trimmed })
+      .eq('id', id)
+      .then(({ error: updateError }) => {
+        if (updateError) {
+          setMessages((prev) => prev.map((m) => (m.id === id ? original : m)));
+          showSendError(describeChatFailure(updateError, "Couldn't save that edit. Check your connection and try again."));
+        }
+      });
+    return true;
+  };
+
   const deleteMessage = (id: string) => {
     const removed = messages.find((m) => m.id === id);
     if (!removed) return;
@@ -852,6 +886,7 @@ export function useGroupChat(active: boolean) {
       loadOlder,
       sendMessage,
       deleteMessage,
+      editMessage,
       toggleReaction,
       setPinnedPrompt,
     }),

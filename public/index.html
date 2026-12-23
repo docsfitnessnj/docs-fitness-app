@@ -602,11 +602,51 @@
         window.__lastEditorSession = null;
         var editorSessionLog = [];
         var EDITOR_SESSION_MAX_ENTRIES = 24;
-        function recordEditorSession(trigger) {
-          var el = document.activeElement;
-          if (!el || el.tagName !== 'TEXTAREA') return;
+        // CHECKPOINT 8 TUNE UP 12, item 2 -- recordEditorSession() and
+        // updateLiveEditorState() used to each independently recompute the
+        // exact same expensive geometry (findScrollAncestor's own ancestor
+        // walk, caretRectInTextArea's own hidden-mirror-div creation and
+        // forced layout read, a getBoundingClientRect call, and a
+        // getComputedStyle read) on every single focus of a multiline
+        // composer -- the global capture-phase focusin listener below
+        // calls syncKeyboardShellMode() (which always tail-calls
+        // updateLiveEditorState()) and then immediately calls
+        // recordEditorSession('focus') in the same synchronous turn, so a
+        // member tapping "Say something" was paying for this whole
+        // sequence TWICE before the keyboard even had a chance to animate
+        // open. A microtask-only cache was tried first and wasn't enough:
+        // a real focus on this composer turned out to fire two separate
+        // native focusin events a couple of milliseconds apart (confirmed
+        // directly with an instrumented addEventListener wrapper, not
+        // guessed at -- this app never dispatches a second focusin of its
+        // own, so this is react-native-web's/Chromium's own focus-handoff
+        // behavior) -- genuinely separate browser tasks, not one
+        // synchronous turn, so a microtask-cleared cache had already
+        // expired by the second one and paid for the whole walk again.
+        // measureEditorSnapshot() now caches by real elapsed time instead
+        // (EDITOR_SNAPSHOT_CACHE_MS, comfortably longer than every
+        // redundant-call gap actually measured for one focus, far shorter
+        // than the 250ms backstop interval's own tick or any later,
+        // genuinely distinct focus/resize) -- both of this function's only
+        // two callers are purely diagnostic (recordEditorSession and
+        // updateLiveEditorState, which only ever write to the hidden debug
+        // overlay's own globals, confirmed by checking every call site),
+        // so serving one real, fresh reading for a few extra milliseconds
+        // longer than before can never feed a wrong caret correction.
+        var __editorSnapshotCacheEl = null;
+        var __editorSnapshotCache = null;
+        var __editorSnapshotCacheAt = 0;
+        var EDITOR_SNAPSHOT_CACHE_MS = 100;
+        function measureEditorSnapshot(el) {
+          if (
+            __editorSnapshotCacheEl === el &&
+            __editorSnapshotCache &&
+            Date.now() - __editorSnapshotCacheAt < EDITOR_SNAPSHOT_CACHE_MS
+          ) {
+            return __editorSnapshotCache;
+          }
           var scrollParent = findScrollAncestor(el);
-          if (!scrollParent) return;
+          if (!scrollParent) return null;
           var vv = window.visualViewport;
           var caretTop = null;
           if (typeof el.selectionStart === 'number') {
@@ -615,10 +655,7 @@
             var padTop = parseFloat(getComputedStyle(el).paddingTop) || 0;
             caretTop = Math.round(elRect.top + padTop + caret.top - el.scrollTop);
           }
-          pushEditorSessionEntry({
-            at: new Date().toISOString(),
-            trigger: trigger,
-            shellMode: keyboardShellMode,
+          var snapshot = {
             vvHeight: vv ? Math.round(vv.height) : null,
             vvOffsetTop: vv ? Math.round(vv.offsetTop) : null,
             scrollTop: Math.round(scrollParent.scrollTop),
@@ -626,6 +663,28 @@
             clientHeight: scrollParent.clientHeight,
             caretTop: caretTop,
             isUserScrolling: isUserScrolling(),
+          };
+          __editorSnapshotCacheEl = el;
+          __editorSnapshotCache = snapshot;
+          __editorSnapshotCacheAt = Date.now();
+          return snapshot;
+        }
+        function recordEditorSession(trigger) {
+          var el = document.activeElement;
+          if (!el || el.tagName !== 'TEXTAREA') return;
+          var snapshot = measureEditorSnapshot(el);
+          if (!snapshot) return;
+          pushEditorSessionEntry({
+            at: new Date().toISOString(),
+            trigger: trigger,
+            shellMode: keyboardShellMode,
+            vvHeight: snapshot.vvHeight,
+            vvOffsetTop: snapshot.vvOffsetTop,
+            scrollTop: snapshot.scrollTop,
+            scrollHeight: snapshot.scrollHeight,
+            clientHeight: snapshot.clientHeight,
+            caretTop: snapshot.caretTop,
+            isUserScrolling: snapshot.isUserScrolling,
           });
         }
         // Round 38, STEP 1 of the brief: a per-drag diagnostic, one
@@ -745,28 +804,20 @@
             window.__liveEditorState = null;
             return;
           }
-          var scrollParent = findScrollAncestor(el);
-          if (!scrollParent) {
+          var snapshot = measureEditorSnapshot(el);
+          if (!snapshot) {
             window.__liveEditorState = null;
             return;
           }
-          var vv = window.visualViewport;
-          var caretTop = null;
-          if (typeof el.selectionStart === 'number') {
-            var caret = caretRectInTextArea(el);
-            var elRect = el.getBoundingClientRect();
-            var padTop = parseFloat(getComputedStyle(el).paddingTop) || 0;
-            caretTop = Math.round(elRect.top + padTop + caret.top - el.scrollTop);
-          }
           window.__liveEditorState = {
             shellMode: keyboardShellMode,
-            vvHeight: vv ? Math.round(vv.height) : null,
-            vvOffsetTop: vv ? Math.round(vv.offsetTop) : null,
-            scrollTop: Math.round(scrollParent.scrollTop),
-            scrollHeight: scrollParent.scrollHeight,
-            clientHeight: scrollParent.clientHeight,
-            caretTop: caretTop,
-            isUserScrolling: isUserScrolling(),
+            vvHeight: snapshot.vvHeight,
+            vvOffsetTop: snapshot.vvOffsetTop,
+            scrollTop: snapshot.scrollTop,
+            scrollHeight: snapshot.scrollHeight,
+            clientHeight: snapshot.clientHeight,
+            caretTop: snapshot.caretTop,
+            isUserScrolling: snapshot.isUserScrolling,
             lastCorrection: window.__lastCorrectionLog,
           };
         }
@@ -1127,7 +1178,25 @@
         document.addEventListener(
           'focusout',
           function () {
-            setTimeout(syncKeyboardShellMode, 50);
+            setTimeout(function () {
+              // CHECKPOINT 8 TUNE UP 12, item 2 -- confirmed directly, not
+              // guessed at: a real tap into a text field genuinely fires a
+              // blur/focusout on whatever (if anything) was focused a
+              // moment earlier, immediately followed by this field's own
+              // focusin -- which already runs its own synchronous
+              // syncKeyboardShellMode() call above, paying for the real
+              // measurement once. This backstop's whole job is the OTHER
+              // case, the keyboard genuinely closing with nothing left
+              // focused -- so if a real field is still (or again) focused
+              // by the time this fires, the focusin path already did the
+              // real work and redoing it here is pure, measured overhead
+              // (an extra full DOM walk) with nothing left to fix.
+              var active = document.activeElement;
+              if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
+                return;
+              }
+              syncKeyboardShellMode();
+            }, 50);
           },
           true
         );

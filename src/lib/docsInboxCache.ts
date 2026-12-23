@@ -44,6 +44,9 @@ export type DocMessage = {
   voice: VoiceNote | null;
   createdAt: number;
   pending?: boolean;
+  // TUNE UP 12, item 3 -- set the instant the sender edits this message's
+  // own text; a small "Edited" tag renders whenever this is non-null.
+  editedAt?: number | null;
 };
 
 export type SendMessageInput = {
@@ -82,9 +85,10 @@ export type MessageRow = {
   voice_url: string | null;
   voice_duration_ms: number | null;
   created_at: string;
+  edited_at: string | null;
 };
 
-export const MESSAGE_SELECT = 'id, member_id, sender_id, body, media_url, media_type, voice_url, voice_duration_ms, created_at';
+export const MESSAGE_SELECT = 'id, member_id, sender_id, body, media_url, media_type, voice_url, voice_duration_ms, created_at, edited_at';
 
 export function rowToMessage(row: MessageRow, viewerId: string | undefined): DocMessage {
   return {
@@ -96,6 +100,7 @@ export function rowToMessage(row: MessageRow, viewerId: string | undefined): Doc
     media: row.media_url ? { uri: row.media_url, type: row.media_type ?? 'image' } : null,
     voice: row.voice_url ? { uri: row.voice_url, durationMs: row.voice_duration_ms ?? 0 } : null,
     createdAt: new Date(row.created_at).getTime(),
+    editedAt: row.edited_at ? new Date(row.edited_at).getTime() : null,
   };
 }
 

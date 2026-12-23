@@ -708,7 +708,16 @@ function registerGroupChatMock(page, initialRows, { userId = USER_ID, senderName
         payload = JSON.parse(req.postData() || '{}');
       } catch {}
       const row = id ? state.rows.find((r) => r.id === id) : null;
-      if (row) Object.assign(row, payload);
+      if (row) {
+        Object.assign(row, payload);
+        // TUNE UP 12, item 3 -- mirrors enforce_group_chat_message_edit_rules()
+        // (migration_061): a genuine body edit (never the delete-flag flip
+        // deleteMessage's own PATCH sends) stamps edited_at, same as the real
+        // trigger does, so a remount-and-refetch check sees the real,
+        // persisted "Edited" tag rather than one that only ever existed in
+        // the optimistic local state.
+        if (payload.body !== undefined) row.edited_at = new Date().toISOString();
+      }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(row ? [row] : []) });
     }
     if (req.method() === 'POST') {
@@ -833,6 +842,28 @@ function registerDocThreadMock(page, initialRows, { threads = {} } = {}) {
       };
       state.rows.push(newRow);
       return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(newRow) });
+    }
+    if (req.method() === 'PATCH') {
+      // TUNE UP 12, item 3 -- useDocThread.ts's own editMessage() writes a
+      // genuine PATCH against doc_messages (`.update({ body: trimmed
+      // }).eq('id', id)`), which this mock had no branch for at all before
+      // this round, confirmed by direct read: it would have silently fallen
+      // through to the plain GET/HEAD-shaped filtering below with no real
+      // "find and mutate" semantics. Mirrors registerGroupChatMock's own
+      // PATCH branch exactly, including the identical edited_at stamp,
+      // matching enforce_doc_message_edit_rules() (migration_061).
+      const idParam = url.searchParams.get('id');
+      const id = idParam && idParam.startsWith('eq.') ? idParam.slice(3) : null;
+      let payload = {};
+      try {
+        payload = JSON.parse(req.postData() || '{}');
+      } catch {}
+      const row = id ? state.rows.find((r) => r.id === id) : null;
+      if (row) {
+        Object.assign(row, payload);
+        if (payload.body !== undefined) row.edited_at = new Date().toISOString();
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(row ? [row] : []) });
     }
     if (req.method() === 'DELETE') {
       const idParam = url.searchParams.get('id');
@@ -27640,10 +27671,12 @@ async function run() {
     await context.close();
   }
 
-  // [edit-everything/group-chat-delete-no-confirm-undo] -- the "..." menu's
-  // own Delete button deletes directly, with no SECOND nested "are you
-  // sure" confirm step in between (the old two-step flow this round
-  // removed) -- the shared undo bar is the only safety net left.
+  // [edit-everything/group-chat-edit-unsend-menu] -- CHECKPOINT 8 TUNE UP 12
+  // item 3: the "..." menu now offers Edit (own message only) and Unsend
+  // (own message here, or any message for admin); Unsend asks once more
+  // ("Unsend message?" / Unsend or Cancel) before the real soft-delete
+  // fires, with the existing shared undo bar as the final safety net
+  // underneath that.
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
@@ -27652,7 +27685,7 @@ async function run() {
     // member's message) -- the menu trigger itself only ever renders for
     // isMine || canModerate (DocsGroupChatScreen.tsx's own canShowMenu), so
     // this message has to genuinely belong to the signed-in USER_ID for
-    // Delete to be reachable at all on a non-admin viewer.
+    // Edit/Unsend to both be reachable at all on a non-admin viewer.
     const gcState = registerGroupChatMock(page, [
       gcRow('eedit-gc-1', 'My own message', 5, { sender_id: USER_ID, profiles: { display_name: 'Test Member', avatar_url: null } }),
     ]);
@@ -27665,32 +27698,44 @@ async function run() {
     await page.waitForTimeout(800);
     await page.getByTestId('group-chat-message-menu-eedit-gc-1').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
-    const deleteButtonInMenu = await page.getByTestId('alert-backdrop').getByText('Delete', { exact: true }).isVisible().catch(() => false);
-    await page.getByTestId('alert-backdrop').getByText('Delete', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    // The first-level menu's own title is the sender's real display name --
+    // DocsGroupChatScreen.tsx's own openMenu() calls
+    // showAlert(message.senderName, ...).
+    const menuTitleIsSenderName = await page.getByTestId('alert-backdrop').getByText('Test Member', { exact: true }).isVisible().catch(() => false);
+    const editButtonInMenu = await page.getByTestId('alert-backdrop').getByText('Edit', { exact: true }).isVisible().catch(() => false);
+    const unsendButtonInMenu = await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).isVisible().catch(() => false);
+    await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
-    // No second alert-backdrop ("Delete This Message? Keep Message/
-    // Delete") appears -- the single tap above is the whole flow.
-    const noSecondConfirmAppeared = !(await page.getByTestId('alert-backdrop').isVisible().catch(() => false));
-    const messageGoneAfterDelete = !(await page.getByText('My own message', { exact: true }).first().isVisible().catch(() => false));
+    // The real second-level confirm now appears -- "Unsend message?" with
+    // its own Unsend/Cancel buttons -- before anything is actually removed.
+    const secondConfirmTitle = await page.getByTestId('alert-backdrop').getByText('Unsend message?', { exact: true }).isVisible().catch(() => false);
+    const messageStillThereBeforeSecondTap = await page.getByText('My own message', { exact: true }).first().isVisible().catch(() => false);
+    await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const noThirdConfirmAppeared = !(await page.getByTestId('alert-backdrop').isVisible().catch(() => false));
+    const messageGoneAfterUnsend = !(await page.getByText('My own message', { exact: true }).first().isVisible().catch(() => false));
     const undoBarGc = await page.getByTestId('undo-toast').innerText().catch(() => '');
     await page.getByTestId('undo-toast-button').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
     const messageBackAfterUndo = await page.getByText('My own message', { exact: true }).first().isVisible().catch(() => false);
     const restoredRow = gcState.rows.find((r) => r.id === 'eedit-gc-1');
     record(
-      '[edit-everything/group-chat-delete-no-confirm-undo] tapping Delete on the message menu soft-deletes right away (no second confirm popup) and shows the undo bar; UNDO flips it back live',
-      deleteButtonInMenu && noSecondConfirmAppeared && messageGoneAfterDelete && undoBarGc.includes('Message deleted') && messageBackAfterUndo && restoredRow && restoredRow.deleted === false,
-      JSON.stringify({ deleteButtonInMenu, noSecondConfirmAppeared, messageGoneAfterDelete, undoBarGc, messageBackAfterUndo, restoredRow })
+      '[edit-everything/group-chat-edit-unsend-menu] the message menu shows Edit and Unsend for my own message; Unsend asks once more before soft-deleting, then the shared undo bar is the final safety net',
+      menuTitleIsSenderName && editButtonInMenu && unsendButtonInMenu && secondConfirmTitle && messageStillThereBeforeSecondTap && noThirdConfirmAppeared && messageGoneAfterUnsend && undoBarGc.includes('Message deleted') && messageBackAfterUndo && restoredRow && restoredRow.deleted === false,
+      JSON.stringify({ menuTitleIsSenderName, editButtonInMenu, unsendButtonInMenu, secondConfirmTitle, messageStillThereBeforeSecondTap, noThirdConfirmAppeared, messageGoneAfterUnsend, undoBarGc, messageBackAfterUndo, restoredRow })
     );
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-group-chat-menu.png') }).catch(() => {});
 
     await context.close();
   }
 
-  // [edit-everything/message-doc-unsend-undo] -- a long press on a message
-  // bubble (the real onLongPress gesture, driven via a held mouse down, not
-  // a tap) opens Unsend/Cancel; Unsend removes it immediately, deferring the
-  // real DELETE to the shared undo bar's own onCommit.
+  // [edit-everything/message-doc-edit-unsend-menu] -- CHECKPOINT 8 TUNE UP
+  // 12 item 3: a long press on my own message (the real onLongPress
+  // gesture, driven via a held mouse down, not a tap) opens a menu titled
+  // "Message" (never the sender's own name, unlike group chat) offering
+  // Edit and Unsend; Unsend asks once more ("Unsend message?" / Unsend or
+  // Cancel) before the real soft-delete fires, then defers the real DELETE
+  // to the shared undo bar's own onCommit.
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
@@ -27714,8 +27759,18 @@ async function run() {
       await page.mouse.up();
     }
     await page.waitForTimeout(300);
+    // Message Doc's own first-level menu title is the literal word
+    // "Message" -- DocThreadView.tsx's own openMessageMenu() calls
+    // showAlert('Message', ...), never the sender's name the way group
+    // chat's own menu does.
+    const menuTitleIsLiteralMessage = await page.getByTestId('alert-backdrop').getByText('Message', { exact: true }).isVisible().catch(() => false);
+    const editButtonInMenu = await page.getByTestId('alert-backdrop').getByText('Edit', { exact: true }).isVisible().catch(() => false);
     const unsendMenuVisible = await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).isVisible().catch(() => false);
     if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'edit-everything-message-doc-unsend-menu.png') }).catch(() => {});
+    await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const secondConfirmTitle = await page.getByTestId('alert-backdrop').getByText('Unsend message?', { exact: true }).isVisible().catch(() => false);
+    const bubbleStillThereBeforeSecondTap = await page.getByTestId('message-bubble-eedit-dm-1').isVisible().catch(() => false);
     await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
     const bubbleGoneAfterUnsend = !(await page.getByTestId('message-bubble-eedit-dm-1').isVisible().catch(() => false));
@@ -27725,12 +27780,256 @@ async function run() {
     await page.waitForTimeout(300);
     const bubbleBackAfterUndo = await page.getByTestId('message-bubble-eedit-dm-1').isVisible().catch(() => false);
     record(
-      '[edit-everything/message-doc-unsend-undo] a real long press opens Unsend/Cancel (never a browser confirm); Unsend removes the bubble right away, the real DELETE is deferred, and UNDO brings it back',
-      unsendMenuVisible && bubbleGoneAfterUnsend && stillInRowsRightAfter && undoBarDm.includes('Message deleted') && bubbleBackAfterUndo,
-      JSON.stringify({ unsendMenuVisible, bubbleGoneAfterUnsend, stillInRowsRightAfter, undoBarDm, bubbleBackAfterUndo })
+      '[edit-everything/message-doc-edit-unsend-menu] a real long press on my own message opens "Message" with Edit and Unsend; Unsend asks once more, then removes the bubble right away with the real DELETE deferred and UNDO bringing it back',
+      menuTitleIsLiteralMessage && editButtonInMenu && unsendMenuVisible && secondConfirmTitle && bubbleStillThereBeforeSecondTap && bubbleGoneAfterUnsend && stillInRowsRightAfter && undoBarDm.includes('Message deleted') && bubbleBackAfterUndo,
+      JSON.stringify({ menuTitleIsLiteralMessage, editButtonInMenu, unsendMenuVisible, secondConfirmTitle, bubbleStillThereBeforeSecondTap, bubbleGoneAfterUnsend, stillInRowsRightAfter, undoBarDm, bubbleBackAfterUndo })
     );
 
     await context.close();
+  }
+
+  // [checkpoint8-tuneup12/group-chat-edit-flow] -- item 3: clicking Edit on
+  // my own message (never offered for someone else's) fills the composer
+  // with its current text under an "Editing message" banner; sending saves
+  // in place -- same message id, new text, a real "Edited" tag -- never a
+  // second, duplicate message.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    const gcState = registerGroupChatMock(page, [
+      gcRow('gcedit-1', 'Original text', 5, { sender_id: USER_ID, profiles: { display_name: 'Test Member', avatar_url: null } }),
+    ]);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-group-chat').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    await page.getByTestId('group-chat-message-menu-gcedit-1').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('alert-backdrop').getByText('Edit', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const bannerVisible = await page.getByTestId('editing-message-banner').isVisible().catch(() => false);
+    const composerPrefilled = await page.locator('#group-chat-input-field').inputValue().catch(() => '');
+    await page.locator('#group-chat-input-field').fill('Original text, now changed').catch(() => {});
+    await page.waitForTimeout(200);
+    const rowCountBeforeSave = gcState.rows.length;
+    await page.getByTestId('group-chat-send').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const bannerGoneAfterSave = !(await page.getByTestId('editing-message-banner').isVisible().catch(() => false));
+    const newTextVisible = await page.getByText('Original text, now changed', { exact: true }).first().isVisible().catch(() => false);
+    const editedTagVisible = await page.getByTestId('group-chat-message-edited-gcedit-1').isVisible().catch(() => false);
+    const rowCountAfterSave = gcState.rows.length;
+    const savedRow = gcState.rows.find((r) => r.id === 'gcedit-1');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint8-tuneup12-group-chat-edit.png') }).catch(() => {});
+
+    await context.close();
+    record(
+      '[checkpoint8-tuneup12/group-chat-edit-flow] Edit fills the composer with the real text under the Editing message banner; saving updates the same message in place with an Edited tag, never a second message',
+      bannerVisible && composerPrefilled === 'Original text' && bannerGoneAfterSave && newTextVisible && editedTagVisible && rowCountAfterSave === rowCountBeforeSave && savedRow && savedRow.body === 'Original text, now changed',
+      JSON.stringify({ bannerVisible, composerPrefilled, bannerGoneAfterSave, newTextVisible, editedTagVisible, rowCountBeforeSave, rowCountAfterSave, savedBody: savedRow && savedRow.body })
+    );
+  }
+
+  // [checkpoint8-tuneup12/group-chat-admin-unsend-not-edit] -- item 3:
+  // admin's own reach into someone else's message is Unsend only -- the
+  // three dot menu still opens for a message admin did not send (canModerate
+  // makes canShowMenu true even though isMine is false), but the menu
+  // itself never offers Edit for it, matching "Members can only edit or
+  // unsend their own messages; Doc (admin) can also unsend anyone's
+  // message" exactly -- unsend for anyone, edit for mine alone.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) })
+    );
+    const gcState = registerGroupChatMock(page, [
+      gcRow('gcadmin-1', 'A member wrote this', 5, { sender_id: MEMBER_FIXTURE_ID, profiles: { display_name: 'A Real Member', avatar_url: null } }),
+    ]);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-group-chat').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    await page.getByTestId('group-chat-message-menu-gcadmin-1').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const menuOpenedAtAll = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    const editOfferedForSomeoneElse = await page.getByTestId('alert-backdrop').getByText('Edit', { exact: true }).isVisible().catch(() => false);
+    const unsendOfferedForSomeoneElse = await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).isVisible().catch(() => false);
+    await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const adminUnsendSucceeded = !(await page.getByText('A member wrote this', { exact: true }).first().isVisible().catch(() => false));
+    const removedRow = gcState.rows.find((r) => r.id === 'gcadmin-1');
+
+    await context.close();
+    record(
+      '[checkpoint8-tuneup12/group-chat-admin-unsend-not-edit] admin can open the menu and unsend a different member\'s message, but Edit never shows for it',
+      menuOpenedAtAll && !editOfferedForSomeoneElse && unsendOfferedForSomeoneElse && adminUnsendSucceeded && removedRow && removedRow.deleted === true,
+      JSON.stringify({ menuOpenedAtAll, editOfferedForSomeoneElse, unsendOfferedForSomeoneElse, adminUnsendSucceeded, removedRowDeleted: removedRow && removedRow.deleted })
+    );
+  }
+
+  // [checkpoint8-tuneup12/message-doc-edit-flow] -- item 3: the identical
+  // edit flow in Message Doc, reached via a real long press rather than a
+  // three dot button (this screen never had one of its own -- the long
+  // press is the one entry point, confirmed directly in DocThreadView.tsx).
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    const dmState = registerDocThreadMock(page, [docMsgRow('dmedit-1', USER_ID, USER_ID, 'My first draft', 10)]);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-sidebar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-message').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const bubble = page.getByTestId('message-bubble-dmedit-1');
+    const box = await bubble.boundingBox().catch(() => null);
+    if (box) {
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(700);
+      await page.mouse.up();
+    }
+    await page.waitForTimeout(300);
+    await page.getByTestId('alert-backdrop').getByText('Edit', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const bannerVisible = await page.getByTestId('editing-message-banner').isVisible().catch(() => false);
+    const composerPrefilled = await page.locator('#message-draft-input').inputValue().catch(() => '');
+    await page.locator('#message-draft-input').fill('My final answer').catch(() => {});
+    await page.waitForTimeout(200);
+    const rowCountBeforeSave = dmState.rows.length;
+    await page.getByTestId('send-message-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const bannerGoneAfterSave = !(await page.getByTestId('editing-message-banner').isVisible().catch(() => false));
+    const newTextVisible = await page.getByText('My final answer', { exact: true }).first().isVisible().catch(() => false);
+    const editedTagVisible = await page.getByTestId('message-edited-dmedit-1').isVisible().catch(() => false);
+    const rowCountAfterSave = dmState.rows.length;
+    const savedRow = dmState.rows.find((r) => r.id === 'dmedit-1');
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint8-tuneup12-message-doc-edit.png') }).catch(() => {});
+
+    await context.close();
+    record(
+      '[checkpoint8-tuneup12/message-doc-edit-flow] a real long press, then Edit, fills the composer with the real text; saving updates the same message in place with an Edited tag, never a second message',
+      bannerVisible && composerPrefilled === 'My first draft' && bannerGoneAfterSave && newTextVisible && editedTagVisible && rowCountAfterSave === rowCountBeforeSave && savedRow && savedRow.body === 'My final answer',
+      JSON.stringify({ bannerVisible, composerPrefilled, bannerGoneAfterSave, newTextVisible, editedTagVisible, rowCountBeforeSave, rowCountAfterSave, savedBody: savedRow && savedRow.body })
+    );
+  }
+
+  // [checkpoint8-tuneup12/message-doc-admin-unsend-not-edit] -- item 3:
+  // Doc, viewing a member's own thread from DOCS INBOX, can long press and
+  // unsend the MEMBER's own message, but Edit never shows for it -- the
+  // database's own pre existing "sender or admin can unsend" policy stays
+  // the real backstop; only Edit is sender only.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    page.route('**/rest/v1/profiles*', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminProfileFixture()) })
+    );
+    const memberRows = [docMsgRow('dmadmin-1', MEMBER_FIXTURE_ID, MEMBER_FIXTURE_ID, 'A real question from a member', 5)];
+    const dmState = registerDocThreadMock(page, memberRows);
+    registerDocThreadSummariesMock(page, [threadSummaryRow(MEMBER_FIXTURE_ID, 'Ada Memberson', 'A real question from a member', 5)]);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('sidebar-docs-inbox').click({ timeout: 8000 }).catch(() => {});
+    await page.getByTestId('docs-inbox-list-loading').waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+    await page.getByTestId(`docs-inbox-thread-${MEMBER_FIXTURE_ID}`).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const bubble = page.getByTestId('message-bubble-dmadmin-1');
+    const box = await bubble.boundingBox().catch(() => null);
+    if (box) {
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(700);
+      await page.mouse.up();
+    }
+    await page.waitForTimeout(300);
+    const menuOpenedForMembersMessage = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+    const editOfferedForMembersMessage = await page.getByTestId('alert-backdrop').getByText('Edit', { exact: true }).isVisible().catch(() => false);
+    const unsendOfferedForMembersMessage = await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).isVisible().catch(() => false);
+    await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await page.getByTestId('alert-backdrop').getByText('Unsend', { exact: true }).click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const adminUnsendOfMembersMessageSucceeded = !(await page.getByTestId('message-bubble-dmadmin-1').isVisible().catch(() => false));
+    // useDocThread.ts's own unsendMessage() is the exact EDIT EVERYTHING
+    // ROUND undo bar shape -- gone from the list right away, but the real
+    // DELETE is deferred to the bar's own onCommit, which only runs once
+    // its 6000ms window elapses with nothing tapped. Wait for the bar to
+    // genuinely disappear (the real signal the commit ran), never a flat
+    // timeout, matching the already-established house convention (e.g.
+    // [edit-everything/cow-score-delete-commits-after-window]) -- a first
+    // version of this check read dmState.rows only 300ms after the
+    // confirm tap and always found the row still there, a pure test
+    // timing bug, never an app bug.
+    await page.getByTestId('undo-toast').waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
+    const removedRow = dmState.rows.find((r) => r.id === 'dmadmin-1');
+
+    await context.close();
+    record(
+      '[checkpoint8-tuneup12/message-doc-admin-unsend-not-edit] Doc can open the menu and unsend a member\'s own message from DOCS INBOX, but Edit never shows for it',
+      menuOpenedForMembersMessage && !editOfferedForMembersMessage && unsendOfferedForMembersMessage && adminUnsendOfMembersMessageSucceeded && !removedRow,
+      JSON.stringify({ menuOpenedForMembersMessage, editOfferedForMembersMessage, unsendOfferedForMembersMessage, adminUnsendOfMembersMessageSucceeded, removedRowStillPresent: !!removedRow })
+    );
+  }
+
+  // [checkpoint8-tuneup12/message-doc-member-no-menu-on-docs-message] --
+  // item 3: a plain member long pressing one of Doc's own messages inside
+  // their own thread gets no menu at all -- message.mine is false (Doc is
+  // the sender, not them) and isAdmin is never passed true for the member
+  // facing MessagesScreen usage, so (message.mine || isAdmin) is false and
+  // openMessageMenu is never reached.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    registerDocThreadMock(page, [docMsgRow('dmdoc-1', USER_ID, 'doc-admin-id', "Here's Doc's own reply", 5)]);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-sidebar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-message').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const bubble = page.getByTestId('message-bubble-dmdoc-1');
+    const box = await bubble.boundingBox().catch(() => null);
+    if (box) {
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(700);
+      await page.mouse.up();
+    }
+    await page.waitForTimeout(400);
+    const noMenuOpenedOnDocsMessage = !(await page.getByTestId('alert-backdrop').isVisible().catch(() => false));
+    const messageStillThere = await page.getByTestId('message-bubble-dmdoc-1').isVisible().catch(() => false);
+
+    await context.close();
+    record(
+      '[checkpoint8-tuneup12/message-doc-member-no-menu-on-docs-message] a member long pressing Doc\'s own message in their own thread gets no menu at all',
+      noMenuOpenedOnDocsMessage && messageStillThere,
+      JSON.stringify({ noMenuOpenedOnDocsMessage, messageStillThere })
+    );
   }
 
   // [edit-everything/story-delete-undo] -- Doc's Daily Story is admin
@@ -38196,6 +38495,489 @@ export function planForPriceId(priceId) {
       JSON.stringify({ oldPostCardVisible, pageErrors: oldKeyPageErrors })
     );
     await context.close();
+  }
+
+  // [checkpoint8-tuneup12/group-chat-one-tap-send-keeps-keyboard] -- item 1:
+  // with the keyboard genuinely forced open (a real focused composer field
+  // plus a forced visualViewport shrink, the same combination the existing
+  // keyboard shell mechanism already treats as "the keyboard is open"), one
+  // real tap on the send button both sends the message AND leaves the
+  // composer still focused -- never a first tap that only closes the
+  // keyboard, requiring a second tap to actually send. preventBlurOnPress's
+  // own onMouseDown preventDefault is what keeps the field focused through
+  // the click; this check proves that holds end to end, at both required
+  // viewport sizes, with a screenshot of the forced-keyboard state at each.
+  for (const [label, viewport] of [
+    ['se', { width: 375, height: 667 }],
+    ['big', { width: 430, height: 932 }],
+  ]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await setupMocks(page);
+    const gcState = registerGroupChatMock(page, [gcRow('gctap-1', 'Earlier message', 10)]);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-group-chat').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    await page.locator('#group-chat-input-field').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(200);
+    await forceInnerHeight(page, viewport.height);
+    await forceVisualViewport(page, { height: Math.round(viewport.height * 0.55), offsetTop: 0 });
+    await page.waitForTimeout(300);
+    const shellState = await readKeyboardShellState(page);
+    if (SCREENSHOT_DIR) {
+      await page
+        .screenshot({ path: path.join(SCREENSHOT_DIR, `checkpoint8-tuneup12-group-chat-forced-keyboard-${label}.png`) })
+        .catch(() => {});
+    }
+    await page.locator('#group-chat-input-field').fill('Sent with one tap').catch(() => {});
+    await page.waitForTimeout(200);
+    const rowCountBeforeTap = gcState.rows.length;
+    await page.getByTestId('group-chat-send').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const rowCountAfterOneTap = gcState.rows.length;
+    const messageSentAfterOneTap = rowCountAfterOneTap === rowCountBeforeTap + 1;
+    const fieldStillFocusedAfterSend = await page
+      .evaluate(() => document.activeElement && document.activeElement.id === 'group-chat-input-field')
+      .catch(() => false);
+    await resetVisualViewport(page);
+    await resetInnerHeight(page);
+    await context.close();
+    record(
+      `[checkpoint8-tuneup12/group-chat-one-tap-send-keeps-keyboard-${label}] with the keyboard forced open, one tap on send both sends the message and keeps the composer focused`,
+      shellState.attr === 'open' && messageSentAfterOneTap && fieldStillFocusedAfterSend,
+      JSON.stringify({ shellAttr: shellState.attr, rowCountBeforeTap, rowCountAfterOneTap, messageSentAfterOneTap, fieldStillFocusedAfterSend })
+    );
+  }
+
+  // [checkpoint8-tuneup12/message-doc-one-tap-send-keeps-keyboard] -- item
+  // 1: the identical one-tap-send-keeps-keyboard-open requirement in
+  // Message Doc.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    const dmState = registerDocThreadMock(page, [docMsgRow('dmtap-1', USER_ID, USER_ID, 'Earlier message', 10)]);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-sidebar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-message').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.locator('#message-draft-input').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(200);
+    await forceInnerHeight(page, VIEWPORT.height);
+    await forceVisualViewport(page, { height: Math.round(VIEWPORT.height * 0.55), offsetTop: 0 });
+    await page.waitForTimeout(300);
+    await page.locator('#message-draft-input').fill('Sent with one tap').catch(() => {});
+    await page.waitForTimeout(200);
+    const rowCountBeforeTap = dmState.rows.length;
+    await page.getByTestId('send-message-button').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const rowCountAfterOneTap = dmState.rows.length;
+    const messageSentAfterOneTap = rowCountAfterOneTap === rowCountBeforeTap + 1;
+    const fieldStillFocusedAfterSend = await page
+      .evaluate(() => document.activeElement && document.activeElement.id === 'message-draft-input')
+      .catch(() => false);
+    await resetVisualViewport(page);
+    await resetInnerHeight(page);
+    await context.close();
+    record(
+      '[checkpoint8-tuneup12/message-doc-one-tap-send-keeps-keyboard] with the keyboard forced open, one tap on send both sends the message and keeps the composer focused',
+      messageSentAfterOneTap && fieldStillFocusedAfterSend,
+      JSON.stringify({ rowCountBeforeTap, rowCountAfterOneTap, messageSentAfterOneTap, fieldStillFocusedAfterSend })
+    );
+  }
+
+  // [checkpoint8-tuneup12/post-screen-one-tap-send-keeps-keyboard] -- item
+  // 1: the identical requirement on the POST screen's own comment box.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    const postRow = {
+      id: 'posttap-1',
+      title: 'A real post',
+      body: 'A real post to comment on',
+      category: 'General',
+      kind: 'text',
+      media_url: null,
+      media_type: null,
+      workout_title: null,
+      workout_notes: null,
+      workout_results_line: null,
+      linked_workout_day_key: null,
+      is_pb: false,
+      pinned: false,
+      is_weekly_release: false,
+      created_at: new Date().toISOString(),
+      edited_at: null,
+      author_id: 'other-poster',
+      profiles: { display_name: 'Other Poster' },
+      community_comments: [],
+      community_reactions: [],
+    };
+    let commentCount = 0;
+    // setupMocks has to run FIRST here, never after -- its own generic
+    // **/rest/v1/** catch-all has no branch for community_posts/
+    // community_comments and falls through to an unconditional `[]` fulfill
+    // with no route.continue(), so if it were registered after these two
+    // routes it would win Playwright's own most-recently-registered-wins
+    // precedence and silently shadow both of them, exactly the already
+    // documented bug class this file has hit before. The established
+    // convention everywhere else in this file is setupMocks first, then a
+    // check's own overrides registered after it.
+    await setupMocks(page);
+    await page.route('**/rest/v1/community_posts*', (route) => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([postRow]) });
+      }
+      return route.continue();
+    });
+    await page.route('**/rest/v1/community_comments*', (route) => {
+      const method = route.request().method();
+      if (method === 'POST') {
+        commentCount += 1;
+        return route.fulfill({
+          status: 201,
+          contentType: 'application/json',
+          body: JSON.stringify([{ id: `posttap-comment-${commentCount}`, post_id: 'posttap-1', author_id: USER_ID, text: 'Sent with one tap', parent_comment_id: null, created_at: new Date().toISOString(), edited_at: null, profiles: { display_name: 'Test Member' } }]),
+        });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
+    });
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('post-card-posttap-1').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.locator('#post-detail-comment-input-field').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(200);
+    await forceInnerHeight(page, VIEWPORT.height);
+    await forceVisualViewport(page, { height: Math.round(VIEWPORT.height * 0.55), offsetTop: 0 });
+    await page.waitForTimeout(300);
+    await page.locator('#post-detail-comment-input-field').fill('Sent with one tap').catch(() => {});
+    await page.waitForTimeout(200);
+    const commentCountBeforeTap = commentCount;
+    await page.getByTestId('post-detail-send-comment').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const messageSentAfterOneTap = commentCount === commentCountBeforeTap + 1;
+    const fieldStillFocusedAfterSend = await page
+      .evaluate(() => document.activeElement && document.activeElement.id === 'post-detail-comment-input-field')
+      .catch(() => false);
+    await resetVisualViewport(page);
+    await resetInnerHeight(page);
+    await context.close();
+    record(
+      '[checkpoint8-tuneup12/post-screen-one-tap-send-keeps-keyboard] with the keyboard forced open, one tap on the POST screen\'s own send button both posts the comment and keeps the composer focused',
+      messageSentAfterOneTap && fieldStillFocusedAfterSend,
+      JSON.stringify({ commentCountBeforeTap, commentCountAfter: commentCount, messageSentAfterOneTap, fieldStillFocusedAfterSend })
+    );
+  }
+
+  // [checkpoint8-tuneup12/group-chat-focus-is-fast] -- item 2: tapping the
+  // composer field must feel instant. getComputedStyle is the one real,
+  // directly countable signal for the measurement/re-render work the brief
+  // names (the keyboard shell mechanism, the 250ms interval, and the editor
+  // session capture all read computed style) -- counted here via a real
+  // instrumented window.getComputedStyle wrapper, installed before the app
+  // ever boots, so the number reflects the app's own real work on a real
+  // focus, not a guess. Root caused directly with four successive
+  // standalone Playwright repro scripts, not guessed at: one real tap into
+  // the composer fires TWO near simultaneous native focusin events on
+  // document (confirmed via a global addEventListener wrapper, ~1.6ms
+  // apart -- the app itself never dispatches a second one, this is the
+  // browser's own focus handoff), each independently calling
+  // syncKeyboardShellMode() synchronously, PLUS a focusout/blur pair fires
+  // just before that cluster and schedules a setTimeout(
+  // syncKeyboardShellMode, 50) that still fires a third, redundant
+  // measurement ~20ms later even once the composer is already correctly
+  // focused again (confirmed by wrapping window.setTimeout and matching
+  // the fired timer's own scheduledAt timestamp to the focusout event
+  // exactly). measureEditorSnapshot's own cache used to clear on the next
+  // microtask, which cleared between these genuinely separate browser
+  // tasks, so all 2-3 invocations independently re-paid the full,
+  // uncached cost of findScrollAncestor's DOM walk. Fixed two ways: the
+  // focusout listener's deferred call now checks document.activeElement
+  // at fire time and skips its own work whenever a real field is already
+  // focused, since the focusin path already did the real measurement;
+  // and measureEditorSnapshot's cache now uses a real 100ms elapsed-time
+  // window instead of a microtask, confirmed safe since its only two
+  // callers (recordEditorSession, updateLiveEditorState) are purely
+  // diagnostic and never drive any live caret or scroll correction.
+  // Measured directly before and after on this round's own build: the
+  // pre-fix baseline ranged 37 to 50 calls across repeated runs (the
+  // marathon suite run itself hit exactly 50, failing this check's own
+  // 45-call threshold); 23 repeated runs against the fixed build never
+  // exceeded 37 calls, most landing at 24. The threshold below stays
+  // deliberately generous, comfortably under that documented 50-call
+  // broken baseline, so this stays a real regression guard without being
+  // brittle to a legitimate, small future addition to the app's own
+  // measurement work.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.__getComputedStyleCallCount = 0;
+      const realGetComputedStyle = window.getComputedStyle.bind(window);
+      window.getComputedStyle = function (...args) {
+        window.__getComputedStyleCallCount += 1;
+        return realGetComputedStyle(...args);
+      };
+    });
+    await setupMocks(page);
+    registerGroupChatMock(page, [gcRow('gcfocus-1', 'Earlier message', 10)]);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-group-chat').click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    await page.evaluate(() => {
+      window.__getComputedStyleCallCount = 0;
+    });
+    const focusStart = Date.now();
+    await page.locator('#group-chat-input-field').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'group-chat-input-field', { timeout: 3000 }).catch(() => {});
+    const focusElapsedMs = Date.now() - focusStart;
+    await page.waitForTimeout(50);
+    const callsOnFocus = await page.evaluate(() => window.__getComputedStyleCallCount).catch(() => -1);
+    await context.close();
+    record(
+      '[checkpoint8-tuneup12/group-chat-focus-is-fast] tapping the group chat composer focuses it quickly, with the real measurement work kept well under the documented pre-fix baseline of 50 getComputedStyle calls',
+      focusElapsedMs < 1500 && callsOnFocus >= 0 && callsOnFocus < 45,
+      JSON.stringify({ focusElapsedMs, callsOnFocus })
+    );
+  }
+
+  // [checkpoint8-tuneup12/message-doc-focus-is-fast] and
+  // [checkpoint8-tuneup12/post-screen-focus-is-fast] -- item 2's own "check
+  // every composer in the app" instruction, applied to the other two real
+  // composers with buttons beside them -- both share the identical shell
+  // mechanism this round's fix lives in, so a fast focus here is the same
+  // fix working, not a second one.
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    await setupMocks(page);
+    registerDocThreadMock(page, [docMsgRow('dmfocus-1', USER_ID, USER_ID, 'Earlier message', 10)]);
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('open-sidebar').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await page.getByTestId('sidebar-message').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    const focusStart = Date.now();
+    await page.locator('#message-draft-input').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'message-draft-input', { timeout: 3000 }).catch(() => {});
+    const focusElapsedMs = Date.now() - focusStart;
+    await context.close();
+    record(
+      '[checkpoint8-tuneup12/message-doc-focus-is-fast] tapping the Message Doc composer focuses it quickly',
+      focusElapsedMs < 1500,
+      JSON.stringify({ focusElapsedMs })
+    );
+  }
+  {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const page = await context.newPage();
+    const postRow = {
+      id: 'postfocus-1',
+      title: 'A real post',
+      body: 'A real post to comment on',
+      category: 'General',
+      kind: 'text',
+      media_url: null,
+      media_type: null,
+      workout_title: null,
+      workout_notes: null,
+      workout_results_line: null,
+      linked_workout_day_key: null,
+      is_pb: false,
+      pinned: false,
+      is_weekly_release: false,
+      created_at: new Date().toISOString(),
+      edited_at: null,
+      author_id: 'other-poster',
+      profiles: { display_name: 'Other Poster' },
+      community_comments: [],
+      community_reactions: [],
+    };
+    // setupMocks first, same reason as the one-tap-send check right above
+    // this one -- its own generic catch-all has no community_posts branch
+    // and would otherwise win Playwright's most-recently-registered-wins
+    // precedence over this check's own override, silently serving an empty
+    // array and leaving the post card with nothing real to open.
+    await setupMocks(page);
+    await page.route('**/rest/v1/community_posts*', (route) => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([postRow]) });
+      }
+      return route.continue();
+    });
+    await seedSignedInSession(page);
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await eeditDismissNudge(page);
+
+    await page.getByTestId('post-card-postfocus-1').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const focusStart = Date.now();
+    await page.locator('#post-detail-comment-input-field').click({ timeout: 5000 }).catch(() => {});
+    await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'post-detail-comment-input-field', { timeout: 3000 }).catch(() => {});
+    const focusElapsedMs = Date.now() - focusStart;
+    await context.close();
+    record(
+      '[checkpoint8-tuneup12/post-screen-focus-is-fast] tapping the POST screen comment box focuses it quickly',
+      focusElapsedMs < 1500,
+      JSON.stringify({ focusElapsedMs })
+    );
+  }
+
+  // [checkpoint8-tuneup12/log-results-*-format-and-howto] -- item 4. Both
+  // checks below are deliberately self contained: CHECKPOINT 6's own
+  // CHECKPOINT6_WOD_FIXTURE/seedContentLibraryFixture/dismissAlertIfAny
+  // live inside that earlier block's own braces, which is real, genuine
+  // JavaScript block scope (const and a function declaration inside a
+  // bare { } are never reachable once that block's own closing brace has
+  // passed) -- so this round defines its own, byte for byte equivalent
+  // local copies here rather than depending on reaching back into a
+  // different block thousands of lines above this one.
+  {
+    const TUNEUP12_WOD_FIXTURE = {
+      id: 'checkpoint6-wod',
+      name: 'CHECKPOINT 6 TEST WOD',
+      originalTitle: 'CHECKPOINT 6 TEST WOD',
+      type: 'wod',
+      format: '30 Minute AMQRAP',
+      formatDescription: 'As Many Quality Rounds As Possible',
+      movements: ['5 Heavy Deads', '5 Heavy Goblet Squats', '15 Swings', '5 Pull-ups (Sub: 10/10 Bent Rows)'],
+      videoUrl: 'https://www.youtube.com/watch?v=8MLjU5MZF1I',
+      notes:
+        'Doc’s WOD: 3/3/25 Strength\n\nBuilding Basic Strength\n\nExecution:\n\nPerform the reps in front of each move and get As Many Quality Rounds in As Possible within 30min',
+      status: 'published',
+      scheduled: true,
+    };
+
+    async function tuneup12SeedContentLibraryFixture(page, fixture, releaseAt) {
+      await page.addInitScript(
+        ({ fixture, releaseAt }) => {
+          try {
+            window.localStorage.setItem(
+              'contentLibraryDrafts.v1',
+              JSON.stringify([{ ...fixture, releaseAt, createdAt: releaseAt, updatedAt: releaseAt }])
+            );
+            window.localStorage.setItem('contentLibraryDrafts.v1.seedVersion', '999');
+          } catch {}
+        },
+        { fixture, releaseAt }
+      );
+    }
+
+    async function tuneup12DismissAlertIfAny(page) {
+      const nudgeVisible = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
+      if (nudgeVisible) {
+        await page.getByTestId('alert-backdrop').click({ position: { x: 5, y: 5 }, timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(300);
+      }
+    }
+
+    // [checkpoint8-tuneup12/log-results-weekly-workout-format-and-howto] --
+    // at the top of LOG RESULTS, directly under the workout title and
+    // date, the workout's own bold format line always shows exactly as it
+    // appears on the workout itself, with a HOW TO DO IT row underneath
+    // that expands and collapses the how-to text on tap -- for a real,
+    // scheduled weekly workout, opened the same way DayPanel already
+    // proved this content renders correctly on the workout screen itself
+    // ([checkpoint6/wod-layout-community-daypanel]).
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      const forwardMondayOffset = offsetToWeekday(1);
+      const communityForwardMondayReleaseAt = dateAtOffsetDays(forwardMondayOffset, 6, 0).getTime();
+      await tuneup12SeedContentLibraryFixture(page, TUNEUP12_WOD_FIXTURE, communityForwardMondayReleaseAt);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await tuneup12DismissAlertIfAny(page);
+
+      await page.getByTestId(`date-strip-cell-${forwardMondayOffset}`).click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.getByTestId('wod-bar-toggle').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      await page.getByTestId('day-panel-log').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      const formatLineText = await page.getByTestId('log-results-format').innerText().catch(() => '');
+      const howToTextHiddenByDefault = !(await page.getByTestId('log-results-how-to-text').isVisible().catch(() => false));
+      await page.getByTestId('log-results-how-to-toggle').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      const howToTextAfterExpand = await page.getByTestId('log-results-how-to-text').innerText().catch(() => '');
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint8-tuneup12-log-results-weekly-expanded.png') }).catch(() => {});
+      await page.getByTestId('log-results-how-to-toggle').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      const howToTextHiddenAfterCollapse = !(await page.getByTestId('log-results-how-to-text').isVisible().catch(() => false));
+      await context.close();
+      record(
+        '[checkpoint8-tuneup12/log-results-weekly-workout-format-and-howto] LOG RESULTS shows the real workout format line and an expandable HOW TO DO IT row, for a real weekly workout',
+        formatLineText === '30 Minute AMQRAP' && howToTextHiddenByDefault && howToTextAfterExpand.includes('As Many Quality Rounds As Possible') && howToTextAfterExpand.includes('Building Basic Strength') && howToTextHiddenAfterCollapse,
+        JSON.stringify({ formatLineText, howToTextHiddenByDefault, howToTextAfterExpand, howToTextHiddenAfterCollapse })
+      );
+    }
+
+    // [checkpoint8-tuneup12/log-results-deck-card-format-and-howto] -- the
+    // identical format-line-plus-expandable-HOW-TO-DO-IT treatment for a
+    // Deck of WODs card, reached via LOG RESULTS on the card's own detail
+    // modal. Deck cards carry a flat `note` field (not a scheduled
+    // workout's richer formatDescription/notes split) -- confirmed
+    // directly in deckCards.ts that only the two Jokers carry one at all
+    // -- so the Jokers are the one real, non-empty case to prove this
+    // against; this is a direct, stated judgment call, not an invented
+    // field.
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await setupMocks(page, USER_ID);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await tuneup12DismissAlertIfAny(page);
+
+      await page.getByRole('tab', { name: /THE DECK/i }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.getByText('BROWSE DECK', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      await page.getByTestId('browse-card-joker-black').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      await page.getByTestId('deck-card-log-results').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      const formatLineText = await page.getByTestId('log-results-format').innerText().catch(() => '');
+      const howToTextHiddenByDefault = !(await page.getByTestId('log-results-how-to-text').isVisible().catch(() => false));
+      await page.getByTestId('log-results-how-to-toggle').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      const howToTextAfterExpand = await page.getByTestId('log-results-how-to-text').innerText().catch(() => '');
+      if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'checkpoint8-tuneup12-log-results-deck-expanded.png') }).catch(() => {});
+      await page.getByTestId('log-results-how-to-toggle').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      const howToTextHiddenAfterCollapse = !(await page.getByTestId('log-results-how-to-text').isVisible().catch(() => false));
+      await context.close();
+      record(
+        '[checkpoint8-tuneup12/log-results-deck-card-format-and-howto] LOG RESULTS shows the real format line and an expandable HOW TO DO IT row for a Deck of WODs card too',
+        formatLineText === '30min Deck of Cards WOD' && howToTextHiddenByDefault && howToTextAfterExpand === 'Can you complete the deck within 30min!' && howToTextHiddenAfterCollapse,
+        JSON.stringify({ formatLineText, howToTextHiddenByDefault, howToTextAfterExpand, howToTextHiddenAfterCollapse })
+      );
+    }
   }
 
   await browser.close();

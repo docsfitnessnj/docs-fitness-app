@@ -11,6 +11,7 @@ import { useClassBookingData } from '../context/ClassBookingContext';
 import { useMembership } from '../context/MembershipContext';
 import { useWorkoutLog } from '../context/WorkoutLogContext';
 import {
+  combineHowToText,
   filterWodNotesForMembers,
   formatDateKey,
   formatFullDate,
@@ -510,6 +511,12 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
           dateLabel={dateLabel}
           date={day.date}
           movements={wod ? wod.moves : saturdayContent!.movements}
+          format={wod ? wod.format : saturdayContent?.format}
+          howToText={
+            wod
+              ? combineHowToText(wod.formatDescription, wod.notes)
+              : combineHowToText(saturdayContent?.description, saturdayContent?.notes)
+          }
         />
       )}
     </View>
