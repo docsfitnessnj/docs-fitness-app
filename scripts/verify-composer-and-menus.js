@@ -1,4 +1,4 @@
-// CHECKPOINT 8 TUNE UP 14 -- items 1, 2, 3, 5 and 6: @mentions, three dot menus,
+// CHECKPOINT 8 TUNE UP 14 -- items 1 through 6: @mentions, Message Doc notifications, three dot menus,
 // reactions and timestamps in Message Doc and Doc's Inbox, and composers
 // that never move the content above them on a plain keystroke.
 //
@@ -138,6 +138,15 @@ async function openAs(browser, db, userId, base, viewport) {
       if (method === 'POST') {
         const row = { ...(table === 'doc_messages' ? docMessage('', userId, '', 0) : chatMessage('', userId, '', 0)), ...body, id: `live-${Date.now()}-${Math.random()}` };
         db[table].push(row);
+        if (table === 'doc_messages') {
+          const toDoc = userId === row.member_id;
+          db.notifications.push({
+            user_id: toDoc ? DOC : row.member_id, id: `n${db.notifications.length}`, type: 'message',
+            title: toDoc ? 'New Message' : 'New Message from Doc',
+            body: toDoc ? `${NAMES[userId]} sent you a message.` : 'Doc sent you a message.',
+            url: toDoc ? `message:${row.member_id}` : 'message', created_at: ago(0), read_at: null,
+          });
+        }
         if (table === 'group_chat_messages') {
           db.inserts.push(body);
           notifyMentions(db, row, userId, body.body, "Doc's Group Chat");
@@ -486,6 +495,63 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         focusKept: await isFocused(page, 'post-detail-comment-input-field'),
         ...(await sendAndReset(page, 'post-detail-comment-input-field', 'post-detail-send-comment')),
         _: { r, before, after },
+      };
+    });
+
+    check(`item4-message-notifications-two-accounts-${size}`, 'a message each way notifies only the other side, and tapping it opens the right conversation', async (open) => {
+      const db = createBackend();
+      const send = async (page, text) => {
+        await page.locator('#message-draft-input').fill(text);
+        await page.getByTestId('send-message-button').click();
+        await page.waitForTimeout(400);
+      };
+      const tapNotification = async (page) => {
+        await page.getByTestId('open-notifications').click();
+        const row = page.locator('[data-testid^="notification-row-"]');
+        const texts = await row.first().innerText();
+        const count = await row.count();
+        await row.first().click();
+        await page.waitForTimeout(700);
+        return { texts, count };
+      };
+      const member = await open(db, MEMBER, viewport);
+      await openScreen(member, 'message-doc');
+      await send(member, 'Hi Doc');
+      const doc = await open(db, DOC, viewport);
+      const docGot = await tapNotification(doc);
+      const docThread = await doc.getByText('Hi Doc', { exact: true }).last().isVisible() && await doc.getByTestId('docs-inbox-thread-back').isVisible();
+      await send(doc, 'Hi back');
+      const memberAgain = await open(db, MEMBER, viewport);
+      const memberGot = await tapNotification(memberAgain);
+      return {
+        docNotified: docGot.count === 1 && docGot.texts.includes('Test Member sent you a message.'),
+        docLandsInThread: docThread,
+        memberNotified: memberGot.count === 1 && memberGot.texts.includes('New Message from Doc'),
+        memberLandsInThread: await memberAgain.getByText('Hi back', { exact: true }).last().isVisible(),
+        _: { docGot, memberGot },
+      };
+    });
+
+    check(`item6-log-results-notes-${size}`, 'a member picked in the LOG RESULTS notes is recorded when the result is posted', async (open) => {
+      const db = createBackend();
+      const page = await open(db, MEMBER, viewport);
+      // A plain weekday, so the workout and its LOG RESULTS button are there.
+      const day = new Date().getDay();
+      const ahead = [2, 1, 2, 1, 4, 3, 2][day];
+      await page.getByTestId(`date-strip-cell-${ahead}`).first().click();
+      await page.getByTestId('wod-bar-toggle').click();
+      await page.getByTestId('day-panel-log').click();
+      const notes = await pickJordanSmith(page, 'log-results-notes-input', () => shot(page, `mention-log-results-${size}`));
+      await page.evaluate(() => document.activeElement.blur());
+      await setKeyboard(page, 0);
+      await page.waitForTimeout(400);
+      await page.getByTestId('post-to-community').click();
+      await page.getByTestId('alert-backdrop').getByText('POST IT', { exact: true }).click();
+      await page.waitForTimeout(700);
+      return {
+        picker: Object.values(notes).every(Boolean),
+        recordsExactId: (db.inserts[0]?.mentioned_user_ids || []).join() === JORDAN_SMITH,
+        _: { notes, insert: db.inserts[0] },
       };
     });
 
