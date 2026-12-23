@@ -23,7 +23,22 @@
 //     navigator.serviceWorker.onmessage listener that re-parses that same
 //     URL string through the identical parser the module-load path uses.
 export type PushNotificationIntent = {
-  kind: 'class' | 'post' | 'cow' | 'announcement' | 'memberships' | 'community';
+  kind:
+    | 'class'
+    | 'post'
+    | 'cow'
+    | 'announcement'
+    | 'memberships'
+    | 'community'
+    // CHECKPOINT 8 TUNE UP 14, item 4 -- 'message' id present means "open
+    // the member whose id this is, in Doc's own inbox"; id absent means
+    // "open my own one real Message Doc thread" (the member side). Which
+    // of those two a given tap means is decided by who's signed in when
+    // it's read, not by anything in the URL itself.
+    | 'message'
+    // CHECKPOINT 8 TUNE UP 14, item 6 -- a group chat @mention. No id:
+    // there's only one group chat.
+    | 'groupchat';
   id?: string;
   // CHECKPOINT 8 TUNE UP 8, item 8 -- set only for a 'post' intent that
   // started life as a comment/reply/mention notification, so the opened
@@ -36,7 +51,16 @@ const SESSION_KEY = 'docsfitness.pushNotificationIntent.v1';
 function parseIntentFromSearch(search: string): PushNotificationIntent | null {
   const params = new URLSearchParams(search);
   const kind = params.get('notif');
-  if (kind !== 'class' && kind !== 'post' && kind !== 'cow' && kind !== 'announcement' && kind !== 'memberships' && kind !== 'community') {
+  if (
+    kind !== 'class' &&
+    kind !== 'post' &&
+    kind !== 'cow' &&
+    kind !== 'announcement' &&
+    kind !== 'memberships' &&
+    kind !== 'community' &&
+    kind !== 'message' &&
+    kind !== 'groupchat'
+  ) {
     return null;
   }
   const id = params.get('id');
@@ -125,6 +149,14 @@ export function parsePushUrlCode(code: string | null | undefined): PushNotificat
     }
     case 'announcement':
       return id ? { kind: 'announcement', id } : { kind: 'community' };
+    case 'message':
+      // CHECKPOINT 8 TUNE UP 14, item 4 -- "message" (no id) is a
+      // member's own thread; "message:<memberId>" is Doc's own, scoped to
+      // that exact member. App.tsx's own dispatcher decides which real
+      // screen either shape opens based on who's actually signed in.
+      return id ? { kind: 'message', id } : { kind: 'message' };
+    case 'groupchat':
+      return { kind: 'groupchat' };
     default:
       return { kind: 'community' };
   }

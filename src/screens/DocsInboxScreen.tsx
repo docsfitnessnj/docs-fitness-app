@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ModalHeader } from '../components/ModalHeader';
@@ -16,6 +16,12 @@ import { colors, fonts } from '../theme';
 type Props = {
   visible: boolean;
   onClose: () => void;
+  // CHECKPOINT 8 TUNE UP 14, item 4 -- set only when this screen was
+  // opened from a "a member messaged you" push notification/inbox row,
+  // so the deep link lands directly on that exact member's thread
+  // rather than the bare list. Absent (null/undefined) for every other
+  // way this screen opens, which all still land on the list first.
+  initialMemberId?: string | null;
 };
 
 function relativeTimeLabel(ms: number): string {
@@ -38,9 +44,18 @@ function relativeTimeLabel(ms: number): string {
 // list's own fetch, and the list itself is a small, cached summary
 // (DocsInboxContext + migration_047's doc_thread_summaries()) rather than
 // a scan of every message ever sent.
-export function DocsInboxScreen({ visible, onClose }: Props) {
+export function DocsInboxScreen({ visible, onClose, initialMemberId }: Props) {
   const inbox = useDocsInbox();
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  // CHECKPOINT 8 TUNE UP 14, item 4 -- the deep link itself. Only fires
+  // when there's a real id to jump to; backing out to the list afterward
+  // (selectedMemberId back to null) never re-fires this, since neither
+  // dependency changes when that happens.
+  useEffect(() => {
+    if (visible && initialMemberId) {
+      setSelectedMemberId(initialMemberId);
+    }
+  }, [visible, initialMemberId]);
   // Only ever a fallback for a thread MemberSearchScreen just started --
   // inbox.threads (the list's own cached summary) hasn't refetched yet, so
   // this is what keeps the header reading the real name instead of a bare

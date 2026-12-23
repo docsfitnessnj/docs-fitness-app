@@ -4414,7 +4414,12 @@ alter table public.profiles
     'trial_ending', true,
     'new_cow', true,
     'announcements', true,
-    'new_wod', false
+    'new_wod', false,
+    -- 'messages' (CHECKPOINT 8 TUNE UP 14 / migration_062) -- a fresh
+    -- install creates the column with this key already present; an
+    -- existing database needs migration_062's own two-step
+    -- widen-the-default-then-backfill-existing-rows instead.
+    'messages', true
   );
 
 -- CHECKPOINT 3 TUNE UP 1 (migration_055) added profiles.
@@ -5458,7 +5463,25 @@ begin
     end if;
   end if;
 
-  for v_mention in select * from public.find_mentioned_user_ids(new.body, new.author_id) loop
+  for v_mention in
+    select distinct m.id from (
+      -- The picker is authoritative the moment it's used: a mention made
+      -- by tapping a real member in the picker is recorded as an exact
+      -- id, and must never ALSO re-run the old, first-name-only regex
+      -- match against the posted text the picker itself just inserted --
+      -- that would silently re-notify any OTHER member who happens to
+      -- share that same first name, the exact bug this picker exists to
+      -- close. The regex fallback only ever runs when mentioned_user_ids
+      -- is genuinely empty, i.e. nothing was picked at all, which is
+      -- exactly "typing a name by hand without using the picker."
+      select unnest(new.mentioned_user_ids) as id
+      where array_length(new.mentioned_user_ids, 1) > 0
+      union
+      select f.id from public.find_mentioned_user_ids(new.body, new.author_id) as f(id)
+      where coalesce(array_length(new.mentioned_user_ids, 1), 0) = 0
+    ) m(id)
+    where m.id is not null and m.id <> new.author_id
+  loop
     perform public.enqueue_push(
       v_mention, 'mention', 'You Were Mentioned',
       v_author_name || ' mentioned you in a comment.',
@@ -5488,7 +5511,20 @@ declare
   v_mention uuid;
 begin
   select display_name into v_author_name from public.profiles where id = new.author_id;
-  for v_mention in select * from public.find_mentioned_user_ids(new.body, new.author_id) loop
+  for v_mention in
+    select distinct m.id from (
+      -- Same rule as notify_comment_created: once the picker was used,
+      -- it is the whole, exact answer -- never re-run the old first
+      -- name only regex against the picker's own inserted text, which
+      -- would silently add anyone else sharing that same first name.
+      select unnest(new.mentioned_user_ids) as id
+      where array_length(new.mentioned_user_ids, 1) > 0
+      union
+      select f.id from public.find_mentioned_user_ids(new.body, new.author_id) as f(id)
+      where coalesce(array_length(new.mentioned_user_ids, 1), 0) = 0
+    ) m(id)
+    where m.id is not null and m.id <> new.author_id
+  loop
     perform public.enqueue_push(
       v_mention, 'mention', 'You Were Mentioned',
       coalesce(v_author_name, 'Someone') || ' mentioned you in a post.',
@@ -5748,6 +5784,144 @@ begin
   end if;
 end;
 $$;
+
+
+-- ============================================================================
+-- CHECKPOINT 8 TUNE UP 14 (migration_062) -- Message Doc notifications in
+-- both directions, and @mention autocomplete that notifies exactly the
+-- members who were picked, never anyone who merely shares a first name.
+-- See migration_062.sql's own top comment for the full reasoning.
+-- ============================================================================
+
+alter table public.community_posts
+  add column if not exists mentioned_user_ids uuid[] not null default '{}'::uuid[];
+
+alter table public.community_comments
+  add column if not exists mentioned_user_ids uuid[] not null default '{}'::uuid[];
+
+alter table public.group_chat_messages
+  add column if not exists mentioned_user_ids uuid[] not null default '{}'::uuid[];
+
+create or replace function public.notify_doc_message_created()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_admin_id uuid;
+  v_sender_name text;
+begin
+  if new.sender_id = new.member_id then
+    -- The member wrote it -- notify Doc.
+    select id into v_admin_id
+    from public.profiles
+    where is_admin = true
+    order by created_at asc
+    limit 1;
+
+    if v_admin_id is null then
+      return new;
+    end if;
+
+    select coalesce(display_name, 'Someone') into v_sender_name
+    from public.profiles
+    where id = new.sender_id;
+
+    perform public.enqueue_push(
+      v_admin_id,
+      'message',
+      'New Message',
+      v_sender_name || ' sent you a message.',
+      'message:' || new.member_id::text,
+      'message:' || new.id::text,
+      'messages',
+      false,
+      new.sender_id,
+      now()
+    );
+  else
+    -- Doc wrote it, into this member's own thread -- notify the member.
+    perform public.enqueue_push(
+      new.member_id,
+      'message',
+      'New Message from Doc',
+      'Doc sent you a message.',
+      'message',
+      'message:' || new.id::text,
+      'messages',
+      false,
+      new.sender_id,
+      now()
+    );
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_notify_doc_message_created on public.doc_messages;
+create trigger trg_notify_doc_message_created
+  after insert on public.doc_messages
+  for each row execute function public.notify_doc_message_created();
+
+create or replace function public.notify_group_chat_message_mentions()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_sender_name text;
+  v_mention uuid;
+begin
+  if new.deleted then
+    return new;
+  end if;
+
+  select coalesce(display_name, 'Someone') into v_sender_name
+  from public.profiles
+  where id = new.sender_id;
+
+  for v_mention in
+    select distinct m.id from (
+      -- Same rule as notify_comment_created/notify_post_created: once
+      -- the picker was used, it is the whole, exact answer -- never
+      -- re-run the old first name only regex against the picker's own
+      -- inserted text, which would silently add anyone else sharing
+      -- that same first name.
+      select unnest(new.mentioned_user_ids) as id
+      where array_length(new.mentioned_user_ids, 1) > 0
+      union
+      select f.id from public.find_mentioned_user_ids(new.body, new.sender_id) as f(id)
+      where coalesce(array_length(new.mentioned_user_ids, 1), 0) = 0
+    ) m(id)
+    where m.id is not null
+      and m.id <> new.sender_id
+      and public.has_group_chat_access(m.id)
+  loop
+    perform public.enqueue_push(
+      v_mention,
+      'mention',
+      'You Were Mentioned',
+      v_sender_name || ' mentioned you in Doc''s Group Chat.',
+      'groupchat',
+      'mention_groupchat:' || new.id::text || ':' || v_mention::text,
+      'mentions',
+      false,
+      new.sender_id,
+      now()
+    );
+  end loop;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_notify_group_chat_message_mentions on public.group_chat_messages;
+create trigger trg_notify_group_chat_message_mentions
+  after insert on public.group_chat_messages
+  for each row execute function public.notify_group_chat_message_mentions();
 
 
 -- ============================================================================

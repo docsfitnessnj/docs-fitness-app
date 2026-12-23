@@ -739,6 +739,17 @@ function MainApp({
   const [homeScreenGuideFullVisible, setHomeScreenGuideFullVisible] = useState(false);
   const [contentLibraryOpen, setContentLibraryOpen] = useState(false);
   const [docsInboxOpen, setDocsInboxOpen] = useState(false);
+  // CHECKPOINT 8 TUNE UP 14, item 4 -- a Message Doc notification tapped
+  // by Doc carries exactly which member's thread it's about; this is the
+  // one piece of state that threads that id into DocsInboxScreen's own
+  // initialMemberId prop so the deep link lands directly on that
+  // conversation rather than the bare thread list. Deliberately NOT fed
+  // through useScreenUrlSync -- a reload landing back on "whichever
+  // member's thread was open" isn't something any other nested screen's
+  // own URL restore does either (e.g. Settings never remembers a scroll
+  // position), and the one real moment this matters, a fresh push tap,
+  // always re-sets it fresh anyway.
+  const [docsInboxInitialMemberId, setDocsInboxInitialMemberId] = useState<string | null>(null);
   // CHECKPOINT 3 TUNE UP 3, item 2 -- the bell's own inbox, opened from
   // AppTopBar on every tab (never nested under the hamburger drawer, so
   // there's no "which screen am I backing out of" ambiguity the way
@@ -1003,6 +1014,24 @@ function MainApp({
       // useCheckoutRedirect's own identical, unmodified behavior a few
       // lines above).
       openMemberships('all');
+    } else if (intent.kind === 'message') {
+      // CHECKPOINT 8 TUNE UP 14, item 4 -- the same ?notif=message&id=...
+      // deep link means two different real screens depending on who's
+      // signed in: Doc (an id means "open THIS member's own thread in my
+      // inbox") or a member (there's no id at all; her real destination is
+      // always her own one Message Doc thread, no matter what, since the
+      // server never has any other thread to point a member's own
+      // notification at).
+      if (isDocsInboxAdmin && intent.id) {
+        setDocsInboxInitialMemberId(intent.id);
+        setDocsInboxOpen(true);
+      } else {
+        onOpenMessages();
+      }
+    } else if (intent.kind === 'groupchat') {
+      // CHECKPOINT 8 TUNE UP 14, item 6 -- a group chat @mention. Only one
+      // real screen this could ever mean.
+      onOpenGroupChat();
     } else {
       // 'class', 'community', and 'announcement' all land correctly on
       // Community: a class reminder's own server-side url code
@@ -1337,8 +1366,21 @@ function MainApp({
       <ScreenOverlay visible={docsInboxOpen} fullBleed={sidebarOpen} topBasePadding={60}>
         {/* MESSAGE DOC ROUND, JOB 1, item 3 — the identical boundary added
             to MESSAGE DOC DIRECTLY above, for the same reason. */}
-        <ScreenErrorBoundary label="DOC'S INBOX" onBack={() => setDocsInboxOpen(false)}>
-          <DocsInboxScreen visible={docsInboxOpen} onClose={() => setDocsInboxOpen(false)} />
+        <ScreenErrorBoundary
+          label="DOC'S INBOX"
+          onBack={() => {
+            setDocsInboxOpen(false);
+            setDocsInboxInitialMemberId(null);
+          }}
+        >
+          <DocsInboxScreen
+            visible={docsInboxOpen}
+            onClose={() => {
+              setDocsInboxOpen(false);
+              setDocsInboxInitialMemberId(null);
+            }}
+            initialMemberId={docsInboxInitialMemberId}
+          />
         </ScreenErrorBoundary>
       </ScreenOverlay>
       <ScreenOverlay visible={scheduleOpen} fullBleed={sidebarOpen} topBasePadding={60}>
