@@ -1,12 +1,13 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
 import { AppPressable } from './AppPressable';
 import { CompletionCardPreview } from './CompletionCardPreview';
+import { FeedMediaThumbnail } from './FeedMediaThumbnail';
 import { MovementLookupList } from './movement/MovementLookupList';
 import { TappableMovementText } from './movement/TappableMovementText';
-import { WorkoutLog, formatLogSummary } from '../context/WorkoutLogContext';
+import { WorkoutLog, formatLogSummary, hasLoggedResults } from '../context/WorkoutLogContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
 import { useContentLibrary } from '../context/ContentLibraryContext';
 import { movementAlreadyNumbered, shouldNumberMovements } from '../data/content';
@@ -15,6 +16,7 @@ import { showAlert } from '../lib/alert';
 import { formatChallengeResultsLine } from '../lib/challengeResultsLine';
 import { findHistoricalCow, findHistoricalWod } from '../lib/historicalWorkoutLookup';
 import { formatHistoryDate } from '../lib/historyDateFormat';
+import { ViewableMedia } from '../lib/media';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { FirstLineBoldText, FirstSentenceBoldText, KettlebellLine, splitKettlebellsText } from '../screens/DocsCowsScreen';
 import { colors, fonts } from '../theme';
@@ -137,6 +139,7 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
   const { weeks: scheduledWeeks } = useScheduledContent();
   const { workouts: contentWorkouts } = useContentLibrary();
 
+  const [bodyWidth, setBodyWidth] = useState(0);
   const translateY = useRef(new Animated.Value(HIDDEN_OFFSET)).current;
   const dragY = useRef(new Animated.Value(0)).current;
 
@@ -190,6 +193,10 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
   let resultsLine = '';
   let hasAnyResult = false;
   let notes: string | undefined;
+  let media: ViewableMedia | null = null;
+  // A log that is all notes or a GIF has no numbers to head up, so it skips
+  // the RESULTS block instead of claiming nothing was logged.
+  let showResults = true;
   let body: React.ReactNode = null;
   let cardPreview: React.ReactNode = null;
 
@@ -197,6 +204,8 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
     resultsLine = formatLogSummary(source.log);
     hasAnyResult = !!resultsLine;
     notes = source.log.notes?.trim() || undefined;
+    media = source.log.media;
+    showResults = !!resultsLine || !hasLoggedResults(source.log);
     const historical = findHistoricalWod(source.dayKey, source.timestamp, source.title, scheduledWeeks, contentWorkouts);
     cardPreview = (
       <CompletionCardPreview
@@ -346,6 +355,8 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
     resultsLine = formatLogSummary(source.log);
     hasAnyResult = !!resultsLine;
     notes = source.log.notes?.trim() || undefined;
+    media = source.log.media;
+    showResults = !!resultsLine || !hasLoggedResults(source.log);
     cardPreview = card ? (
       <CompletionCardPreview
         variant="deck"
@@ -393,7 +404,7 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
           <Text style={styles.titleText} testID="detail-panel-title">
             {source.title}
           </Text>
-          <View style={styles.dateRow}>
+          <View style={styles.dateRow} onLayout={(e) => setBodyWidth(e.nativeEvent.layout.width)}>
             <Text style={styles.dateText} testID="detail-panel-date">
               {dateLabel}
             </Text>
@@ -402,7 +413,7 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
 
           {cardPreview && <View style={styles.cardPreviewWrap}>{cardPreview}</View>}
 
-          <ResultsBlock line={resultsLine} hasAny={hasAnyResult} />
+          {showResults && <ResultsBlock line={resultsLine} hasAny={hasAnyResult} />}
 
           {!!notes && (
             <View style={styles.bodySection}>
@@ -411,6 +422,12 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
                 {notes}
               </Text>
             </View>
+          )}
+
+          {/* A blob: address only ever worked on the page that picked the
+              file, so there is nothing left to show for one. */}
+          {media && !media.uri.startsWith('blob:') && (
+            <FeedMediaThumbnail media={media} containerWidth={bodyWidth} testID="detail-panel-media" />
           )}
 
           <View style={styles.divider} />

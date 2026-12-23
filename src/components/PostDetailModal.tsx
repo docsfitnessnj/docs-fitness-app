@@ -261,7 +261,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
 
           {post.media && (
             <AppPressable onPress={() => setViewerOpen(true)} testID="post-detail-media">
-              {post.media.type === 'image' ? (
+              {post.media.type !== 'video' ? (
                 <LoadingImage uri={post.media.uri} style={styles.media} resizeMode="cover" />
               ) : (
                 <VideoThumbnailBox

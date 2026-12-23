@@ -1,8 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { formatKettlebellKg } from '../lib/kettlebellDisplay';
-import { MediaAttachment } from '../lib/media';
-import { checkPersonalBest } from '../lib/personalBest';
+import { ViewableMedia } from '../lib/media';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { describeChatFailure, isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 import { showUndoToast } from '../lib/undoToast';
@@ -23,7 +22,7 @@ export type WorkoutLog = {
   time: string;
   kettlebell: string;
   notes: string;
-  media: MediaAttachment | null;
+  media: ViewableMedia | null;
 };
 
 export type CompletedWorkout = {
@@ -33,7 +32,7 @@ export type CompletedWorkout = {
   timestamp: number;
   completedAt: number;
   log: WorkoutLog;
-  // Round 44 — computed and persisted at save time (see syncCompletedRow /
+  // Round 44 — persisted when it was earned (see
   // toggleCompleted below); never recomputed here on read, so this is
   // exactly what was true the moment this entry was last saved.
   isPb: boolean;
@@ -51,6 +50,13 @@ export const EMPTY_WORKOUT_LOG: WorkoutLog = {
   notes: '',
   media: null,
 };
+
+// LOG RESULTS no longer asks for numbers (Checkpoint 8 Tune Up 15), so a
+// brand new completion never carries any. Without this, numbers left in an
+// older draft would be saved where the member can no longer see or clear them.
+export function withoutNumbers(log: WorkoutLog): WorkoutLog {
+  return { ...EMPTY_WORKOUT_LOG, notes: log.notes, media: log.media };
+}
 
 // CHECKPOINT 7, item 12 -- "Deck and WOD results: show whatever was
 // logged (rounds, time, bells), each only if present, with no stray dots
@@ -79,6 +85,12 @@ export function formatLogSummary(log: WorkoutLog): string {
 // Condensed "RESULTS:" line for a workout post — combines bell size(s) and
 // score. Returns undefined when no result fields are filled, since results
 // are optional and a post can be subject + notes only.
+// Whether anything at all was logged with a completion. Notes and an
+// attachment count: since Checkpoint 8 Tune Up 15 they are all a new log has.
+export function hasLoggedResults(log: WorkoutLog): boolean {
+  return !!formatLogSummary(log) || !!log.notes.trim() || !!log.media;
+}
+
 export function formatResultsLine(log: WorkoutLog): string | undefined {
   // CHECKPOINT 8 TUNE UP 10 item 4: this used to force every member-typed
   // field through .toUpperCase() before storing it, which is why a member's
@@ -123,7 +135,7 @@ type WorkoutLogContextValue = {
   error: string | null;
   getLog: (dayKey: string) => WorkoutLog;
   updateLog: (dayKey: string, field: 'rounds' | 'reps' | 'time' | 'kettlebell' | 'notes', value: string) => void;
-  setLogMedia: (dayKey: string, media: MediaAttachment | null) => void;
+  setLogMedia: (dayKey: string, media: ViewableMedia | null) => void;
   isCompleted: (dayKey: string) => boolean;
   toggleCompleted: (dayKey: string, workoutTitle: string, dateLabel: string, timestamp: number) => void;
   // EDIT EVERYTHING ROUND, item 3/4 — removes this day's own completion
@@ -160,7 +172,7 @@ type Row = {
   kettlebell_kg: string | null;
   notes: string;
   media_url: string | null;
-  media_type: 'image' | 'video' | null;
+  media_type: ViewableMedia['type'] | null;
   is_pb: boolean;
   // EDIT EVERYTHING ROUND, migration_050 — null until the first edit after
   // this row's own first completion, then set and never cleared again.
@@ -186,29 +198,6 @@ function rowToCompletedWorkout(row: Row): CompletedWorkout {
     isPb: row.is_pb,
     editedAt: row.edited_at,
   };
-}
-
-// Round 44 — "the same workout, logged before, by name" for PB comparison.
-// `wod_completions` has always had exactly one row per (user, day_key) —
-// day_key is a FIXED weekday slot ('mon'..'fri', or the Saturday key), the
-// same slot every calendar week, never a per-date key (see
-// useWeekdayWod()/DayPanel.tsx's own dayKey derivation, which this round
-// doesn't change) — so there is no accumulated multi-week history to
-// search for a recurring title the way a brand-new schema might support.
-// The only real "prior" a one-row-per-slot model can ever have is
-// whatever was in that exact row immediately before THIS edit — the same
-// singleton comparison DeckProgressContext's own priorScoreForCard uses
-// for exactly the same reason (deck_completions is also one row per card,
-// ever). This is only ever called from syncCompletedRow (editing an
-// ALREADY-complete day, so `existing` is genuinely the same workout mid-
-// edit) — toggleCompleted's own first-completion path never has an
-// `existing` row to pass at all, by construction (it only reaches its
-// "new completion" branch when no row exists yet for this dayKey), so a
-// brand-new completion correctly can never be a PB on its own first save.
-// Round 44.5 (owner decision, final): weight no longer plays any part in
-// this comparison, so kettlebell_kg isn't read here at all.
-function priorScoreForDayKey(existing: Row) {
-  return [{ time: existing.time_taken, rounds: existing.rounds, reps: existing.reps ?? undefined }];
 }
 
 export function WorkoutLogProvider({ children }: { children: React.ReactNode }) {
@@ -267,21 +256,12 @@ export function WorkoutLogProvider({ children }: { children: React.ReactNode }) 
     // a failed write this rolls the row back to what it was before the edit
     // and surfaces writeError, rather than leaving an edit on screen that
     // never actually reached the database.
-    // Round 44: also recomputes is_pb against this exact workout's own
-    // prior history (every other row sharing the same workout_title,
-    // excluding this one) every time results are saved — never only once
-    // at first completion — so re-saving a better score still earns the
-    // tag, and re-saving a worse one correctly drops it. Round 44.5 (owner
-    // decision, final): weight no longer plays any part in this comparison.
+    // is_pb is left exactly as saved: LOG RESULTS no longer asks for numbers
+    // (Checkpoint 8 Tune Up 15), so an edit here can never change a score.
     const syncCompletedRow = async (dayKey: string, log: WorkoutLog) => {
       if (!user) return;
       const existing = completedByDay.get(dayKey);
       if (!existing) return; // not completed yet — nothing to sync, stays a local draft
-      const history = priorScoreForDayKey(existing);
-      const { isPb } = checkPersonalBest(
-        { time: log.time, rounds: log.rounds, reps: log.reps },
-        history
-      );
       const patch = {
         rounds: log.rounds,
         reps: log.reps.trim() || null,
@@ -290,7 +270,6 @@ export function WorkoutLogProvider({ children }: { children: React.ReactNode }) 
         notes: log.notes,
         media_url: log.media?.uri ?? null,
         media_type: log.media?.type ?? null,
-        is_pb: isPb,
         edited_at: new Date().toISOString(),
       };
       setCompletedRows((prev) => prev.map((r) => (r.day_key === dayKey ? { ...r, ...patch } : r)));
@@ -373,7 +352,7 @@ export function WorkoutLogProvider({ children }: { children: React.ReactNode }) 
           deleteCompletion(dayKey);
           return;
         }
-        const log = drafts[dayKey] ?? EMPTY_WORKOUT_LOG;
+        const log = withoutNumbers(drafts[dayKey] ?? EMPTY_WORKOUT_LOG);
         const nowIso = new Date().toISOString();
         // Round 44 — this branch only ever runs when no row exists yet for
         // this dayKey (the check just above), so there is never a prior

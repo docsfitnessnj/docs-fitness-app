@@ -4406,3 +4406,20 @@ Six items, built across four sessions on one branch because each session ran sho
 **A related bug found on the way.** With the keyboard open, tapping REPLY on a comment blurred the box, the keyboard closed, the page shifted, and the tap missed. SAVE RESULTS and POST TO COMMUNITY lost their first tap the same way while NOTES was focused. All three now carry `preventBlurOnPress`. The two LOG RESULTS buttons also call `Keyboard.dismiss()` once tapped, or the confirm dialog opens over a live keyboard and its own POST IT tap is lost the same way.
 
 **Checks.** `scripts/verify-composer-and-menus.js` is new: self contained, covers all six items at 375x667 and 430x932 with separate signed in accounts sharing one in memory backend, takes about a minute, and accepts a name filter. The main suite calls it too. All of its checks pass, `npx tsc --noEmit` is clean, and the mention triggers in migration_062 were run against a real local Postgres. The full main suite was deliberately not run. Its Round 127 menu checks were rewritten for the three dot menu and the same steps were run from a scratch copy, but the edited blocks inside the big file have not themselves been executed yet.
+
+## Round 130 (migration_063): CHECKPOINT 8 TUNE UP 15, simpler LOG RESULTS for WODs and Deck of WODs cards
+
+`LogResultsModal` serves daily WODs and deck cards only. COWs use `EntryForm` in `DocsCowsScreen.tsx` and `ChallengeContext`; neither file, nor any COW helper, is in this round's diff.
+
+**Item 1: no number boxes.** ROUNDS, + REPS, TIME and KETTLEBELL SIZE are gone. The columns stay and old numbers still show everywhere. Rules that follow from the boxes being gone:
+- A brand new completion is saved through `withoutNumbers()`, and a post carries a RESULTS line only when the numbers belong to that same saved completion (`hasOwnSavedNumbers`). Otherwise an old draft, or last week's row in the same weekday slot, would post numbers the member can no longer see.
+- Editing a log leaves `is_pb` as saved. It used to be recomputed against itself, so editing the notes silently dropped a PB tag. New WOD and deck logs can no longer earn a PB; COWs still can.
+- My Completed Workouts counts notes or an attachment as logged results (`hasLoggedResults`), so a notes only log gets its checkmark and does not say "No results logged."
+
+**Item 2: NOTES is the main box.** Eight lines on open, sized from its text after every change. `syncAutoGrowHeight()` now adds the box's own border, which `scrollHeight` leaves out.
+
+**Item 3: GIFs.** A log or post holds one attachment (`ViewableMedia`), so a GIF replaces a photo or video and the reverse. `media_type` is `'gif'` and `media_url` is GIPHY's own address, never uploaded; migration_063 widens the check on `community_posts`, `wod_completions` and `deck_completions`. `GifPicker` is the group chat's own, docked under the form so the keyboard never covers it. Its results and close button now carry `preventBlurOnPress`: with the search keyboard open, the first tap on a GIF was lost, in the group chat too. `FeedMediaThumbnail` moved to its own file and is shared with the My Completed Workouts panel, which had never shown an attachment before.
+
+**Known gap, not touched:** a photo or video on a saved log is stored as a page local `blob:` address (only posting uploads it), so the panel has nothing to show for one and skips it. GIFs are not affected.
+
+**Checks.** `scripts/verify-composer-and-menus.js logs-` covers all of this at 375x667 and 430x932. In `verify-standalone-safe-area.js` only the placeholder strings were updated. Its older checks that type into the removed number boxes (`structured-log/*`, `pb/*`, `log-results/*`, `checkpoint8-tuneup13/log-results-kettlebell-free-text` and others) will fail until they are retired or seeded with saved numbers. The full suite was not run.

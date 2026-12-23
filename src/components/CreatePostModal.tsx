@@ -9,7 +9,7 @@ import { Avatar } from './Avatar';
 import { MediaAttachmentPicker } from './MediaAttachmentPicker';
 import { Post, useCommunity } from '../context/CommunityContext';
 import { useDisplayName, useProfile } from '../context/ProfileContext';
-import { MediaAttachment } from '../lib/media';
+import { ViewableMedia } from '../lib/media';
 import { useActionCompletion } from '../lib/useActionCompletion';
 import { colors, fonts } from '../theme';
 
@@ -60,7 +60,7 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
   const isWodEdit = editingPost?.kind === 'wod';
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
-  const [media, setMedia] = useState<MediaAttachment | null>(null);
+  const [media, setMedia] = useState<ViewableMedia | null>(null);
   const [bodyHeight, setBodyHeight] = useState(MIN_BODY_HEIGHT);
   const mentions = useMentionPicker('compose-post-body-input', body, setBody);
 

@@ -311,7 +311,7 @@ create table if not exists public.community_posts (
   category text not null default 'General',
   kind text not null default 'text' check (kind in ('text', 'wod')),
   media_url text,
-  media_type text check (media_type in ('image', 'video')),
+  media_type text check (media_type in ('image', 'video', 'gif')),
   -- Only meaningful when kind = 'wod' — mirrors the app's WodPostMeta.
   workout_title text,
   workout_notes text,
@@ -592,7 +592,7 @@ create table if not exists public.wod_completions (
   reps text,
   notes text not null default '',
   media_url text,
-  media_type text check (media_type in ('image', 'video')),
+  media_type text check (media_type in ('image', 'video', 'gif')),
   -- Round 44 / migration_028 — a per-movement weight entry grid the app
   -- briefly collected into this JSONB map. Round 44.5 (owner decision,
   -- final) removed that grid from the app entirely ("logging results must
@@ -640,7 +640,7 @@ create table if not exists public.deck_completions (
   reps text,
   notes text not null default '',
   media_url text,
-  media_type text check (media_type in ('image', 'video')),
+  media_type text check (media_type in ('image', 'video', 'gif')),
   movement_weights jsonb not null default '{}'::jsonb,
   is_pb boolean not null default false,
   completed_at timestamptz not null default now(),

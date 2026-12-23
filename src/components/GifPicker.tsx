@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleProp, StyleSheet, Text, TextInput, View, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from './AppPressable';
 import { LoadingImage } from './LoadingImage';
 import { GiphyGif, fetchTrendingGifs, searchGifs } from '../lib/giphy';
+import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { useDebouncedValue } from '../lib/useDebouncedValue';
 import { useFocusRing } from '../lib/useFocusRing';
 import { colors, fonts } from '../theme';
@@ -11,6 +12,7 @@ import { colors, fonts } from '../theme';
 type Props = {
   onSelect: (gif: GiphyGif) => void;
   onClose: () => void;
+  style?: StyleProp<ViewStyle>;
 };
 
 const SEARCH_DEBOUNCE_MS = 500;
@@ -23,7 +25,7 @@ const SEARCH_DEBOUNCE_MS = 500;
 // than firing a request at all. This key is a rate-limited beta key (~100
 // requests/hour, see giphy.ts), so both of those exist specifically to
 // keep this frugal, not just for snappiness.
-export function GifPicker({ onSelect, onClose }: Props) {
+export function GifPicker({ onSelect, onClose, style }: Props) {
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query.trim(), SEARCH_DEBOUNCE_MS);
   const [gifs, setGifs] = useState<GiphyGif[]>([]);
@@ -54,7 +56,7 @@ export function GifPicker({ onSelect, onClose }: Props) {
   }, [debouncedQuery]);
 
   return (
-    <View style={styles.panel} testID="gif-picker">
+    <View style={[styles.panel, style]} testID="gif-picker">
       <View style={styles.header}>
         <View style={[styles.searchPill, { borderColor: focusRing.borderColor }]}>
           <Ionicons name="search-outline" size={15} color={colors.textMuted} />
@@ -73,7 +75,7 @@ export function GifPicker({ onSelect, onClose }: Props) {
             testID="gif-picker-search"
           />
         </View>
-        <AppPressable onPress={onClose} hitSlop={8} style={styles.closeButton} testID="gif-picker-close">
+        <AppPressable {...preventBlurOnPress} onPress={onClose} hitSlop={8} style={styles.closeButton} testID="gif-picker-close">
           <Ionicons name="close" size={18} color={colors.textMuted} />
         </AppPressable>
       </View>
@@ -94,6 +96,7 @@ export function GifPicker({ onSelect, onClose }: Props) {
         ) : (
           gifs.map((gif) => (
             <AppPressable
+              {...preventBlurOnPress}
               key={gif.id}
               onPress={() => onSelect(gif)}
               style={styles.tile}

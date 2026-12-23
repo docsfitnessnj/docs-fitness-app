@@ -21,11 +21,22 @@ const SIZES = [
 const HEART = '\u2764\uFE0F';
 const LONG_REPLY = 'This reply is long enough to wrap onto a second line and then a third line of the box.';
 
+// Two solid frames, gold then green, so a playing GIF can be told from a still.
+const GIF = Buffer.from('R0lGODlhlgBkAPAAAOW4CwAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACH/C0ltYWdlTWFnaWNrDmdhbW1hPTAuNDU0NTQ1ACwAAAAAlgBkAAACk4SPqcvtD6OctNqLs968+w+G4kiW5omm6sq27gvH8kzX9o3n+s73/g8MCofEovGITCqXzKbzCY1Kp9Sq9YrNarfcrvcLDovH5LL5jE6r1+y2+w2Py+f0uv2Oz+v3/L7/DxgoOEhYaHiImKi4yNjo+AgZKTlJWWl5iZmpucnZ6fkJGio6SlpqeoqaqrrK2ur6CutXAAAh+QQAFAAAACH/C0ltYWdlTWFnaWNrDmdhbW1hPTAuNDU0NTQ1ACwAAAAAlgBkAIAHZlIAAAACk4SPqcvtD6OctNqLs968+w+G4kiW5omm6sq27gvH8kzX9o3n+s73/g8MCofEovGITCqXzKbzCY1Kp9Sq9YrNarfcrvcLDovH5LL5jE6r1+y2+w2Py+f0uv2Oz+v3/L7/DxgoOEhYaHiImKi4yNjo+AgZKTlJWWl5iZmpucnZ6fkJGio6SlpqeoqaqrrK2ur6CutXAAA7', 'base64');
+const GIF_URL = 'https://media.giphy.com/media/test/giphy.gif';
+const LOG_TABLES = { wod_completions: 'day_key', deck_completions: 'card_id' };
+const NOTES_LINES = [
+  'What kettlebells did you use, and for what moves? Did you go up or down in weight?',
+  'How did you feel?',
+  'Modify or change any moves?',
+  'Favorite move? Most challenging move?',
+  'What GIF sums up this workout? Add it below.',
+].join('\n');
 const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
 const eq = (url, key) => (url.searchParams.get(key) || '').replace(/^eq\./, '') || null;
 
 function createBackend() {
-  return { doc_messages: [], doc_message_cheers: [], group_chat_messages: [], group_chat_cheers: [], posts: [], notifications: [], inserts: [] };
+  return { doc_messages: [], doc_message_cheers: [], group_chat_messages: [], group_chat_cheers: [], posts: [], notifications: [], inserts: [], wod_completions: [], deck_completions: [], challenge_entries: [] };
 }
 
 // The same rule migration_062 applies on insert: picked ids are the whole
@@ -118,6 +129,26 @@ async function openAs(browser, db, userId, base, viewport) {
       }
       return json(route, [], 201);
     }
+    if (LOG_TABLES[table]) {
+      const key = LOG_TABLES[table];
+      if (method === 'POST') {
+        db[table] = [...db[table].filter((r) => r[key] !== body[key]), { edited_at: null, ...body }];
+        return json(route, [], 201);
+      }
+      if (method === 'PATCH') {
+        db[table].filter((r) => r[key] === eq(url, key)).forEach((r) => Object.assign(r, body));
+        return json(route, []);
+      }
+      return json(route, db[table]);
+    }
+    if (table === 'community_posts' && method === 'PATCH') {
+      Object.assign(db.posts.find((x) => x.id === eq(url, 'id')) || {}, body);
+      return json(route, []);
+    }
+    if (table === 'community_posts' && eq(url, 'linked_workout_day_key')) {
+      return json(route, db.posts.filter((x) => x.linked_workout_day_key === eq(url, 'linked_workout_day_key')));
+    }
+    if (table === 'badge_grants') return json(route, [{ badge_id: 'day_one_doug', user_id: userId, period_key: '', profiles: { display_name: NAMES[userId] } }]);
     if (table === 'community_posts') return json(route, db.posts);
     if (table === 'next_scheduled_release_at') return json(route, null);
 
@@ -177,6 +208,11 @@ async function openAs(browser, db, userId, base, viewport) {
     }
     return json(route, []);
   });
+  await page.route('https://api.giphy.com/**', (route) => {
+    const image = { url: GIF_URL, width: '150', height: '100' };
+    json(route, { data: [{ id: 'g1', title: 'Kettlebell', images: { fixed_width_downsampled: image, downsized_medium: image } }] });
+  });
+  await page.route('https://media.giphy.com/**', (route) => route.fulfill({ status: 200, contentType: 'image/gif', body: GIF }));
   await page.routeWebSocket(/realtime/, (ws) => ws.close());
   await page.addInitScript(({ ref, u }) => {
     localStorage.setItem(`sb-${ref}-auth-token`, JSON.stringify({
@@ -331,8 +367,51 @@ async function sendAndReset(page, inputId, sendTestId) {
   return { sentInOneTap: box.value === '', backToOneLine: box.height < 30, keyboardStaysUp: await isFocused(page, inputId) };
 }
 
+// Opens LOG RESULTS on a plain weekday workout.
+async function openWorkoutLog(page) {
+  const ahead = [2, 1, 2, 1, 4, 3, 2][new Date().getDay()];
+  await page.getByTestId(`date-strip-cell-${ahead}`).first().click();
+  await page.getByTestId('wod-bar-toggle').click();
+  await page.getByTestId('day-panel-log').click();
+  await page.locator('#log-results-notes-input').waitFor();
+  await page.waitForTimeout(500);
+}
+
+async function openDeckLog(page) {
+  await page.getByRole('tab', { name: /THE DECK/ }).click();
+  await page.getByText('BROWSE DECK', { exact: true }).click();
+  await page.getByTestId('browse-card-A-spade').click();
+  await page.waitForTimeout(700);
+  if (!(await page.getByTestId('deck-card-log-results').isVisible())) await page.getByTestId('browse-card-A-spade').click();
+  await page.getByTestId('deck-card-log-results').click();
+  await page.locator('#log-results-notes-input').waitFor();
+  await page.waitForTimeout(500);
+}
+
+const bodyText = (page) => page.evaluate(() => document.body.innerText);
+
+// True when two looks at the same spot, a few frames apart, are different.
+async function isPlaying(page, testId) {
+  const box = page.getByTestId(testId).first();
+  await box.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(500);
+  const looks = new Set();
+  for (let i = 0; i < 6; i++) {
+    looks.add((await box.screenshot()).toString('base64'));
+    await page.waitForTimeout(130);
+  }
+  return looks.size > 1;
+}
+
+async function postIt(page) {
+  await page.getByTestId('post-to-community').click();
+  await page.waitForTimeout(300);
+  await page.getByTestId('alert-backdrop').getByText('POST IT', { exact: true }).click();
+  await page.waitForTimeout(1300);
+}
+
 async function run(browser, record, { base, screenshotDir = null, filter = '' }) {
-  const shot = (page, name) => screenshotDir && page.screenshot({ path: path.join(screenshotDir, `tuneup14-${name}.png`) });
+  const shot = (page, name) => screenshotDir && page.screenshot({ path: path.join(screenshotDir, `${name.startsWith('logs-') ? 'tuneup15' : 'tuneup14'}-${name}.png`) });
   const jobs = [];
   const check = (name, label, fn) => {
     if (!name.includes(filter)) return;
@@ -352,7 +431,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         detail = { threw: String(e).slice(0, 400) };
       }
       await Promise.all(contexts.map((c) => c.close()));
-      record(`[checkpoint8-tuneup14/${name}] ${label}`, pass, JSON.stringify(detail));
+      record(`[checkpoint8-${name.startsWith('logs-') ? 'tuneup15' : 'tuneup14'}/${name}] ${label}`, pass, JSON.stringify(detail));
     });
   };
 
@@ -529,6 +608,134 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         memberNotified: memberGot.count === 1 && memberGot.texts.includes('New Message from Doc'),
         memberLandsInThread: await memberAgain.getByText('Hi back', { exact: true }).last().isVisible(),
         _: { docGot, memberGot },
+      };
+    });
+
+    for (const [kind, openLog, table] of [['workout', openWorkoutLog, 'wod_completions'], ['deck', openDeckLog, 'deck_completions']]) {
+      check(`logs-${kind}-notes-and-gif-${size}`, 'LOG RESULTS asks for notes only, takes a GIF, and shows it playing on the posted card and in My Completed Workouts with no RESULTS line', async (open) => {
+        const db = createBackend();
+        const page = await open(db, MEMBER, viewport);
+        await openLog(page);
+        await shot(page, `logs-${kind}-open-${size}`);
+        const notes = page.locator('#log-results-notes-input');
+        const measure = () => notes.evaluate((el) => ({ h: el.clientHeight, inside: el.scrollHeight - el.clientHeight, placeholder: el.placeholder }));
+        const atOpen = await measure();
+        const boxes = await page.locator('#log-results-rounds-input, #log-results-reps-input, #log-results-time-input, #log-results-kettlebell-input').count();
+        const order = (await bodyText(page)).split('PHOTO / VIDEO / GIF')[1] || '';
+        const row = await Promise.all(['media-add', 'media-add-gif'].map((id) => page.getByTestId(id).boundingBox()));
+        await notes.click();
+        await notes.pressSequentially('Swings with the 24.', { delay: 5 });
+        for (let i = 0; i < 12; i++) await page.keyboard.press('Enter');
+        await notes.pressSequentially('Felt great.', { delay: 5 });
+        const grown = await measure();
+        await notes.fill('Swings with the 24. Felt great.');
+        await page.waitForTimeout(150);
+        const shrunk = await measure();
+        // Straight from typing to the GIF button, keyboard still up.
+        await setKeyboard(page, 300);
+        await page.getByTestId('media-add-gif').click();
+        await page.waitForTimeout(400);
+        const opened = await page.getByTestId('gif-picker').isVisible();
+        await page.getByTestId('gif-picker-search').click();
+        await setKeyboard(page, 300);
+        await page.waitForTimeout(500);
+        await shot(page, `logs-${kind}-gif-search-${size}`);
+        const fits = await page.evaluate(() => {
+          const p = document.querySelector('[data-testid="gif-picker"]').getBoundingClientRect();
+          const r = document.getElementById('root').getBoundingClientRect();
+          return p.bottom <= r.bottom + 1 && p.top >= r.top;
+        });
+        await page.getByTestId('gif-picker-result-g1').click();
+        await setKeyboard(page, 0);
+        await page.waitForTimeout(400);
+        const preview = await isPlaying(page, 'media-preview');
+        await shot(page, `logs-${kind}-gif-chosen-${size}`);
+        await page.getByTestId('media-remove').click();
+        const removed = (await page.getByTestId('media-preview').count()) === 0;
+        await page.getByTestId('media-add-gif').click();
+        await page.getByTestId('gif-picker-result-g1').click();
+        await postIt(page);
+        const saved = db[table][0] || {};
+        const post = db.posts[0] || {};
+        if (kind === 'deck') await page.getByTestId('deck-upsell-close').click();
+        await page.getByTestId('close-log-results').click();
+        if (kind === 'deck') {
+          await page.getByTestId('deck-card-close').last().click();
+          await page.getByRole('tab', { name: /COMMUNITY/ }).click();
+        }
+        await page.waitForTimeout(700);
+        const cardPlays = await isPlaying(page, `post-media-${post.id}`);
+        const cardText = await page.getByTestId(`post-card-${post.id}`).innerText();
+        await shot(page, `logs-${kind}-posted-card-${size}`);
+        await page.getByTestId('open-sidebar').click();
+        await page.getByTestId('sidebar-workouts').click();
+        if (kind === 'deck') await page.getByTestId('my-workouts-section-deck').click();
+        await page.locator('[data-testid^="my-workout-"]').first().click();
+        await page.waitForTimeout(700);
+        const panelPlays = await isPlaying(page, 'detail-panel-media');
+        const saidNothing = await page.getByTestId('detail-panel-no-results').count();
+        await shot(page, `logs-${kind}-completed-panel-${size}`);
+        return {
+          noNumberBoxes: boxes === 0,
+          placeholderExact: atOpen.placeholder === NOTES_LINES,
+          placeholderFits: atOpen.inside <= 0,
+          aboutEightLines: atOpen.h >= 176 && atOpen.h <= 220,
+          growsAndShrinks: grown.h > atOpen.h + 60 && grown.inside <= 0 && shrunk.h === atOpen.h,
+          sideBySideButtons: /^\s*\+ PHOTO OR VIDEO\s+\+ GIF/.test(order) && row[0].y === row[1].y && row[1].x > row[0].x,
+          oneTapOpensGifs: opened,
+          gifPickerFitsAboveKeyboard: fits,
+          previewPlays: preview,
+          canRemove: removed,
+          savedWithLog: saved.media_type === 'gif' && saved.media_url === GIF_URL,
+          savedOnPost: post.media_type === 'gif' && post.media_url === GIF_URL,
+          cardPlays,
+          noResultsLine: !post.workout_results_line && !/RESULTS/.test(cardText),
+          panelPlays,
+          panelDoesNotSayNothingLogged: saidNothing === 0,
+          _: { atOpen, grown, shrunk, cardText },
+        };
+      });
+    }
+
+    check(`logs-old-numbers-kept-${size}`, 'a log and post already saved with numbers keep them, PB included, after the notes are edited and it is posted again', async (open) => {
+      const db = createBackend();
+      const page = await open(db, MEMBER, viewport);
+      await openWorkoutLog(page);
+      await page.locator('#log-results-notes-input').fill('First try');
+      await postIt(page);
+      Object.assign(db.wod_completions[0], { rounds: '14', reps: '3', time_taken: '9:42', kettlebell_kg: '24kg', is_pb: true });
+      Object.assign(db.posts[0], { workout_results_line: 'RESULTS: 24kg · 14 rounds + 3 · 9:42', is_pb: true });
+      await page.reload({ waitUntil: 'networkidle' }).catch(() => {});
+      await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(700);
+      await openWorkoutLog(page);
+      await page.locator('#log-results-notes-input').fill('First try, edited');
+      await postIt(page);
+      const row = db.wod_completions[0];
+      const post = db.posts[0];
+      await page.getByTestId('close-log-results').click();
+      await page.waitForTimeout(500);
+      const cardText = await page.getByTestId(`post-card-${post.id}`).innerText();
+      return {
+        logKept: [row.rounds, row.reps, row.time_taken, row.kettlebell_kg].join() === '14,3,9:42,24kg' && row.is_pb === true,
+        onePost: db.posts.length === 1 && post.workout_notes === 'First try, edited',
+        postKept: post.workout_results_line === 'RESULTS: 24kg · 14 rounds + 3 · 9:42' && post.is_pb === true,
+        cardShowsThem: cardText.includes('24kg · 14 rounds + 3 · 9:42'),
+        _: { row, post },
+      };
+    });
+
+    check(`logs-cow-entry-unchanged-${size}`, 'the COW score entry still asks for its numbers and none of the new LOG RESULTS pieces show there', async (open) => {
+      const page = await open(createBackend(), MEMBER, viewport);
+      await page.getByRole('tab', { name: /DOC'?S COWS/ }).click();
+      await page.getByTestId('cow-post-score-button').click();
+      await page.waitForTimeout(400);
+      await page.getByTestId('cow-submit-score').scrollIntoViewIfNeeded();
+      const text = await bodyText(page);
+      await shot(page, `logs-cow-entry-${size}`);
+      return {
+        asksForNumbers: /TIME/.test(text) && /KETTLEBELL/.test(text),
+        noNewPieces: (await page.getByTestId('media-add-gif').count()) === 0 && (await page.locator('#log-results-notes-input').count()) === 0,
       };
     });
 
