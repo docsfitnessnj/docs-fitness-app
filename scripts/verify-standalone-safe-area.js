@@ -1067,6 +1067,149 @@ function threadSummaryRow(memberId, memberName, text, offsetMinutes, overrides =
   };
 }
 
+// CHECKPOINT 8 TUNE UP 14, item 2 -- the exact same "two genuinely
+// separate browser contexts sharing one in-memory backend" pattern
+// createSharedGroupChatState/registerGroupChatMockShared already
+// established for group chat reactions (CHECKPOINT 8 TUNE UP 13),
+// adapted here for doc_messages plus the new doc_message_cheers table.
+// Unlike group chat, useDocThread.ts's own sendMessage always sends
+// member_id and sender_id explicitly in the real request body, so this
+// mock never needs a generic userId/senderName fallback option the way
+// the group chat one does -- every row it creates is already correctly
+// attributed from the real request alone.
+function createSharedDocThreadState(initialRows) {
+  return { rows: [...initialRows], cheers: [] };
+}
+
+function rowWithLiveDocCheers(row, cheers) {
+  return {
+    ...row,
+    doc_message_cheers: cheers
+      .filter((c) => c.message_id === row.id)
+      .map((c) => ({ member_id: c.member_id, emoji: c.emoji })),
+  };
+}
+
+function registerDocThreadMockShared(page, sharedState) {
+  page.route('**/rest/v1/doc_messages*', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (req.method() === 'PATCH') {
+      const idParam = url.searchParams.get('id');
+      const id = idParam && idParam.startsWith('eq.') ? idParam.slice(3) : null;
+      let payload = {};
+      try {
+        payload = JSON.parse(req.postData() || '{}');
+      } catch {
+        payload = {};
+      }
+      const row = id ? sharedState.rows.find((r) => r.id === id) : null;
+      if (row) {
+        Object.assign(row, payload);
+        if (payload.body !== undefined) row.edited_at = new Date().toISOString();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(row ? [rowWithLiveDocCheers(row, sharedState.cheers)] : []),
+      });
+    }
+    if (req.method() === 'POST') {
+      let body = {};
+      try {
+        body = JSON.parse(req.postData() || '{}');
+      } catch {
+        body = {};
+      }
+      const newRow = {
+        id: `dm-live-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        member_id: body.member_id,
+        sender_id: body.sender_id,
+        body: body.body ?? '',
+        media_url: body.media_url ?? null,
+        media_type: body.media_type ?? null,
+        voice_url: body.voice_url ?? null,
+        voice_duration_ms: body.voice_duration_ms ?? null,
+        created_at: new Date().toISOString(),
+        edited_at: null,
+      };
+      sharedState.rows.push(newRow);
+      return route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify(rowWithLiveDocCheers(newRow, sharedState.cheers)),
+      });
+    }
+    if (req.method() === 'DELETE') {
+      const idParam = url.searchParams.get('id');
+      const id = idParam && idParam.startsWith('eq.') ? idParam.slice(3) : null;
+      if (id) sharedState.rows = sharedState.rows.filter((r) => r.id !== id);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    }
+    const memberParam = url.searchParams.get('member_id');
+    const senderParam = url.searchParams.get('sender_id');
+    const createdAtParams = url.searchParams.getAll('created_at');
+    const gtRaw = createdAtParams.find((v) => v.startsWith('gt.'));
+    const ltRaw = createdAtParams.find((v) => v.startsWith('lt.'));
+    const gt = gtRaw ? gtRaw.slice(3) : null;
+    const lt = ltRaw ? ltRaw.slice(3) : null;
+    const order = url.searchParams.get('order') || '';
+    const limitParam = url.searchParams.get('limit');
+    const limit = limitParam ? parseInt(limitParam, 10) : null;
+    let rows = sharedState.rows.map((r) => rowWithLiveDocCheers(r, sharedState.cheers));
+    if (memberParam && memberParam.startsWith('eq.')) rows = rows.filter((r) => r.member_id === memberParam.slice(3));
+    if (senderParam && senderParam.startsWith('neq.')) rows = rows.filter((r) => r.sender_id !== senderParam.slice(4));
+    if (gt) rows = rows.filter((r) => new Date(r.created_at).getTime() > new Date(gt).getTime());
+    if (lt) rows = rows.filter((r) => new Date(r.created_at).getTime() < new Date(lt).getTime());
+    rows.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+    if (req.method() === 'HEAD') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'content-range': `*/${rows.length}` },
+        body: '',
+      });
+    }
+    if (order.includes('desc')) rows.reverse();
+    if (limit != null) rows = rows.slice(0, limit);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
+  });
+  page.route('**/rest/v1/doc_message_cheers*', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (req.method() === 'POST') {
+      let body = {};
+      try {
+        body = JSON.parse(req.postData() || '{}');
+      } catch {
+        body = {};
+      }
+      sharedState.cheers.push({ message_id: body.message_id, member_id: body.member_id, emoji: body.emoji });
+      return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify([body]) });
+    }
+    if (req.method() === 'DELETE') {
+      const readEq = (key) => {
+        const v = url.searchParams.get(key);
+        return v && v.startsWith('eq.') ? v.slice(3) : null;
+      };
+      const messageId = readEq('message_id');
+      const memberId = readEq('member_id');
+      const emoji = readEq('emoji');
+      sharedState.cheers = sharedState.cheers.filter(
+        (c) => !(c.message_id === messageId && c.member_id === memberId && c.emoji === emoji)
+      );
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    }
+    const inParam = url.searchParams.get('message_id');
+    let rows = sharedState.cheers;
+    if (inParam && inParam.startsWith('in.(') && inParam.endsWith(')')) {
+      const ids = inParam.slice(4, -1).split(',');
+      rows = rows.filter((c) => ids.includes(c.message_id));
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
+  });
+}
+
 function registerScheduledWeeksMock(page, rows) {
   return page.route('**/rest/v1/scheduled_weeks*', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) })
