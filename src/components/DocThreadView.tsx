@@ -462,7 +462,10 @@ export function DocThreadView({
           </>
         ) : (
           <>
-            <AppPressable onPress={() => setPickerMessageId((cur) => (cur === message.id ? null : message.id))}>
+            <AppPressable
+              onPress={() => setPickerMessageId((cur) => (cur === message.id ? null : message.id))}
+              testID={`message-body-${message.id}`}
+            >
               {message.text.length > 0 && (
                 <Text style={[styles.bubbleText, message.mine && styles.bubbleTextMe, noTextSelect]}>{message.text}</Text>
               )}
