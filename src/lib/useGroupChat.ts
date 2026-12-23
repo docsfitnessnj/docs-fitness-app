@@ -13,6 +13,7 @@ import {
   clearGroupChatCache as clearPersistedGroupChatCache,
   getGroupChatMemoryCache,
   persistGroupChatState,
+  refreshReactionsFor,
   rowToMessage,
 } from './groupChatCache';
 import { ViewableMedia } from './media';
@@ -248,7 +249,14 @@ export function useGroupChat(active: boolean) {
       messagesQuery,
       supabase.from('group_chat_settings').select('pinned_prompt').eq('id', 1).maybeSingle(),
       supabase.from('profiles').select('group_chat_muted').eq('id', user.id).maybeSingle(),
-    ]).then(([msgsRes, settingsRes, profileRes]) => {
+      // CHECKPOINT 8 TUNE UP 13, item 2 — refresh reaction state for exactly
+      // the already-cached messages a reopen would otherwise leave stale
+      // (see refreshReactionsFor's own comment in groupChatCache.ts for the
+      // real bug this closes — a reaction added or removed on an
+      // already-cached message while this device wasn't mounted to catch
+      // the live Realtime event never reached it any other way).
+      refreshReactionsFor(cachedAtOpen ? cachedAtOpen.messages.slice(-GROUP_CHAT_PAGE_SIZE).map((m) => m.id) : [], user.id),
+    ]).then(([msgsRes, settingsRes, profileRes, refreshedReactions]) => {
       if (cancelled) return;
       if (msgsRes.error) {
         // A cached reopen already has something real on screen — a failed
@@ -265,16 +273,36 @@ export function useGroupChat(active: boolean) {
         const p = Array.isArray(r.profiles) ? r.profiles[0] : r.profiles;
         cacheProfile(r.sender_id, p);
       });
+      // CHECKPOINT 8 TUNE UP 13, item 1 — on a cached reopen, the query
+      // above only re-fetches messages NEWER than the cache's own tail, so
+      // the loop above never re-primes profileCache for a sender who only
+      // appears in the already-cached, older history. A live message from
+      // that exact sender then finds a genuine cache miss and renders
+      // wrong until the async fallback fetch resolves. Re-seed from the
+      // cached messages too, every reopen, so every sender already on
+      // screen is in profileCache before any live event can arrive.
+      if (cachedAtOpen) {
+        cachedAtOpen.messages.forEach((m) => {
+          if (!profileCache.current.has(m.senderId)) {
+            cacheProfile(m.senderId, { display_name: m.senderName, avatar_url: m.senderAvatarUrl });
+          }
+        });
+      }
       const nextMuted = !!(profileRes.data as { group_chat_muted: boolean } | null)?.group_chat_muted;
       const nextPinned = (settingsRes.data as { pinned_prompt: string | null } | null)?.pinned_prompt ?? null;
       if (cachedAtOpen) {
-        if (rows.length > 0) {
-          setMessages((prev) => {
-            const existingIds = new Set(prev.map((m) => m.id));
-            const fresh = rows.filter((r) => !existingIds.has(r.id)).map((r) => rowToMessage(r, user.id));
-            return fresh.length > 0 ? [...prev, ...fresh] : prev;
-          });
-        }
+        setMessages((prev) => {
+          const existingIds = new Set(prev.map((m) => m.id));
+          const fresh = rows.filter((r) => !existingIds.has(r.id)).map((r) => rowToMessage(r, user.id));
+          const refreshed =
+            refreshedReactions.size > 0
+              ? prev.map((m) => {
+                  const r = refreshedReactions.get(m.id);
+                  return r ? { ...m, reactions: r.reactions, myReactions: r.myReactions } : m;
+                })
+              : prev;
+          return fresh.length > 0 ? [...refreshed, ...fresh] : refreshed;
+        });
       } else {
         setMessages([...rows].reverse().map((r) => rowToMessage(r, user.id)));
         setHasMoreOlder(rows.length === GROUP_CHAT_PAGE_SIZE);
@@ -334,11 +362,26 @@ export function useGroupChat(active: boolean) {
         // for the fuller mechanics). Skipped for the sender's own message —
         // sending was already its own "I'm caught up" moment.
         if (row.sender_id !== user.id) markRead();
+        // CHECKPOINT 8 TUNE UP 13, item 1 — the comment on profileCache's
+        // own declaration above has always said a cache HIT should be used
+        // immediately and a MISS should fall back to the async fetch below,
+        // but this call never actually read the cache at all, so it fell
+        // through to rowToMessage's own 'Member'/null default every single
+        // time, even when the real sender's name/avatar were already
+        // sitting right here from the initial load or an earlier message
+        // this session (the common case — two members actively chatting
+        // have almost always already seen each other once). Passing the
+        // cache's own value as nameOverride is what makes a live message
+        // from an already-known sender resolve immediately, exactly like a
+        // message loaded on open, instead of staying wrong until the chat
+        // is closed and reopened (which simply re-runs the correct initial
+        // load path from scratch).
+        const cachedSender = profileCache.current.get(row.sender_id);
         setMessages((prev) => {
           if (prev.some((m) => m.id === row.id)) return prev;
-          return [...prev, rowToMessage({ ...row, group_chat_cheers: [] }, user.id)];
+          return [...prev, rowToMessage({ ...row, group_chat_cheers: [] }, user.id, cachedSender)];
         });
-        if (!profileCache.current.has(row.sender_id)) {
+        if (!cachedSender) {
           supabase
             .from('profiles')
             .select('display_name, avatar_url')
@@ -434,10 +477,33 @@ export function useGroupChat(active: boolean) {
     ) => {
       if (row.deleted) return;
       if (row.sender_id !== user.id) markRead();
+      // CHECKPOINT 8 TUNE UP 13, item 1 — kept mirroring the real INSERT
+      // handler's own cachedSender/async-fallback logic above, for the
+      // exact same "never drift into testing a different code path" reason
+      // this hook exists at all.
+      const cachedSender = profileCache.current.get(row.sender_id);
       setMessages((prev) => {
         if (prev.some((m) => m.id === row.id)) return prev;
-        return [...prev, rowToMessage({ ...row, group_chat_cheers: row.group_chat_cheers ?? [] }, user.id)];
+        return [...prev, rowToMessage({ ...row, group_chat_cheers: row.group_chat_cheers ?? [] }, user.id, cachedSender)];
       });
+      if (!cachedSender) {
+        supabase
+          .from('profiles')
+          .select('display_name, avatar_url')
+          .eq('id', row.sender_id)
+          .maybeSingle()
+          .then(({ data }) => {
+            if (!data) return;
+            cacheProfile(row.sender_id, data as { display_name: string; avatar_url: string | null });
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.senderId === row.sender_id
+                  ? { ...m, senderName: (data as { display_name: string }).display_name?.trim() || 'Member', senderAvatarUrl: (data as { avatar_url: string | null }).avatar_url }
+                  : m
+              )
+            );
+          });
+      }
     };
     return () => {
       // Evicted immediately, not awaited — tearing down a Realtime channel

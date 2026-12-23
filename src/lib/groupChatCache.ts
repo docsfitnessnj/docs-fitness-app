@@ -201,6 +201,45 @@ export function clearGroupChatCache(): void {
   removePersistedCache();
 }
 
+// CHECKPOINT 8 TUNE UP 13, item 2 — both the cached-reopen "what's new"
+// fetch above (useGroupChat.ts's own initial-load effect) and
+// prefetchGroupChat below only ever ask for messages NEWER than whatever's
+// already cached, which is correct for the message itself but leaves a
+// reaction ADDED OR REMOVED on an already-cached message completely
+// unrefreshed — the live group_chat_cheers INSERT/DELETE handlers only ever
+// apply while this device is actively mounted and subscribed, so a reaction
+// placed on an older message while a viewer's own device was closed (or
+// simply not yet opened this chat since the reaction was added) left that
+// viewer's cached copy showing whatever count it last saw, forever, until
+// the message aged out of the cached window — exactly the reported "one
+// account sees heart 1 / shaka 2 / muscle 1, another sees nothing at all on
+// the same message" bug. This re-queries group_chat_cheers directly for
+// exactly the message ids already held, and returns the real, current
+// reaction state for each (a message with every one of its reactions since
+// removed correctly comes back zeroed out, never left at a stale nonzero
+// count, since reactionsOf's own default already starts every emoji at 0).
+// Called by both useGroupChat's cached-reopen effect and prefetchGroupChat
+// immediately below, right alongside the "what's new" messages fetch, so
+// every reopen — mounted or background — fixes up stale reaction counts on
+// old messages the same way it already picks up brand new messages.
+export async function refreshReactionsFor(
+  messageIds: string[],
+  viewerId: string | undefined
+): Promise<Map<string, { reactions: Record<string, number>; myReactions: string[] }>> {
+  const result = new Map<string, { reactions: Record<string, number>; myReactions: string[] }>();
+  if (messageIds.length === 0) return result;
+  const { data, error } = await supabase.from('group_chat_cheers').select('message_id, member_id, emoji').in('message_id', messageIds);
+  if (error || !data) return result; // best-effort — a failed refresh just leaves whatever reaction state was already cached
+  const byMessage = new Map<string, CheerRow[]>();
+  (data as { message_id: string; member_id: string; emoji: string }[]).forEach((r) => {
+    const list = byMessage.get(r.message_id) ?? [];
+    list.push({ member_id: r.member_id, emoji: r.emoji });
+    byMessage.set(r.message_id, list);
+  });
+  for (const id of messageIds) result.set(id, reactionsOf(byMessage.get(id), viewerId));
+  return result;
+}
+
 // Requirement 6 — a background prefetch, independent of any mounted React
 // component, callable from App.tsx (once signed in, "when the app opens")
 // and CommunityScreen.tsx (on focus, "when the Community tab is shown").
@@ -237,21 +276,28 @@ export function prefetchGroupChat(userId: string): Promise<void> {
             .order('created_at', { ascending: false })
             .limit(GROUP_CHAT_PAGE_SIZE);
 
-      const [msgsRes, settingsRes] = await Promise.all([
+      // CHECKPOINT 8 TUNE UP 13, item 2 — refresh reaction state for exactly
+      // the already-cached messages a reopen would otherwise leave stale (see
+      // refreshReactionsFor's own comment above for the real bug this closes),
+      // in parallel with the "what's new" messages fetch itself.
+      const [msgsRes, settingsRes, refreshedReactions] = await Promise.all([
         messagesQuery,
         supabase.from('group_chat_settings').select('pinned_prompt').eq('id', 1).maybeSingle(),
+        refreshReactionsFor(cachedAtStart ? cachedAtStart.messages.slice(-GROUP_CHAT_PAGE_SIZE).map((m) => m.id) : [], userId),
       ]);
       if (msgsRes.error) return; // best-effort — a failed prefetch just leaves whatever cache already existed
       const rows = (msgsRes.data as unknown as MessageRow[]) ?? [];
       const pinnedPrompt = (settingsRes.data as { pinned_prompt: string | null } | null)?.pinned_prompt ?? null;
 
       if (cachedAtStart) {
-        if (rows.length === 0) return;
         const existingIds = new Set(cachedAtStart.messages.map((m) => m.id));
         const fresh = rows.filter((r) => !existingIds.has(r.id)).map((r) => rowToMessage(r, userId));
-        if (fresh.length === 0) return;
+        const refreshedExisting = cachedAtStart.messages.map((m) => {
+          const r = refreshedReactions.get(m.id);
+          return r ? { ...m, reactions: r.reactions, myReactions: r.myReactions } : m;
+        });
         persistGroupChatState({
-          messages: [...cachedAtStart.messages, ...fresh],
+          messages: [...refreshedExisting, ...fresh],
           pinnedPrompt,
           muted: cachedAtStart.muted,
           hasMoreOlder: cachedAtStart.hasMoreOlder,

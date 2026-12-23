@@ -12,13 +12,22 @@ import { useDisplayName } from '../context/ProfileContext';
 import { formatResultsLine, useWorkoutLog, WorkoutLog } from '../context/WorkoutLogContext';
 import { formatDateKey, formatShortDate, parseMoveRow } from '../data/content';
 import { showAlert } from '../lib/alert';
+import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { useActionCompletion } from '../lib/useActionCompletion';
 import { colors, fonts } from '../theme';
 
-// Free text ("2x24", "16/20 kg", pounds) — no format validation, just a
-// sane ceiling.
-const KETTLEBELL_SIZE_MAX_LENGTH = 40;
+// Free text ("2x24", "16/20 kg", pounds, or several movement+weight pairs
+// like "Swings 24kg, Snatches 16kg, TGU 12kg") — no format validation, just
+// a generous ceiling (Checkpoint 8 Tune Up 13: raised from 40 so a member
+// can actually write more than one movement's own weight here).
+const KETTLEBELL_SIZE_MAX_LENGTH = 160;
+// The kettlebell field grows from one line up to roughly three as a member
+// types, the exact [min, max] clamped auto-grow pattern PostDetailModal.tsx's
+// comment box already uses (syncAutoGrowHeight) — sized against styles.input's
+// own fontSize 16 / paddingVertical 10 baseline (one line ≈ 44px).
+const KETTLEBELL_MIN_HEIGHT = 44;
+const KETTLEBELL_MAX_HEIGHT = 96;
 
 type Props = {
   visible: boolean;
@@ -159,11 +168,18 @@ export function LogResultsModal({
   const [saved, setSaved] = useState(false);
   const [posted, setPosted] = useState(false);
 
+  // Checkpoint 8 Tune Up 13, item 4: the kettlebell field's own measured
+  // height, grown/shrunk live as the member types (syncAutoGrowHeight),
+  // reset back to one line whenever this modal switches to a different
+  // day's log, the same way every other per-day field above already resets.
+  const [kettlebellContentHeight, setKettlebellContentHeight] = useState(KETTLEBELL_MIN_HEIGHT);
+
   useEffect(() => {
     setTitle(defaultTitle);
     setSaved(false);
     setPosted(false);
     setHowToOpen(false);
+    setKettlebellContentHeight(KETTLEBELL_MIN_HEIGHT);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dayKey]);
 
@@ -409,11 +425,26 @@ export function LogResultsModal({
 
           <Text nativeID="log-results-kettlebell-label" style={styles.label}>KETTLEBELL SIZE</Text>
           <TextInput
-            style={styles.input}
+            style={[
+              styles.input,
+              {
+                height: Math.min(KETTLEBELL_MAX_HEIGHT, Math.max(KETTLEBELL_MIN_HEIGHT, kettlebellContentHeight)),
+                textAlignVertical: 'top',
+              },
+            ]}
             value={log.kettlebell}
-            onChangeText={(v) => updateLog('kettlebell', v)}
+            onChangeText={(v) => {
+              updateLog('kettlebell', v);
+              syncAutoGrowHeight(
+                'log-results-kettlebell-input',
+                KETTLEBELL_MIN_HEIGHT,
+                KETTLEBELL_MAX_HEIGHT,
+                setKettlebellContentHeight
+              );
+            }}
             placeholder="e.g. 16 or 2x12"
             placeholderTextColor={colors.textMuted}
+            multiline
             autoCapitalize="none"
             autoCorrect={false}
             spellCheck={false}
