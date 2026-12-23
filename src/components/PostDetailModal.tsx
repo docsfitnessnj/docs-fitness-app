@@ -35,6 +35,9 @@ type Props = {
 // Composer and DocThreadView's MESSAGE DOC DIRECTLY composer.
 const MIN_COMMENT_HEIGHT = 21;
 const MAX_COMMENT_HEIGHT = 105; // 5 lines at 21px
+// A scroll area losing more than this at once is the keyboard opening, not
+// the comment box growing a line.
+const KEYBOARD_RESIZE_THRESHOLD = 100;
 
 function CategoryTag({ category }: { category: string }) {
   return (
@@ -78,6 +81,28 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
     return () => clearTimeout(timer);
   }, [post?.id, scrollToCommentId]);
 
+  // CHECKPOINT 8 TUNE UP 14, item 3 -- keeps the pinned comment directly
+  // above the composer without touching the scroll on ordinary keystrokes.
+  // It only acts when the scroll area genuinely gets shorter while the
+  // comment box is focused: by exactly the lost height when the box grows a
+  // line, or with a full re-pin when the keyboard itself just opened.
+  const scrollRef = useRef<ScrollView>(null);
+  const repinRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const node = scrollRef.current as unknown as HTMLElement | null;
+    if (!node || typeof ResizeObserver === 'undefined' || typeof node.getBoundingClientRect !== 'function') return;
+    let lastHeight = node.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const lost = lastHeight - node.clientHeight;
+      lastHeight = node.clientHeight;
+      if (lost <= 0 || document.activeElement?.id !== 'post-detail-comment-input-field') return;
+      if (lost > KEYBOARD_RESIZE_THRESHOLD) repinRef.current();
+      else node.scrollTop += lost;
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [post?.id]);
+
   if (!post) return null;
 
   const interactionBlockedNudge = () => showAlert('Join to Participate', 'Sign up to like, comment, and post in the community.');
@@ -86,9 +111,8 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
   // fully visible directly above the composer (scrollIntoView on the
   // comment's own row, aligned to the end/bottom of the ScrollView's own
   // scroll container, which the composer sits right below). Fired on focus
-  // and again on every keystroke, since the composer's own height can grow
-  // as the member types, which would otherwise push the target comment back
-  // out of view. The delay is slightly longer than the app wide
+  // and when the keyboard opens, never per keystroke: the resize observer
+  // above handles the composer growing. The delay is slightly longer than the app wide
   // useScrollFocusedInputIntoView's own 300ms focus-in scroll (App.tsx),
   // which would otherwise re-center the plain input a moment later and
   // undo this one's more specific placement.
@@ -103,6 +127,11 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
   };
 
   const mostRecentCommentId = () => (post.comments.length > 0 ? post.comments[post.comments.length - 1].id : null);
+
+  repinRef.current = () => {
+    const target = replyTarget?.id ?? mostRecentCommentId();
+    if (target) scrollCommentIntoView(target);
+  };
 
   const cancelEdit = () => {
     setEditingComment(null);
@@ -161,7 +190,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
       <View style={styles.container} nativeID="post-detail-safe-top">
         <ModalHeader title="POST" onBack={onClose} backTestID="close-post-detail" />
 
-        <ScrollView contentContainerStyle={styles.body}>
+        <ScrollView ref={scrollRef} contentContainerStyle={styles.body}>
           {post.pinned && (
             <View style={styles.pinnedBadge}>
               <Ionicons name="pin" size={11} color={colors.greenDeep} />
@@ -429,13 +458,6 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
               onChangeText={(v) => {
                 setCommentText(v);
                 syncAutoGrowHeight('post-detail-comment-input-field', MIN_COMMENT_HEIGHT, MAX_COMMENT_HEIGHT, setCommentContentHeight);
-                // Item 5 -- the composer's own height can grow as the member
-                // types, which would otherwise push the target comment back
-                // out of view a moment after it was first scrolled into
-                // place. Re-run the same scroll on every keystroke so it
-                // stays put the whole time the member is typing.
-                const target = replyTarget?.id ?? mostRecentCommentId();
-                if (target) scrollCommentIntoView(target);
               }}
               onContentSizeChange={(e) => setCommentContentHeight(e.nativeEvent.contentSize.height)}
               placeholder={canInteract ? 'Write a comment...' : 'Sign up to comment'}
