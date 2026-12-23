@@ -23052,6 +23052,16 @@ async function run() {
     const pageB = await contextB.newPage();
     await setupMocks(pageB, USER_ID);
     registerGroupChatMockShared(pageB, sharedState, { userId: USER_ID });
+    // The real, reachable network for this sandbox refuses example.test --
+    // every other fixture image URL in this file is routed to a real,
+    // decodable PNG for exactly this reason, and this one needs it too, or
+    // Avatar.tsx's own real onError fallback (confirmed correct behavior)
+    // permanently drops to initials-only with no <img> at all, which would
+    // make this check fail for a reason that has nothing to do with the
+    // real fix it exists to prove.
+    await pageB.route('https://example.test/jordan.jpg', (route) =>
+      route.fulfill({ status: 200, contentType: 'image/png', body: ASPECT_RATIO_FIXTURE_PNG })
+    );
     await pageB.route('**/rest/v1/badge_grants*', (route) =>
       route.fulfill({
         status: 200,
@@ -23085,6 +23095,9 @@ async function run() {
     const pageA = await contextA.newPage();
     await setupMocks(pageA, JORDAN_ID);
     registerGroupChatMockShared(pageA, sharedState, { userId: JORDAN_ID, senderName: 'Jordan Smith' });
+    await pageA.route('https://example.test/jordan.jpg', (route) =>
+      route.fulfill({ status: 200, contentType: 'image/png', body: ASPECT_RATIO_FIXTURE_PNG })
+    );
     await seedSignedInSession(pageA, JORDAN_ID);
     await pageA.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await pageA.waitForTimeout(900);
