@@ -658,7 +658,7 @@ export function useGroupChat(active: boolean) {
   // below just drops the now-redundant temp-to-real swap instead of
   // inserting a second copy. On failure, the temp message is removed and
   // a quiet, auto-clearing note is shown — no blocking alert.
-  const sendMessage = async (text: string, media: ViewableMedia | null): Promise<boolean> => {
+  const sendMessage = async (text: string, media: ViewableMedia | null, mentionedIds: string[] = []): Promise<boolean> => {
     if (!user) return false;
     const trimmed = text.trim();
     if (!trimmed && !media) return false;
@@ -781,6 +781,8 @@ export function useGroupChat(active: boolean) {
           thumbnail_url: thumbnailUrl,
           media_width: mediaWidth,
           media_height: mediaHeight,
+          // TUNE UP 14, item 6 -- the exact members picked, only when there are any.
+          ...(mentionedIds.length > 0 ? { mentioned_user_ids: mentionedIds } : {}),
         })
         .select(MESSAGE_SELECT)
         .single();

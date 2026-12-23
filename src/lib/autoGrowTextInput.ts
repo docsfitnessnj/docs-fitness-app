@@ -29,8 +29,19 @@ export function syncAutoGrowHeight(
   if (typeof document === 'undefined') return;
   const el = document.getElementById(nativeId) as HTMLTextAreaElement | null;
   if (!el) return;
+  // CHECKPOINT 8 TUNE UP 14, item 3: collapsing the box to measure it used
+  // to resize the whole composer for an instant, so the scroll area above
+  // grew, had its own scrollTop clamped by the browser, and never got that
+  // offset back once the box was restored. That was the few pixel jump on
+  // every keystroke. Holding the wrapper at its current height while
+  // measuring keeps that resize inside the wrapper, so nothing outside the
+  // box ever sees it.
+  const wrapper = el.parentElement;
+  const previousWrapperHeight = wrapper ? wrapper.style.height : '';
+  if (wrapper) wrapper.style.height = `${wrapper.getBoundingClientRect().height}px`;
   el.style.height = `${minHeight}px`;
   const needed = Math.min(maxHeight, Math.max(minHeight, el.scrollHeight));
   el.style.height = `${needed}px`;
+  if (wrapper) wrapper.style.height = previousWrapperHeight;
   setHeight(needed);
 }

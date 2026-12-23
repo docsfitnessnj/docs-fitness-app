@@ -31,6 +31,9 @@ import { REACTION_EMOJIS } from '../context/CommunityContext';
 import { useMembership } from '../context/MembershipContext';
 import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileContext';
 import { GroupChatMessage, useGroupChat } from '../lib/useGroupChat';
+import { MentionPicker } from '../components/MentionPicker';
+import { MentionText } from '../components/MentionText';
+import { useMentionPicker } from '../lib/useMentionPicker';
 import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { MediaAttachment, ViewableMedia } from '../lib/media';
 import { useIsDesktop } from '../lib/responsive';
@@ -38,6 +41,7 @@ import { useFocusRing } from '../lib/useFocusRing';
 import { useKeyboardVisible } from '../lib/useKeyboardVisible';
 import { useMediaPicker } from '../lib/useMediaPicker';
 import { showAlert } from '../lib/alert';
+import { noTextSelect } from '../lib/noTextSelect';
 import { openMemberships } from '../lib/membershipsModal';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { colors, fonts } from '../theme';
@@ -130,6 +134,18 @@ function timeLabel(ms: number): string {
   // hour12 explicit, not just relying on the en-US locale's own default --
   // see AGENTS.md's "12 hour clock everywhere" writeup.
   return new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+}
+
+// TUNE UP 14, item 1 -- the shared Copy action every message's own menu now
+// carries, web-only (this app's one real deployment target), the same
+// navigator.clipboard.writeText pattern already established elsewhere in
+// this app (PushSetupScreen.tsx's own copyToClipboard). Best-effort: no
+// clipboard support, or a user who never granted the permission, just does
+// nothing rather than throwing.
+function copyMessageText(text: string) {
+  if (typeof navigator !== 'undefined' && navigator.clipboard) {
+    navigator.clipboard.writeText(text ?? '').catch(() => {});
+  }
 }
 
 type ListItem = { kind: 'divider'; key: string; label: string } | { kind: 'message'; key: string; message: GroupChatMessage };
@@ -317,31 +333,39 @@ const MessageRow = React.memo(function MessageRow({
   //
   // TUNE UP 12, item 3 -- Edit and Unsend, the same long-press menu shape
   // DocThreadView.tsx's own openMessageMenu already established for
-  // Message Doc (this is the identical function, reached here both by a
-  // long-press on the message and by the existing three-dot ellipsis,
-  // see renderItem's onLongPress wiring below). Unsend now asks once
-  // first ("Unsend message?" / Unsend / Cancel), sitting in FRONT of the
-  // existing undo-bar deleteMessage call, never replacing it. Edit only
-  // ever shows for the sender's own message -- never for admin on
-  // someone else's, matching "Members can only edit or unsend their own
-  // messages" exactly; admin's own unsend-anyone reach (canShowMenu =
-  // isMine || canModerate, which already governs whether this menu can
-  // even be reached at all) is untouched.
+  // Message Doc (this is the identical function, reached here by the
+  // three-dot ellipsis next to the timestamp -- see renderItem below).
+  // Unsend asks once first ("Unsend message?" / Unsend / Cancel), sitting
+  // in FRONT of the existing undo-bar deleteMessage call, never replacing
+  // it. Edit only ever shows for the sender's own message -- never for
+  // admin on someone else's, matching "Members can only edit or unsend
+  // their own messages" exactly.
+  //
+  // TUNE UP 14, item 1 -- every message now gets the three-dot button
+  // (not just a message canShowMenu already governed), so this menu is
+  // reachable on ANY message, mine or someone else's. Copy is
+  // unconditional either way. Unsend is gated inside the menu itself now
+  // (isMine, or canModerate -- Doc, in the group chat only) rather than
+  // by whether the button rendered at all; on someone else's message for
+  // an ordinary member this menu is just Copy/Cancel.
   const openMenu = () => {
     const buttons: { text: string; style?: 'default' | 'cancel' | 'destructive'; onPress?: () => void }[] = [];
     if (isMine) {
       buttons.push({ text: 'Edit', onPress: () => onStartEdit(message) });
     }
-    buttons.push({
-      text: 'Unsend',
-      style: 'destructive',
-      onPress: () => {
-        showAlert('Unsend message?', undefined, [
-          { text: 'Unsend', style: 'destructive', onPress: () => onDelete(message.id) },
-          { text: 'Cancel', style: 'cancel' },
-        ]);
-      },
-    });
+    buttons.push({ text: 'Copy', onPress: () => copyMessageText(message.text) });
+    if (canShowMenu) {
+      buttons.push({
+        text: 'Unsend',
+        style: 'destructive',
+        onPress: () => {
+          showAlert('Unsend message?', undefined, [
+            { text: 'Unsend', style: 'destructive', onPress: () => onDelete(message.id) },
+            { text: 'Cancel', style: 'cancel' },
+          ]);
+        },
+      });
+    }
     buttons.push({ text: 'Cancel', style: 'cancel' });
     showAlert(message.senderName, undefined, buttons);
   };
@@ -360,7 +384,11 @@ const MessageRow = React.memo(function MessageRow({
           ) : (
             <Text style={styles.timeText}>{timeLabel(message.createdAt)}</Text>
           )}
-          {canShowMenu && !message.pending && (
+          {/* TUNE UP 14, item 1 -- every message gets the dots now, not
+              just one canShowMenu already governed; Copy alone is always
+              reachable, with Edit/Unsend layered in by openMenu itself
+              based on ownership/admin. */}
+          {!message.pending && (
             <AppPressable onPress={openMenu} hitSlop={8} testID={`group-chat-message-menu-${message.id}`}>
               <Ionicons name="ellipsis-horizontal" size={16} color={colors.textMuted} />
             </AppPressable>
@@ -376,21 +404,16 @@ const MessageRow = React.memo(function MessageRow({
             picker, so the two affordances don't fight over the same tap. */}
         {hasMedia ? (
           <>
-            {!!message.text && <Text style={styles.messageText}>{message.text}</Text>}
+            {!!message.text && <Text style={[styles.messageText, noTextSelect]}><MentionText text={message.text} /></Text>}
             {message.editedAt != null && (
-              <Text style={styles.editedTag} testID={`group-chat-message-edited-${message.id}`}>
+              <Text style={[styles.editedTag, noTextSelect]} testID={`group-chat-message-edited-${message.id}`}>
                 Edited
               </Text>
             )}
-            {/* TUNE UP 12, item 3 -- a media message had no long-press of its
-                own before this (only onPress, to open the viewer); this is
-                purely additive, reaching the exact same openMenu the
-                ellipsis and the text-only branch below both already use. */}
-            <AppPressable
-              onPress={() => onOpenViewer(message)}
-              onLongPress={canShowMenu ? openMenu : undefined}
-              testID={`group-chat-message-media-${message.id}`}
-            >
+            {/* TUNE UP 14, item 1 -- holding a message does nothing at all
+                now; the three-dot button above is the one way to reach
+                this menu, for every message. */}
+            <AppPressable onPress={() => onOpenViewer(message)} testID={`group-chat-message-media-${message.id}`}>
               {message.mediaType === 'video' ? (
                 // The list NEVER loads the actual video file (FIX 3) — only
                 // this lightweight poster frame, captured client-side at
@@ -450,18 +473,14 @@ const MessageRow = React.memo(function MessageRow({
           </>
         ) : (
           <>
-            <AppPressable
-              onPress={() => onTogglePicker(message.id)}
-              // TUNE UP 12, item 3 -- a long-press on your own message (or
-              // any message, for admin) now opens Edit/Unsend instead of
-              // the reaction picker; everyone else's long-press is
-              // unchanged, still toggling the picker exactly as before.
-              onLongPress={() => (canShowMenu ? openMenu() : onTogglePicker(message.id))}
-              testID={`group-chat-message-body-${message.id}`}
-            >
-              {!!message.text && <Text style={styles.messageText}>{message.text}</Text>}
+            {/* TUNE UP 14, item 1 -- holding a message does nothing at all
+                now; tapping it still toggles the reaction picker exactly
+                as before, and the three-dot button above is the one way
+                to reach Edit/Copy/Unsend. */}
+            <AppPressable onPress={() => onTogglePicker(message.id)} testID={`group-chat-message-body-${message.id}`}>
+              {!!message.text && <Text style={[styles.messageText, noTextSelect]}><MentionText text={message.text} /></Text>}
               {message.editedAt != null && (
-                <Text style={styles.editedTag} testID={`group-chat-message-edited-${message.id}`}>
+                <Text style={[styles.editedTag, noTextSelect]} testID={`group-chat-message-edited-${message.id}`}>
                   Edited
                 </Text>
               )}
@@ -581,7 +600,7 @@ function Composer({
   muted: boolean;
   sendError: string | null;
   isDesktop: boolean;
-  onSend: (text: string, media: ViewableMedia | null) => Promise<boolean>;
+  onSend: (text: string, media: ViewableMedia | null, mentionedIds?: string[]) => Promise<boolean>;
   onDismissSendError: () => void;
   // TUNE UP 12, item 3 -- while editingMessage is set, this composer shows
   // the "Editing message" banner, prefills its own text from the message
@@ -608,6 +627,17 @@ function Composer({
   const [selectedGifUrl, setSelectedGifUrl] = useState<string | null>(null);
   const focusRing = useFocusRing();
   const inputRef = useRef<TextInput>(null);
+  const growInput = () =>
+    syncAutoGrowHeight(
+      'group-chat-input-field',
+      isDesktop ? MIN_INPUT_HEIGHT_DESKTOP : MIN_INPUT_HEIGHT,
+      isDesktop ? MAX_INPUT_HEIGHT_DESKTOP : MAX_INPUT_HEIGHT,
+      setInputContentHeight
+    );
+  const mentions = useMentionPicker('group-chat-input-field', text, (next) => {
+    setText(next);
+    requestAnimationFrame(growInput);
+  });
   const { pick } = useMediaPicker((picked) => {
     setMedia(picked);
     onDismissSendError();
@@ -692,11 +722,13 @@ function Composer({
     // blocking on an alert.
     const sentText = text;
     const sentMedia = media;
+    const mentionedIds = mentions.mentionedIds(sentText);
+    mentions.reset();
     setText('');
     setMedia(null);
     setInputContentHeight(MIN_INPUT_HEIGHT);
     setSending(true);
-    await onSend(sentText, sentMedia);
+    await onSend(sentText, sentMedia, mentionedIds);
     setSending(false);
   };
 
@@ -714,6 +746,7 @@ function Composer({
 
   return (
     <View style={[styles.composerWrap, isDesktop && styles.composerWrapDesktop]}>
+      <MentionPicker matches={mentions.matches} onSelect={mentions.select} floating />
       {editingMessage != null && (
         <View style={styles.editingBanner} testID="editing-message-banner">
           <Text style={styles.editingBannerText}>Editing message</Text>
@@ -814,17 +847,16 @@ function Composer({
             onChangeText={(v) => {
               setText(v);
               onDismissSendError();
-              syncAutoGrowHeight(
-                'group-chat-input-field',
-                isDesktop ? MIN_INPUT_HEIGHT_DESKTOP : MIN_INPUT_HEIGHT,
-                isDesktop ? MAX_INPUT_HEIGHT_DESKTOP : MAX_INPUT_HEIGHT,
-                setInputContentHeight
-              );
+              growInput();
+              mentions.track(v);
             }}
             onKeyPress={handleKeyPress as any}
             onContentSizeChange={(e) => setInputContentHeight(e.nativeEvent.contentSize.height)}
             onFocus={focusRing.onFocus}
-            onBlur={focusRing.onBlur}
+            onBlur={() => {
+              focusRing.onBlur();
+              mentions.close();
+            }}
             // Without this, the browser's own default of rows="2" inflates
             // the very first onContentSizeChange reading before any text is
             // typed, so the pill would start a line taller than it should.

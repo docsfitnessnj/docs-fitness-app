@@ -11,6 +11,7 @@ import {
   getAdminThreadMemoryCache,
   getMyThreadMemoryCache,
   persistMyThreadState,
+  refreshReactionsFor,
   rowToMessage,
   setAdminThreadMemoryCache,
   uploadMessageFile,
@@ -51,6 +52,11 @@ export function useDocThread(memberId: string | null, active: boolean) {
   // value in hand and doesn't need it.
   const hasMoreOlderRef = useRef(hasMoreOlder);
   hasMoreOlderRef.current = hasMoreOlder;
+
+  // TUNE UP 14, item 2 -- the same "skip the realtime echo of a reaction
+  // THIS viewer just placed, since the optimistic update already applied
+  // it" guard useGroupChat.ts's own toggleReaction/realtime handlers share.
+  const pendingReactionKeysRef = useRef<Set<string>>(new Set());
 
   const persist = (state: DocThreadCacheState) => {
     if (!memberId) return;
@@ -110,6 +116,26 @@ export function useDocThread(memberId: string | null, active: boolean) {
       }
       const rows = (data as unknown as MessageRow[]) ?? [];
       if (cachedAtOpen) {
+        // TUNE UP 14, item 2 -- the same open-time reaction-refresh fix
+        // docsInboxCache.ts's own prefetchMyThread already applies to its
+        // background prefetch, applied here too so it also covers the
+        // actual "open this exact thread" moment -- for BOTH the member's
+        // own thread and whichever thread Doc has open, since this effect
+        // runs for mine and admin-opened threads alike.
+        refreshReactionsFor(
+          cachedAtOpen.messages.map((m) => m.id),
+          user.id
+        ).then((refreshed) => {
+          if (cancelled || refreshed.size === 0) return;
+          setMessages((prev) => {
+            const next = prev.map((m) => {
+              const r = refreshed.get(m.id);
+              return r ? { ...m, reactions: r.reactions, myReactions: r.myReactions } : m;
+            });
+            persist({ messages: next, hasMoreOlder: hasMoreOlderRef.current });
+            return next;
+          });
+        });
         if (rows.length > 0) {
           setMessages((prev) => {
             const existingIds = new Set(prev.map((m) => m.id));
@@ -178,6 +204,54 @@ export function useDocThread(memberId: string | null, active: boolean) {
           persist({ messages: next, hasMoreOlder: hasMoreOlderRef.current });
           return next;
         });
+      })
+      // TUNE UP 14, item 2 -- the identical live reaction sync useGroupChat's
+      // own two group_chat_cheers handlers already implement, mirrored here
+      // onto this same per-thread channel. Deliberately unfiltered (unlike
+      // the two doc_messages handlers above) -- doc_message_cheers has no
+      // member_id column of its own to filter on, so this subscribes to
+      // every cheer row in the table; RLS (a thread's own member or admin
+      // can read its cheers) governs what Realtime actually delivers, and
+      // `if (m.id !== row.message_id) return m` below is a correct no-op
+      // for any row belonging to a message this hook doesn't have loaded.
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'doc_message_cheers' }, (payload) => {
+        const row = payload.new as { message_id: string; member_id: string; emoji: string };
+        const mine = row.member_id === user.id;
+        const key = `${row.message_id}:${row.emoji}`;
+        if (mine && pendingReactionKeysRef.current.has(key)) {
+          pendingReactionKeysRef.current.delete(key);
+          return;
+        }
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== row.message_id) return m;
+            return {
+              ...m,
+              reactions: { ...m.reactions, [row.emoji]: (m.reactions[row.emoji] ?? 0) + 1 },
+              myReactions: mine && !m.myReactions.includes(row.emoji) ? [...m.myReactions, row.emoji] : m.myReactions,
+            };
+          })
+        );
+      })
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'doc_message_cheers' }, (payload) => {
+        const row = payload.old as { message_id?: string; member_id?: string; emoji?: string };
+        if (!row.message_id || !row.emoji) return;
+        const mine = row.member_id === user.id;
+        const key = `${row.message_id}:${row.emoji}`;
+        if (mine && pendingReactionKeysRef.current.has(key)) {
+          pendingReactionKeysRef.current.delete(key);
+          return;
+        }
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== row.message_id) return m;
+            return {
+              ...m,
+              reactions: { ...m.reactions, [row.emoji!]: Math.max(0, (m.reactions[row.emoji!] ?? 0) - 1) },
+              myReactions: mine ? m.myReactions.filter((e) => e !== row.emoji) : m.myReactions,
+            };
+          })
+        );
       })
       .subscribe();
     return () => {
@@ -333,8 +407,47 @@ export function useDocThread(memberId: string | null, active: boolean) {
     return true;
   };
 
+  // TUNE UP 14, item 2 -- the exact same optimistic-update-then-real-write
+  // shape useGroupChat.ts's own toggleReaction already uses, adapted for
+  // doc_message_cheers. No notification of any kind is ever raised by a
+  // reaction, per the brief -- this never calls enqueue_push or anything
+  // like it, only a plain insert/delete on doc_message_cheers.
+  const toggleReaction = async (message: DocMessage, emoji: string) => {
+    if (!user || !memberId) return;
+    const wasActive = message.myReactions.includes(emoji);
+    const key = `${message.id}:${emoji}`;
+    pendingReactionKeysRef.current.add(key);
+
+    const applyDelta = (delta: number, active: boolean) => {
+      setMessages((prev) => {
+        const next = prev.map((m) => {
+          if (m.id !== message.id) return m;
+          return {
+            ...m,
+            reactions: { ...m.reactions, [emoji]: Math.max(0, (m.reactions[emoji] ?? 0) + delta) },
+            myReactions: active ? [...m.myReactions.filter((e) => e !== emoji), emoji] : m.myReactions.filter((e) => e !== emoji),
+          };
+        });
+        persist({ messages: next, hasMoreOlder: hasMoreOlderRef.current });
+        return next;
+      });
+    };
+
+    applyDelta(wasActive ? -1 : 1, !wasActive);
+
+    try {
+      const { error: writeError } = wasActive
+        ? await supabase.from('doc_message_cheers').delete().eq('message_id', message.id).eq('member_id', user.id).eq('emoji', emoji)
+        : await supabase.from('doc_message_cheers').insert({ message_id: message.id, member_id: user.id, emoji });
+      if (writeError) throw writeError;
+    } catch {
+      pendingReactionKeysRef.current.delete(key);
+      applyDelta(wasActive ? 1 : -1, wasActive);
+    }
+  };
+
   return useMemo(
-    () => ({ loading, loadingOlder, hasMoreOlder, error, messages, sending, sendMessage, unsendMessage, editMessage, loadOlder }),
+    () => ({ loading, loadingOlder, hasMoreOlder, error, messages, sending, sendMessage, unsendMessage, editMessage, toggleReaction, loadOlder }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [loading, loadingOlder, hasMoreOlder, error, messages, sending]
   );

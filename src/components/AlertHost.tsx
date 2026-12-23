@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
 import { useAlertState } from '../lib/alert';
 import { colors, fonts } from '../theme';
+import { noTextSelect } from '../lib/noTextSelect';
 
 // Mounted once near the app root. Renders whatever showAlert() was last
 // called with — every informational or choice popup in this app that goes
@@ -34,8 +35,8 @@ export function AlertHost() {
           <Pressable style={styles.closeButton} onPress={close} hitSlop={8} testID="alert-close">
             <Ionicons name="close" size={20} color={colors.textMuted} />
           </Pressable>
-          <Text style={styles.title}>{state.title}</Text>
-          {state.message ? <Text style={styles.message}>{state.message}</Text> : null}
+          <Text style={[styles.title, noTextSelect]}>{state.title}</Text>
+          {state.message ? <Text style={[styles.message, noTextSelect]}>{state.message}</Text> : null}
           <View style={styles.buttonRow}>
             {state.buttons.map((button, index) => (
               <Pressable
@@ -46,7 +47,9 @@ export function AlertHost() {
                   button.onPress?.();
                 }}
               >
-                <Text style={[styles.buttonText, button.style === 'cancel' && styles.buttonTextCancel]}>
+                <Text
+                  style={[styles.buttonText, button.style === 'cancel' && styles.buttonTextCancel, noTextSelect]}
+                >
                   {button.text}
                 </Text>
               </Pressable>

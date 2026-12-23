@@ -40,6 +40,22 @@ export function buildPushDeepLinkUrl(code: string | null | undefined): string {
     }
     case 'announcement':
       return id ? `${APP_URL}/?notif=announcement&id=${encodeURIComponent(id)}` : `${APP_URL}/?notif=community`;
+    case 'message': {
+      // CHECKPOINT 8 TUNE UP 14, item 4 -- a Message Doc notification's
+      // own code is "message" (the member recipient, always her own one
+      // real thread) or "message:<memberId>" (Doc's own recipient,
+      // scoped to that exact member's thread in her inbox). This one URL
+      // can't tell "I'm a member" from "I'm Doc" apart on its own -- the
+      // client decides which real screen (Message Doc vs. Doc's Inbox)
+      // the same ?notif=message&id=... actually opens, based on who's
+      // signed in when it's read (see notificationDeepLink.ts).
+      return id ? `${APP_URL}/?notif=message&id=${encodeURIComponent(id)}` : `${APP_URL}/?notif=message`;
+    }
+    case 'groupchat':
+      // CHECKPOINT 8 TUNE UP 14, item 6 -- a group chat @mention's own
+      // code is plain "groupchat", no id needed: there's only one group
+      // chat, and it has no per-message deep link the way a post does.
+      return `${APP_URL}/?notif=groupchat`;
     default:
       return APP_URL;
   }

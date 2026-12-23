@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { MentionText } from '../components/MentionText';
 import { AppPressable } from '../components/AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused, useNavigation, useRoute } from '@react-navigation/native';
@@ -329,7 +330,7 @@ function PostCard({
                 the text itself. */}
             {!!post.meta.notes && (
               <Text style={styles.wodNotes} numberOfLines={3}>
-                {post.meta.notes}
+                <MentionText text={post.meta.notes} />
               </Text>
             )}
             {!!post.meta.resultsLine &&
@@ -355,7 +356,7 @@ function PostCard({
               <Text style={[styles.postTitle, isDesktop && styles.postTitleDesktop]}>{post.title}</Text>
             </View>
             <Text style={[styles.postText, isDesktop && styles.postTextDesktop]} numberOfLines={3}>
-              {post.isWeeklyRelease ? renderWeeklyReleaseBody(post.text) : post.text}
+              {post.isWeeklyRelease ? renderWeeklyReleaseBody(post.text) : <MentionText text={post.text} />}
             </Text>
             {post.media && (
               <FeedMediaThumbnail media={post.media} containerWidth={cardWidth} testID={`post-media-${post.id}`} />

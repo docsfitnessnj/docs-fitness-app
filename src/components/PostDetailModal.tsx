@@ -14,6 +14,9 @@ import { Comment, Post, REACTION_EMOJIS, useCommunity } from '../context/Communi
 import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileContext';
 import { splitResultsLine } from '../context/WorkoutLogContext';
 import { showAlert } from '../lib/alert';
+import { MentionPicker } from './MentionPicker';
+import { MentionText } from './MentionText';
+import { useMentionPicker } from '../lib/useMentionPicker';
 import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { useFocusRing } from '../lib/useFocusRing';
@@ -35,6 +38,9 @@ type Props = {
 // Composer and DocThreadView's MESSAGE DOC DIRECTLY composer.
 const MIN_COMMENT_HEIGHT = 21;
 const MAX_COMMENT_HEIGHT = 105; // 5 lines at 21px
+// A scroll area losing more than this at once is the keyboard opening, not
+// the comment box growing a line.
+const KEYBOARD_RESIZE_THRESHOLD = 100;
 
 function CategoryTag({ category }: { category: string }) {
   return (
@@ -61,6 +67,12 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
   const [replyTarget, setReplyTarget] = useState<Comment | null>(null);
   const commentFocusRing = useFocusRing();
   const commentInputRef = useRef<TextInput>(null);
+  const growCommentInput = () =>
+    syncAutoGrowHeight('post-detail-comment-input-field', MIN_COMMENT_HEIGHT, MAX_COMMENT_HEIGHT, setCommentContentHeight);
+  const mentions = useMentionPicker('post-detail-comment-input-field', commentText, (next) => {
+    setCommentText(next);
+    requestAnimationFrame(growCommentInput);
+  });
 
   // CHECKPOINT 8 TUNE UP 8, item 8 -- a post opened from a comment/reply
   // notification scrolls straight to that exact comment the moment it's
@@ -78,6 +90,28 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
     return () => clearTimeout(timer);
   }, [post?.id, scrollToCommentId]);
 
+  // CHECKPOINT 8 TUNE UP 14, item 3 -- keeps the pinned comment directly
+  // above the composer without touching the scroll on ordinary keystrokes.
+  // It only acts when the scroll area genuinely gets shorter while the
+  // comment box is focused: by exactly the lost height when the box grows a
+  // line, or with a full re-pin when the keyboard itself just opened.
+  const scrollRef = useRef<ScrollView>(null);
+  const repinRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const node = scrollRef.current as unknown as HTMLElement | null;
+    if (!node || typeof ResizeObserver === 'undefined' || typeof node.getBoundingClientRect !== 'function') return;
+    let lastHeight = node.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const lost = lastHeight - node.clientHeight;
+      lastHeight = node.clientHeight;
+      if (lost <= 0 || document.activeElement?.id !== 'post-detail-comment-input-field') return;
+      if (lost > KEYBOARD_RESIZE_THRESHOLD) repinRef.current();
+      else node.scrollTop += lost;
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [post?.id]);
+
   if (!post) return null;
 
   const interactionBlockedNudge = () => showAlert('Join to Participate', 'Sign up to like, comment, and post in the community.');
@@ -86,9 +120,8 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
   // fully visible directly above the composer (scrollIntoView on the
   // comment's own row, aligned to the end/bottom of the ScrollView's own
   // scroll container, which the composer sits right below). Fired on focus
-  // and again on every keystroke, since the composer's own height can grow
-  // as the member types, which would otherwise push the target comment back
-  // out of view. The delay is slightly longer than the app wide
+  // and when the keyboard opens, never per keystroke: the resize observer
+  // above handles the composer growing. The delay is slightly longer than the app wide
   // useScrollFocusedInputIntoView's own 300ms focus-in scroll (App.tsx),
   // which would otherwise re-center the plain input a moment later and
   // undo this one's more specific placement.
@@ -104,7 +137,13 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
 
   const mostRecentCommentId = () => (post.comments.length > 0 ? post.comments[post.comments.length - 1].id : null);
 
+  repinRef.current = () => {
+    const target = replyTarget?.id ?? mostRecentCommentId();
+    if (target) scrollCommentIntoView(target);
+  };
+
   const cancelEdit = () => {
+    mentions.reset();
     setEditingComment(null);
     setCommentText('');
     setCommentContentHeight(MIN_COMMENT_HEIGHT);
@@ -131,7 +170,8 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
       cancelEdit();
       return;
     }
-    addComment(post.id, displayName, commentText.trim(), commentGifUrl ?? undefined, replyTarget?.id);
+    addComment(post.id, displayName, commentText.trim(), commentGifUrl ?? undefined, replyTarget?.id, mentions.mentionedIds(commentText));
+    mentions.reset();
     setCommentText('');
     setCommentGifUrl(null);
     setCommentContentHeight(MIN_COMMENT_HEIGHT);
@@ -161,7 +201,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
       <View style={styles.container} nativeID="post-detail-safe-top">
         <ModalHeader title="POST" onBack={onClose} backTestID="close-post-detail" />
 
-        <ScrollView contentContainerStyle={styles.body}>
+        <ScrollView ref={scrollRef} contentContainerStyle={styles.body}>
           {post.pinned && (
             <View style={styles.pinnedBadge}>
               <Ionicons name="pin" size={11} color={colors.greenDeep} />
@@ -196,7 +236,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
             <View style={styles.wodBlock}>
               <Text style={styles.wodBadge}>WORKOUT COMPLETE</Text>
               <Text style={styles.wodTitle}>{post.title}</Text>
-              {!!post.meta.notes && <Text style={styles.wodNotes}>{post.meta.notes}</Text>}
+              {!!post.meta.notes && <Text style={styles.wodNotes}><MentionText text={post.meta.notes} /></Text>}
               {!!post.meta.resultsLine &&
                 (() => {
                   const parsed = splitResultsLine(post.meta.resultsLine);
@@ -214,7 +254,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
             <>
               <Text style={styles.postTitle}>{post.title}</Text>
               <Text style={styles.postText}>
-                {post.isWeeklyRelease ? renderWeeklyReleaseBody(post.text, onClose) : post.text}
+                {post.isWeeklyRelease ? renderWeeklyReleaseBody(post.text, onClose) : <MentionText text={post.text} />}
               </Text>
             </>
           )}
@@ -302,7 +342,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
                           </AppPressable>
                         )}
                       </View>
-                      {!!comment.text && <Text style={styles.commentText}>{comment.text}</Text>}
+                      {!!comment.text && <Text style={styles.commentText}><MentionText text={comment.text} /></Text>}
                       {!!comment.mediaUrl && (
                         <LoadingImage
                           uri={comment.mediaUrl}
@@ -344,6 +384,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
                         )}
                         <Text style={styles.commentMeta}>·</Text>
                         <AppPressable
+                          {...preventBlurOnPress}
                           onPress={() => (canInteract ? startReply(comment) : interactionBlockedNudge())}
                           hitSlop={8}
                           testID={`comment-reply-${comment.id}`}
@@ -368,6 +409,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
         </ScrollView>
 
         <View nativeID="post-detail-composer-keyboard-rise">
+        <MentionPicker matches={mentions.matches} onSelect={mentions.select} floating />
         {editingComment && (
           <View style={styles.editingBar}>
             <Text style={styles.editingBarText}>Editing comment</Text>
@@ -428,14 +470,8 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
               value={commentText}
               onChangeText={(v) => {
                 setCommentText(v);
-                syncAutoGrowHeight('post-detail-comment-input-field', MIN_COMMENT_HEIGHT, MAX_COMMENT_HEIGHT, setCommentContentHeight);
-                // Item 5 -- the composer's own height can grow as the member
-                // types, which would otherwise push the target comment back
-                // out of view a moment after it was first scrolled into
-                // place. Re-run the same scroll on every keystroke so it
-                // stays put the whole time the member is typing.
-                const target = replyTarget?.id ?? mostRecentCommentId();
-                if (target) scrollCommentIntoView(target);
+                growCommentInput();
+                mentions.track(v);
               }}
               onContentSizeChange={(e) => setCommentContentHeight(e.nativeEvent.contentSize.height)}
               placeholder={canInteract ? 'Write a comment...' : 'Sign up to comment'}
@@ -452,7 +488,10 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
                 const target = replyTarget?.id ?? mostRecentCommentId();
                 if (target) scrollCommentIntoView(target);
               }}
-              onBlur={commentFocusRing.onBlur}
+              onBlur={() => {
+                commentFocusRing.onBlur();
+                mentions.close();
+              }}
               nativeID="post-detail-comment-input-field"
               aria-label="Write a comment"
               testID="post-detail-comment-input"

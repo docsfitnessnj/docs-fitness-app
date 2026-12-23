@@ -1067,6 +1067,149 @@ function threadSummaryRow(memberId, memberName, text, offsetMinutes, overrides =
   };
 }
 
+// CHECKPOINT 8 TUNE UP 14, item 2 -- the exact same "two genuinely
+// separate browser contexts sharing one in-memory backend" pattern
+// createSharedGroupChatState/registerGroupChatMockShared already
+// established for group chat reactions (CHECKPOINT 8 TUNE UP 13),
+// adapted here for doc_messages plus the new doc_message_cheers table.
+// Unlike group chat, useDocThread.ts's own sendMessage always sends
+// member_id and sender_id explicitly in the real request body, so this
+// mock never needs a generic userId/senderName fallback option the way
+// the group chat one does -- every row it creates is already correctly
+// attributed from the real request alone.
+function createSharedDocThreadState(initialRows) {
+  return { rows: [...initialRows], cheers: [] };
+}
+
+function rowWithLiveDocCheers(row, cheers) {
+  return {
+    ...row,
+    doc_message_cheers: cheers
+      .filter((c) => c.message_id === row.id)
+      .map((c) => ({ member_id: c.member_id, emoji: c.emoji })),
+  };
+}
+
+function registerDocThreadMockShared(page, sharedState) {
+  page.route('**/rest/v1/doc_messages*', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (req.method() === 'PATCH') {
+      const idParam = url.searchParams.get('id');
+      const id = idParam && idParam.startsWith('eq.') ? idParam.slice(3) : null;
+      let payload = {};
+      try {
+        payload = JSON.parse(req.postData() || '{}');
+      } catch {
+        payload = {};
+      }
+      const row = id ? sharedState.rows.find((r) => r.id === id) : null;
+      if (row) {
+        Object.assign(row, payload);
+        if (payload.body !== undefined) row.edited_at = new Date().toISOString();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(row ? [rowWithLiveDocCheers(row, sharedState.cheers)] : []),
+      });
+    }
+    if (req.method() === 'POST') {
+      let body = {};
+      try {
+        body = JSON.parse(req.postData() || '{}');
+      } catch {
+        body = {};
+      }
+      const newRow = {
+        id: `dm-live-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        member_id: body.member_id,
+        sender_id: body.sender_id,
+        body: body.body ?? '',
+        media_url: body.media_url ?? null,
+        media_type: body.media_type ?? null,
+        voice_url: body.voice_url ?? null,
+        voice_duration_ms: body.voice_duration_ms ?? null,
+        created_at: new Date().toISOString(),
+        edited_at: null,
+      };
+      sharedState.rows.push(newRow);
+      return route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify(rowWithLiveDocCheers(newRow, sharedState.cheers)),
+      });
+    }
+    if (req.method() === 'DELETE') {
+      const idParam = url.searchParams.get('id');
+      const id = idParam && idParam.startsWith('eq.') ? idParam.slice(3) : null;
+      if (id) sharedState.rows = sharedState.rows.filter((r) => r.id !== id);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    }
+    const memberParam = url.searchParams.get('member_id');
+    const senderParam = url.searchParams.get('sender_id');
+    const createdAtParams = url.searchParams.getAll('created_at');
+    const gtRaw = createdAtParams.find((v) => v.startsWith('gt.'));
+    const ltRaw = createdAtParams.find((v) => v.startsWith('lt.'));
+    const gt = gtRaw ? gtRaw.slice(3) : null;
+    const lt = ltRaw ? ltRaw.slice(3) : null;
+    const order = url.searchParams.get('order') || '';
+    const limitParam = url.searchParams.get('limit');
+    const limit = limitParam ? parseInt(limitParam, 10) : null;
+    let rows = sharedState.rows.map((r) => rowWithLiveDocCheers(r, sharedState.cheers));
+    if (memberParam && memberParam.startsWith('eq.')) rows = rows.filter((r) => r.member_id === memberParam.slice(3));
+    if (senderParam && senderParam.startsWith('neq.')) rows = rows.filter((r) => r.sender_id !== senderParam.slice(4));
+    if (gt) rows = rows.filter((r) => new Date(r.created_at).getTime() > new Date(gt).getTime());
+    if (lt) rows = rows.filter((r) => new Date(r.created_at).getTime() < new Date(lt).getTime());
+    rows.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+    if (req.method() === 'HEAD') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'content-range': `*/${rows.length}` },
+        body: '',
+      });
+    }
+    if (order.includes('desc')) rows.reverse();
+    if (limit != null) rows = rows.slice(0, limit);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
+  });
+  page.route('**/rest/v1/doc_message_cheers*', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (req.method() === 'POST') {
+      let body = {};
+      try {
+        body = JSON.parse(req.postData() || '{}');
+      } catch {
+        body = {};
+      }
+      sharedState.cheers.push({ message_id: body.message_id, member_id: body.member_id, emoji: body.emoji });
+      return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify([body]) });
+    }
+    if (req.method() === 'DELETE') {
+      const readEq = (key) => {
+        const v = url.searchParams.get(key);
+        return v && v.startsWith('eq.') ? v.slice(3) : null;
+      };
+      const messageId = readEq('message_id');
+      const memberId = readEq('member_id');
+      const emoji = readEq('emoji');
+      sharedState.cheers = sharedState.cheers.filter(
+        (c) => !(c.message_id === messageId && c.member_id === memberId && c.emoji === emoji)
+      );
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    }
+    const inParam = url.searchParams.get('message_id');
+    let rows = sharedState.cheers;
+    if (inParam && inParam.startsWith('in.(') && inParam.endsWith(')')) {
+      const ids = inParam.slice(4, -1).split(',');
+      rows = rows.filter((c) => ids.includes(c.message_id));
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
+  });
+}
+
 function registerScheduledWeeksMock(page, rows) {
   return page.route('**/rest/v1/scheduled_weeks*', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) })
@@ -28130,8 +28273,7 @@ async function run() {
   }
 
   // [edit-everything/message-doc-edit-unsend-menu] -- CHECKPOINT 8 TUNE UP
-  // 12 item 3: a long press on my own message (the real onLongPress
-  // gesture, driven via a held mouse down, not a tap) opens a menu titled
+  // 12 item 3: the three dot button on my own message opens a menu titled
   // "Message" (never the sender's own name, unlike group chat) offering
   // Edit and Unsend; Unsend asks once more ("Unsend message?" / Unsend or
   // Cancel) before the real soft-delete fires, then defers the real DELETE
@@ -28151,13 +28293,7 @@ async function run() {
     await page.getByTestId('sidebar-message').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     const bubble = page.getByTestId('message-bubble-eedit-dm-1');
-    const box = await bubble.boundingBox().catch(() => null);
-    if (box) {
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down();
-      await page.waitForTimeout(700);
-      await page.mouse.up();
-    }
+    await bubble.locator('[data-testid^="message-menu-"]').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
     // Message Doc's own first-level menu title is the literal word
     // "Message" -- DocThreadView.tsx's own openMessageMenu() calls
@@ -28180,7 +28316,7 @@ async function run() {
     await page.waitForTimeout(300);
     const bubbleBackAfterUndo = await page.getByTestId('message-bubble-eedit-dm-1').isVisible().catch(() => false);
     record(
-      '[edit-everything/message-doc-edit-unsend-menu] a real long press on my own message opens "Message" with Edit and Unsend; Unsend asks once more, then removes the bubble right away with the real DELETE deferred and UNDO bringing it back',
+      '[edit-everything/message-doc-edit-unsend-menu] the three dot button on my own message opens "Message" with Edit and Unsend; Unsend asks once more, then removes the bubble right away with the real DELETE deferred and UNDO bringing it back',
       menuTitleIsLiteralMessage && editButtonInMenu && unsendMenuVisible && secondConfirmTitle && bubbleStillThereBeforeSecondTap && bubbleGoneAfterUnsend && stillInRowsRightAfter && undoBarDm.includes('Message deleted') && bubbleBackAfterUndo,
       JSON.stringify({ menuTitleIsLiteralMessage, editButtonInMenu, unsendMenuVisible, secondConfirmTitle, bubbleStillThereBeforeSecondTap, bubbleGoneAfterUnsend, stillInRowsRightAfter, undoBarDm, bubbleBackAfterUndo })
     );
@@ -28278,9 +28414,8 @@ async function run() {
   }
 
   // [checkpoint8-tuneup12/message-doc-edit-flow] -- item 3: the identical
-  // edit flow in Message Doc, reached via a real long press rather than a
-  // three dot button (this screen never had one of its own -- the long
-  // press is the one entry point, confirmed directly in DocThreadView.tsx).
+  // edit flow in Message Doc, reached via its own three dot button (TUNE UP
+  // 14, item 1 replaced the old long press with it).
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
@@ -28296,13 +28431,7 @@ async function run() {
     await page.getByTestId('sidebar-message').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     const bubble = page.getByTestId('message-bubble-dmedit-1');
-    const box = await bubble.boundingBox().catch(() => null);
-    if (box) {
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down();
-      await page.waitForTimeout(700);
-      await page.mouse.up();
-    }
+    await bubble.locator('[data-testid^="message-menu-"]').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
     await page.getByTestId('alert-backdrop').getByText('Edit', { exact: true }).click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
@@ -28322,14 +28451,14 @@ async function run() {
 
     await context.close();
     record(
-      '[checkpoint8-tuneup12/message-doc-edit-flow] a real long press, then Edit, fills the composer with the real text; saving updates the same message in place with an Edited tag, never a second message',
+      '[checkpoint8-tuneup12/message-doc-edit-flow] the three dot menu, then Edit, fills the composer with the real text; saving updates the same message in place with an Edited tag, never a second message',
       bannerVisible && composerPrefilled === 'My first draft' && bannerGoneAfterSave && newTextVisible && editedTagVisible && rowCountAfterSave === rowCountBeforeSave && savedRow && savedRow.body === 'My final answer',
       JSON.stringify({ bannerVisible, composerPrefilled, bannerGoneAfterSave, newTextVisible, editedTagVisible, rowCountBeforeSave, rowCountAfterSave, savedBody: savedRow && savedRow.body })
     );
   }
 
   // [checkpoint8-tuneup12/message-doc-admin-unsend-not-edit] -- item 3:
-  // Doc, viewing a member's own thread from DOCS INBOX, can long press and
+  // Doc, viewing a member's own thread from DOCS INBOX, can open the menu and
   // unsend the MEMBER's own message, but Edit never shows for it -- the
   // database's own pre existing "sender or admin can unsend" policy stays
   // the real backstop; only Edit is sender only.
@@ -28355,13 +28484,7 @@ async function run() {
     await page.getByTestId(`docs-inbox-thread-${MEMBER_FIXTURE_ID}`).click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500);
     const bubble = page.getByTestId('message-bubble-dmadmin-1');
-    const box = await bubble.boundingBox().catch(() => null);
-    if (box) {
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down();
-      await page.waitForTimeout(700);
-      await page.mouse.up();
-    }
+    await bubble.locator('[data-testid^="message-menu-"]').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
     const menuOpenedForMembersMessage = await page.getByTestId('alert-backdrop').isVisible().catch(() => false);
     const editOfferedForMembersMessage = await page.getByTestId('alert-backdrop').getByText('Edit', { exact: true }).isVisible().catch(() => false);
@@ -28393,11 +28516,10 @@ async function run() {
   }
 
   // [checkpoint8-tuneup12/message-doc-member-no-menu-on-docs-message] --
-  // item 3: a plain member long pressing one of Doc's own messages inside
-  // their own thread gets no menu at all -- message.mine is false (Doc is
-  // the sender, not them) and isAdmin is never passed true for the member
-  // facing MessagesScreen usage, so (message.mine || isAdmin) is false and
-  // openMessageMenu is never reached.
+  // TUNE UP 14, item 1: every message now carries the three dot button, so a
+  // member can open the menu on Doc's own message too, but message.mine and
+  // isAdmin are both false there, so it holds only Copy and Cancel. (The
+  // check keeps its TUNE UP 12 name, from when there was no menu at all.)
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
@@ -28413,22 +28535,17 @@ async function run() {
     await page.getByTestId('sidebar-message').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     const bubble = page.getByTestId('message-bubble-dmdoc-1');
-    const box = await bubble.boundingBox().catch(() => null);
-    if (box) {
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down();
-      await page.waitForTimeout(700);
-      await page.mouse.up();
-    }
+    await bubble.locator('[data-testid^="message-menu-"]').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
-    const noMenuOpenedOnDocsMessage = !(await page.getByTestId('alert-backdrop').isVisible().catch(() => false));
+    const menuLines = (await page.getByTestId('alert-backdrop').innerText().catch(() => '')).split('\n').map((line) => line.trim());
+    const offered = ['Edit', 'Copy', 'Unsend', 'Cancel'].filter((label) => menuLines.includes(label));
     const messageStillThere = await page.getByTestId('message-bubble-dmdoc-1').isVisible().catch(() => false);
 
     await context.close();
     record(
-      '[checkpoint8-tuneup12/message-doc-member-no-menu-on-docs-message] a member long pressing Doc\'s own message in their own thread gets no menu at all',
-      noMenuOpenedOnDocsMessage && messageStillThere,
-      JSON.stringify({ noMenuOpenedOnDocsMessage, messageStillThere })
+      '[checkpoint8-tuneup12/message-doc-member-no-menu-on-docs-message] the three dot menu on Doc\'s own message offers a member only Copy and Cancel, never Edit or Unsend',
+      offered.join() === 'Copy,Cancel' && messageStillThere,
+      JSON.stringify({ offered, messageStillThere })
     );
   }
 
@@ -32944,6 +33061,7 @@ async function run() {
     const classCanceledOn = await rowOnState('class_changes');
     const repliesOn = await rowOnState('replies');
     const mentionsOn = await rowOnState('mentions');
+    const messagesOn = await rowOnState('messages');
     const trialEndingOn = await rowOnState('trial_ending');
     const newCowOn = await rowOnState('new_cow');
     const announcementsOn = await rowOnState('announcements');
@@ -32952,19 +33070,22 @@ async function run() {
     // An "off" Toggle and an "on" Toggle render two genuinely different
     // background colors (see Toggle's own styles) -- new_wod's own color
     // must differ from every other row's shared "on" color, which must
-    // all agree with each other.
-    const sevenOnAgree =
+    // all agree with each other. "messages" (CHECKPOINT 8 TUNE UP 14 item 4)
+    // defaults true, same as the other 7 -- confirmed via pushGate.ts's own
+    // DEFAULT_PUSH_PREFS, never re-derived from the migration's own JSON here.
+    const eightOnAgree =
       classRemindersOn === classCanceledOn &&
       classRemindersOn === repliesOn &&
       classRemindersOn === mentionsOn &&
+      classRemindersOn === messagesOn &&
       classRemindersOn === trialEndingOn &&
       classRemindersOn === newCowOn &&
       classRemindersOn === announcementsOn;
     const newWodDiffers = newWodOn !== classRemindersOn;
     record(
-      '[push/settings-notification-rows-defaults] item 4\'s exact default set: 7 rows ON (class reminders, class canceled, replies, mentions, trial ending, new COW, announcements), New WOD Posted OFF',
-      sevenOnAgree && newWodDiffers,
-      JSON.stringify({ classRemindersOn, classCanceledOn, repliesOn, mentionsOn, trialEndingOn, newCowOn, announcementsOn, newWodOn })
+      '[push/settings-notification-rows-defaults] item 4\'s exact default set: 8 rows ON (class reminders, class canceled, replies, mentions, messages, trial ending, new COW, announcements), New WOD Posted OFF',
+      eightOnAgree && newWodDiffers,
+      JSON.stringify({ classRemindersOn, classCanceledOn, repliesOn, mentionsOn, messagesOn, trialEndingOn, newCowOn, announcementsOn, newWodOn })
     );
 
     await context.close();
@@ -34125,6 +34246,92 @@ async function run() {
       JSON.stringify({ bellBadgeText, deviceBadgeCalls })
     );
     await context.close();
+  }
+
+  // ==========================================================================
+  // CHECKPOINT 8 TUNE UP 14, item 4: a real Message Doc notification opens
+  // the exact right screen, both directions, driven through the real
+  // openPushIntentDestination/'message' branch -- never a parallel
+  // navigation mechanism. A real net.http_post dispatch into a Deno
+  // function has no browser-reachable entry point from this harness, so
+  // this is the one half this harness CAN drive directly: tapping the
+  // already-landed notification row in the inbox, through the exact same
+  // code a genuine push tap would run.
+  // ==========================================================================
+  {
+    const MSG_MEMBER_ID = 'b5b5b5b5-b5b5-b5b5-b5b5-b5b5b5b5b5b5';
+    const now = Date.now();
+
+    // --- Member side: "New Message from Doc" opens MESSAGE DOC DIRECTLY.
+    // setupMocks' own generic, default profiles fixture (is_admin: false)
+    // is exactly the right baseline here -- no admin override needed.
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await stubAppBadgeApi(page);
+      await setupMocks(page, MSG_MEMBER_ID);
+      const mock = await registerNotificationsFixture(page, [
+        notificationFixtureRow({
+          id: 'n-msg-doc',
+          type: 'message',
+          title: 'New Message from Doc',
+          body: 'Doc sent you a message.',
+          url: 'message',
+          createdAt: now - 5 * 60000,
+        }),
+      ]);
+      await registerDocThreadMock(page, []);
+      await seedSignedInSession(page, MSG_MEMBER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await openNotificationsInbox(page);
+      await page.getByTestId('notification-row-n-msg-doc').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      const messageDocVisible = await page.getByText('MESSAGE DOC DIRECTLY', { exact: true }).first().isVisible().catch(() => false);
+      record(
+        "[checkpoint8-tuneup14/item4-member-notification-opens-message-doc] tapping \"New Message from Doc\" calls mark_notification_read with its own real id and opens MESSAGE DOC DIRECTLY",
+        mock.markReadCalls.includes('n-msg-doc') && messageDocVisible,
+        JSON.stringify({ markReadCalls: mock.markReadCalls, messageDocVisible })
+      );
+      await context.close();
+    }
+
+    // --- Doc's own side: "New Message" (from a real member) opens that
+    // exact member's own conversation in DOC'S INBOX, scoped by the real
+    // member id carried on the notification's own url (message:<id>).
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await stubAppBadgeApi(page);
+      await setupMocks(page, USER_ID);
+      await registerPushProfileFixture(page);
+      const mock = await registerNotificationsFixture(page, [
+        notificationFixtureRow({
+          id: 'n-msg-member',
+          type: 'message',
+          title: 'New Message',
+          body: 'Jordan Rivera sent you a message.',
+          url: `message:${MSG_MEMBER_ID}`,
+          createdAt: now - 5 * 60000,
+        }),
+      ]);
+      await registerDocThreadMock(page, []);
+      await registerDocThreadSummariesMock(page, [threadSummaryRow(MSG_MEMBER_ID, 'Jordan Rivera', 'Hey Doc, quick question', 60)]);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await openNotificationsInbox(page);
+      await page.getByTestId('notification-row-n-msg-member').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      const threadBackVisible = await page.getByTestId('docs-inbox-thread-back').isVisible().catch(() => false);
+      const memberNameVisible = await page.getByText('Jordan Rivera', { exact: true }).first().isVisible().catch(() => false);
+      record(
+        '[checkpoint8-tuneup14/item4-admin-notification-opens-member-thread] tapping "New Message" calls mark_notification_read with its own real id and opens the exact right member\'s own thread in DOC\'S INBOX, never the bare list',
+        mock.markReadCalls.includes('n-msg-member') && threadBackVisible && memberNameVisible,
+        JSON.stringify({ markReadCalls: mock.markReadCalls, threadBackVisible, memberNameVisible })
+      );
+      await context.close();
+    }
   }
 
   // ==========================================================================
@@ -38896,6 +39103,10 @@ export function planForPriceId(priceId) {
     );
     await context.close();
   }
+
+  // CHECKPOINT 8 TUNE UP 14, items 1, 2, 3 and 5 -- these live in their own
+  // file so they can also run alone in about a minute.
+  await require('./verify-composer-and-menus.js').run(browser, record, { base: BASE, screenshotDir: SCREENSHOT_DIR });
 
   // [checkpoint8-tuneup12/group-chat-one-tap-send-keeps-keyboard] -- item 1:
   // with the keyboard genuinely forced open (a real focused composer field

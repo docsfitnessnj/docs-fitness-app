@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from './AppPressable';
 import { AppModal } from './AppModal';
@@ -12,6 +12,9 @@ import { useDisplayName } from '../context/ProfileContext';
 import { formatResultsLine, useWorkoutLog, WorkoutLog } from '../context/WorkoutLogContext';
 import { formatDateKey, formatShortDate, parseMoveRow } from '../data/content';
 import { showAlert } from '../lib/alert';
+import { preventBlurOnPress } from '../lib/preventBlurOnPress';
+import { MentionPicker } from './MentionPicker';
+import { useMentionPicker } from '../lib/useMentionPicker';
 import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { useActionCompletion } from '../lib/useActionCompletion';
@@ -195,6 +198,8 @@ export function LogResultsModal({
     setPosted(false);
   };
 
+  const mentions = useMentionPicker('log-results-notes-input', log.notes, (next) => updateLog('notes', next));
+
   const handleMediaChange = (media: Parameters<typeof setLogMedia>[1]) => {
     setLogMedia(dayKey, media);
     setSaved(false);
@@ -236,6 +241,9 @@ export function LogResultsModal({
   // field edit) and re-saves, and the latest save simply overwrites the
   // previous one -- there is only ever one saved log per workout.
   const handleSaveResults = () => {
+    // The tap has landed (preventBlurOnPress), so typing is over: put the
+    // keyboard away now, before anything it would shift can be tapped.
+    Keyboard.dismiss();
     if (saved) {
       setSaved(false);
       return;
@@ -254,6 +262,7 @@ export function LogResultsModal({
   // ever calls a button's own onPress); only POST IT actually runs the
   // post and transforms the button to the in-place POSTED confirmation.
   const handlePostToCommunity = () => {
+    Keyboard.dismiss();
     showAlert(
       'POST TO THE COMMUNITY?',
       'Your results will post to the community board for the crew to see. You can always edit or delete your post later.',
@@ -285,7 +294,7 @@ export function LogResultsModal({
               return addWodResultPost(
                 displayName,
                 title,
-                { workoutTitle, dateLabel, notes: log.notes.trim(), resultsLine: formatResultsLine(log), occurrenceKey },
+                { workoutTitle, dateLabel, notes: log.notes.trim(), resultsLine: formatResultsLine(log), occurrenceKey, mentionedIds: mentions.mentionedIds(log.notes) },
                 log.media,
                 isPb
               );
@@ -457,7 +466,11 @@ export function LogResultsModal({
           <TextInput
             style={[styles.input, styles.notesInput]}
             value={log.notes}
-            onChangeText={(v) => updateLog('notes', v)}
+            onChangeText={(v) => {
+              updateLog('notes', v);
+              mentions.track(v);
+            }}
+            onBlur={mentions.close}
             placeholder="How'd it go? Wins, struggles, weights, time?"
             placeholderTextColor={colors.textMuted}
             multiline
@@ -481,6 +494,7 @@ export function LogResultsModal({
 
           <View style={styles.actionRow}>
             <AppPressable
+              {...preventBlurOnPress}
               style={[styles.saveButton, (saveStatus === 'completed' || saved) && styles.saveButtonDone]}
               pressedStyle={styles.saveButtonPressed}
               onPress={handleSaveResults}
@@ -491,6 +505,7 @@ export function LogResultsModal({
               </Text>
             </AppPressable>
             <AppPressable
+              {...preventBlurOnPress}
               style={[styles.postButton, (postStatus === 'completed' || posted) && styles.postButtonDone]}
               pressedStyle={styles.postButtonPressed}
               onPress={handlePostToCommunity}
@@ -502,6 +517,7 @@ export function LogResultsModal({
             </AppPressable>
           </View>
         </ScrollView>
+        <MentionPicker matches={mentions.matches} onSelect={mentions.select} />
       </View>
     </AppModal>
   );
