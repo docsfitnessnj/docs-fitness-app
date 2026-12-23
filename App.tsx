@@ -75,7 +75,7 @@ import { useScheduleModalState } from './src/lib/scheduleModal';
 import { useMovementVaultModalState } from './src/lib/movementVaultModal';
 import { useDeckCardModalState } from './src/lib/deckCardModal';
 import { openCompletionShareCard } from './src/lib/completionShareCard';
-import { openPostDetail, usePostDetailModalState } from './src/lib/postDetailModal';
+import { closePostDetails, openPostDetail, usePostDetailModalState } from './src/lib/postDetailModal';
 import { useMemberProfileModalState } from './src/lib/memberProfileModal';
 import { openMemberships, useMembershipsModalState } from './src/lib/membershipsModal';
 import { useCheckoutRedirect } from './src/lib/checkoutRedirect';
@@ -742,14 +742,16 @@ function MainApp({
   // CHECKPOINT 8 TUNE UP 14, item 4 -- a Message Doc notification tapped
   // by Doc carries exactly which member's thread it's about; this is the
   // one piece of state that threads that id into DocsInboxScreen's own
-  // initialMemberId prop so the deep link lands directly on that
+  // initialThread prop so the deep link lands directly on that
   // conversation rather than the bare thread list. Deliberately NOT fed
   // through useScreenUrlSync -- a reload landing back on "whichever
   // member's thread was open" isn't something any other nested screen's
   // own URL restore does either (e.g. Settings never remembers a scroll
   // position), and the one real moment this matters, a fresh push tap,
   // always re-sets it fresh anyway.
-  const [docsInboxInitialMemberId, setDocsInboxInitialMemberId] = useState<string | null>(null);
+  // An object rather than a bare id, so a second notification from the same
+  // member reopens the thread even if Doc has since gone back to the list.
+  const [docsInboxInitialThread, setDocsInboxInitialThread] = useState<{ memberId: string } | null>(null);
   // CHECKPOINT 3 TUNE UP 3, item 2 -- the bell's own inbox, opened from
   // AppTopBar on every tab (never nested under the hamburger drawer, so
   // there's no "which screen am I backing out of" ambiguity the way
@@ -856,6 +858,7 @@ function MainApp({
     setSwitchoverAdminOpen(false);
     setContentLibraryOpen(false);
     setDocsInboxOpen(false);
+    setDocsInboxInitialThread(null);
     setScheduleOpen(false);
     setMovementVaultOpen(false);
     setPushSetupOpen(false);
@@ -1000,6 +1003,11 @@ function MainApp({
   // consuming one from notificationDeepLink.ts's own URL-based mechanism.
   const openPushIntentDestination = (intent: PushNotificationIntent) => {
     closeAllOverlays();
+    // These cover the destination too, and closeAllOverlays leaves them
+    // alone because a tab press can never reach them.
+    setSidebarOpen(false);
+    onCloseGroupChat();
+    closePostDetails();
     if (intent.kind === 'post') {
       navigateToTab('Community');
       if (intent.id) openPostDetail(intent.id, intent.commentId);
@@ -1023,7 +1031,7 @@ function MainApp({
       // server never has any other thread to point a member's own
       // notification at).
       if (isDocsInboxAdmin && intent.id) {
-        setDocsInboxInitialMemberId(intent.id);
+        setDocsInboxInitialThread({ memberId: intent.id });
         setDocsInboxOpen(true);
       } else {
         onOpenMessages();
@@ -1053,10 +1061,13 @@ function MainApp({
     openPushIntentDestination(intent);
   };
 
+  // The app was already open when the push was tapped. The listener is
+  // handed the intent itself, and reads the latest render through a ref.
+  const openPushIntentRef = useRef(openPushIntentDestination);
+  openPushIntentRef.current = openPushIntentDestination;
   useEffect(() => {
-    setPushNotificationLiveListener(handlePushNotificationIntent);
+    setPushNotificationLiveListener((intent) => openPushIntentRef.current(intent));
     return () => setPushNotificationLiveListener(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // CHECKPOINT 3 TUNE UP 3, item 2: "tapping a row marks it read and opens
@@ -1070,6 +1081,11 @@ function MainApp({
     markRead(item.id);
     openPushIntentDestination(parsePushUrlCode(item.url));
   };
+
+  // A conversation is always a full screen of its own, however it was
+  // opened: the menu, a push, or a row in the notifications list.
+  const tabBarHidden =
+    sidebarOpen || keyboardVisible || groupChatOpen || messagesOpen || docsInboxOpen || homeScreenGuideFullVisible;
 
   return (
     <NavigationContainer
@@ -1116,10 +1132,10 @@ function MainApp({
           }}
         />
         <RootNavigator
-          tabBarHidden={sidebarOpen || keyboardVisible || groupChatOpen || homeScreenGuideFullVisible}
+          tabBarHidden={tabBarHidden}
           onTabPress={handleTabPress}
         />
-        {!(sidebarOpen || keyboardVisible || groupChatOpen || homeScreenGuideFullVisible) && (
+        {!tabBarHidden && (
           <SafeAreaBottomFill nativeID="tab-bar-safe-area-fill" backgroundColor={colors.card} />
         )}
         <TabBarTourMarker />
@@ -1246,9 +1262,10 @@ function MainApp({
       {/* Rows nested under the drawer: fullBleed only while the drawer itself
           is still open (opened from the hamburger), so backing out reveals
           the menu list, not the tab bar underneath. Their other entry points
-          (e.g. desktop Messages, the schedule strip link) leave sidebarOpen
-          false and keep the original non-fullBleed behavior. */}
-      <ScreenOverlay visible={messagesOpen} fullBleed={sidebarOpen} topBasePadding={60}>
+          (e.g. the schedule strip link) leave sidebarOpen false and keep the
+          original non-fullBleed behavior. Message Doc and Doc's Inbox are
+          always fullBleed: see tabBarHidden above. */}
+      <ScreenOverlay visible={messagesOpen} fullBleed topBasePadding={60}>
         {/* MESSAGE DOC ROUND, JOB 1, item 3 — the same real-device-crash
             backstop DOC'S GROUP CHAT already carries (see that screen's
             own ScreenErrorBoundary comment below for the full reasoning):
@@ -1363,23 +1380,23 @@ function MainApp({
       <ScreenOverlay visible={contentLibraryOpen} fullBleed={sidebarOpen} topBasePadding={60}>
         <ContentLibraryScreen visible={contentLibraryOpen} onClose={() => setContentLibraryOpen(false)} />
       </ScreenOverlay>
-      <ScreenOverlay visible={docsInboxOpen} fullBleed={sidebarOpen} topBasePadding={60}>
+      <ScreenOverlay visible={docsInboxOpen} fullBleed topBasePadding={60}>
         {/* MESSAGE DOC ROUND, JOB 1, item 3 — the identical boundary added
             to MESSAGE DOC DIRECTLY above, for the same reason. */}
         <ScreenErrorBoundary
           label="DOC'S INBOX"
           onBack={() => {
             setDocsInboxOpen(false);
-            setDocsInboxInitialMemberId(null);
+            setDocsInboxInitialThread(null);
           }}
         >
           <DocsInboxScreen
             visible={docsInboxOpen}
             onClose={() => {
               setDocsInboxOpen(false);
-              setDocsInboxInitialMemberId(null);
+              setDocsInboxInitialThread(null);
             }}
-            initialMemberId={docsInboxInitialMemberId}
+            initialThread={docsInboxInitialThread}
           />
         </ScreenErrorBoundary>
       </ScreenOverlay>

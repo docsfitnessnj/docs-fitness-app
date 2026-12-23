@@ -21,7 +21,7 @@ type Props = {
   // so the deep link lands directly on that exact member's thread
   // rather than the bare list. Absent (null/undefined) for every other
   // way this screen opens, which all still land on the list first.
-  initialMemberId?: string | null;
+  initialThread?: { memberId: string } | null;
 };
 
 function relativeTimeLabel(ms: number): string {
@@ -44,7 +44,7 @@ function relativeTimeLabel(ms: number): string {
 // list's own fetch, and the list itself is a small, cached summary
 // (DocsInboxContext + migration_047's doc_thread_summaries()) rather than
 // a scan of every message ever sent.
-export function DocsInboxScreen({ visible, onClose, initialMemberId }: Props) {
+export function DocsInboxScreen({ visible, onClose, initialThread }: Props) {
   const inbox = useDocsInbox();
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   // CHECKPOINT 8 TUNE UP 14, item 4 -- the deep link itself. Only fires
@@ -52,10 +52,12 @@ export function DocsInboxScreen({ visible, onClose, initialMemberId }: Props) {
   // (selectedMemberId back to null) never re-fires this, since neither
   // dependency changes when that happens.
   useEffect(() => {
-    if (visible && initialMemberId) {
-      setSelectedMemberId(initialMemberId);
+    if (visible && initialThread) {
+      setSearchOpen(false);
+      setNewThreadMemberName(null);
+      setSelectedMemberId(initialThread.memberId);
     }
-  }, [visible, initialMemberId]);
+  }, [visible, initialThread]);
   // Only ever a fallback for a thread MemberSearchScreen just started --
   // inbox.threads (the list's own cached summary) hasn't refetched yet, so
   // this is what keeps the header reading the real name instead of a bare
