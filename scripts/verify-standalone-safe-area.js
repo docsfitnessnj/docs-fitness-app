@@ -32944,6 +32944,7 @@ async function run() {
     const classCanceledOn = await rowOnState('class_changes');
     const repliesOn = await rowOnState('replies');
     const mentionsOn = await rowOnState('mentions');
+    const messagesOn = await rowOnState('messages');
     const trialEndingOn = await rowOnState('trial_ending');
     const newCowOn = await rowOnState('new_cow');
     const announcementsOn = await rowOnState('announcements');
@@ -32952,19 +32953,22 @@ async function run() {
     // An "off" Toggle and an "on" Toggle render two genuinely different
     // background colors (see Toggle's own styles) -- new_wod's own color
     // must differ from every other row's shared "on" color, which must
-    // all agree with each other.
-    const sevenOnAgree =
+    // all agree with each other. "messages" (CHECKPOINT 8 TUNE UP 14 item 4)
+    // defaults true, same as the other 7 -- confirmed via pushGate.ts's own
+    // DEFAULT_PUSH_PREFS, never re-derived from the migration's own JSON here.
+    const eightOnAgree =
       classRemindersOn === classCanceledOn &&
       classRemindersOn === repliesOn &&
       classRemindersOn === mentionsOn &&
+      classRemindersOn === messagesOn &&
       classRemindersOn === trialEndingOn &&
       classRemindersOn === newCowOn &&
       classRemindersOn === announcementsOn;
     const newWodDiffers = newWodOn !== classRemindersOn;
     record(
-      '[push/settings-notification-rows-defaults] item 4\'s exact default set: 7 rows ON (class reminders, class canceled, replies, mentions, trial ending, new COW, announcements), New WOD Posted OFF',
-      sevenOnAgree && newWodDiffers,
-      JSON.stringify({ classRemindersOn, classCanceledOn, repliesOn, mentionsOn, trialEndingOn, newCowOn, announcementsOn, newWodOn })
+      '[push/settings-notification-rows-defaults] item 4\'s exact default set: 8 rows ON (class reminders, class canceled, replies, mentions, messages, trial ending, new COW, announcements), New WOD Posted OFF',
+      eightOnAgree && newWodDiffers,
+      JSON.stringify({ classRemindersOn, classCanceledOn, repliesOn, mentionsOn, messagesOn, trialEndingOn, newCowOn, announcementsOn, newWodOn })
     );
 
     await context.close();
@@ -34125,6 +34129,92 @@ async function run() {
       JSON.stringify({ bellBadgeText, deviceBadgeCalls })
     );
     await context.close();
+  }
+
+  // ==========================================================================
+  // CHECKPOINT 8 TUNE UP 14, item 4: a real Message Doc notification opens
+  // the exact right screen, both directions, driven through the real
+  // openPushIntentDestination/'message' branch -- never a parallel
+  // navigation mechanism. A real net.http_post dispatch into a Deno
+  // function has no browser-reachable entry point from this harness, so
+  // this is the one half this harness CAN drive directly: tapping the
+  // already-landed notification row in the inbox, through the exact same
+  // code a genuine push tap would run.
+  // ==========================================================================
+  {
+    const MSG_MEMBER_ID = 'b5b5b5b5-b5b5-b5b5-b5b5-b5b5b5b5b5b5';
+    const now = Date.now();
+
+    // --- Member side: "New Message from Doc" opens MESSAGE DOC DIRECTLY.
+    // setupMocks' own generic, default profiles fixture (is_admin: false)
+    // is exactly the right baseline here -- no admin override needed.
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await stubAppBadgeApi(page);
+      await setupMocks(page, MSG_MEMBER_ID);
+      const mock = await registerNotificationsFixture(page, [
+        notificationFixtureRow({
+          id: 'n-msg-doc',
+          type: 'message',
+          title: 'New Message from Doc',
+          body: 'Doc sent you a message.',
+          url: 'message',
+          createdAt: now - 5 * 60000,
+        }),
+      ]);
+      await registerDocThreadMock(page, []);
+      await seedSignedInSession(page, MSG_MEMBER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await openNotificationsInbox(page);
+      await page.getByTestId('notification-row-n-msg-doc').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      const messageDocVisible = await page.getByText('MESSAGE DOC DIRECTLY', { exact: true }).first().isVisible().catch(() => false);
+      record(
+        "[checkpoint8-tuneup14/item4-member-notification-opens-message-doc] tapping \"New Message from Doc\" calls mark_notification_read with its own real id and opens MESSAGE DOC DIRECTLY",
+        mock.markReadCalls.includes('n-msg-doc') && messageDocVisible,
+        JSON.stringify({ markReadCalls: mock.markReadCalls, messageDocVisible })
+      );
+      await context.close();
+    }
+
+    // --- Doc's own side: "New Message" (from a real member) opens that
+    // exact member's own conversation in DOC'S INBOX, scoped by the real
+    // member id carried on the notification's own url (message:<id>).
+    {
+      const context = await browser.newContext({ viewport: VIEWPORT });
+      const page = await context.newPage();
+      await stubAppBadgeApi(page);
+      await setupMocks(page, USER_ID);
+      await registerPushProfileFixture(page);
+      const mock = await registerNotificationsFixture(page, [
+        notificationFixtureRow({
+          id: 'n-msg-member',
+          type: 'message',
+          title: 'New Message',
+          body: 'Jordan Rivera sent you a message.',
+          url: `message:${MSG_MEMBER_ID}`,
+          createdAt: now - 5 * 60000,
+        }),
+      ]);
+      await registerDocThreadMock(page, []);
+      await registerDocThreadSummariesMock(page, [threadSummaryRow(MSG_MEMBER_ID, 'Jordan Rivera', 'Hey Doc, quick question', 60)]);
+      await seedSignedInSession(page, USER_ID);
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(900);
+      await openNotificationsInbox(page);
+      await page.getByTestId('notification-row-n-msg-member').click({ timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      const threadBackVisible = await page.getByTestId('docs-inbox-thread-back').isVisible().catch(() => false);
+      const memberNameVisible = await page.getByText('Jordan Rivera', { exact: true }).first().isVisible().catch(() => false);
+      record(
+        '[checkpoint8-tuneup14/item4-admin-notification-opens-member-thread] tapping "New Message" calls mark_notification_read with its own real id and opens the exact right member\'s own thread in DOC\'S INBOX, never the bare list',
+        mock.markReadCalls.includes('n-msg-member') && threadBackVisible && memberNameVisible,
+        JSON.stringify({ markReadCalls: mock.markReadCalls, threadBackVisible, memberNameVisible })
+      );
+      await context.close();
+    }
   }
 
   // ==========================================================================

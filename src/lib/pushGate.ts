@@ -51,6 +51,7 @@ export type PushPrefKey =
   | 'class_changes'
   | 'replies'
   | 'mentions'
+  | 'messages'
   | 'trial_ending'
   | 'new_cow'
   | 'announcements'
@@ -63,6 +64,7 @@ export const DEFAULT_PUSH_PREFS: PushPrefs = {
   class_changes: true,
   replies: true,
   mentions: true,
+  messages: true,
   trial_ending: true,
   new_cow: true,
   announcements: true,
