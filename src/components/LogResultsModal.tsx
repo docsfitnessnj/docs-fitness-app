@@ -15,9 +15,22 @@ import { showAlert } from '../lib/alert';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { MentionPicker } from './MentionPicker';
 import { useMentionPicker } from '../lib/useMentionPicker';
+import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { useActionCompletion } from '../lib/useActionCompletion';
 import { colors, fonts } from '../theme';
+
+// The main box on this screen: about eight lines on open, growing with the
+// text and never scrolling inside itself.
+const NOTES_LINE_HEIGHT = 22;
+const NOTES_MIN_HEIGHT = NOTES_LINE_HEIGHT * 8 + 22;
+const NOTES_PLACEHOLDER = [
+  'What kettlebells did you use, and for what moves? Did you go up or down in weight?',
+  'How did you feel?',
+  'Modify or change any moves?',
+  'Favorite move? Most challenging move?',
+  'What GIF sums up this workout? Add it below.',
+].join('\n');
 
 type Props = {
   visible: boolean;
@@ -204,6 +217,13 @@ export function LogResultsModal({
     }
   };
 
+  // Sized from the text itself after every change, so a saved note, a picked
+  // mention and ordinary typing all end up at the right height.
+  const [notesHeight, setNotesHeight] = useState(NOTES_MIN_HEIGHT);
+  useEffect(() => {
+    if (visible) syncAutoGrowHeight('log-results-notes-input', NOTES_MIN_HEIGHT, Infinity, setNotesHeight);
+  }, [visible, log.notes]);
+
   const { status: saveStatus, run: runSave } = useActionCompletion();
   const { status: postStatus, run: runPost } = useActionCompletion();
 
@@ -369,14 +389,14 @@ export function LogResultsModal({
 
           <Text nativeID="log-results-notes-label" style={styles.label}>NOTES</Text>
           <TextInput
-            style={[styles.input, styles.notesInput]}
+            style={[styles.input, styles.notesInput, { height: notesHeight }]}
             value={log.notes}
             onChangeText={(v) => {
               updateNotes(v);
               mentions.track(v);
             }}
             onBlur={mentions.close}
-            placeholder="How'd it go? Wins, struggles, weights, time?"
+            placeholder={NOTES_PLACEHOLDER}
             placeholderTextColor={colors.textMuted}
             multiline
             autoCapitalize="sentences"
@@ -545,7 +565,8 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   notesInput: {
-    minHeight: 70,
+    lineHeight: NOTES_LINE_HEIGHT,
+    overflow: 'hidden',
     textAlignVertical: 'top',
   },
   mediaWrap: {
