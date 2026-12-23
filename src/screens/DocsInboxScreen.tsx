@@ -104,6 +104,7 @@ export function DocsInboxScreen({ visible, onClose, initialMemberId }: Props) {
           onSend={thread.sendMessage}
           onUnsend={thread.unsendMessage}
           onEdit={thread.editMessage}
+          toggleReaction={thread.toggleReaction}
           emptyStateText="No messages in this thread yet."
           loading={thread.loading}
           loadingOlder={thread.loadingOlder}

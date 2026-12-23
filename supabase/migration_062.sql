@@ -307,3 +307,81 @@ drop trigger if exists trg_notify_group_chat_message_mentions on public.group_ch
 create trigger trg_notify_group_chat_message_mentions
   after insert on public.group_chat_messages
   for each row execute function public.notify_group_chat_message_mentions();
+
+-- ----------------------------------------------------------------------------
+-- 4. CHECKPOINT 8 TUNE UP 14 PART A, item 2 -- the same 5-emoji reaction row
+-- the group chat already uses (heart, shaka, fire, muscle, laughing), now on
+-- doc_messages too. Mirrors group_chat_cheers' own exact shape (message_id,
+-- member_id, emoji, created_at, unique on all three), adapted for
+-- doc_messages' own two real differences: there is no has_group_chat_access()
+-- equivalent here, so SELECT/INSERT both join back to doc_messages and check
+-- that THIS message's own thread (dm.member_id) belongs to the requesting
+-- session, or that session is admin -- the same "a thread's own member or
+-- admin" rule every doc_messages policy already uses. And doc_messages has
+-- no deleted boolean at all (unsend is a real, hard DELETE, confirmed by its
+-- own DELETE policy) -- so unlike group_chat_cheers' own "and not m.deleted"
+-- INSERT check, nothing equivalent is needed here: a deleted message's own
+-- cheers already cascade-delete via the FK below, and the exists() check
+-- below can never find a message that's already gone.
+--
+-- No per-thread "which conversation" column is added purely for realtime
+-- filtering -- useDocThread.ts subscribes unfiltered within its own
+-- per-thread channel (RLS already limits delivery to rows this session can
+-- actually read) and discards, client side, any event whose message_id
+-- isn't already loaded in that one open thread. Notifications are
+-- deliberately not wired to this table at all, per the brief.
+-- ----------------------------------------------------------------------------
+create table if not exists public.doc_message_cheers (
+  id uuid primary key default gen_random_uuid(),
+  message_id uuid not null references public.doc_messages (id) on delete cascade,
+  member_id uuid not null references public.profiles (id) on delete cascade,
+  emoji text not null default '❤️',
+  created_at timestamptz not null default now(),
+  unique (message_id, member_id, emoji)
+);
+
+create index if not exists doc_message_cheers_message_id_idx
+  on public.doc_message_cheers (message_id);
+
+alter table public.doc_message_cheers enable row level security;
+
+drop policy if exists "a thread's own member or admin can read its cheers" on public.doc_message_cheers;
+create policy "a thread's own member or admin can read its cheers"
+  on public.doc_message_cheers for select
+  to authenticated
+  using (
+    exists (
+      select 1 from public.doc_messages dm
+      where dm.id = message_id
+        and (dm.member_id = auth.uid() or public.is_admin(auth.uid()))
+    )
+  );
+
+drop policy if exists "a thread's own member or admin can cheer a message as themselves" on public.doc_message_cheers;
+create policy "a thread's own member or admin can cheer a message as themselves"
+  on public.doc_message_cheers for insert
+  to authenticated
+  with check (
+    member_id = auth.uid()
+    and exists (
+      select 1 from public.doc_messages dm
+      where dm.id = message_id
+        and (dm.member_id = auth.uid() or public.is_admin(auth.uid()))
+    )
+  );
+
+drop policy if exists "members can remove their own cheer on a doc message" on public.doc_message_cheers;
+create policy "members can remove their own cheer on a doc message"
+  on public.doc_message_cheers for delete
+  to authenticated
+  using (member_id = auth.uid());
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'doc_message_cheers'
+  ) then
+    alter publication supabase_realtime add table public.doc_message_cheers;
+  end if;
+end $$;

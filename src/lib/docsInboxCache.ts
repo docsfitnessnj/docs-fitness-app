@@ -31,6 +31,7 @@ import { MediaAttachment } from './media';
 import { convertVoiceNoteForUpload } from './voiceNoteFormat';
 import { supabase } from './supabaseClient';
 import { loadJSON, saveJSON } from './storage';
+import { REACTION_EMOJIS } from '../context/CommunityContext';
 
 export type VoiceNote = { uri: string; durationMs: number };
 
@@ -47,7 +48,27 @@ export type DocMessage = {
   // TUNE UP 12, item 3 -- set the instant the sender edits this message's
   // own text; a small "Edited" tag renders whenever this is non-null.
   editedAt?: number | null;
+  // TUNE UP 14, item 2 -- the same reaction shape groupChatCache.ts's
+  // GroupChatMessage already carries, computed the same way (reactionsOf
+  // below), so DocThreadView.tsx's reaction row works identically.
+  reactions: Record<string, number>;
+  myReactions: string[];
 };
+
+// TUNE UP 14, item 2 -- one row per (message, reactor, emoji), mirroring
+// groupChatCache.ts's own CheerRow exactly.
+export type CheerRow = { member_id: string; emoji: string };
+
+function reactionsOf(rows: CheerRow[] | undefined, viewerId: string | undefined): { reactions: Record<string, number>; myReactions: string[] } {
+  const reactions: Record<string, number> = {};
+  for (const emoji of REACTION_EMOJIS) reactions[emoji] = 0;
+  const myReactions: string[] = [];
+  (rows ?? []).forEach((r) => {
+    reactions[r.emoji] = (reactions[r.emoji] ?? 0) + 1;
+    if (r.member_id === viewerId) myReactions.push(r.emoji);
+  });
+  return { reactions, myReactions };
+}
 
 export type SendMessageInput = {
   text: string;
@@ -86,11 +107,14 @@ export type MessageRow = {
   voice_duration_ms: number | null;
   created_at: string;
   edited_at: string | null;
+  doc_message_cheers: CheerRow[];
 };
 
-export const MESSAGE_SELECT = 'id, member_id, sender_id, body, media_url, media_type, voice_url, voice_duration_ms, created_at, edited_at';
+export const MESSAGE_SELECT =
+  'id, member_id, sender_id, body, media_url, media_type, voice_url, voice_duration_ms, created_at, edited_at, doc_message_cheers(member_id, emoji)';
 
 export function rowToMessage(row: MessageRow, viewerId: string | undefined): DocMessage {
+  const { reactions, myReactions } = reactionsOf(row.doc_message_cheers, viewerId);
   return {
     id: row.id,
     memberId: row.member_id,
@@ -101,7 +125,34 @@ export function rowToMessage(row: MessageRow, viewerId: string | undefined): Doc
     voice: row.voice_url ? { uri: row.voice_url, durationMs: row.voice_duration_ms ?? 0 } : null,
     createdAt: new Date(row.created_at).getTime(),
     editedAt: row.edited_at ? new Date(row.edited_at).getTime() : null,
+    reactions,
+    myReactions,
   };
+}
+
+// TUNE UP 14, item 2 -- the same "a reaction placed while this device
+// wasn't mounted/subscribed never reaches the live realtime handlers"
+// gap groupChatCache.ts's own refreshReactionsFor() already fixed for
+// group chat, applied here: re-queries doc_message_cheers directly for
+// exactly the message ids already held, and returns the real, current
+// reaction state for each. Called by prefetchMyThread's cached branch
+// below, right alongside its own "what's new" messages fetch.
+export async function refreshReactionsFor(
+  messageIds: string[],
+  viewerId: string | undefined
+): Promise<Map<string, { reactions: Record<string, number>; myReactions: string[] }>> {
+  const result = new Map<string, { reactions: Record<string, number>; myReactions: string[] }>();
+  if (messageIds.length === 0) return result;
+  const { data, error } = await supabase.from('doc_message_cheers').select('message_id, member_id, emoji').in('message_id', messageIds);
+  if (error || !data) return result; // best-effort -- a failed refresh just leaves whatever reaction state was already cached
+  const byMessage = new Map<string, CheerRow[]>();
+  (data as { message_id: string; member_id: string; emoji: string }[]).forEach((r) => {
+    const list = byMessage.get(r.message_id) ?? [];
+    list.push({ member_id: r.member_id, emoji: r.emoji });
+    byMessage.set(r.message_id, list);
+  });
+  for (const id of messageIds) result.set(id, reactionsOf(byMessage.get(id), viewerId));
+  return result;
 }
 
 type ThreadSummaryRow = {
@@ -231,11 +282,29 @@ export function prefetchMyThread(userId: string): Promise<void> {
       if (error) return;
       const rows = (data as unknown as MessageRow[]) ?? [];
       if (cachedAtStart) {
-        if (rows.length === 0) return;
+        // TUNE UP 14, item 2 -- refresh reaction counts on the already-
+        // cached page too, not just fetch what's new, the identical fix
+        // groupChatCache.ts's own prefetchGroupChat already applies.
+        const refreshed = await refreshReactionsFor(
+          cachedAtStart.messages.map((m) => m.id),
+          userId
+        );
+        const refreshedMessages =
+          refreshed.size === 0
+            ? cachedAtStart.messages
+            : cachedAtStart.messages.map((m) => {
+                const next = refreshed.get(m.id);
+                return next ? { ...m, reactions: next.reactions, myReactions: next.myReactions } : m;
+              });
+        if (rows.length === 0) {
+          if (refreshedMessages !== cachedAtStart.messages) {
+            persistMyThreadState({ messages: refreshedMessages, hasMoreOlder: cachedAtStart.hasMoreOlder });
+          }
+          return;
+        }
         const existingIds = new Set(cachedAtStart.messages.map((m) => m.id));
         const fresh = rows.filter((r) => !existingIds.has(r.id)).map((r) => rowToMessage(r, userId));
-        if (fresh.length === 0) return;
-        persistMyThreadState({ messages: [...cachedAtStart.messages, ...fresh], hasMoreOlder: cachedAtStart.hasMoreOlder });
+        persistMyThreadState({ messages: [...refreshedMessages, ...fresh], hasMoreOlder: cachedAtStart.hasMoreOlder });
       } else {
         persistMyThreadState({ messages: [...rows].reverse().map((r) => rowToMessage(r, userId)), hasMoreOlder: rows.length === DOC_THREAD_PAGE_SIZE });
       }

@@ -20,7 +20,98 @@ import { useFocusRing } from '../lib/useFocusRing';
 import { useKeyboardVisible } from '../lib/useKeyboardVisible';
 import { showAlert } from '../lib/alert';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
+import { noTextSelect } from '../lib/noTextSelect';
+import { REACTION_EMOJIS } from '../context/CommunityContext';
 import { colors, fonts } from '../theme';
+
+// TUNE UP 14, item 5 -- the exact same local-time formatter
+// DocsGroupChatScreen.tsx's own timeLabel already uses, duplicated here
+// rather than cross-imported (this app's own established convention --
+// groupChatCache.ts/docsInboxCache.ts never cross-import either).
+function timeLabel(ms: number) {
+  return new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+}
+
+// TUNE UP 14, item 1 -- the exact same clipboard helper
+// DocsGroupChatScreen.tsx's own copyMessageText already uses. A browser
+// with no clipboard support, or a user who never granted the permission,
+// just does nothing rather than throwing.
+function copyMessageText(text: string) {
+  if (typeof navigator !== 'undefined' && navigator.clipboard) {
+    navigator.clipboard.writeText(text ?? '').catch(() => {});
+  }
+}
+
+// TUNE UP 14, item 2 -- the exact same "only what's active" reaction pill
+// row DocsGroupChatScreen.tsx's own ActiveReactionRow already uses for a
+// text-only message: tap-revealed, small counts only for reactions that
+// are actually there.
+function ActiveReactionRowDoc({
+  message,
+  onReact,
+}: {
+  message: DocMessage;
+  onReact: (emoji: string) => void;
+}) {
+  const activeEmojis = REACTION_EMOJIS.filter((emoji) => message.reactions[emoji] > 0);
+  if (activeEmojis.length === 0) return null;
+  return (
+    <View style={styles.reactionRow}>
+      {activeEmojis.map((emoji) => (
+        <AppPressable
+          key={emoji}
+          style={[styles.reactionPill, message.myReactions.includes(emoji) && styles.reactionPillActive]}
+          onPress={() => onReact(emoji)}
+          hitSlop={6}
+          testID={`message-reaction-${message.id}-${emoji}`}
+        >
+          <Text style={styles.reactionEmoji}>{emoji}</Text>
+          <Text style={[styles.reactionCountText, message.myReactions.includes(emoji) && styles.reactionCountTextActive]}>
+            {message.reactions[emoji]}
+          </Text>
+        </AppPressable>
+      ))}
+    </View>
+  );
+}
+
+// A message with a photo, video, or voice note gets this instead -- all
+// five emoji, always visible, one tap to react, no reveal step. Mirrors
+// DocsGroupChatScreen.tsx's own MediaReactionRow exactly; the reason media
+// gets this treatment there (reacting shouldn't cost an extra tap, and the
+// media itself already owns the tap) applies just as much to a voice note
+// here, whose own player (VoiceNotePlayer, below) already owns play/
+// scrub/speed taps of its own -- wrapping it in a tap-to-reveal picker the
+// way a plain text message gets would fight that player for the same tap.
+function MediaReactionRowDoc({
+  message,
+  onReact,
+}: {
+  message: DocMessage;
+  onReact: (emoji: string) => void;
+}) {
+  return (
+    <View style={styles.reactionRow} testID={`message-media-reactions-${message.id}`}>
+      {REACTION_EMOJIS.map((emoji) => {
+        const myReaction = message.myReactions.includes(emoji);
+        return (
+          <AppPressable
+            key={emoji}
+            style={[styles.reactionPill, myReaction && styles.reactionPillActive]}
+            onPress={() => onReact(emoji)}
+            hitSlop={6}
+            testID={`message-reaction-${message.id}-${emoji}`}
+          >
+            <Text style={styles.reactionEmoji}>{emoji}</Text>
+            {message.reactions[emoji] > 0 && (
+              <Text style={[styles.reactionCountText, myReaction && styles.reactionCountTextActive]}>{message.reactions[emoji]}</Text>
+            )}
+          </AppPressable>
+        );
+      })}
+    </View>
+  );
+}
 
 // Measured directly off the (unpadded) TextInput's own content box — the
 // pill around it supplies the visible padding separately, so this is just
@@ -69,6 +160,11 @@ type Props = {
   // member-side usage never passes it, so a member's own long-press still
   // only ever reaches their own messages, exactly as before.
   isAdmin?: boolean;
+  // TUNE UP 14, item 2 -- useDocThread.ts's own toggleReaction, the exact
+  // same optimistic-update-then-real-write shape useGroupChat.ts's own
+  // toggleReaction already uses for group chat. Never raises a
+  // notification of any kind, per the brief.
+  toggleReaction: (message: DocMessage, emoji: string) => void;
 };
 
 // The shared thread UI for a member <-> Doc conversation — bubbles, auto-
@@ -103,6 +199,7 @@ export function DocThreadView({
   error,
   sending,
   isAdmin = false,
+  toggleReaction,
 }: Props) {
   const [draft, setDraft] = useState('');
   const [draftHeight, setDraftHeight] = useState(MIN_INPUT_HEIGHT);
@@ -125,6 +222,12 @@ export function DocThreadView({
   // TUNE UP 12, item 3 -- the message currently being re-typed, if any;
   // send() routes to onEdit instead of onSend while this is set.
   const [editingId, setEditingId] = useState<string | null>(null);
+  // TUNE UP 14, item 2 -- the exact same "which text-only message's own
+  // reaction picker is open" state DocsGroupChatScreen.tsx's own
+  // pickerMessageId already uses, kept local to this component rather than
+  // lifted to the two parent screens (MessagesScreen/DocsInboxScreen),
+  // since this component already owns comparable local state (editingId).
+  const [pickerMessageId, setPickerMessageId] = useState<string | null>(null);
 
   const listRef = useRef<FlatList<DocMessage>>(null);
   const insets = useSafeAreaInsets();
@@ -194,6 +297,18 @@ export function DocThreadView({
   // for admin on someone else's, matching "Members can only edit or unsend
   // their own messages" exactly (admin's own unsend-anyone reach is
   // untouched below).
+  //
+  // TUNE UP 14, item 1 -- every message now gets the three-dot button (not
+  // just a message this menu already allowed unsending), so this menu is
+  // reachable on ANY message, mine or someone else's. Copy is
+  // unconditional either way. Unsend used to push unconditionally for
+  // every message here -- a real bug, now fixed: it's gated inside the
+  // menu itself (message.mine, or isAdmin -- doc_messages' own DELETE
+  // policy already lets admin unsend any member's message in this thread,
+  // not scoped to group chat the way the brief's own new rule is, so this
+  // preserves that existing, broader admin reach unchanged) rather than by
+  // whether the button rendered at all. On someone else's message for an
+  // ordinary member (isAdmin false) this menu is just Copy/Cancel.
   const openMessageMenu = (message: DocMessage) => {
     const options: { text: string; style?: 'default' | 'cancel' | 'destructive'; onPress?: () => void }[] = [];
     if (message.mine) {
@@ -205,16 +320,19 @@ export function DocThreadView({
         },
       });
     }
-    options.push({
-      text: 'Unsend',
-      style: 'destructive',
-      onPress: () => {
-        showAlert('Unsend message?', undefined, [
-          { text: 'Unsend', style: 'destructive', onPress: () => onUnsend(message.id) },
-          { text: 'Cancel', style: 'cancel' },
-        ]);
-      },
-    });
+    options.push({ text: 'Copy', onPress: () => copyMessageText(message.text) });
+    if (message.mine || isAdmin) {
+      options.push({
+        text: 'Unsend',
+        style: 'destructive',
+        onPress: () => {
+          showAlert('Unsend message?', undefined, [
+            { text: 'Unsend', style: 'destructive', onPress: () => onUnsend(message.id) },
+            { text: 'Cancel', style: 'cancel' },
+          ]);
+        },
+      });
+    }
     options.push({ text: 'Cancel', style: 'cancel' });
     showAlert('Message', undefined, options);
   };
@@ -276,45 +394,108 @@ export function DocThreadView({
   const hasDraftContent = draft.trim().length > 0 || media != null;
   const inputAreaBottomPadding = 16 + (keyboardVisible ? 0 : insets.bottom);
 
-  const renderItem = ({ item: message }: { item: DocMessage }) => (
-    <AppPressable
-      style={[styles.bubble, message.mine ? styles.bubbleMe : styles.bubbleDoc]}
-      onLongPress={() => (message.mine || isAdmin) && openMessageMenu(message)}
-      testID={`message-bubble-${message.id}`}
-    >
-      {message.media && (
-        <AppPressable onPress={() => setViewerMedia(message.media!)} testID={`message-media-${message.id}`}>
-          {message.media.type === 'image' ? (
-            <LoadingImage uri={message.media.uri} style={styles.bubbleImage} />
-          ) : (
-            <VideoThumbnailBox
-              uri={message.media.uri}
-              width={200}
-              maxHeight={260}
-              borderRadius={10}
-              playIconSize={40}
-              testID={`message-media-${message.id}-video`}
-              style={styles.bubbleVideoMargin}
-            />
+  // TUNE UP 14, item 1 -- no onLongPress anywhere on the bubble itself; the
+  // header row's own three dot button (below) is the one, only way to reach
+  // this message's menu now. A media or voice message gets the always
+  // visible MediaReactionRowDoc (its own player/viewer already owns the
+  // tap); a plain text message gets the tap to reveal ActiveReactionRowDoc
+  // plus the full picker, via pickerMessageId, exactly mirroring
+  // DocsGroupChatScreen.tsx's own text only branch.
+  const renderItem = ({ item: message }: { item: DocMessage }) => {
+    const hasMediaOrVoice = !!message.media || !!message.voice;
+    const pickerOpen = pickerMessageId === message.id;
+    return (
+      <View style={[styles.bubble, message.mine ? styles.bubbleMe : styles.bubbleDoc]} testID={`message-bubble-${message.id}`}>
+        <View style={styles.bubbleHeaderRow}>
+          {!message.pending && (
+            <Text style={[styles.bubbleTimeText, message.mine && styles.bubbleTimeTextMe]} testID={`message-time-${message.id}`}>
+              {timeLabel(message.createdAt)}
+            </Text>
           )}
-        </AppPressable>
-      )}
-      {message.voice && (
-        <VoiceNotePlayer
-          uri={message.voice.uri}
-          durationMs={message.voice.durationMs}
-          variant={message.mine ? 'bubbleMine' : 'bubbleDoc'}
-          testIDPrefix={`message-voice-${message.id}`}
-        />
-      )}
-      {message.text.length > 0 && <Text style={[styles.bubbleText, message.mine && styles.bubbleTextMe]}>{message.text}</Text>}
-      {message.editedAt != null && (
-        <Text style={[styles.editedTag, message.mine && styles.editedTagMe]} testID={`message-edited-${message.id}`}>
-          Edited
-        </Text>
-      )}
-    </AppPressable>
-  );
+          {!message.pending && (
+            <AppPressable
+              {...preventBlurOnPress}
+              onPress={() => openMessageMenu(message)}
+              hitSlop={8}
+              testID={`message-menu-${message.id}`}
+            >
+              <Ionicons name="ellipsis-horizontal" size={16} color={message.mine ? 'rgba(255,255,255,0.7)' : colors.textMuted} />
+            </AppPressable>
+          )}
+        </View>
+        {hasMediaOrVoice ? (
+          <>
+            {message.media && (
+              <AppPressable onPress={() => setViewerMedia(message.media!)} testID={`message-media-${message.id}`}>
+                {message.media.type === 'image' ? (
+                  <LoadingImage uri={message.media.uri} style={styles.bubbleImage} />
+                ) : (
+                  <VideoThumbnailBox
+                    uri={message.media.uri}
+                    width={200}
+                    maxHeight={260}
+                    borderRadius={10}
+                    playIconSize={40}
+                    testID={`message-media-${message.id}-video`}
+                    style={styles.bubbleVideoMargin}
+                  />
+                )}
+              </AppPressable>
+            )}
+            {message.voice && (
+              <VoiceNotePlayer
+                uri={message.voice.uri}
+                durationMs={message.voice.durationMs}
+                variant={message.mine ? 'bubbleMine' : 'bubbleDoc'}
+                testIDPrefix={`message-voice-${message.id}`}
+              />
+            )}
+            {message.text.length > 0 && (
+              <Text style={[styles.bubbleText, message.mine && styles.bubbleTextMe, noTextSelect]}>{message.text}</Text>
+            )}
+            {message.editedAt != null && (
+              <Text style={[styles.editedTag, message.mine && styles.editedTagMe, noTextSelect]} testID={`message-edited-${message.id}`}>
+                Edited
+              </Text>
+            )}
+            <MediaReactionRowDoc message={message} onReact={(emoji) => toggleReaction(message, emoji)} />
+          </>
+        ) : (
+          <>
+            <AppPressable onPress={() => setPickerMessageId((cur) => (cur === message.id ? null : message.id))}>
+              {message.text.length > 0 && (
+                <Text style={[styles.bubbleText, message.mine && styles.bubbleTextMe, noTextSelect]}>{message.text}</Text>
+              )}
+              {message.editedAt != null && (
+                <Text style={[styles.editedTag, message.mine && styles.editedTagMe, noTextSelect]} testID={`message-edited-${message.id}`}>
+                  Edited
+                </Text>
+              )}
+            </AppPressable>
+            <ActiveReactionRowDoc message={message} onReact={(emoji) => toggleReaction(message, emoji)} />
+            {pickerOpen && (
+              <View style={styles.reactionPicker} testID={`message-reaction-picker-${message.id}`}>
+                {REACTION_EMOJIS.map((emoji) => (
+                  <AppPressable
+                    key={emoji}
+                    style={styles.reactionPickerOption}
+                    onPress={() => {
+                      toggleReaction(message, emoji);
+                      setPickerMessageId(null);
+                    }}
+                    hitSlop={6}
+                    testID={`message-reaction-picker-${message.id}-${emoji}`}
+                  >
+                    <Text style={styles.reactionPickerEmoji}>{emoji}</Text>
+                  </AppPressable>
+                ))}
+              </View>
+            )}
+          </>
+        )}
+      </View>
+    );
+  };
 
   // JOB 1, item 3 -- this sandbox has no way to genuinely reproduce a real-
   // device crash from inside the thread view (that's a process-level
@@ -654,6 +835,74 @@ const styles = StyleSheet.create({
   // clobber it.
   bubbleVideoMargin: {
     marginBottom: 8,
+  },
+  // TUNE UP 14, items 1/2/5 -- the three dot button and timestamp sit in
+  // their own small row above the bubble's own content, mirroring
+  // DocsGroupChatScreen.tsx's own messageHeaderRow/timeText layout.
+  bubbleHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 4,
+  },
+  bubbleTimeText: {
+    marginLeft: 'auto',
+    color: colors.textMuted,
+    fontFamily: fonts.label,
+    fontSize: 11,
+  },
+  bubbleTimeTextMe: {
+    color: 'rgba(255,255,255,0.7)',
+  },
+  // TUNE UP 14, item 2 -- the exact same reaction pill/picker styles
+  // DocsGroupChatScreen.tsx already uses, copied here since this file has
+  // its own, separate StyleSheet.
+  reactionRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: 6,
+  },
+  reactionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.card,
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  reactionPillActive: {
+    backgroundColor: colors.greenDeep,
+  },
+  reactionEmoji: {
+    fontSize: 13,
+  },
+  reactionCountText: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 11,
+  },
+  reactionCountTextActive: {
+    color: colors.gold,
+  },
+  reactionPicker: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 8,
+    alignSelf: 'flex-start',
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  reactionPickerOption: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reactionPickerEmoji: {
+    fontSize: 20,
   },
   photoHint: {
     color: colors.textMuted,
