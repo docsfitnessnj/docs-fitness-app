@@ -19,6 +19,7 @@ import { useMediaPicker } from '../lib/useMediaPicker';
 import { useFocusRing } from '../lib/useFocusRing';
 import { useKeyboardVisible } from '../lib/useKeyboardVisible';
 import { showAlert } from '../lib/alert';
+import { alwaysScrolls } from '../lib/alwaysScrolls';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { noTextSelect } from '../lib/noTextSelect';
 import { REACTION_EMOJIS } from '../context/CommunityContext';
@@ -538,7 +539,8 @@ export function DocThreadView({
             // case (items.length === 0) that can ever render this empty
             // state at all -- a populated thread's own ordinary layout
             // is never touched.
-            contentContainerStyle={items.length === 0 ? [styles.threadContent, styles.threadContentEmpty] : styles.threadContent}
+            contentContainerStyle={items.length === 0 ? [styles.threadContent, styles.threadContentEmpty, alwaysScrolls] : [styles.threadContent, alwaysScrolls]}
+            alwaysBounceVertical
             onEndReached={() => {
               if (hasMoreOlder && !loadingOlder) onLoadOlder();
             }}

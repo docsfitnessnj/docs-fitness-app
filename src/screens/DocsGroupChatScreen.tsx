@@ -43,6 +43,7 @@ import { useMediaPicker } from '../lib/useMediaPicker';
 import { showAlert } from '../lib/alert';
 import { noTextSelect } from '../lib/noTextSelect';
 import { openMemberships } from '../lib/membershipsModal';
+import { alwaysScrolls } from '../lib/alwaysScrolls';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { colors, fonts } from '../theme';
 
@@ -1166,7 +1167,8 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
               // case (items.length === 0) that can ever render WelcomeCard
               // at all -- a populated chat's own ordinary layout is never
               // touched.
-              contentContainerStyle={items.length === 0 ? [styles.listContent, styles.listContentEmpty] : styles.listContent}
+              contentContainerStyle={items.length === 0 ? [styles.listContent, styles.listContentEmpty, alwaysScrolls] : [styles.listContent, alwaysScrolls]}
+              alwaysBounceVertical
               onScroll={handleScroll}
               scrollEventThrottle={32}
               // Requirement 3's pagination trigger — see handleEndReached's
