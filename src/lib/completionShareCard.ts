@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Post } from '../context/CommunityContext';
+import type { BadgeId } from '../data/badges';
 import { DeckCardData } from '../data/deckCards';
 
 // Round 33: THE COMPLETION SHARE CARD. Mirrors deckCardModal.ts's
@@ -26,7 +27,9 @@ export type ShareCardSource =
   | { kind: 'cow'; title: string; date: Date }
   | { kind: 'deck'; card: DeckCardData; date: Date }
   // Share, on a member's own workout post. See postShareCard.ts.
-  | { kind: 'post'; post: Post };
+  | { kind: 'post'; post: Post }
+  // SHARE on a badge celebration. See BadgeCelebrationOverlay.tsx.
+  | { kind: 'badge'; badgeId: BadgeId; memberName: string; line: string; legacyMilestone: number; date: Date };
 
 let openRef: ((source: ShareCardSource) => void) | null = null;
 
@@ -34,8 +37,12 @@ export function openCompletionShareCard(source: ShareCardSource) {
   openRef?.(source);
 }
 
+let open = false;
+export const isCompletionShareCardOpen = () => open;
+
 export function useCompletionShareCardState() {
   const [source, setSource] = useState<ShareCardSource | null>(null);
+  open = source !== null;
 
   useEffect(() => {
     openRef = (next) => setSource(next);

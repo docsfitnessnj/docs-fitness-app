@@ -11,6 +11,10 @@ export type AlertButton = {
 
 type AlertState = { title: string; message?: string; buttons: AlertButton[] } | null;
 
+let open = false;
+// Whether a dialog is up right now, for anything that must wait its turn.
+export const isAlertOpen = () => open;
+
 let setStateRef: ((state: AlertState) => void) | null = null;
 
 export function showAlert(title: string, message?: string, buttons: AlertButton[] = [{ text: 'OK' }]) {
@@ -30,6 +34,7 @@ export function dismissAlert() {
 
 export function useAlertState() {
   const [state, setState] = useState<AlertState>(null);
+  open = state !== null;
   useEffect(() => {
     setStateRef = setState;
     return () => {

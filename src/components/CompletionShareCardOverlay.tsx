@@ -6,6 +6,7 @@ import { AppPressable } from './AppPressable';
 import { HUNDRED_DOWN_TARGET, useBadges } from '../context/BadgeContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { useWorkoutLog } from '../context/WorkoutLogContext';
+import { BADGE_MAP } from '../data/badges';
 import { formatDateKey } from '../data/content';
 import { DECK_CARDS } from '../data/deckCards';
 import { useCompletionShareCardState } from '../lib/completionShareCard';
@@ -60,6 +61,7 @@ export function CompletionShareCardOverlay() {
   // construction: both sides hash the same key through the same function.
   const completionKey = useMemo(() => {
     if (!source) return '';
+    if (source.kind === 'badge') return source.badgeId;
     if (source.kind === 'deck') return source.card.id;
     if (source.kind === 'wod') return source.dayKey ?? source.title;
     return source.title;
@@ -75,6 +77,9 @@ export function CompletionShareCardOverlay() {
 
   const payload: ShareCardPayload | null = useMemo(() => {
     if (!source) return null;
+    if (source.kind === 'badge') {
+      return { variant: 'badge', badgeId: source.badgeId, memberName: source.memberName, line: source.line, legacyMilestone: source.legacyMilestone, date: source.date };
+    }
     if (source.kind === 'deck') {
       return { variant: 'deck', card: source.card, date: source.date, workoutNumber: totalWorkoutsLogged, deckCardNumber };
     }
@@ -130,6 +135,9 @@ export function CompletionShareCardOverlay() {
   const { status: shareStatus, run: runShare } = useActionCompletion();
   const { status: saveStatus, run: runSave } = useActionCompletion();
 
+  const fileTitle =
+    !payload ? 'workout' : payload.variant === 'deck' ? payload.card.title : payload.variant === 'badge' ? `${BADGE_MAP[payload.badgeId].name} badge` : payload.title;
+
   const handleClose = () => setSource(null);
 
   const handleShare = () => {
@@ -141,7 +149,7 @@ export function CompletionShareCardOverlay() {
         showAlert('Share Failed', "Couldn't prepare the image. Try again.");
         return false;
       }
-      const result = await shareCardImage(blob, payload?.variant === 'deck' ? payload.card.title : payload?.title ?? 'workout');
+      const result = await shareCardImage(blob, fileTitle);
       if (result === 'canceled') return false;
       if (result === 'saved') {
         showAlert('Saved Instead', "Your browser couldn't open the share sheet, so the card was saved to your device instead.");
@@ -159,7 +167,7 @@ export function CompletionShareCardOverlay() {
         showAlert('Save Failed', "Couldn't prepare the image. Try again.");
         return false;
       }
-      const result = await saveCardImage(blob, payload?.variant === 'deck' ? payload.card.title : payload?.title ?? 'workout');
+      const result = await saveCardImage(blob, fileTitle);
       if (result === 'canceled') return false;
       return true;
     });
@@ -178,10 +186,12 @@ export function CompletionShareCardOverlay() {
   // (workoutNumber >= HUNDRED_DOWN_TARGET) -- the HUNDRED DOWN mark itself
   // is canvas pixels, not DOM text, so this is how the suite's own
   // [share-card/post-100] check confirms the bar actually retired.
-  const cleared = payload.workoutNumber >= HUNDRED_DOWN_TARGET;
+  const cleared = payload.variant !== 'badge' && payload.workoutNumber >= HUNDRED_DOWN_TARGET;
   const { date } = payload;
   const debugInfo =
-    payload.variant === 'deck'
+    payload.variant === 'badge'
+      ? { variant: 'badge', date: formatDateKey(date), title: BADGE_MAP[payload.badgeId].name, memberName: payload.memberName, line: payload.line }
+      : payload.variant === 'deck'
       ? {
           variant: 'deck',
           date: formatDateKey(date),

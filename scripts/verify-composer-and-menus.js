@@ -22,6 +22,7 @@ const SIZES = [
 // Needs a WebKit build that matches the playwright package in PLAYWRIGHT_PKG.
 const playwright = () => require(process.env.PLAYWRIGHT_PKG || 'playwright');
 const IPHONE = process.env.ENGINE === 'webkit' ? playwright().devices['iPhone 15 Pro'] : null;
+const ALL_BADGES = ['crew', 'founding_50', 'joker', 'cow_champ', 'on_fire', 'cow_killer', 'the_regular', 'day_one_doug', 'hundred_down', 'legacy', 'upstairs'];
 const HEART = '\u2764\uFE0F';
 const LONG_REPLY = 'This reply is long enough to wrap onto a second line and then a third line of the box.';
 
@@ -104,6 +105,13 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
         how_train: 'boathouse', is_admin: id === DOC, show_tomorrows_workout: true,
         tour_completed_at: ago(43200), group_chat_muted: false, ...db.profile,
       }]);
+    }
+    // Unless a check says otherwise every badge is already celebrated, or one
+    // would open over whatever is being checked.
+    if (table === 'badge_celebrations') {
+      if (db.badge_celebrations === 'missing') return json(route, { code: 'PGRST205', message: 'no such table' }, 404);
+      if (method === 'POST') db.badge_celebrations?.push(...[].concat(body).filter((r) => r.user_id === userId).map((r) => r.badge_id));
+      return json(route, method === 'GET' ? (db.badge_celebrations || ALL_BADGES).map((badge_id) => ({ badge_id })) : []);
     }
     if (table === 'badge_grants') {
       if (method === 'POST') db.badge_grants.push(...[].concat(body).map((g) => ({ granted_at: ago(0), profiles: { display_name: NAMES[userId] }, ...g })));
@@ -1607,6 +1615,78 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       }
       await shot(page, `schedule-day-end-${size}`);
       return { threeButtonsInside: inside.length === 3 && inside.every(Boolean), twoWeeksOfSeven: boxes.length === 14 && boxes.filter((b) => b.top === boxes[0].top).length === 7, tall: boxes.every((b) => b.h >= 190), readable: boxes.every((b) => b.font >= 10.5), wholeWords: boxes.every((b) => b.whole), fits: boxes.every((b) => b.fits), _: boxes.slice(0, 3) };
+    });
+
+    check(`badge-celebrates-${size}`, 'two badges earned at once celebrate one after the other once nothing else is up, SHARE opens the badge card, and DONE means never again on any device', async (open) => {
+      const db = Object.assign(createBackend(), { badge_celebrations: ['crew'] });
+      const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      const party = page.getByTestId('badge-celebration');
+      await page.waitForTimeout(2500);
+      const quietAtFirst = (await party.count()) === 0;
+      await page.getByRole('tab', { name: /YOUR WORKOUTS/ }).click();
+      await page.getByTestId('this-week-row-mon').filter({ visible: true }).click();
+      const complete = page.getByTestId('complete-circle').filter({ visible: true });
+      await complete.scrollIntoViewIfNeeded();
+      await complete.click();
+      await page.getByTestId('completion-share-card').waitFor();
+      await page.waitForTimeout(2500);
+      const waitsForShareCard = (await party.count()) === 0;
+      await page.getByTestId('completion-share-card-close').click();
+      await party.waitFor();
+      await page.waitForTimeout(900);
+      await shot(page, `badge-celebration-${size}`);
+      const first = await page.getByTestId('badge-celebration-name').innerText();
+      const line = await page.getByTestId('badge-celebration-line').innerText();
+      const confetti = await page.getByTestId('confetti-burst').count();
+      await page.getByTestId('badge-celebration-share').click();
+      await page.getByTestId('completion-share-card-loading').waitFor({ state: 'hidden' });
+      const card = JSON.parse(await page.getByTestId('completion-share-card-debug').textContent());
+      await page.waitForTimeout(300);
+      await shot(page, `badge-share-card-${size}`);
+      await page.getByTestId('completion-share-card-close').click();
+      const backToParty = await party.isVisible();
+      const notYetSaved = db.badge_celebrations.length === 1;
+      // The second one is earned while the first is still up.
+      db.badge_grants.push({ user_id: MEMBER, badge_id: 'joker', period_key: '', granted_at: ago(0), profiles: { display_name: NAMES[MEMBER] } });
+      await page.clock.fastForward(61000);
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.waitForTimeout(1500);
+      const oneAtATime = (await party.count()) === 1 && (await page.getByTestId('badge-celebration-name').innerText()) === first;
+      await page.getByTestId('badge-celebration-done').click();
+      await page.getByText('THE JOKER', { exact: true }).filter({ visible: true }).waitFor();
+      await page.waitForTimeout(700);
+      await shot(page, `badge-celebration-second-${size}`);
+      // Celebrated on another device while it is up here: it goes away here.
+      const other = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      await other.getByTestId('badge-celebration').waitFor();
+      await other.getByTestId('badge-celebration-done').click();
+      await other.waitForTimeout(2500);
+      const goneThere = (await other.getByTestId('badge-celebration').count()) === 0;
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.waitForTimeout(1500);
+      const goneHere = (await party.count()) === 0;
+      await page.reload();
+      await page.goto(`${base}/`);
+      await page.getByTestId('open-sidebar').waitFor();
+      await page.waitForTimeout(3000);
+      return {
+        quietAtFirst, waitsForShareCard, first: first === 'DAY ONE DOUG', line: line === 'You logged your first workout.', confetti: confetti === 1,
+        card: card.variant === 'badge' && card.title === 'DAY ONE DOUG' && card.memberName === NAMES[MEMBER], backToParty, notYetSaved, oneAtATime, goneThere, goneHere,
+        neverAgain: (await party.count()) === 0, saved: [...new Set(db.badge_celebrations)].join() === 'crew,day_one_doug,joker', _: { first, line, card, saved: db.badge_celebrations },
+      };
+    });
+
+    check(`badge-old-stay-quiet-${size}`, 'badges held before the update never celebrate, and neither does anything while the migration has not run', async (open) => {
+      const grant = (badge_id, period_key = '') => ({ user_id: MEMBER, badge_id, period_key, granted_at: ago(9999), profiles: { display_name: NAMES[MEMBER] } });
+      const old = [grant('day_one_doug'), grant('joker'), grant('cow_champ', 'w1')];
+      const seen = [];
+      for (const badge_celebrations of [['crew', 'day_one_doug', 'joker', 'cow_champ'], 'missing']) {
+        const page = await open(Object.assign(createBackend(), { badge_celebrations, badge_grants: [...old] }), MEMBER, viewport, startClock(TEST_MONDAY));
+        await page.getByTestId('open-sidebar').waitFor();
+        await page.waitForTimeout(3500);
+        seen.push(await page.getByTestId('badge-celebration').count());
+      }
+      return { seeded: seen[0] === 0, notRunYet: seen[1] === 0 };
     });
 
     check(`menu-order-${size}`, 'Memberships is first in the menu, everything else keeps its order, and Close Friends is nowhere, not even at its old address', async (open) => {

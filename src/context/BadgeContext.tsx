@@ -228,7 +228,9 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
           setLoading(false);
           return;
         }
-        setGrants((data as unknown as GrantRow[]) ?? []);
+        // The same rows keep the same list, so nothing is drawn again for them.
+        const rows = (data as unknown as GrantRow[]) ?? [];
+        setGrants((prev) => (JSON.stringify(prev) === JSON.stringify(rows) ? prev : rows));
         setLoading(false);
       });
 
@@ -264,6 +266,21 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, user]);
+
+  // An installed app is put away and brought back, not reopened, so a badge
+  // given meanwhile (COW CHAMP, THE JOKER) is looked for on the way back in.
+  useEffect(() => {
+    if (!user || typeof document === 'undefined') return;
+    let last = Date.now();
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < 60000) return;
+      last = Date.now();
+      refetchGrants();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
 
   useEffect(() => {
     saveJSON(FOUNDING_FIFTY_STORAGE_KEY, foundingFiftyGrants);

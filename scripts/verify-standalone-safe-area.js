@@ -291,6 +291,12 @@ async function setupMocks(page, userId = USER_ID) {
   await page.route('**/rest/v1/**', async (route) => {
     const url = new URL(route.request().url());
     const table = url.pathname.split('/').pop();
+    // Every badge already celebrated, or a celebration would open over whatever
+    // is being checked. verify-composer-and-menus.js covers the celebrations.
+    if (table === 'badge_celebrations') {
+      const ids = ['crew', 'founding_50', 'joker', 'cow_champ', 'on_fire', 'cow_killer', 'the_regular', 'day_one_doug', 'hundred_down', 'legacy', 'upstairs'];
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ids.map((badge_id) => ({ badge_id }))) });
+    }
     if (table === 'profiles') {
       return route.fulfill({
         status: 200,
