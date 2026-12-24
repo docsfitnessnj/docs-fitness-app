@@ -8,11 +8,9 @@ import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { Avatar } from '../components/Avatar';
 import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { CreatePostModal } from '../components/CreatePostModal';
-import { FeedMediaThumbnail } from '../components/FeedMediaThumbnail';
-import { LoadingImage } from '../components/LoadingImage';
+import { FeedMediaThumbnail, rememberFeedCardWidth } from '../components/FeedMediaThumbnail';
 import { PostAuthorBadges } from '../components/PostAuthorBadges';
 import { PostDetailModal } from '../components/PostDetailModal';
-import { VideoThumbnailBox } from '../components/VideoThumbnailBox';
 import { renderWeeklyReleaseBody } from '../components/WeeklyReleasePostBody';
 import { CommunityPullToRefresh } from '../components/CommunityPullToRefresh';
 import { StatusBanner } from '../components/StatusBanner';
@@ -208,7 +206,10 @@ const PostCard = React.memo(function PostCard({
         )}
       </View>
 
-      <View style={{ width: '100%' }} onLayout={(e) => setCardWidth(e.nativeEvent.layout.width)}>
+      <View style={{ width: '100%' }} onLayout={(e) => {
+        setCardWidth(e.nativeEvent.layout.width);
+        rememberFeedCardWidth(e.nativeEvent.layout.width);
+      }}>
         {post.kind === 'wod' && post.meta ? (
           <View style={styles.wodBlock}>
             <View style={styles.wodBadgeRow}>

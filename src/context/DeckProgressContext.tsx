@@ -1,10 +1,11 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuth } from './AuthContext';
-import { WorkoutLog, EMPTY_WORKOUT_LOG, withoutNumbers } from './WorkoutLogContext';
+import { Attempt, rowToAttempt } from './WorkoutLogContext';
 import { DECK_CARDS } from '../data/deckCards';
 import { loadJSON, saveJSON } from '../lib/storage';
-import { describeChatFailure, isBackendUnavailableError, supabase } from '../lib/supabaseClient';
-import { showUndoToast } from '../lib/undoToast';
+import { describeChatFailure, supabase } from '../lib/supabaseClient';
+import { getDraft, LogDraft } from '../lib/logDrafts';
+import { useAttempts } from '../lib/useAttempts';
 
 const UPSELL_STORAGE_KEY = 'docsfitness.deckUpsell.v1';
 // No longer this context's own source of truth — the browse grid order now
@@ -14,14 +15,6 @@ const UPSELL_STORAGE_KEY = 'docsfitness.deckUpsell.v1';
 // before this round into the database on first sign-in.
 export const DECK_SHUFFLE_ORDER_RESCUE_KEY = 'docsfitness.deckShuffleOrder.v1';
 const UPSELL_MIN_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
-
-// Round 44 — draft log text (rounds/reps/time/kettlebell/notes/media) for
-// a card that hasn't been marked complete yet. Same local-only-until-
-// complete convention as WorkoutLogContext's own DRAFT_LOGS_STORAGE_KEY,
-// kept entirely separate (a different key, a different provider) since
-// deck progress and WOD logs have always been two independent contexts in
-// this app.
-const DECK_DRAFT_LOGS_STORAGE_KEY = 'docsfitness.deckLogDrafts.v1';
 
 function shuffle<T>(items: T[]): T[] {
   const shuffled = [...items];
@@ -50,42 +43,11 @@ function reshuffleUncompletedPositions(order: string[], completed: Record<string
   return order.map((id) => (completed[id] ? id : shuffledIncomplete[cursor++]));
 }
 
-// Round 44 — the deck card's own real results shape, widened from a bare
-// completion flag (migration_028) to match wod_completions, so a deck card
-// can carry a real Log Results form for the first time. See AGENTS.md's
-// Round 44 writeup for why this table had no results columns at all before
-// this round.
-type DeckRow = {
-  card_id: string;
-  rounds: string;
-  reps: string | null;
-  time_taken: string;
-  kettlebell_kg: string | null;
-  notes: string;
-  media_url: string | null;
-  media_type: NonNullable<WorkoutLog['media']>['type'] | null;
-  is_pb: boolean;
-  // EDIT EVERYTHING ROUND, migration_050 — null until the first edit after
-  // this card's own first completion, then set and never cleared again.
-  edited_at: string | null;
-  completed_at: string;
-};
-
-function rowToLog(row: DeckRow): WorkoutLog {
-  return {
-    rounds: row.rounds,
-    reps: row.reps ?? '',
-    time: row.time_taken,
-    kettlebell: row.kettlebell_kg ?? '',
-    notes: row.notes,
-    media: row.media_url ? { uri: row.media_url, type: row.media_type ?? 'image' } : null,
-  };
-}
-
 type DeckProgressContextValue = {
   loading: boolean;
   error: string | null;
   isComplete: (id: string) => boolean;
+  // MARK COMPLETE. On a completed card it takes back the latest attempt only.
   toggleComplete: (id: string) => void;
   completedCount: number;
   totalCount: number;
@@ -97,26 +59,11 @@ type DeckProgressContextValue = {
   // reshuffled it.
   browseOrder: string[];
   reshuffleBrowseOrder: () => void;
-  // When each completed card was first marked complete — drives My Workouts.
-  completedAt: Record<string, number>;
-  // Round 44 — the card's full logged results (rounds/reps/time/kettlebell/
-  // notes/media), draft or completed either way, same shape
-  // WorkoutLogContext.getLog already returns for a WOD.
-  getLog: (cardId: string) => WorkoutLog;
-  updateLog: (cardId: string, field: 'rounds' | 'reps' | 'time' | 'kettlebell' | 'notes', value: string) => void;
-  setLogMedia: (cardId: string, media: WorkoutLog['media']) => void;
-  // Round 44 — whichever card(s) are complete and earned the PB tag at
-  // save time (see toggleComplete/syncCompletedRow below).
-  pbCardIds: Record<string, boolean>;
-  // EDIT EVERYTHING ROUND, item 3 — whichever card(s) have ever had their
-  // results edited after their own first completion.
-  editedCardIds: Record<string, boolean>;
-  // Removes this card's own completion entirely (the same real action
-  // toggleComplete's own "already complete" branch takes when the card's
-  // MARK COMPLETE control is unchecked — both now route through this one
-  // function), with the shared undo bar as the only safety net rather than
-  // a confirm popup.
-  deleteCompletion: (cardId: string) => void;
+  // Every attempt at every card, newest first. `key` is the card's id.
+  attempts: Attempt[];
+  saveAttempt: (cardId: string, log: LogDraft) => Promise<Attempt>;
+  updateAttempt: (id: string, log: LogDraft, markEdited: boolean) => Promise<Attempt>;
+  deleteAttempt: (id: string) => void;
   // "Complete your first card, then at most once a month" upsell for the physical deck.
   shouldOfferUpsell: boolean;
   recordUpsellShown: () => void;
@@ -131,12 +78,13 @@ type DeckProgressContextValue = {
 const DeckProgressContext = createContext<DeckProgressContextValue | undefined>(undefined);
 
 export function DeckProgressProvider({ children }: { children: React.ReactNode }) {
-  const { user, authReady } = useAuth();
-  const [rows, setRows] = useState<DeckRow[]>([]);
-  const [drafts, setDrafts] = useState<Record<string, WorkoutLog>>(() => loadJSON(DECK_DRAFT_LOGS_STORAGE_KEY, {}));
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [writeError, setWriteError] = useState<string | null>(null);
+  const { authReady } = useAuth();
+  const { user, attempts: rows, loading, error, writeError, setWriteError, create, update, remove } = useAttempts('deck', {
+    load: "Can't load your Deck progress right now.",
+    save: "Couldn't save that. Check your connection and try again.",
+    remove: "Couldn't delete that card. Check your connection and try again.",
+    deleted: 'Deck card completion deleted.',
+  });
   const [lastUpsellShownAt, setLastUpsellShownAt] = useState<number | null>(() =>
     loadJSON<number | null>(UPSELL_STORAGE_KEY, null)
   );
@@ -147,43 +95,21 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
   const [browseOrder, setBrowseOrder] = useState<string[]>(() => shuffledCardIds());
 
   useEffect(() => {
-    if (!authReady) return;
-    if (!user) {
-      setRows([]);
-      setLoading(false);
-      return;
-    }
+    if (!authReady || !user) return;
     let cancelled = false;
-    setLoading(true);
-    Promise.all([
-      supabase
-        .from('deck_completions')
-        .select('card_id, rounds, reps, time_taken, kettlebell_kg, notes, media_url, media_type, is_pb, edited_at, completed_at')
-        .eq('user_id', user.id),
-      supabase.from('deck_browse_order').select('card_order').eq('user_id', user.id).maybeSingle(),
-    ]).then(([completionsRes, orderRes]) => {
-      if (cancelled) return;
-      if (completionsRes.error) {
-        setError(isBackendUnavailableError(completionsRes.error) ? "Can't load your Deck progress right now." : completionsRes.error.message);
-        setLoading(false);
-        return;
-      }
-      setRows((completionsRes.data as DeckRow[]) ?? []);
-
-      const storedOrder = (orderRes.data as { card_order: string[] } | null)?.card_order ?? null;
+    supabase.from('deck_browse_order').select('card_order').eq('user_id', user.id).maybeSingle().then(({ data, error: orderError }) => {
+      if (cancelled || orderError) return;
+      const storedOrder = (data as { card_order: string[] } | null)?.card_order ?? null;
       if (storedOrder && isValidOrder(storedOrder)) {
         setBrowseOrder(storedOrder);
-      } else {
-        // First time this account has ever had a browse order (or
-        // localImport hasn't run yet) — this device's freshly-generated
-        // order becomes the account's order from now on.
-        const fresh = shuffledCardIds();
-        setBrowseOrder(fresh);
-        supabase
-          .from('deck_browse_order')
-          .upsert({ user_id: user.id, card_order: fresh }, { onConflict: 'user_id' });
+        return;
       }
-      setLoading(false);
+      // First time this account has ever had a browse order (or localImport
+      // hasn't run yet): this device's freshly generated order becomes the
+      // account's order from now on.
+      const fresh = shuffledCardIds();
+      setBrowseOrder(fresh);
+      supabase.from('deck_browse_order').upsert({ user_id: user.id, card_order: fresh }, { onConflict: 'user_id' });
     });
     return () => {
       cancelled = true;
@@ -194,165 +120,26 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
     saveJSON(UPSELL_STORAGE_KEY, lastUpsellShownAt);
   }, [lastUpsellShownAt]);
 
-  useEffect(() => {
-    saveJSON(DECK_DRAFT_LOGS_STORAGE_KEY, drafts);
-  }, [drafts]);
-
-  const rowsByCard = useMemo(() => {
-    const map = new Map<string, DeckRow>();
-    for (const row of rows) map.set(row.card_id, row);
-    return map;
-  }, [rows]);
-
   const value = useMemo<DeckProgressContextValue>(() => {
     const completed: Record<string, boolean> = {};
-    for (const row of rows) completed[row.card_id] = true;
+    for (const row of rows) completed[row.key] = true;
     const completedCount = DECK_CARDS.filter((c) => completed[c.id]).length;
     const shouldOfferUpsell =
       completedCount >= 1 &&
       (lastUpsellShownAt === null || Date.now() - lastUpsellShownAt >= UPSELL_MIN_INTERVAL_MS);
-    const completedAt: Record<string, number> = {};
-    for (const row of rows) completedAt[row.card_id] = new Date(row.completed_at).getTime();
-    const pbCardIds: Record<string, boolean> = {};
-    for (const row of rows) if (row.is_pb) pbCardIds[row.card_id] = true;
-    const editedCardIds: Record<string, boolean> = {};
-    for (const row of rows) if (row.edited_at) editedCardIds[row.card_id] = true;
-
-    // Round 44 — same shape as WorkoutLogContext's syncCompletedRow: saves
-    // an already-complete card's edited log (optimistic, rolled back on a
-    // failed write). is_pb is left exactly as saved, for the same reason.
-    const syncCompletedRow = async (cardId: string, log: WorkoutLog) => {
-      if (!user) return;
-      const existing = rowsByCard.get(cardId);
-      if (!existing) return; // not completed yet — nothing to sync, stays a local draft
-      const patch = {
-        rounds: log.rounds,
-        reps: log.reps.trim() || null,
-        time_taken: log.time,
-        kettlebell_kg: log.kettlebell.trim() || null,
-        notes: log.notes,
-        media_url: log.media?.uri ?? null,
-        media_type: log.media?.type ?? null,
-        edited_at: new Date().toISOString(),
-      };
-      setRows((prev) => prev.map((r) => (r.card_id === cardId ? { ...r, ...patch } : r)));
-      const { error: updateError } = await supabase
-        .from('deck_completions')
-        .update(patch)
-        .eq('user_id', user.id)
-        .eq('card_id', cardId);
-      if (updateError) {
-        setRows((prev) => prev.map((r) => (r.card_id === cardId ? existing : r)));
-        setWriteError(describeChatFailure(updateError, "Couldn't save those results. Check your connection and try again."));
-      }
-    };
-
-    // EDIT EVERYTHING ROUND, item 3/4 — the one real "delete this card's
-    // completion" action, reused by both toggleComplete's own "already
-    // complete" branch (unchecking MARK COMPLETE) and MyWorkoutsScreen's
-    // own dedicated delete control. Immediate, local-only removal + the
-    // shared undo bar (showUndoToast) as the only safety net.
-    const deleteCompletion = (cardId: string) => {
-      if (!user) return;
-      const removedRow = rowsByCard.get(cardId);
-      if (!removedRow) return;
-      setRows((prev) => prev.filter((r) => r.card_id !== cardId));
-      showUndoToast(
-        'Deck card completion deleted.',
-        () => setRows((prev) => (prev.some((r) => r.card_id === cardId) ? prev : [...prev, removedRow])),
-        async () => {
-          const { error: deleteError } = await supabase
-            .from('deck_completions')
-            .delete()
-            .eq('user_id', user.id)
-            .eq('card_id', cardId);
-          if (deleteError) {
-            setWriteError(describeChatFailure(deleteError, "Couldn't delete that card. Check your connection and try again."));
-          }
-        }
-      );
-    };
-
     return {
       loading,
       error,
       isComplete: (id) => !!completed[id],
-      getLog: (cardId) => {
-        const row = rowsByCard.get(cardId);
-        if (row) return rowToLog(row);
-        return drafts[cardId] ?? EMPTY_WORKOUT_LOG;
-      },
-      updateLog: (cardId, field, value) => {
-        const current = rowsByCard.get(cardId) ? rowToLog(rowsByCard.get(cardId)!) : (drafts[cardId] ?? EMPTY_WORKOUT_LOG);
-        const nextLog = { ...current, [field]: value };
-        setDrafts((prev) => ({ ...prev, [cardId]: nextLog }));
-        syncCompletedRow(cardId, nextLog);
-      },
-      setLogMedia: (cardId, media) => {
-        const current = rowsByCard.get(cardId) ? rowToLog(rowsByCard.get(cardId)!) : (drafts[cardId] ?? EMPTY_WORKOUT_LOG);
-        const nextLog = { ...current, media };
-        setDrafts((prev) => ({ ...prev, [cardId]: nextLog }));
-        syncCompletedRow(cardId, nextLog);
-      },
-      pbCardIds,
-      editedCardIds,
-      deleteCompletion,
-      // Optimistic, but no longer fire-and-forget (the root cause this
-      // round fixed): the "new completion" branch below awaits the write
-      // and rolls the local state back to exactly what it was if the write
-      // fails, instead of leaving a card marked complete that was never
-      // actually saved. The "already complete" branch (unchecking MARK
-      // COMPLETE) now just calls the shared deleteCompletion above.
       toggleComplete: (id) => {
-        if (!user) return;
-        if (completed[id]) {
-          deleteCompletion(id);
-        } else {
-          const now = Date.now();
-          const log = withoutNumbers(drafts[id] ?? EMPTY_WORKOUT_LOG);
-          // Round 44 — a card is a one-row-per-card singleton, so a brand
-          // new completion has no prior history by definition and can
-          // never be a PB on its own first save.
-          const newRow: DeckRow = {
-            card_id: id,
-            rounds: log.rounds,
-            reps: log.reps.trim() || null,
-            time_taken: log.time,
-            kettlebell_kg: log.kettlebell.trim() || null,
-            notes: log.notes,
-            media_url: log.media?.uri ?? null,
-            media_type: log.media?.type ?? null,
-            is_pb: false,
-            edited_at: null,
-            completed_at: new Date(now).toISOString(),
-          };
-          setRows((prev) => [...prev, newRow]);
-          supabase
-            .from('deck_completions')
-            .upsert(
-              {
-                user_id: user.id,
-                card_id: id,
-                rounds: newRow.rounds,
-                reps: newRow.reps,
-                time_taken: newRow.time_taken,
-                kettlebell_kg: newRow.kettlebell_kg,
-                notes: newRow.notes,
-                media_url: newRow.media_url,
-                media_type: newRow.media_type,
-                is_pb: newRow.is_pb,
-                completed_at: newRow.completed_at,
-              },
-              { onConflict: 'user_id,card_id' }
-            )
-            .then(({ error: upsertError }) => {
-              if (upsertError) {
-                setRows((prev) => prev.filter((r) => r.card_id !== id));
-                setWriteError(describeChatFailure(upsertError, "Couldn't save that card. Check your connection and try again."));
-              }
-            });
-        }
+        const latest = rows.find((r) => r.key === id);
+        if (latest) remove(latest.id);
+        else create(id, getDraft('deck', id) ?? { notes: '', media: null }).catch((e: Error) => setWriteError(e.message));
       },
+      attempts: rows.map(rowToAttempt),
+      saveAttempt: async (cardId, log) => rowToAttempt(await create(cardId, log)),
+      updateAttempt: async (id, log, markEdited) => rowToAttempt(await update(id, log, markEdited)),
+      deleteAttempt: remove,
       completedCount,
       totalCount: DECK_CARDS.length,
       browseOrder,
@@ -371,7 +158,6 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
             }
           });
       },
-      completedAt,
       pickRandomUncompleted: () => {
         const pool = DECK_CARDS.filter((c) => !completed[c.id]);
         if (pool.length === 0) return null;
@@ -383,7 +169,7 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
       clearWriteError: () => setWriteError(null),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, rowsByCard, drafts, lastUpsellShownAt, browseOrder, loading, error, writeError, user]);
+  }, [rows, lastUpsellShownAt, browseOrder, loading, error, writeError, user]);
 
   return <DeckProgressContext.Provider value={value}>{children}</DeckProgressContext.Provider>;
 }

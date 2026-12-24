@@ -184,7 +184,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
   const { user, authReady } = useAuth();
   const displayName = useDisplayName();
   const { isAdmin: realAdmin } = useProfile();
-  const { completedWorkouts } = useWorkoutLog();
+  const { completedWorkouts, completedDayCount } = useWorkoutLog();
   const { completedCount: deckCompletedCount } = useDeckProgress();
   const { posts, addTextPost } = useCommunity();
   const { fullContentAccess } = useMembership();
@@ -273,7 +273,8 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     saveJSON(RECAP_STORAGE_KEY, lastRecapMonthKey);
   }, [lastRecapMonthKey]);
 
-  const totalWorkoutsLogged = completedWorkouts.length + deckCompletedCount;
+  // Different workouts done, never attempts: repeating one adds nothing here.
+  const totalWorkoutsLogged = completedDayCount + deckCompletedCount;
   const weekPeriodKey = currentWeekPeriodKey();
   // SPEED ROUND: badges only care how many workouts this member posted this
   // week, so only that number (not the whole feed) makes them work it all out

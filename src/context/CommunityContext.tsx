@@ -1,43 +1,13 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { ViewableMedia } from '../lib/media';
+import { uploadMedia } from '../lib/uploadMedia';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 import { showAlert } from '../lib/alert';
 import { showUndoToast } from '../lib/undoToast';
 
 const LAST_VIEWED_STORAGE_KEY = 'docsfitness.communityLastViewed.v1';
-
-// Round 28 root cause: a web-picked photo/video was never actually
-// uploaded anywhere -- addTextPost/addWodResultPost/updateTextPost wrote
-// `media.uri` straight into `media_url`, and on web that's a
-// `URL.createObjectURL()` blob: URL, valid only inside the browser
-// document that created it (documented as a known, not-yet-fixed gap
-// since Round 18). It rendered fine for the posting member, in the same
-// session, right up until a reload, a different device, or a different
-// account tried to load that same URL and got nothing -- exactly "photos
-// silently vanish for every member." This uploads any locally-picked
-// (blob:) media to the real `community-media` Storage bucket
-// (migration_026.sql) before it's ever written to the database, the same
-// shape useGroupChat.ts's uploadGroupChatFile already uses for chat
-// media. A `uri` that isn't a blob: URL (editing a post without touching
-// its existing already-durable media, or a native file:// URI) passes
-// through untouched -- there's nothing local left to upload.
-const COMMUNITY_MEDIA_BUCKET = 'community-media';
-
-async function uploadCommunityMedia(userId: string, media: ViewableMedia): Promise<ViewableMedia> {
-  if (!media.uri.startsWith('blob:')) return media;
-  const response = await fetch(media.uri);
-  const blob = await response.blob();
-  const extension = media.type === 'video' ? 'mp4' : blob.type.includes('png') ? 'png' : 'jpg';
-  const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`;
-  const { error } = await supabase.storage
-    .from(COMMUNITY_MEDIA_BUCKET)
-    .upload(path, blob, { upsert: false, contentType: blob.type || undefined, cacheControl: `${60 * 60 * 24 * 365}` });
-  if (error) throw error;
-  const { data } = supabase.storage.from(COMMUNITY_MEDIA_BUCKET).getPublicUrl(path);
-  return { ...media, uri: data.publicUrl };
-}
 
 export type Comment = {
   id: string;
@@ -81,17 +51,11 @@ export type WodPostMeta = {
   // because another member's feed has no way to recompute a PB from the
   // poster's own private completion history.
   isPb?: boolean;
-  // CHECKPOINT 8 TUNE UP 10, item 1 — the real identity of this exact
-  // logged occurrence (e.g. "wod:mon:2026-12-22" or "deck:A-spade"), set by
-  // LogResultsModal. addWodResultPost writes it onto the real,
-  // long-unused community_posts.linked_workout_day_key column and, before
-  // ever inserting, checks whether this author already has a post carrying
-  // this same key — if so, that post is updated in place instead of a new
-  // one being created. Fixes a real, confirmed bug: reopening Log Results
-  // for an already-posted workout (to change results, add a photo/video,
-  // etc.) and tapping POST TO COMMUNITY again used to unconditionally
-  // insert a second, separate post, since nothing recorded "a post for
-  // this completion already exists."
+  // Which saved attempt this post is for ("attempt:<id>"), kept on the post's
+  // linked_workout_day_key column. Posting that attempt again updates its
+  // post instead of adding a second one. `olderKeys` are where a post for it
+  // could already be filed from before attempts had ids.
+  olderKeys?: string[];
   occurrenceKey?: string;
   // TUNE UP 14, item 6 -- members picked from the @mention list in NOTES.
   mentionedIds?: string[];
@@ -475,15 +439,16 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
     // occurrenceKey at all (shouldn't happen from the one real caller,
     // LogResultsModal, but kept as a safe fallback) just inserts, matching
     // the behavior this function always had before this fix.
-    const upsertWodPost = async (fields: NewPostFields, occurrenceKey: string | undefined, mentionedIds?: string[]) => {
+    const upsertWodPost = async (fields: NewPostFields, occurrenceKey: string | undefined, olderKeys: string[] = [], mentionedIds?: string[]) => {
       if (!user) return;
-      if (occurrenceKey) {
+      for (const key of occurrenceKey ? [occurrenceKey, ...olderKeys] : []) {
         const { data: existing } = await supabase
           .from('community_posts')
           .select('id')
           .eq('author_id', user.id)
           .eq('kind', 'wod')
-          .eq('linked_workout_day_key', occurrenceKey)
+          .eq('linked_workout_day_key', key)
+          .limit(1)
           .maybeSingle();
         if (existing?.id) {
           // body/category/kind are always the same fixed values for a wod
@@ -492,7 +457,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
           // is_pb) is harmless -- simpler than destructuring them out.
           await supabase
             .from('community_posts')
-            .update({ ...fields, edited_at: new Date().toISOString() })
+            .update({ ...fields, linked_workout_day_key: occurrenceKey, edited_at: new Date().toISOString() })
             .eq('id', existing.id);
           refetch();
           return;
@@ -511,7 +476,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
     const resolveMedia = async (media: ViewableMedia | null | undefined): Promise<ViewableMedia | null> => {
       if (!media || !user) return media ?? null;
       try {
-        return await uploadCommunityMedia(user.id, media);
+        return await uploadMedia(user.id, media);
       } catch (uploadError) {
         showAlert('Photo Didn’t Upload', "Your post's photo or video couldn't be uploaded. Try again.");
         throw uploadError;
@@ -549,6 +514,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
             is_pb: isPb,
           },
           meta.occurrenceKey,
+          meta.olderKeys,
           meta.mentionedIds
         );
       },

@@ -1,18 +1,9 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { useAuth } from './AuthContext';
+import React, { createContext, useContext, useMemo } from 'react';
+import { getWeekStart } from '../data/content';
 import { formatKettlebellKg } from '../lib/kettlebellDisplay';
+import { getDraft, LogDraft } from '../lib/logDrafts';
 import { ViewableMedia } from '../lib/media';
-import { loadJSON, saveJSON } from '../lib/storage';
-import { describeChatFailure, isBackendUnavailableError, supabase } from '../lib/supabaseClient';
-import { showUndoToast } from '../lib/undoToast';
-
-// Draft log text (rounds/time/kettlebell/notes/media) while a WOD is still
-// in progress stays local-only — nobody else needs to see a result you
-// haven't marked complete yet, and it means typing doesn't round-trip to
-// the server on every keystroke. The moment a day is marked complete, its
-// snapshot is written to `wod_completions` and becomes the shared, durable
-// record — see toggleCompleted below.
-const DRAFT_LOGS_STORAGE_KEY = 'docsfitness.workoutLogDrafts.v1';
+import { AttemptRow, useAttempts, WorkoutFields } from '../lib/useAttempts';
 
 export type WorkoutLog = {
   rounds: string;
@@ -25,38 +16,57 @@ export type WorkoutLog = {
   media: ViewableMedia | null;
 };
 
-export type CompletedWorkout = {
+// One saved attempt at a workout or a Deck of WODs card. The same one can
+// have any number of these, one per time the member logged it.
+export type Attempt = {
+  id: string;
+  // The weekday slot ('mon') or the deck card's id ('A-spade').
+  key: string;
+  completedAt: number;
+  log: WorkoutLog;
+  // Exactly as saved; never recomputed here.
+  isPb: boolean;
+  edited: boolean;
+};
+
+export type CompletedWorkout = Attempt & {
   dayKey: string;
   workoutTitle: string;
   dateLabel: string;
   timestamp: number;
-  completedAt: number;
-  log: WorkoutLog;
-  // Round 44 — persisted when it was earned (see
-  // toggleCompleted below); never recomputed here on read, so this is
-  // exactly what was true the moment this entry was last saved.
-  isPb: boolean;
-  // EDIT EVERYTHING ROUND, item 3 — set the first time this completion's
-  // results are re-saved after its own first completion, never cleared
-  // again. Shown as a small "Edited" label in MY COMPLETED WORKOUTS.
-  editedAt: string | null;
 };
 
-export const EMPTY_WORKOUT_LOG: WorkoutLog = {
-  rounds: '',
-  reps: '',
-  time: '',
-  kettlebell: '',
-  notes: '',
-  media: null,
-};
-
-// LOG RESULTS no longer asks for numbers (Checkpoint 8 Tune Up 15), so a
-// brand new completion never carries any. Without this, numbers left in an
-// older draft would be saved where the member can no longer see or clear them.
-export function withoutNumbers(log: WorkoutLog): WorkoutLog {
-  return { ...EMPTY_WORKOUT_LOG, notes: log.notes, media: log.media };
+export function rowToAttempt(row: AttemptRow): Attempt {
+  // A blob: address was only ever good on the page that picked the file.
+  const reachable = row.media_url && !row.media_url.startsWith('blob:');
+  return {
+    id: row.id,
+    key: row.key,
+    completedAt: new Date(row.completed_at).getTime(),
+    log: {
+      rounds: row.rounds,
+      reps: row.reps ?? '',
+      time: row.time_taken,
+      kettlebell: row.kettlebell_kg ?? '',
+      notes: row.notes,
+      media: reachable ? { uri: row.media_url!, type: row.media_type ?? 'image' } : null,
+    },
+    isPb: row.is_pb,
+    edited: row.edited_at != null,
+  };
 }
+
+const sameTitle = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+// Whether two WOD logs are for the same workout. A weekday slot holds a
+// different workout every week, so it is the name that decides.
+export const isSameWorkout = (w: CompletedWorkout, dayKey: string, title: string) =>
+  title.trim() ? sameTitle(w.workoutTitle, title) : w.dayKey === dayKey;
+
+// Whether a log belongs to this very day's workout, not one from another week.
+export const isSameOccurrence = (w: CompletedWorkout, title: string, dateLabel: string, timestamp: number) =>
+  sameTitle(w.workoutTitle, title) &&
+  (w.dateLabel === dateLabel || getWeekStart(new Date(w.timestamp)).getTime() === getWeekStart(new Date(timestamp)).getTime());
 
 // CHECKPOINT 7, item 12 -- "Deck and WOD results: show whatever was
 // logged (rounds, time, bells), each only if present, with no stray dots
@@ -82,15 +92,15 @@ export function formatLogSummary(log: WorkoutLog): string {
   return [rounds, time, kettlebell].filter((p): p is string => !!p).join(' · ');
 }
 
-// Condensed "RESULTS:" line for a workout post — combines bell size(s) and
-// score. Returns undefined when no result fields are filled, since results
-// are optional and a post can be subject + notes only.
 // Whether anything at all was logged with a completion. Notes and an
 // attachment count: since Checkpoint 8 Tune Up 15 they are all a new log has.
 export function hasLoggedResults(log: WorkoutLog): boolean {
   return !!formatLogSummary(log) || !!log.notes.trim() || !!log.media;
 }
 
+// Condensed "RESULTS:" line for a workout post — combines bell size(s) and
+// score. Returns undefined when no result fields are filled, since results
+// are optional and a post can be subject + notes only.
 export function formatResultsLine(log: WorkoutLog): string | undefined {
   // CHECKPOINT 8 TUNE UP 10 item 4: this used to force every member-typed
   // field through .toUpperCase() before storing it, which is why a member's
@@ -133,284 +143,75 @@ export function splitResultsLine(line: string): { label: string; value: string }
 type WorkoutLogContextValue = {
   loading: boolean;
   error: string | null;
-  getLog: (dayKey: string) => WorkoutLog;
-  updateLog: (dayKey: string, field: 'rounds' | 'reps' | 'time' | 'kettlebell' | 'notes', value: string) => void;
-  setLogMedia: (dayKey: string, media: ViewableMedia | null) => void;
+  // Done means at least one attempt.
   isCompleted: (dayKey: string) => boolean;
-  toggleCompleted: (dayKey: string, workoutTitle: string, dateLabel: string, timestamp: number) => void;
-  // EDIT EVERYTHING ROUND, item 3/4 — removes this day's own completion
-  // entirely (the same real action toggleCompleted's own "already
-  // complete" branch takes when the MARK COMPLETE checkbox is unchecked —
-  // both now route through this one function), with the shared undo bar
-  // as the only safety net rather than a confirm popup.
-  deleteCompletion: (dayKey: string) => void;
+  // MARK COMPLETE. Returns true when it recorded a new attempt, false when it
+  // took back the one already there for this day's workout.
+  toggleCompleted: (dayKey: string, workoutTitle: string, dateLabel: string, timestamp: number) => boolean;
+  // Every attempt, newest first.
   completedWorkouts: CompletedWorkout[];
-  // A completion write that didn't actually land in the database — surfaced
-  // so the screen can show a quiet, honest note instead of leaving the
-  // member with a checkmark that silently evaporates the next time they
-  // sign in (the root cause this round fixed: these writes used to fire and
-  // forget, so a failure left the optimistic local state as the only copy,
-  // gone the moment the app re-fetched from the real database). Rolled back
-  // automatically on failure — see toggleCompleted/syncCompletedRow below.
+  // How many different workout days have been done. Badges and totals read
+  // this, so doing the same one again never counts twice.
+  completedDayCount: number;
+  saveAttempt: (dayKey: string, log: LogDraft, workout: WorkoutFields) => Promise<Attempt>;
+  updateAttempt: (id: string, log: LogDraft, markEdited: boolean) => Promise<Attempt>;
+  deleteAttempt: (id: string) => void;
+  // Why the last MARK COMPLETE or delete did not reach the database.
   writeError: string | null;
   clearWriteError: () => void;
 };
 
 const WorkoutLogContext = createContext<WorkoutLogContextValue | undefined>(undefined);
 
-type Row = {
-  day_key: string;
-  workout_title: string;
-  date_label: string;
-  workout_timestamp: number;
-  rounds: string;
-  // Round 44 — nullable since every pre-existing row predates this column.
-  reps: string | null;
-  time_taken: string;
-  // Free text (migration_021) — "2x24", "16/20", "24kg", or pounds, stored
-  // and displayed exactly as typed. Never parsed as a number.
-  kettlebell_kg: string | null;
-  notes: string;
-  media_url: string | null;
-  media_type: ViewableMedia['type'] | null;
-  is_pb: boolean;
-  // EDIT EVERYTHING ROUND, migration_050 — null until the first edit after
-  // this row's own first completion, then set and never cleared again.
-  edited_at: string | null;
-  completed_at: string;
-};
-
-function rowToCompletedWorkout(row: Row): CompletedWorkout {
-  return {
-    dayKey: row.day_key,
-    workoutTitle: row.workout_title,
-    dateLabel: row.date_label,
-    timestamp: row.workout_timestamp,
-    completedAt: new Date(row.completed_at).getTime(),
-    log: {
-      rounds: row.rounds,
-      reps: row.reps ?? '',
-      time: row.time_taken,
-      kettlebell: row.kettlebell_kg ?? '',
-      notes: row.notes,
-      media: row.media_url ? { uri: row.media_url, type: row.media_type ?? 'image' } : null,
-    },
-    isPb: row.is_pb,
-    editedAt: row.edited_at,
-  };
-}
-
 export function WorkoutLogProvider({ children }: { children: React.ReactNode }) {
-  const { user, authReady } = useAuth();
-  const [drafts, setDrafts] = useState<Record<string, WorkoutLog>>(() => loadJSON(DRAFT_LOGS_STORAGE_KEY, {}));
-  const [completedRows, setCompletedRows] = useState<Row[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [writeError, setWriteError] = useState<string | null>(null);
-
-  useEffect(() => {
-    saveJSON(DRAFT_LOGS_STORAGE_KEY, drafts);
-  }, [drafts]);
-
-  useEffect(() => {
-    if (!authReady) return;
-    if (!user) {
-      setCompletedRows([]);
-      setLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    supabase
-      .from('wod_completions')
-      .select('day_key, workout_title, date_label, workout_timestamp, rounds, reps, time_taken, kettlebell_kg, notes, media_url, media_type, is_pb, edited_at, completed_at')
-      .eq('user_id', user.id)
-      .then(({ data, error: fetchError }) => {
-        if (cancelled) return;
-        if (fetchError) {
-          setError(isBackendUnavailableError(fetchError) ? "Can't load your WOD history right now." : fetchError.message);
-          setLoading(false);
-          return;
-        }
-        setCompletedRows((data as Row[]) ?? []);
-        setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, user]);
-
-  const completedByDay = useMemo(() => {
-    const map = new Map<string, Row>();
-    for (const row of completedRows) map.set(row.day_key, row);
-    return map;
-  }, [completedRows]);
+  const { user, attempts, loading, error, writeError, setWriteError, create, update, remove } = useAttempts('wod', {
+    load: "Can't load your WOD history right now.",
+    save: "Couldn't save that. Check your connection and try again.",
+    remove: "Couldn't delete that completion. Check your connection and try again.",
+    deleted: 'Workout completion deleted.',
+  });
 
   const value = useMemo<WorkoutLogContextValue>(() => {
-    const completedWorkouts = completedRows
-      .map(rowToCompletedWorkout)
-      .sort((a, b) => b.completedAt - a.completedAt);
-
-    // Updating an already-completed day's logged results (rounds/reps/time/
-    // KB/notes/media). Optimistic, same shape as toggleCompleted below — on
-    // a failed write this rolls the row back to what it was before the edit
-    // and surfaces writeError, rather than leaving an edit on screen that
-    // never actually reached the database.
-    // is_pb is left exactly as saved: LOG RESULTS no longer asks for numbers
-    // (Checkpoint 8 Tune Up 15), so an edit here can never change a score.
-    const syncCompletedRow = async (dayKey: string, log: WorkoutLog) => {
-      if (!user) return;
-      const existing = completedByDay.get(dayKey);
-      if (!existing) return; // not completed yet — nothing to sync, stays a local draft
-      const patch = {
-        rounds: log.rounds,
-        reps: log.reps.trim() || null,
-        time_taken: log.time,
-        kettlebell_kg: log.kettlebell.trim() || null,
-        notes: log.notes,
-        media_url: log.media?.uri ?? null,
-        media_type: log.media?.type ?? null,
-        edited_at: new Date().toISOString(),
-      };
-      setCompletedRows((prev) => prev.map((r) => (r.day_key === dayKey ? { ...r, ...patch } : r)));
-      const { error: updateError } = await supabase
-        .from('wod_completions')
-        .update(patch)
-        .eq('user_id', user.id)
-        .eq('day_key', dayKey);
-      if (updateError) {
-        setCompletedRows((prev) => prev.map((r) => (r.day_key === dayKey ? existing : r)));
-        setWriteError(describeChatFailure(updateError, "Couldn't save those results. Check your connection and try again."));
-      }
-    };
-
-    // EDIT EVERYTHING ROUND, item 3/4 — the one real "delete this
-    // completion" action, reused by both toggleCompleted's own "already
-    // complete" branch (unchecking MARK COMPLETE) and MyWorkoutsScreen's
-    // own dedicated delete control (deleteCompletion on the returned
-    // value below). Immediate, local-only removal + the shared undo bar
-    // (showUndoToast) as the only safety net — the real DELETE only runs
-    // once the bar's own window expires with no undo.
-    const deleteCompletion = (dayKey: string) => {
-      if (!user) return;
-      const removedRow = completedByDay.get(dayKey);
-      if (!removedRow) return;
-      setCompletedRows((prev) => prev.filter((r) => r.day_key !== dayKey));
-      showUndoToast(
-        'Workout completion deleted.',
-        () => setCompletedRows((prev) => (prev.some((r) => r.day_key === dayKey) ? prev : [...prev, removedRow])),
-        async () => {
-          const { error: deleteError } = await supabase
-            .from('wod_completions')
-            .delete()
-            .eq('user_id', user.id)
-            .eq('day_key', dayKey);
-          if (deleteError) {
-            setWriteError(describeChatFailure(deleteError, "Couldn't delete that completion. Check your connection and try again."));
-          }
-        }
-      );
-    };
-
+    const completedWorkouts = attempts.map(
+      (row): CompletedWorkout => ({
+        ...rowToAttempt(row),
+        dayKey: row.key,
+        workoutTitle: row.workout_title ?? '',
+        dateLabel: row.date_label ?? '',
+        timestamp: row.workout_timestamp ?? 0,
+      })
+    );
+    const doneDays = new Set(completedWorkouts.map((w) => w.dayKey));
     return {
       loading,
       error,
-      getLog: (dayKey) => {
-        const row = completedByDay.get(dayKey);
-        if (row) return rowToCompletedWorkout(row).log;
-        return drafts[dayKey] ?? EMPTY_WORKOUT_LOG;
-      },
-      updateLog: (dayKey, field, value) => {
-        const current = completedByDay.get(dayKey)
-          ? rowToCompletedWorkout(completedByDay.get(dayKey)!).log
-          : (drafts[dayKey] ?? EMPTY_WORKOUT_LOG);
-        const nextLog = { ...current, [field]: value };
-        setDrafts((prev) => ({ ...prev, [dayKey]: nextLog }));
-        syncCompletedRow(dayKey, nextLog);
-      },
-      setLogMedia: (dayKey, media) => {
-        const current = completedByDay.get(dayKey)
-          ? rowToCompletedWorkout(completedByDay.get(dayKey)!).log
-          : (drafts[dayKey] ?? EMPTY_WORKOUT_LOG);
-        const nextLog = { ...current, media };
-        setDrafts((prev) => ({ ...prev, [dayKey]: nextLog }));
-        syncCompletedRow(dayKey, nextLog);
-      },
-      isCompleted: (dayKey) => completedByDay.has(dayKey),
-      deleteCompletion,
-      // The "new completion" branch below is optimistic, but no longer
-      // fire-and-forget (the root cause an earlier round fixed): it awaits
-      // the write and rolls the local state back to exactly what it was if
-      // the write fails, instead of leaving a checkmark on screen that was
-      // never actually saved — that gap is what let a completion "disappear"
-      // on the next sign-in, because there was never a real row behind it
-      // to re-fetch. The "already complete" branch (unchecking MARK
-      // COMPLETE) now just calls the shared deleteCompletion above.
+      isCompleted: (dayKey) => doneDays.has(dayKey),
       toggleCompleted: (dayKey, workoutTitle, dateLabel, timestamp) => {
-        if (!user) return;
-        if (completedByDay.has(dayKey)) {
-          deleteCompletion(dayKey);
-          return;
+        if (!user) return false;
+        // Only ever takes back this day's own workout. An older week's log in
+        // the same weekday slot is history and is left alone.
+        const mine = completedWorkouts.find((w) => w.dayKey === dayKey && isSameOccurrence(w, workoutTitle, dateLabel, timestamp));
+        if (mine) {
+          remove(mine.id);
+          return false;
         }
-        const log = withoutNumbers(drafts[dayKey] ?? EMPTY_WORKOUT_LOG);
-        const nowIso = new Date().toISOString();
-        // Round 44 — this branch only ever runs when no row exists yet for
-        // this dayKey (the check just above), so there is never a prior
-        // state to compare against — a brand-new completion can't be a PB
-        // on its own first save, same rule DeckProgressContext's own
-        // toggleComplete already applies for exactly the same reason.
-        const isPb = false;
-        const newRow: Row = {
-          day_key: dayKey,
+        create(dayKey, getDraft('wod', dayKey) ?? { notes: '', media: null }, {
           workout_title: workoutTitle,
           date_label: dateLabel,
           workout_timestamp: timestamp,
-          rounds: log.rounds,
-          reps: log.reps.trim() || null,
-          time_taken: log.time,
-          kettlebell_kg: log.kettlebell.trim() || null,
-          notes: log.notes,
-          media_url: log.media?.uri ?? null,
-          media_type: log.media?.type ?? null,
-          is_pb: isPb,
-          edited_at: null,
-          completed_at: nowIso,
-        };
-        setCompletedRows((prev) => [...prev, newRow]);
-        supabase
-          .from('wod_completions')
-          .upsert(
-            {
-              user_id: user.id,
-              day_key: dayKey,
-              workout_title: workoutTitle,
-              date_label: dateLabel,
-              workout_timestamp: timestamp,
-              rounds: log.rounds,
-              reps: newRow.reps,
-              time_taken: log.time,
-              kettlebell_kg: newRow.kettlebell_kg,
-              notes: log.notes,
-              media_url: newRow.media_url,
-              media_type: newRow.media_type,
-              is_pb: newRow.is_pb,
-              completed_at: nowIso,
-            },
-            { onConflict: 'user_id,day_key' }
-          )
-          .then(({ error: upsertError }) => {
-            if (upsertError) {
-              setCompletedRows((prev) => prev.filter((r) => r.day_key !== dayKey));
-              setWriteError(describeChatFailure(upsertError, "Couldn't save that completion. Check your connection and try again."));
-            }
-          });
+        }).catch((e: Error) => setWriteError(e.message));
+        return true;
       },
       completedWorkouts,
+      completedDayCount: doneDays.size,
+      saveAttempt: async (dayKey, log, workout) => rowToAttempt(await create(dayKey, log, workout)),
+      updateAttempt: async (id, log, markEdited) => rowToAttempt(await update(id, log, markEdited)),
+      deleteAttempt: remove,
       writeError,
       clearWriteError: () => setWriteError(null),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drafts, completedRows, completedByDay, loading, error, writeError, user]);
+  }, [attempts, loading, error, writeError, user]);
 
   return <WorkoutLogContext.Provider value={value}>{children}</WorkoutLogContext.Provider>;
 }

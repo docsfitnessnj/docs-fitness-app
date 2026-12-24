@@ -4475,3 +4475,23 @@ No migration. Nothing looks different apart from the BACK buttons below.
 **BACK.** `BackButton` is for full screens without a `ModalHeader`: search, new post, photo viewer, story, both completion card screens, the finished workout panel, and the home screen guide when opened by hand. The menu's BACK no longer scrolls away. Pop ups keep their X.
 
 **Checks.** `back-every-screen-` walks 35 screens at both sizes and proves BACK returns to what was tapped. Every check in `verify-composer-and-menus.js` passes in Chromium and WebKit. The full older suite was not run. In WebKit the mention check can drop a letter typed straight after picking a name; the old build does the same.
+
+## Round 134 (migration_064): CHECKPOINT 8 TUNE UP 17, every attempt kept, LAST TIME, media in My Completed Workouts, small media on POST
+
+**Items 1 to 3: attempts.** `wod_completions` and `deck_completions` now hold one row per attempt. **Rule: a row is only ever changed or deleted by its own `id`, never by `day_key` or `card_id`.** `useAttempts.ts` is the one place both tables are read and written; both contexts are thin layers over it.
+- Done means at least one attempt. Badges, the share card number and the hamburger count read `completedDayCount` and the deck `completedCount`, which count a day or card once. Use those for totals, never `completedWorkouts.length` or `attempts.length`.
+- Every open of LOG RESULTS is a new attempt; saving again on the same visit updates it. Logging right after a bare MARK COMPLETE fills in that row. MARK COMPLETE only ever takes back this same day's workout (or the latest card attempt), never an older week's.
+- WOD attempts are grouped by workout name, because a weekday slot holds a different workout each week.
+- A post is filed under `attempt:<id>`; `olderKeys` finds posts made before that.
+- Unsaved typing lives in `logDrafts.ts`, outside React.
+- **Before migration_064** a second attempt hits the old limit and is saved as `mon#<id>` instead; it is read back as `mon`, and the migration renames it. Afterwards a trigger refuses any one request from a member's app that would change or delete several attempts, which protects history from an app still open on the old version.
+
+**Item 4.** `uploadMedia.ts` uploads a picked file once, on SAVE, and the post reuses it. Photos saved before this round as `blob:` addresses were never uploaded and cannot be recovered.
+
+**Item 5.** The POST screen uses `FeedMediaThumbnail` at the feed card's own measured width.
+
+**Item 6.** `useMentionPicker.select` writes the name into the box with `setRangeText` during the tap, so the caret is right before the next key. **Rule: never set text through React and move the caret a frame later.**
+
+**Left as it was, worth knowing:** a weekday stays COMPLETED on the next week's workout, and since WOD totals count weekday slots, HUNDRED DOWN is out of reach.
+
+**Checks.** `attempts-`, `post-media-small-` and `mention-caret-` in `verify-composer-and-menus.js` pass at both sizes, in Chromium and WebKit. This container's WebKit crashes on any video, so video runs in Chromium only. `measure-taps.js` now has a real history and times My Completed Workouts; every tap matches main or beats it. The full older suite was not run, and its checks that assume one log per workout are not updated.
