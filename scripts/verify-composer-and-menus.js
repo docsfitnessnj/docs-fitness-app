@@ -1454,6 +1454,8 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     check(`community-in-person-${size}`, 'Community shows today\'s classes with sign up and the full schedule button, no days and no workouts, then the posts', async (open) => {
       const page = await open(Object.assign(createBackend(), { scheduled_weeks: [scheduledWeek()], posts: [makePost('p1', 0)], classes: classSessions(TEST_MONDAY) }), MEMBER, viewport, startClock(TEST_MONDAY));
       const community = page.getByTestId('community-scroll');
+      await community.getByText('SIGN UP', { exact: true }).first().waitFor();
+      await page.waitForTimeout(500);
       await shot(page, `community-in-person-${size}`);
       const order = await page.evaluate(() => ['crew-card', 'todays-classes', 'see-full-schedule', 'composer-bar', 'post-card-p1'].map((id) => document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect().top));
       const today = (await community.getByTestId('todays-classes-date').innerText()).startsWith('TODAY');
@@ -1462,6 +1464,13 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.waitForTimeout(500);
       const schedule = (await page.locator('body').innerText()).includes('BOATHOUSE SCHEDULE');
       return { inOrder: order.every((y, i) => y !== undefined && (i === 0 || y > order[i - 1])), signUps: (await community.getByText('SIGN UP', { exact: true }).count()) === 2, today, noDays, schedule, _: order };
+    });
+
+    check(`community-no-classes-loaded-${size}`, 'with no classes at all there is no empty card, only the full schedule button', async (open) => {
+      const page = await open(createBackend(), MEMBER, viewport, startClock(TEST_MONDAY));
+      await page.getByTestId('composer-bar').waitFor();
+      await page.waitForTimeout(700);
+      return { noCard: (await page.getByTestId('todays-classes-date').count()) === 0, schedule: await page.getByTestId('see-full-schedule').isVisible() };
     });
 
     const STORY = [{ id: 's1', media_url: 'https://x.supabase.co/storage/v1/object/public/a.jpg', media_type: 'photo', created_at: TEST_MONDAY, created_by: DOC }];
@@ -1484,7 +1493,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     const ringColor = (page) => page.getByTestId('story-ring-doc').evaluate((n) => getComputedStyle(n).borderTopColor);
 
     check(`story-crew-${size}`, 'the ring sits beside the CREW banner with every badge on its one line, is gold until watched, gray after, and still gray when the app is opened again', async (open) => {
-      const db = Object.assign(createBackend(), { stories_feed: STORY });
+      const db = Object.assign(createBackend(), { stories_feed: STORY, classes: classSessions(TEST_MONDAY) });
       db.badge_grants = [['joker', ''], ['hundred_down', ''], ['cow_champ', 'a'], ['cow_champ', 'b'], ['legacy', '50']].map(([badge_id, period_key]) => ({ user_id: MEMBER, badge_id, period_key, granted_at: ago(9), profiles: { display_name: 'Test Member' } }));
       const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
       const layout = await besideCard(page, 'crew-card');
@@ -1505,7 +1514,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     check(`story-dockside-${size}`, 'the ring sits beside the DOCKSIDE banner, every subtitle on one line, and gives the join card', async (open) => {
       const result = {};
       for (const [kind, over] of [['online', LOCKED], ['booking', { subscription: LOCKED.subscription }], ['first', { profile: {}, subscription: { plan: null, status: null } }]]) {
-        const page = await open(Object.assign(createBackend(), { stories_feed: STORY }, over), MEMBER, viewport, startClock(TEST_MONDAY));
+        const page = await open(Object.assign(createBackend(), { stories_feed: STORY, classes: classSessions(TEST_MONDAY) }, over), MEMBER, viewport, startClock(TEST_MONDAY));
         const layout = await besideCard(page, 'dockside-card');
         result[kind] = Object.values(layout).every(Boolean);
         result._ = { ...result._, [kind]: [layout, await page.getByTestId('dockside-card').innerText()] };
@@ -1530,7 +1539,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const besideEmpty = await besideCard(empty, 'crew-card', 'story-add-empty');
       await shot(empty, `story-doc-empty-${size}`);
       const adds = await picker(empty, 'story-add-empty');
-      const page = await open(Object.assign(createBackend(), { stories_feed: STORY }), DOC, viewport, startClock(TEST_MONDAY));
+      const page = await open(Object.assign(createBackend(), { stories_feed: STORY, classes: classSessions(TEST_MONDAY) }), DOC, viewport, startClock(TEST_MONDAY));
       const plus = await picker(page, 'story-add-badge');
       await page.goto(`${base}/`, { waitUntil: 'networkidle' });
       await page.getByTestId('story-ring-doc').click({ position: { x: 15, y: 15 } });

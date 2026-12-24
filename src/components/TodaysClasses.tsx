@@ -21,7 +21,7 @@ const DAYS_TO_LOOK_AHEAD = 21;
 // has some. Any other day is booked from the full schedule.
 export function TodaysClasses() {
   const { handleSignUp: signUpForClass, handleCancel: cancelClass, isFull } = useClassBooking();
-  const { sessions, getSession, getMyBooking } = useClassBookingData();
+  const { sessions, loading, getSession, getMyBooking } = useClassBookingData();
   const { hasActivePack, tenPackClassesRemaining } = useMembership();
   const isDesktop = useIsDesktop();
 
@@ -29,10 +29,8 @@ export function TodaysClasses() {
   // they load, the weekly timetable says which day it will be.
   const today = new Date();
   const hasClasses = (d: Date) =>
-    sessions.length > 0
-      ? sessions.some((s) => s.dateKey === formatDateKey(d))
-      : rowsForDate(d).length > 0;
-  let date = today;
+    loading ? rowsForDate(d).length > 0 : sessions.some((s) => s.dateKey === formatDateKey(d));
+  let date: Date | null = null;
   for (let i = 0; i < DAYS_TO_LOOK_AHEAD; i++) {
     const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
     if (hasClasses(d)) {
@@ -40,6 +38,14 @@ export function TodaysClasses() {
       break;
     }
   }
+  const scheduleButton = (
+    <AppPressable style={styles.scheduleButton} onPress={openFullSchedule} testID="see-full-schedule">
+      <Ionicons name="calendar-outline" size={16} color={colors.green} />
+      <Text style={styles.scheduleButtonText}>SEE FULL WEEKLY SCHEDULE</Text>
+    </AppPressable>
+  );
+  if (!date) return <View testID="todays-classes">{scheduleButton}</View>;
+
   const dateKey = formatDateKey(date);
   const isToday = dateKey === formatDateKey(today);
   const weekdayName = dateFormatter({ weekday: 'long' }).format(date);
@@ -182,10 +188,7 @@ export function TodaysClasses() {
         )}
       </View>
 
-      <AppPressable style={styles.scheduleButton} onPress={openFullSchedule} testID="see-full-schedule">
-        <Ionicons name="calendar-outline" size={16} color={colors.green} />
-        <Text style={styles.scheduleButtonText}>SEE FULL WEEKLY SCHEDULE</Text>
-      </AppPressable>
+      {scheduleButton}
     </View>
   );
 }
