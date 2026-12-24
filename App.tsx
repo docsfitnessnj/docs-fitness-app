@@ -646,22 +646,16 @@ function WodsTabTourMarker() {
 // and not the whole app around it. (See deckCardModal.ts / postDetailModal.ts.)
 const GlobalDeckCard = React.memo(function GlobalDeckCard() {
   const [deckCardId, setDeckCardId] = useDeckCardModalState();
-  const { isComplete: isDeckCardComplete, toggleComplete: toggleDeckCardComplete } = useDeckProgress();
+  const { isComplete: isDeckCardComplete, markComplete } = useDeckProgress();
   const { fullContentAccess } = useMembership();
   return (
     <DeckCardDetailModal
       card={deckCardId ? DECK_CARDS.find((c) => c.id === deckCardId) ?? null : null}
       onClose={() => setDeckCardId(null)}
       isComplete={deckCardId ? isDeckCardComplete(deckCardId) : false}
-      onToggleComplete={() => {
-        if (!deckCardId) return;
-        // Round 33: THE COMPLETION SHARE CARD opens only on the
-        // incomplete -> complete transition, never on un-completing --
-        // checked before the toggle itself flips it.
+      onMarkComplete={() => {
         const card = DECK_CARDS.find((c) => c.id === deckCardId);
-        const wasComplete = isDeckCardComplete(deckCardId);
-        toggleDeckCardComplete(deckCardId);
-        if (card && !wasComplete) openCompletionShareCard({ kind: 'deck', card, date: new Date() });
+        if (card && markComplete(card.id)) openCompletionShareCard({ kind: 'deck', card, date: new Date() });
       }}
       locked={!fullContentAccess}
     />

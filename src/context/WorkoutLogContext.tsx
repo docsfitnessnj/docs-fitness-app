@@ -4,6 +4,7 @@ import { formatKettlebellKg } from '../lib/kettlebellDisplay';
 import { getDraft, LogDraft } from '../lib/logDrafts';
 import { ViewableMedia } from '../lib/media';
 import { AttemptRow, useAttempts, WorkoutFields } from '../lib/useAttempts';
+import { workoutWeek } from '../lib/workoutWeek';
 
 export type WorkoutLog = {
   rounds: string;
@@ -23,6 +24,9 @@ export type Attempt = {
   // The weekday slot ('mon') or the deck card's id ('A-spade').
   key: string;
   completedAt: number;
+  // The Monday of the week it belongs to: the workout's own week for a weekly
+  // workout, the week it was done for a card.
+  week: number;
   log: WorkoutLog;
   // Exactly as saved; never recomputed here.
   isPb: boolean;
@@ -43,6 +47,7 @@ export function rowToAttempt(row: AttemptRow): Attempt {
     id: row.id,
     key: row.key,
     completedAt: new Date(row.completed_at).getTime(),
+    week: workoutWeek(row),
     log: {
       rounds: row.rounds,
       reps: row.reps ?? '',
@@ -63,10 +68,12 @@ const sameTitle = (a: string, b: string) => a.trim().toLowerCase() === b.trim().
 export const isSameWorkout = (w: CompletedWorkout, dayKey: string, title: string) =>
   title.trim() ? sameTitle(w.workoutTitle, title) : w.dayKey === dayKey;
 
-// Whether a log belongs to this very day's workout, not one from another week.
-export const isSameOccurrence = (w: CompletedWorkout, title: string, dateLabel: string, timestamp: number) =>
-  sameTitle(w.workoutTitle, title) &&
-  (w.dateLabel === dateLabel || getWeekStart(new Date(w.timestamp)).getTime() === getWeekStart(new Date(timestamp)).getTime());
+// A weekday slot comes round every week, so a weekly workout is known by its
+// slot and its week together. Several attempts can share one.
+const occurrence = (dayKey: string, week: number) => `${dayKey}:${week}`;
+
+export const isSameOccurrence = (w: CompletedWorkout, dayKey: string, date: Date) =>
+  w.dayKey === dayKey && w.week === getWeekStart(date).getTime();
 
 // CHECKPOINT 7, item 12 -- "Deck and WOD results: show whatever was
 // logged (rounds, time, bells), each only if present, with no stray dots
@@ -143,16 +150,16 @@ export function splitResultsLine(line: string): { label: string; value: string }
 type WorkoutLogContextValue = {
   loading: boolean;
   error: string | null;
-  // Done means at least one attempt.
-  isCompleted: (dayKey: string) => boolean;
-  // MARK COMPLETE. Returns true when it recorded a new attempt, false when it
-  // took back the one already there for this day's workout.
-  toggleCompleted: (dayKey: string, workoutTitle: string, dateLabel: string, timestamp: number) => boolean;
+  // Done means at least one attempt in the same week as `date`.
+  isCompleted: (dayKey: string, date: Date) => boolean;
+  // MARK COMPLETE. Returns true when it recorded a new attempt. It never
+  // removes one: that only happens from My Completed Workouts.
+  markCompleted: (dayKey: string, workoutTitle: string, dateLabel: string, date: Date) => boolean;
   // Every attempt, newest first.
   completedWorkouts: CompletedWorkout[];
-  // How many different workout days have been done. Badges and totals read
-  // this, so doing the same one again never counts twice.
-  completedDayCount: number;
+  // Weekly workouts done, each counted once per week it was done. Badges and
+  // totals read this, so doing one again in the same week never counts twice.
+  weeklyWorkoutCount: number;
   saveAttempt: (dayKey: string, log: LogDraft, workout: WorkoutFields) => Promise<Attempt>;
   updateAttempt: (id: string, log: LogDraft, markEdited: boolean) => Promise<Attempt>;
   deleteAttempt: (id: string) => void;
@@ -181,29 +188,23 @@ export function WorkoutLogProvider({ children }: { children: React.ReactNode }) 
         timestamp: row.workout_timestamp ?? 0,
       })
     );
-    const doneDays = new Set(completedWorkouts.map((w) => w.dayKey));
+    const done = new Set(completedWorkouts.map((w) => occurrence(w.dayKey, w.week)));
+    const isCompleted = (dayKey: string, date: Date) => done.has(occurrence(dayKey, getWeekStart(date).getTime()));
     return {
       loading,
       error,
-      isCompleted: (dayKey) => doneDays.has(dayKey),
-      toggleCompleted: (dayKey, workoutTitle, dateLabel, timestamp) => {
-        if (!user) return false;
-        // Only ever takes back this day's own workout. An older week's log in
-        // the same weekday slot is history and is left alone.
-        const mine = completedWorkouts.find((w) => w.dayKey === dayKey && isSameOccurrence(w, workoutTitle, dateLabel, timestamp));
-        if (mine) {
-          remove(mine.id);
-          return false;
-        }
+      isCompleted,
+      markCompleted: (dayKey, workoutTitle, dateLabel, date) => {
+        if (!user || isCompleted(dayKey, date)) return false;
         create(dayKey, getDraft('wod', dayKey) ?? { notes: '', media: null }, {
           workout_title: workoutTitle,
           date_label: dateLabel,
-          workout_timestamp: timestamp,
+          workout_timestamp: date.getTime(),
         }).catch((e: Error) => setWriteError(e.message));
         return true;
       },
       completedWorkouts,
-      completedDayCount: doneDays.size,
+      weeklyWorkoutCount: done.size,
       saveAttempt: async (dayKey, log, workout) => rowToAttempt(await create(dayKey, log, workout)),
       updateAttempt: async (id, log, markEdited) => rowToAttempt(await update(id, log, markEdited)),
       deleteAttempt: remove,

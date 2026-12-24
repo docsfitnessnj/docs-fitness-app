@@ -15,6 +15,7 @@ import { DECK_CARDS, deckCardLabel } from '../data/deckCards';
 import { hasAnyChallengeResult } from '../lib/challengeResultsLine';
 import { formatHistoryDate } from '../lib/historyDateFormat';
 import { useRowsToDraw } from '../lib/afterPaint';
+import { formatWeek } from '../lib/workoutWeek';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -34,6 +35,8 @@ type Group = {
 type Row = {
   key: string;
   timestamp: number;
+  // The Monday it belongs to. COWs do not show one.
+  week?: number;
   title: string;
   // Only set where a workout can have several attempts.
   log?: Attempt['log'];
@@ -81,7 +84,14 @@ function groupRows(rows: Row[], keyOf: (row: Row) => string): Group[] {
 function DateLine({ row }: { row: Row }) {
   return (
     <View style={styles.cardTopRow}>
-      <Text style={styles.date}>{formatHistoryDate(row.timestamp)}</Text>
+      <View style={styles.dates}>
+        <Text style={styles.date}>{formatHistoryDate(row.timestamp)}</Text>
+        {row.week != null && (
+          <Text style={styles.week} testID={`my-workout-week-${row.source.id}`}>
+            {formatWeek(row.week)}
+          </Text>
+        )}
+      </View>
       <View style={styles.cardTopRowRight}>
         {row.isPb && (
           <View style={styles.pbTag} testID={`my-workout-pb-${row.key}`}>
@@ -169,7 +179,7 @@ function GroupList({ groups, onOpen }: { groups: Group[]; onOpen: (attemptId: st
 }
 
 export function MyWorkoutsScreen({ visible, onClose }: Props) {
-  const { completedWorkouts, deleteAttempt: deleteWod, error: wodError } = useWorkoutLog();
+  const { completedWorkouts, weeklyWorkoutCount, deleteAttempt: deleteWod, error: wodError } = useWorkoutLog();
   const { attempts: deckAttempts, deleteAttempt: deleteDeckAttempt, error: deckError } = useDeckProgress();
   const { entries: challengeEntries, deleteEntry: deleteChallengeEntry, error: challengeError } = useChallenge();
   const displayName = useDisplayName();
@@ -194,6 +204,7 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
   const attemptRow = (kind: 'wod' | 'deck', attempt: Attempt, title: string, onRemove: () => void): Row => ({
     key: `${kind}-${attempt.key}`,
     timestamp: attempt.completedAt,
+    week: attempt.week,
     title,
     log: attempt.log,
     hasResults: hasLoggedResults(attempt.log),
@@ -243,6 +254,13 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
     COW: cowRows.map((r) => ({ key: r.key, title: r.title, rows: [r] })),
     DECK: groupRows(deckRows, (r) => r.key),
   };
+  // WODs count once per week they were done, the same as every other total.
+  // Two names logged in one slot in one week are still two workouts here.
+  const counts: Record<SectionKind, number> = {
+    WOD: Math.max(weeklyWorkoutCount, sections.WOD.length),
+    COW: sections.COW.length,
+    DECK: sections.DECK.length,
+  };
   const panelSource = [...wodRows, ...cowRows, ...deckRows].find((r) => r.source.id === panelId)?.source ?? null;
 
   return (
@@ -264,7 +282,7 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
                 testID={`my-workouts-section-${sectionKey}`}
               >
                 <Text style={styles.sectionHeaderText}>
-                  {SECTION_LABELS[kind]} · {groups.length}
+                  {SECTION_LABELS[kind]} · {counts[kind]}
                 </Text>
                 <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
               </AppPressable>
@@ -343,6 +361,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  dates: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 1,
+    gap: 8,
+  },
+  week: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 11,
+    letterSpacing: 0.8,
   },
   date: {
     color: colors.green,

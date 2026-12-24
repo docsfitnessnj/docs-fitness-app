@@ -184,7 +184,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
   const { user, authReady } = useAuth();
   const displayName = useDisplayName();
   const { isAdmin: realAdmin } = useProfile();
-  const { completedWorkouts, completedDayCount } = useWorkoutLog();
+  const { completedWorkouts, isCompleted, weeklyWorkoutCount } = useWorkoutLog();
   const { completedCount: deckCompletedCount } = useDeckProgress();
   const { posts, addTextPost } = useCommunity();
   const { fullContentAccess } = useMembership();
@@ -273,8 +273,9 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     saveJSON(RECAP_STORAGE_KEY, lastRecapMonthKey);
   }, [lastRecapMonthKey]);
 
-  // Different workouts done, never attempts: repeating one adds nothing here.
-  const totalWorkoutsLogged = completedDayCount + deckCompletedCount;
+  // Each weekly workout once per week it was done, and each card once ever.
+  // A second attempt in the same week adds nothing here.
+  const totalWorkoutsLogged = weeklyWorkoutCount + deckCompletedCount;
   const weekPeriodKey = currentWeekPeriodKey();
   // SPEED ROUND: badges only care how many workouts this member posted this
   // week, so only that number (not the whole feed) makes them work it all out
@@ -308,7 +309,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     }
 
     const weekdayKeys = onFireWeekdayKeys(scheduledCurrentWeek);
-    const onFireCount = weekdayKeys.filter((key) => completedWorkouts.some((w) => w.dayKey === key)).length;
+    const onFireCount = weekdayKeys.filter((key) => isCompleted(key, new Date())).length;
     const onFireEarnedNow = weekdayKeys.length > 0 && onFireCount >= weekdayKeys.length;
     const hasOnFireThisWeek = grants.some(
       (g) => g.user_id === user.id && g.badge_id === 'on_fire' && g.period_key === weekPeriodKey
@@ -390,8 +391,15 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     const cowChampEarnedAt = cowChampEarned ? new Date(myCowChampGrants[0].granted_at).getTime() : null;
 
     const weekdayKeys = onFireWeekdayKeys(scheduledCurrentWeek);
-    const onFireCount = weekdayKeys.filter((key) => completedWorkouts.some((w) => w.dayKey === key)).length;
-    const onFireProgress = { count: onFireCount, target: weekdayKeys.length, earned: onFireCount >= weekdayKeys.length };
+    const onFireCount = weekdayKeys.filter((key) => isCompleted(key, new Date())).length;
+    // Once granted it is kept until Monday, which is also what every other
+    // member sees.
+    const onFireGranted = grants.some((g) => g.user_id === user?.id && g.badge_id === 'on_fire' && g.period_key === weekPeriodKey);
+    const onFireProgress = {
+      count: onFireGranted ? weekdayKeys.length : onFireCount,
+      target: weekdayKeys.length,
+      earned: onFireGranted || onFireCount >= weekdayKeys.length,
+    };
 
     const regularCount = regularPostCount;
     const regularProgress = { count: regularCount, target: REGULAR_TARGET, earned: regularCount >= REGULAR_TARGET };

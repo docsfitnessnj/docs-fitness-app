@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
 import { JoinBoathouseLock } from './JoinBoathouseLock';
+import { DoThisOneAgain } from './DoThisOneAgain';
 import { DeckVideoWatchLine } from './DeckVideoWatchLine';
 import { LogResultsModal } from './LogResultsModal';
 import { MovementLookupList } from './movement/MovementLookupList';
@@ -14,7 +15,7 @@ type Props = {
   card: DeckCardData | null;
   onClose: () => void;
   isComplete: boolean;
-  onToggleComplete: () => void;
+  onMarkComplete: () => void;
   // Round 30: every door that can open this modal (Movement Vault's own
   // APPEARS IN -- gated to not even reach here anymore, see
   // MovementVaultScreen.tsx -- and Search's DECK CARDS result, which still
@@ -29,13 +30,13 @@ type Props = {
   locked?: boolean;
 };
 
-export function DeckCardDetailModal({ card, onClose, isComplete, onToggleComplete, locked = false }: Props) {
+export function DeckCardDetailModal({ card, onClose, isComplete, onMarkComplete, locked = false }: Props) {
   // Round 44 — a real Log Results form for deck cards, for the first time
   // (this used to be MARK-COMPLETE-only, no results logging at all; see
   // AGENTS.md's Round 44 writeup). Reuses the exact same LogResultsModal
   // the WOD path already has, bound to deck_completions via its own
   // `logSource="deck"` prop.
-  const [logOpen, setLogOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState<false | 'log' | 'again'>(false);
 
   if (!card) return null;
 
@@ -99,22 +100,22 @@ export function DeckCardDetailModal({ card, onClose, isComplete, onToggleComplet
 
             {card.note ? <Text style={styles.note}>"{card.note}"</Text> : null}
 
-            <Pressable
-              style={[styles.completeButton, isComplete && styles.completeButtonDone]}
-              onPress={onToggleComplete}
-              testID="deck-card-complete-toggle"
-            >
-              <Ionicons
-                name={isComplete ? 'checkmark-circle' : 'checkmark-circle-outline'}
-                size={18}
-                color={isComplete ? colors.white : colors.green}
-              />
-              <Text style={[styles.completeButtonText, isComplete && styles.completeButtonTextDone]}>
-                {isComplete ? 'COMPLETED' : 'MARK COMPLETE'}
-              </Text>
-            </Pressable>
+            {isComplete ? (
+              <>
+                <View style={[styles.completeButton, styles.completeButtonDone]} testID="deck-card-complete-toggle">
+                  <Ionicons name="checkmark-circle" size={18} color={colors.white} />
+                  <Text style={[styles.completeButtonText, styles.completeButtonTextDone]}>COMPLETED</Text>
+                </View>
+                <DoThisOneAgain onPress={() => setLogOpen('again')} />
+              </>
+            ) : (
+              <Pressable style={styles.completeButton} onPress={onMarkComplete} testID="deck-card-complete-toggle">
+                <Ionicons name="checkmark-circle-outline" size={18} color={colors.green} />
+                <Text style={styles.completeButtonText}>MARK COMPLETE</Text>
+              </Pressable>
+            )}
 
-            <Pressable style={styles.logResultsButton} onPress={() => setLogOpen(true)} testID="deck-card-log-results">
+            <Pressable style={styles.logResultsButton} onPress={() => setLogOpen('log')} testID="deck-card-log-results">
               <Ionicons name="create-outline" size={16} color={colors.textMuted} />
               <Text style={styles.logResultsButtonText}>LOG RESULTS</Text>
             </Pressable>
@@ -132,7 +133,8 @@ export function DeckCardDetailModal({ card, onClose, isComplete, onToggleComplet
       </Pressable>
 
       <LogResultsModal
-        visible={logOpen}
+        visible={!!logOpen}
+        again={logOpen === 'again'}
         onClose={() => setLogOpen(false)}
         logSource="deck"
         dayKey={card.id}

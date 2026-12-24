@@ -47,8 +47,9 @@ type DeckProgressContextValue = {
   loading: boolean;
   error: string | null;
   isComplete: (id: string) => boolean;
-  // MARK COMPLETE. On a completed card it takes back the latest attempt only.
-  toggleComplete: (id: string) => void;
+  // MARK COMPLETE. Returns true when it recorded a new attempt. It never
+  // removes one: that only happens from My Completed Workouts.
+  markComplete: (id: string) => boolean;
   completedCount: number;
   totalCount: number;
   pickRandomUncompleted: () => string | null;
@@ -131,10 +132,10 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
       loading,
       error,
       isComplete: (id) => !!completed[id],
-      toggleComplete: (id) => {
-        const latest = rows.find((r) => r.key === id);
-        if (latest) remove(latest.id);
-        else create(id, getDraft('deck', id) ?? { notes: '', media: null }).catch((e: Error) => setWriteError(e.message));
+      markComplete: (id) => {
+        if (!user || completed[id]) return false;
+        create(id, getDraft('deck', id) ?? { notes: '', media: null }).catch((e: Error) => setWriteError(e.message));
+        return true;
       },
       attempts: rows.map(rowToAttempt),
       saveAttempt: async (cardId, log) => rowToAttempt(await create(cardId, log)),

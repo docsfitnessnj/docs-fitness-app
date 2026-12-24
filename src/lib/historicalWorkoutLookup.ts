@@ -16,7 +16,7 @@
 import { ContentWorkout } from '../context/ContentLibraryContext';
 import { CurrentChallenge } from '../context/ChallengeContext';
 import { ScheduledWeek } from '../context/ScheduledContentContext';
-import { getWeekStart, isSameDay, STEADY_STATE_SATURDAY_KEY, WEEKDAY_WODS } from '../data/content';
+import { isSameDay, STEADY_STATE_SATURDAY_KEY, WEEKDAY_KEYS, WEEKDAY_WODS, WeekdayKey } from '../data/content';
 
 export type HistoricalWod = {
   format?: string;
@@ -26,30 +26,23 @@ export type HistoricalWod = {
   numberedList?: boolean | null;
 };
 
-// A WOD completion's own `dayKey` ('mon'/'tue'/'thu'/'fri', or the Saturday
-// key) plus its own `timestamp` (the real calendar date of the workout
-// itself, not when it was marked complete -- see WorkoutLogContext's
-// toggleCompleted) together pin down EXACTLY which real week/day this was,
-// so matching by date is unambiguous even when Doc has reused the same
-// workout name across several different weeks with different real content
-// each time. Title matching is kept only as a last-resort fallback, for a
-// completion whose own date can't be matched against either live content
-// source at all (the week was since removed, or this predates both
-// systems).
+// A completion's weekday slot and its own week together say exactly which
+// day's workout it was, even when Doc has reused a name. The title is only a
+// last resort, for a week neither content source still has.
 export function findHistoricalWod(
   dayKey: string,
-  timestamp: number,
+  week: number,
   title: string,
   scheduledWeeks: ScheduledWeek[],
   contentWorkouts: ContentWorkout[]
 ): HistoricalWod | null {
-  const completedDate = new Date(timestamp);
-  const weekMonday = getWeekStart(completedDate).getTime();
   const isSaturday = dayKey === STEADY_STATE_SATURDAY_KEY;
+  const workoutDate = new Date(week);
+  workoutDate.setDate(workoutDate.getDate() + (isSaturday ? 5 : Math.max(0, WEEKDAY_KEYS.indexOf(dayKey as WeekdayKey))));
 
   if (!isSaturday) {
-    const week = scheduledWeeks.find((w) => w.weekStartDate === weekMonday);
-    const scheduledWod = week?.wods.find((w) => w.dayOfWeek === dayKey);
+    const scheduled = scheduledWeeks.find((w) => w.weekStartDate === week);
+    const scheduledWod = scheduled?.wods.find((w) => w.dayOfWeek === dayKey);
     if (scheduledWod) {
       return {
         format: scheduledWod.format,
@@ -62,7 +55,7 @@ export function findHistoricalWod(
   }
 
   const localType = isSaturday ? 'steady_state' : 'wod';
-  const localByDate = contentWorkouts.find((w) => w.type === localType && isSameDay(new Date(w.releaseAt), completedDate));
+  const localByDate = contentWorkouts.find((w) => w.type === localType && isSameDay(new Date(w.releaseAt), workoutDate));
   if (localByDate) {
     return {
       format: localByDate.format,

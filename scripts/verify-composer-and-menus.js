@@ -42,7 +42,7 @@ const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
 const eq = (url, key) => (url.searchParams.get(key) || '').replace(/^eq\./, '') || null;
 
 function createBackend() {
-  return { doc_messages: [], doc_message_cheers: [], group_chat_messages: [], group_chat_cheers: [], posts: [], notifications: [], inserts: [], wod_completions: [], deck_completions: [], challenge_entries: [], uploads: [], logWrites: [], oneLogPerWorkout: false };
+  return { doc_messages: [], doc_message_cheers: [], group_chat_messages: [], group_chat_cheers: [], posts: [], notifications: [], inserts: [], wod_completions: [], deck_completions: [], challenge_entries: [], uploads: [], logWrites: [], badge_grants: [], oneLogPerWorkout: false };
 }
 
 // The same rule migration_062 applies on insert: picked ids are the whole
@@ -97,13 +97,17 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
     if (table === 'profiles') {
       const id = eq(url, 'id') || userId;
       if (url.searchParams.get('select') === 'id,display_name,avatar_url' && !eq(url, 'id')) {
-        return json(route, Object.keys(NAMES).map((k) => ({ id: k, display_name: NAMES[k], avatar_url: null })));
+        return json(route, [...Object.entries(NAMES), ...(db.extraMembers || [])].map(([k, name]) => ({ id: k, display_name: name, avatar_url: null })));
       }
       return json(route, [{
         id, display_name: NAMES[id] || 'Test Member', instagram_handle: '', favorite_quote: '', avatar_url: null,
         how_train: 'boathouse', is_admin: id === DOC, show_tomorrows_workout: true,
         tour_completed_at: ago(43200), group_chat_muted: false,
       }]);
+    }
+    if (table === 'badge_grants') {
+      if (method === 'POST') db.badge_grants.push(...[].concat(body).map((g) => ({ granted_at: ago(0), profiles: { display_name: NAMES[userId] }, ...g })));
+      return json(route, method === 'GET' ? db.badge_grants : []);
     }
     if (table === 'stories_feed') return json(route, db.stories_feed || []);
     if (table === 'subscriptions') {
@@ -258,7 +262,8 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
   await page.addInitScript(({ ref, u }) => {
     localStorage.setItem(`sb-${ref}-auth-token`, JSON.stringify({
       access_token: 't', token_type: 'bearer', expires_in: 3600,
-      expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'r', user: u,
+      // Long, so a check can move the clock forward and stay signed in.
+      expires_at: Math.floor(Date.now() / 1000) + 90 * 86400, refresh_token: 'r', user: u,
     }));
   }, { ref: PROJECT_REF, u: user });
   if (beforeLoad) await beforeLoad(page, json);
@@ -533,7 +538,40 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : 'tuneup14');
+const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(week|again|search)/.test(name) ? 'tuneup18' : 'tuneup14');
+
+// Mondays at local midnight, `n` weeks from the one the test clock starts in.
+const TEST_MONDAY = '2026-12-28T09:00:00';
+const weekday = (n, offset = 0) => {
+  const d = new Date(TEST_MONDAY);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + n * 7 + offset);
+  return d;
+};
+const LABEL = (d) => new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(d);
+const wodRow = (id, day_key, day, over = {}) => ({
+  id, user_id: MEMBER, day_key, workout_title: `Workout ${day_key}`, date_label: LABEL(day), workout_timestamp: day.getTime(),
+  rounds: '', reps: null, time_taken: '', kettlebell_kg: null, notes: '', media_url: null, media_type: null, is_pb: false, edited_at: null,
+  completed_at: new Date(day.getTime() + 10 * 3600000).toISOString(), ...over,
+});
+const deckRow = (id, card_id, day, over = {}) => {
+  const { day_key, workout_title, date_label, workout_timestamp, ...row } = wodRow(id, '', day, over);
+  return { ...row, card_id };
+};
+const startClock = (at) => (page) => page.clock.install({ time: new Date(at) });
+const menuNumber = async (page) => {
+  await page.getByTestId('open-sidebar').click();
+  const text = await page.getByTestId('sidebar-workouts').innerText();
+  await page.getByTestId('close-sidebar').click();
+  await page.waitForTimeout(300);
+  return Number((text.match(/\d+/) || [0])[0]);
+};
+const CHECKS = ['mon', 'tue', 'thu', 'fri'];
+const checksShown = async (page) => {
+  const shown = [];
+  for (const key of CHECKS) if (await page.getByTestId(`this-week-row-${key}-check`).filter({ visible: true }).count()) shown.push(key);
+  return shown.join();
+};
 
 async function run(browser, record, { base, screenshotDir = null, filter = '' }) {
   const shot = (page, name) => screenshotDir && page.screenshot({ path: path.join(screenshotDir, `${roundOf(name)}-${name}.png`) });
@@ -1211,7 +1249,8 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
             twoRows: afterSecond.length === 2 && afterSecond[1].notes === 'Beat it. Used the 24 the whole way.',
             firstUntouched: JSON.stringify(afterSecond[0]) === first,
             newNameOnlyWhenNeeded: oldLimit ? afterSecond[1][slot] === `${afterSecond[0][slot]}#${afterSecond[1].id}` : afterSecond[1][slot] === afterSecond[0][slot],
-            menuCountSame: countBefore === countAfter && /1/.test(countBefore),
+            // The same workout in a new week counts again; the same card never does.
+            menuCount: /\b1\b/.test(countBefore) && (kind === 'workout' ? /\b2\b/ : /\b1\b/).test(countAfter),
             oneGroupTwoAttempts: groups === 1 && attemptText.length === 2 && attemptText[0].includes('Beat it') && attemptText[1].includes('Two 16kg'),
             editShowsOwn,
             panelFollows,
@@ -1263,6 +1302,201 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         };
       });
     }
+
+    check(`week-reset-${size}`, 'a new week starts with nothing done, one logged workout marks only that week, COMPLETED never deletes, and each week counts once', async (open) => {
+      const db = createBackend();
+      // Last week in full: one placed by its workout day, one only by its
+      // written date, one only by when it was logged, one logged the day after.
+      db.wod_completions = [
+        wodRow('a', 'mon', weekday(-1)),
+        wodRow('b', 'tue', weekday(-1, 1), { workout_timestamp: 0, completed_at: weekday(0, 0).toISOString() }),
+        wodRow('c', 'thu', weekday(-1, 3), { workout_timestamp: 0, date_label: '' }),
+        wodRow('d', 'fri', weekday(-1, 4), { completed_at: new Date(weekday(0).getTime() + 3600000).toISOString() }),
+      ];
+      const before = JSON.stringify(db.wod_completions);
+      const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      const menuBefore = await menuNumber(page);
+      const noFireYet = !db.badge_grants.some((g) => g.badge_id === 'on_fire');
+      await page.getByRole('tab', { name: /YOUR WORKOUTS/ }).click();
+      await page.getByTestId('this-week-row-mon').filter({ visible: true }).waitFor();
+      await page.waitForTimeout(500);
+      const freshWeek = await checksShown(page);
+      await shot(page, `week-fresh-${size}`);
+      await page.getByTestId('this-week-row-mon').filter({ visible: true }).click();
+      const complete = page.getByTestId('complete-circle').filter({ visible: true });
+      await complete.scrollIntoViewIfNeeded();
+      const startsOpen = (await complete.innerText()).trim() === 'MARK COMPLETE' && (await page.getByTestId('do-this-one-again').count()) === 0;
+      await complete.click();
+      await page.waitForTimeout(700);
+      await page.getByTestId('completion-share-card-close').click().catch(() => {});
+      await page.waitForTimeout(500);
+      const isDone = (await complete.innerText()).includes('COMPLETED');
+      for (let i = 0; i < 3; i++) await complete.click({ force: true });
+      await page.waitForTimeout(500);
+      const stillDone = (await complete.innerText()).includes('COMPLETED') && !(await page.getByTestId('undo-toast').isVisible().catch(() => false));
+      await page.getByTestId('do-this-one-again').scrollIntoViewIfNeeded();
+      await shot(page, `week-completed-${size}`);
+      await page.getByTestId('do-this-one-again').click();
+      await page.locator('#log-results-notes-input').waitFor();
+      await page.waitForTimeout(500);
+      const last = await page.getByTestId('log-results-last-time').innerText();
+      await shot(page, `week-last-time-no-notes-${size}`);
+      await page.locator('#log-results-notes-input').fill('Second go this week');
+      await page.getByTestId('save-results').click();
+      await page.waitForTimeout(700);
+      await page.getByTestId('close-log-results').click();
+      await page.waitForTimeout(400);
+      await page.getByTestId('docs-cows-back').click();
+      await page.waitForTimeout(300);
+      const menuAfter = await menuNumber(page);
+      await openMyWorkouts(page, 'workout');
+      const history = await page.getByTestId('my-workouts-screen').innerText();
+      await shot(page, `week-history-${size}`);
+      const monday = db.wod_completions.slice(4);
+      return {
+        oldRowsUntouched: JSON.stringify(db.wod_completions.slice(0, 4)) === before,
+        neverDeleted: db.logWrites.every((w) => w.method === 'POST'),
+        freshWeek: freshWeek === '',
+        noFireYet,
+        startsOpen,
+        isDone,
+        stillDone,
+        lastTime: last.includes('MON, DEC 28, 2026') && last.includes('WEEK OF DEC 28') && last.includes('No notes'),
+        twoNewRows: monday.length === 2 && monday.every((r) => r.day_key === 'mon' && r.workout_timestamp === weekday(0).getTime()) && monday[0].notes === '' && monday[1].notes === 'Second go this week',
+        menuCounts: menuBefore === 4 && menuAfter === 5,
+        weeksShown: history.includes('WEEK OF DEC 28') && history.includes('WEEK OF DEC 21') && history.includes('WODS · 5'),
+        _: { freshWeek, last, menuBefore, menuAfter, history },
+      };
+    });
+
+    check(`week-every-week-counts-${size}`, 'fifty Mondays count fifty times, a second go in one week does not, and one hundred workouts earn HUNDRED DOWN', async (open) => {
+      const db = createBackend();
+      for (let n = 1; n <= 50; n++) {
+        db.wod_completions.push(wodRow(`m${n}`, 'mon', weekday(-n)));
+        if (n <= 48) db.wod_completions.push(wodRow(`t${n}`, 'tue', weekday(-n, 1)));
+      }
+      db.wod_completions.push(wodRow('again', 'mon', weekday(-1), { completed_at: weekday(-1, 2).toISOString() }));
+      db.deck_completions = [deckRow('x', 'A-spade', weekday(-3)), deckRow('y', 'A-spade', weekday(-2)), deckRow('z', '2-spade', weekday(-1))];
+      const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      await page.waitForTimeout(500);
+      const count = await menuNumber(page);
+      const granted = db.badge_grants.map((g) => g.badge_id).sort().join();
+      return { count: count === 100, badges: granted === 'day_one_doug,hundred_down', _: { count, granted } };
+    });
+
+    check(`week-on-fire-${size}`, 'ON FIRE needs four in this same week, and one already given this week is kept until Monday', async (open) => {
+      const trophy = async (page) => {
+        await page.getByTestId('open-sidebar').click();
+        await page.getByTestId('sidebar-trophy-case').click();
+        await page.getByTestId('trophy-case-badge-on_fire').waitFor();
+        return page.getByTestId('trophy-case-badge-on_fire').innerText();
+      };
+      const spread = createBackend();
+      spread.wod_completions = ['mon', 'tue', 'wed', 'thu', 'fri'].map((k, i) => wodRow(k, k, weekday(i === 0 ? 0 : -i, i)));
+      const kept = createBackend();
+      kept.wod_completions = spread.wod_completions;
+      kept.badge_grants = [{ user_id: MEMBER, badge_id: 'on_fire', period_key: String(weekday(0).getTime()), granted_at: weekday(0).toISOString(), profiles: { display_name: 'Test Member' } }];
+      const full = createBackend();
+      full.wod_completions = ['mon', 'tue', 'wed', 'thu', 'fri'].map((k, i) => wodRow(k, k, weekday(0, i)));
+      const clock = startClock('2027-01-01T18:00:00');
+      const [a, b, c] = await Promise.all([spread, kept, full].map((db) => open(db, MEMBER, viewport, clock).then(trophy)));
+      return {
+        spreadIsOne: /1 of 5/.test(a) && !spread.badge_grants.some((g) => g.badge_id === 'on_fire'),
+        keptStays: /5 of 5/.test(b),
+        fullEarns: /5 of 5/.test(c) && full.badge_grants.some((g) => g.badge_id === 'on_fire'),
+        _: { a, b, c },
+      };
+    });
+
+    check(`again-deck-${size}`, 'a done card says COMPLETED, tapping it deletes nothing, and DO THIS ONE AGAIN adds a second attempt', async (open) => {
+      const db = createBackend();
+      db.deck_completions = [deckRow('first', 'A-spade', weekday(-2))];
+      const before = JSON.stringify(db.deck_completions[0]);
+      const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      const menuBefore = await menuNumber(page);
+      await openDeckLog(page);
+      await page.getByTestId('close-log-results').click();
+      await page.waitForTimeout(400);
+      const status = page.getByTestId('deck-card-complete-toggle');
+      await status.scrollIntoViewIfNeeded();
+      const says = (await status.innerText()).trim();
+      for (let i = 0; i < 3; i++) await status.click({ force: true });
+      await page.waitForTimeout(400);
+      const nothingWritten = db.logWrites.length === 0 && (await status.innerText()).trim().endsWith('COMPLETED');
+      const [top, under] = [await status.boundingBox(), await page.getByTestId('do-this-one-again').boundingBox()];
+      await shot(page, `again-deck-card-${size}`);
+      await page.getByTestId('do-this-one-again').click();
+      await page.locator('#log-results-notes-input').waitFor();
+      await page.waitForTimeout(500);
+      const last = await page.getByTestId('log-results-last-time').innerText();
+      await shot(page, `again-deck-last-time-${size}`);
+      await page.locator('#log-results-notes-input').fill('Went up to the 24');
+      await page.getByTestId('save-results').click();
+      await page.waitForTimeout(700);
+      await page.getByTestId('close-log-results').click();
+      await page.getByTestId('deck-card-close').last().click();
+      await page.waitForTimeout(400);
+      const menuAfter = await menuNumber(page);
+      await openMyWorkouts(page, 'deck');
+      const attempts = await page.locator('[data-testid^="my-workout-attempt-"]').allInnerTexts();
+      await shot(page, `again-deck-history-${size}`);
+      await page.locator('[data-testid^="my-workout-attempt-"]').first().click();
+      await page.waitForTimeout(500);
+      const panelWeek = await page.getByTestId('detail-panel-week').innerText();
+      return {
+        says: says.endsWith('COMPLETED'),
+        nothingWritten,
+        directlyUnder: under.y > top.y + top.height && under.y - top.y - top.height < 24 && under.width < top.width,
+        lastTime: last.includes('MON, DEC 14, 2026') && last.includes('WEEK OF DEC 14') && last.includes('No notes'),
+        firstUntouched: JSON.stringify(db.deck_completions[0]) === before,
+        twoRows: db.deck_completions.length === 2 && db.deck_completions[1].notes === 'Went up to the 24',
+        onlyAdded: db.logWrites.every((w) => w.method === 'POST'),
+        cardCountsOnce: menuBefore === 1 && menuAfter === 1,
+        twoAttempts: attempts.length === 2 && attempts[0].includes('WEEK OF DEC 28') && attempts[1].includes('WEEK OF DEC 14'),
+        panelWeek: panelWeek === 'WEEK OF DEC 28',
+        _: { last, attempts, menuBefore, menuAfter },
+      };
+    });
+
+    check(`search-starts-with-${size}`, 'titles, cards and posts match from their first letter only, names from the first or last name, each group in order', async (open) => {
+      const db = createBackend();
+      db.extraMembers = [['x1', 'AJ Holland'], ['x2', 'Charlie Dunn'], ['x3', 'Bo Oakley']];
+      db.deck_completions = ['A-spade', '3-club', '4-spade', '5-spade', 'Q-heart', '2-club', 'J-heart', '6-diamond', '3-heart', '9-heart'].map((c, i) => deckRow(c, c, weekday(-1 - i)));
+      db.posts = [['Odd Man Out · DEC 3, 2026', ''], ['Cold plunge club', ''], ['', 'Held on for ten rounds'], ['Morning crew', 'Check this out'], ['Big chimney climb', ''], ['', '“One more round” she said']].map(([title, body], i) => ({
+        id: `s${i}`, author_id: OTHER, kind: 'text', category: 'general', title, body, workout_title: null, workout_notes: null,
+        workout_results_line: null, is_pb: false, pinned: false, is_weekly_release: false, media_type: null, media_url: null, created_at: ago(i + 1), edited_at: null,
+        community_comments: [], community_reactions: [], profiles: { display_name: NAMES[OTHER], avatar_url: null },
+      }));
+      const page = await open(db, MEMBER, viewport);
+      await page.getByTestId('open-search').click();
+      const box = page.locator('#app-search-input');
+      const find = async (q) => {
+        await box.fill(q);
+        await page.waitForTimeout(400);
+        const text = await page.locator('[data-testid^="search-result-"]').allInnerTexts();
+        return text.map((t) => t.split('\n')[0].replace(/^\S+ · /, (m) => (/[♠♥♦♣]|JOKER/.test(m) ? '' : m)));
+      };
+      const found = {};
+      for (const q of ['o', 'c', 'h', 'a', 'man', 'holl', 'aj h']) {
+        found[q] = await find(q);
+        if (q.length === 1) await shot(page, `search-${q}-${size}`);
+      }
+      const ids = async (kind) => page.locator(`[data-testid^="search-result-${kind}-"]`).allInnerTexts();
+      await find('c');
+      const [deck, posts, people] = [await ids('deck'), await ids('post'), await ids('member')];
+      const inOrder = (list) => list.join() === [...list].sort((x, y) => x.localeCompare(y, 'en', { numeric: true })).join();
+      const starts = (list, q) => list.every((t) => t.replace(/^[^A-Za-z0-9]+/, '').toLowerCase().startsWith(q) || t.toLowerCase().split(' ').pop().startsWith(q));
+      return {
+        oFindsOddManOut: found.o.includes('Odd Man Out') && found.o.includes('“One more round” she said') && found.o.includes('Bo Oakley'),
+        manDoesNot: !found.man.some((t) => /Odd Man Out/.test(t)),
+        noIronGrip: !found.c.includes('IRON GRIP') && !found.c.some((t) => /chimney/.test(t)),
+        holland: ['a', 'h', 'holl', 'aj h'].every((q) => found[q].includes('AJ Holland')),
+        postFirstWords: found.h.includes('Held on for ten rounds') && found.c.includes('Check this out') && !found.c.includes('Morning crew'),
+        onlyBeginnings: starts(found.c, 'c') && starts(found.h, 'h'),
+        order: inOrder(deck.map((t) => t.split('\n')[0].split(' · ')[1])) && inOrder(posts) && inOrder(people) && deck.length >= 4,
+        _: found,
+      };
+    });
 
     check(`attempts-old-local-import-${size}`, 'logs still on the phone from before accounts are added as rows, never over one already saved, and never twice', async (open) => {
       const db = createBackend();

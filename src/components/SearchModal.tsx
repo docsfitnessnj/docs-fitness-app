@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { BackButton } from './BackButton';
 import { AppPressable } from './AppPressable';
@@ -17,7 +17,8 @@ import { navigateToTab } from '../lib/navigationRef';
 import { openPostDetail } from '../lib/postDetailModal';
 import { useFocusRing } from '../lib/useFocusRing';
 import { isCowDayFor, useReleasedWeek } from '../lib/weekendContent';
-import { matchesWordStart } from '../lib/wordStartMatch';
+import { loadMemberDirectory, useMemberDirectory } from '../lib/memberDirectory';
+import { alphabetically, nameStartsWithQuery, startsWithQuery } from '../lib/searchMatch';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -48,6 +49,8 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
   const { isComplete } = useDeckProgress();
   const { fullContentAccess } = useMembership();
   const { currentWeek: scheduledCurrentWeek } = useScheduledContent();
+  const members = useMemberDirectory();
+  useEffect(loadMemberDirectory, []);
 
   // Round 46: Wednesday no longer has a real WOD at all once a scheduled
   // week covers the current calendar week -- it's COW day now (see
@@ -69,22 +72,19 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
   const wednesdayIsCowDay = isCowDayFor(coveredWeek[2], scheduledCurrentWeek);
 
   const results = useMemo<Result[]>(() => {
-    const q = query.trim().toLowerCase();
+    const q = query.trim();
     if (!q) return [];
 
-    // Matching rule app-wide for this picker: the typed text must be a
-    // PREFIX of the result's own name or one of its words, never a
-    // mid-word substring -- see wordStartMatch.ts. A plain `.includes()`
-    // (what this used before) made a single common letter return almost
-    // everything with that letter anywhere in it.
+    // Everything matches from its very beginning only (see searchMatch.ts),
+    // and every group is in alphabetical order.
     // ACCESS ROUND: the workout NAME stays visible for a search result
     // regardless of tier (per this round's own "workout names stay
     // visible, content never shows" rule) -- but the subtitle is a real
     // piece of the workout's own content (its first movement), so it's
     // blanked for Dockside, same as every other surface this round locks.
     const wodResults: Result[] = WEEKDAY_WODS.filter(
-      (w) => (w.key !== 'wed' || !wednesdayIsCowDay) && (matchesWordStart(w.title, q) || w.moves.some((m) => matchesWordStart(m, q)))
-    ).map((w) => ({
+      (w) => (w.key !== 'wed' || !wednesdayIsCowDay) && startsWithQuery(w.title, q)
+    ).sort((a, b) => alphabetically(a.title, b.title)).map((w) => ({
       id: `wod-${w.key}`,
       section: 'WORKOUTS',
       title: w.title,
@@ -108,45 +108,34 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
     // the app (the shuffle/mystery mechanic); a search result naming one
     // would leak its identity and spoil the shuffle.
     const deckResults: Result[] = fullContentAccess
-      ? DECK_CARDS.filter((c) => isComplete(c.id) && (matchesWordStart(deckCardLabel(c), q) || matchesWordStart(c.title, q)))
-          .slice(0, 8)
+      ? DECK_CARDS.filter((c) => isComplete(c.id) && startsWithQuery(c.title, q))
+          .sort((a, b) => alphabetically(a.title, b.title))
           .map((c) => ({ id: `deck-${c.id}`, section: 'DECK CARDS', title: `${deckCardLabel(c)} · ${c.title}`, subtitle: c.format, cardId: c.id }))
       : [];
 
+    // A post is known by its title, or its first words when it has none. That
+    // is the line shown big, with whoever wrote it underneath.
     const communityResults: Result[] = posts
-      .filter(
-        (p) =>
-          matchesWordStart(p.author, q) ||
-          matchesWordStart(p.title, q) ||
-          matchesWordStart(p.text, q) ||
-          (p.meta?.workoutTitle ? matchesWordStart(p.meta.workoutTitle, q) : false)
-      )
-      .map((p) => ({
-        id: `post-${p.id}`,
-        section: 'COMMUNITY',
-        title: p.author,
-        subtitle: p.kind === 'wod' ? p.meta?.workoutTitle : p.title,
-        postId: p.id,
-      }));
+      .flatMap((p): Result[] => {
+        const match = [p.title, p.meta?.workoutTitle, p.text].find((t) => startsWithQuery(t, q));
+        return match ? [{ id: `post-${p.id}`, section: 'COMMUNITY', title: match.trim(), subtitle: p.author, postId: p.id }] : [];
+      })
+      .sort((a, b) => alphabetically(a.title, b.title));
 
-    // Members aren't a separate directory -- every post already carries its
-    // real author's id (Post.authorId, joined against `profiles` the member
-    // feed already relies on), so the distinct set of post authors matching
-    // the query IS the member index, with no extra lookup/table needed.
-    const seenMemberIds = new Set<string>();
-    const memberResults: Result[] = [];
-    for (const p of posts) {
-      if (seenMemberIds.has(p.authorId) || !matchesWordStart(p.author, q)) continue;
-      seenMemberIds.add(p.authorId);
-      memberResults.push({ id: `member-${p.authorId}`, section: 'MEMBERS', title: p.author, memberId: p.authorId });
-    }
+    // Everyone in the member list, plus anyone who has posted in case that
+    // list has not loaded.
+    const names = new Map([...posts.map((p): [string, string] => [p.authorId, p.author]), ...members.map((m): [string, string] => [m.id, m.name])]);
+    const memberResults: Result[] = [...names]
+      .filter(([, name]) => nameStartsWithQuery(name, q))
+      .map(([id, name]): Result => ({ id: `member-${id}`, section: 'MEMBERS', title: name, memberId: id }))
+      .sort((a, b) => alphabetically(a.title, b.title));
 
-    const movementResults: Result[] = MOVEMENTS.filter((m) => matchesWordStart(m.name, q))
-      .slice(0, 8)
-      .map((m) => ({ id: `movement-${m.id}`, section: 'MOVEMENTS', title: m.name, movementId: m.id }));
+    const movementResults: Result[] = MOVEMENTS.filter((m) => startsWithQuery(m.name, q))
+      .map((m): Result => ({ id: `movement-${m.id}`, section: 'MOVEMENTS', title: m.name, movementId: m.id }))
+      .sort((a, b) => alphabetically(a.title, b.title));
 
     return [...wodResults, ...deckResults, ...communityResults, ...memberResults, ...movementResults];
-  }, [query, posts, isComplete, fullContentAccess, wednesdayIsCowDay]);
+  }, [query, posts, members, isComplete, fullContentAccess, wednesdayIsCowDay]);
 
   // Every result opens its exact destination, never just the tab it lives
   // in. Deck card / post / member / movement destinations are their own
@@ -233,8 +222,8 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
               <View key={section} style={styles.section}>
                 <Text style={styles.sectionLabel}>{section}</Text>
                 {sectionResults.map((r) => (
-                  <AppPressable key={r.id} style={styles.resultRow} onPress={() => handleSelect(r)}>
-                    <Text style={styles.resultTitle}>{r.title}</Text>
+                  <AppPressable key={r.id} style={styles.resultRow} onPress={() => handleSelect(r)} testID={`search-result-${r.id}`}>
+                    <Text style={styles.resultTitle} numberOfLines={2}>{r.title}</Text>
                     {'subtitle' in r && r.subtitle && <Text style={styles.resultSubtitle}>{r.subtitle}</Text>}
                   </AppPressable>
                 ))}
