@@ -550,7 +550,6 @@ export function DocThreadView({
             data={items}
             // SPEED ROUND: enough for one screen comes with the tap. Fewer
             // than that and the list drew itself twice before it settled.
-            initialNumToRender={14}
             maxToRenderPerBatch={6}
             updateCellsBatchingPeriod={150}
             renderItem={renderItem}
