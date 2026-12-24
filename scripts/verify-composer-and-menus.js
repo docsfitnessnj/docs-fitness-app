@@ -109,6 +109,7 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
       if (method === 'POST') db.badge_grants.push(...[].concat(body).map((g) => ({ granted_at: ago(0), profiles: { display_name: NAMES[userId] }, ...g })));
       return json(route, method === 'GET' ? db.badge_grants : []);
     }
+    if (table === 'class_sessions_with_availability') return json(route, db.classes || []);
     if (table === 'stories_feed') return json(route, db.stories_feed || []);
     if (table === 'subscriptions') {
       return json(route, [{ user_id: userId, plan: 'in_person_monthly', status: 'active', current_period_end: ago(-30000), trial_end: null, cancel_at_period_end: false, ...db.subscription }]);
@@ -496,10 +497,9 @@ async function dragList(page, testId) {
 
 // Opens LOG RESULTS on a plain weekday workout.
 async function openWorkoutLog(page) {
-  const ahead = [2, 1, 2, 1, 4, 3, 2][new Date().getDay()];
-  await page.getByTestId(`date-strip-cell-${ahead}`).first().click();
-  await page.getByTestId('wod-bar-toggle').click();
-  await page.getByTestId('day-panel-log').click();
+  await page.getByRole('tab', { name: 'YOUR WORKOUTS' }).click();
+  await page.getByTestId('this-week-row-mon').click();
+  await page.getByTestId('week-day-detail-log').click();
   await page.locator('#log-results-notes-input').waitFor();
   await page.waitForTimeout(500);
 }
@@ -539,7 +539,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^(calendar|tour|dots)/.test(name) ? 'uxround1' : 'tuneup14');
+const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^dots/.test(name) ? 'uxround1' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -549,6 +549,10 @@ const weekday = (n, offset = 0) => {
   d.setDate(d.getDate() + n * 7 + offset);
   return d;
 };
+const makePost = (id, minutesAgo, over) => ({
+  id, author_id: OTHER, kind: 'text', category: 'General', title: `Post ${id}`, body: 'Good morning crew', created_at: new Date(new Date(TEST_MONDAY) - minutesAgo * 60000).toISOString(),
+  pinned: false, edited_at: null, profiles: { display_name: NAMES[OTHER], avatar_url: null }, community_comments: [], community_reactions: [], ...over,
+});
 const LABEL = (d) => new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(d);
 const wodRow = (id, day_key, day, over = {}) => ({
   id, user_id: MEMBER, day_key, workout_title: `Workout ${day_key}`, date_label: LABEL(day), workout_timestamp: day.getTime(),
@@ -568,6 +572,25 @@ const scheduledWeek = () => ({
   })),
   scheduled_cows: { id: 'c1', name: 'Opening Bell', video_url: '', scoring_type: 'rounds_reps', kettlebells: '24kg', the_work: '20 Swings', the_catch: 'Count every round.', finish_note: '' },
 });
+// Three weeks of real classes from `from`: Monday to Saturday, never Sunday,
+// and none on the days listed in `closed`.
+const classSessions = (from, closed = []) => {
+  const list = [];
+  for (let n = 0; n < 21; n++) {
+    const d = new Date(from);
+    d.setDate(d.getDate() + n);
+    const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    if (closed.includes(date)) continue;
+    const rows = [[], ['mwf-530a', 'mwf-930a'], ['tth-930a'], ['mwf-530a', 'mwf-930a'], ['tth-930a'], ['mwf-530a', 'mwf-930a'], ['sat-815a']][d.getDay()];
+    for (const key of rows) {
+      list.push({
+        id: `${key}-${date}`, class_key: key, session_date: date, start_at: `${date}T14:30:00Z`, class_name: key, class_type: 'Strength',
+        location_name: 'Boathouse', capacity: 50, is_guest_class: false, price_cents: null, stripe_price_id: null, booked_count: 3,
+      });
+    }
+  }
+  return list;
+};
 const ONLINE = { profile: { how_train: 'online' }, subscription: { plan: 'monthly' } };
 const LOCKED = { profile: { how_train: 'online' }, subscription: { plan: 'monthly', status: 'canceled' } };
 const startClock = (at) => (page) => page.clock.install({ time: new Date(at) });
@@ -1420,71 +1443,36 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
     });
 
-    // The clock starts on Monday, so cell 1 is Tuesday, 2 the COW, 5 and 6
-    // the weekend, 7 next Monday.
-    const openCalendar = async (open, over) => {
-      const page = await open(Object.assign(createBackend(), { scheduled_weeks: [scheduledWeek()] }, over), MEMBER, viewport, startClock(TEST_MONDAY));
-      const cell = (i) => page.getByTestId(`date-strip-cell-${i}`).filter({ visible: true }).first();
-      const wod = page.getByTestId('week-day-detail-wod-title');
-      const back = page.getByTestId('docs-cows-back');
-      const inert = async (i) => {
-        await cell(i).scrollIntoViewIfNeeded();
-        const before = await page.locator('#root').innerText();
-        const looks = await cell(i).evaluate((n) => n.getAttribute('aria-disabled') === 'true' && getComputedStyle(n).opacity === '0.4');
-        await cell(i).click({ force: true });
-        await page.waitForTimeout(300);
-        return looks && (await page.locator('#root').innerText()) === before;
-      };
-      return { page, cell, wod, back, inert };
-    };
-
-    check(`calendar-online-${size}`, 'on Community a day with a workout opens it, the COW day opens the COW, BACK returns, and other days do nothing and look faded', async (open) => {
-      const { page, cell, wod, back, inert } = await openCalendar(open, ONLINE);
-      const quiet = (await inert(5)) && (await inert(6)) && (await inert(7));
-      await cell(0).scrollIntoViewIfNeeded();
-      await shot(page, `calendar-online-${size}`);
-      await cell(1).click();
-      await wod.waitFor();
-      await page.waitForTimeout(400);
-      await shot(page, `calendar-online-workout-${size}`);
-      const opened = (await wod.innerText()) === 'Swing Ladder' && (await page.getByTestId('complete-circle').isVisible());
-      await cell(2).click();
-      const hero = page.getByTestId('community-scroll').getByTestId('cow-hero');
-      await hero.waitFor();
-      await page.waitForTimeout(400);
-      await shot(page, `calendar-online-cow-${size}`);
-      const cow = (await hero.innerText()).toUpperCase().includes('OPENING BELL') && (await wod.count()) === 0;
-      await back.click();
-      await page.getByTestId('community-scroll').getByTestId('this-week-card').waitFor();
-      const returned = (await back.count()) === 0 && (await page.getByTestId('community-scroll').getByTestId('composer-bar').count()) === 1;
-      return { quiet, opened, cow, returned };
+    check(`community-in-person-${size}`, 'Community shows today\'s classes with sign up and the full schedule button, no days and no workouts, then the posts', async (open) => {
+      const page = await open(Object.assign(createBackend(), { scheduled_weeks: [scheduledWeek()], posts: [makePost('p1', 0)], classes: classSessions(TEST_MONDAY) }), MEMBER, viewport, startClock(TEST_MONDAY));
+      const community = page.getByTestId('community-scroll');
+      await shot(page, `community-in-person-${size}`);
+      const order = await page.evaluate(() => ['crew-card', 'todays-classes', 'see-full-schedule', 'composer-bar', 'post-card-p1'].map((id) => document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect().top));
+      const today = (await community.getByTestId('todays-classes-date').innerText()).startsWith('TODAY');
+      const noDays = (await community.getByTestId('date-strip').count()) + (await community.getByTestId('this-week-card').count()) === 0;
+      await community.getByTestId('see-full-schedule').click();
+      await page.waitForTimeout(500);
+      const schedule = (await page.locator('body').innerText()).includes('BOATHOUSE SCHEDULE');
+      return { inOrder: order.every((y, i) => y !== undefined && (i === 0 || y > order[i - 1])), signUps: (await community.getByText('SIGN UP', { exact: true }).count()) === 2, today, noDays, schedule, _: order };
     });
 
-    check(`calendar-in-person-${size}`, 'a member who books classes sees that day\'s classes and its workout, can still pick a Saturday or next week, and Sunday does nothing', async (open) => {
-      const { page, cell, wod, back, inert } = await openCalendar(open, {});
-      const sunday = await inert(6);
-      await cell(0).scrollIntoViewIfNeeded();
-      await cell(1).click();
-      await wod.waitFor();
-      await page.waitForTimeout(400);
-      await shot(page, `calendar-in-person-workout-${size}`);
-      const opened = (await wod.innerText()) === 'Swing Ladder';
-      await back.click();
-      await page.waitForTimeout(300);
-      const returned = (await wod.count()) === 0 && (await page.getByTestId('wod-bar-toggle').isVisible());
-      await cell(5).click();
-      await page.waitForTimeout(300);
-      const saturday = await cell(5).evaluate((n) => getComputedStyle(n).backgroundColor === 'rgb(7, 102, 82)') && (await back.count()) === 0;
-      return { sunday, opened, returned, saturday };
+    check(`community-next-classes-${size}`, 'on a day with no classes the card is the next day that has some, a closed Monday skipped too', async (open) => {
+      const dates = [];
+      for (const closed of [[], ['2026-12-28']]) {
+        const page = await open(Object.assign(createBackend(), { classes: classSessions('2026-12-27T09:00:00', closed) }), MEMBER, viewport, startClock('2026-12-27T09:00:00'));
+        dates.push(await page.getByTestId('todays-classes-date').innerText());
+        if (!closed.length) await shot(page, `community-next-classes-${size}`);
+      }
+      return { monday: /^NEXT CLASSES · MONDAY, DEC\w* 28/.test(dates[0]), tuesday: /^NEXT CLASSES · TUESDAY, DEC\w* 29/.test(dates[1]), _: dates };
     });
 
-    check(`calendar-locked-${size}`, 'a member without the workouts gets the same join card a tap on the row gives, never the workout', async (open) => {
-      const { page, cell, wod } = await openCalendar(open, LOCKED);
-      await cell(1).click();
-      await page.waitForTimeout(400);
-      await shot(page, `calendar-locked-${size}`);
-      const text = await page.locator('body').innerText();
-      return { joinCard: text.includes('TUESDAY · Swing Ladder'), noWorkout: (await wod.count()) === 0 };
+    check(`community-online-${size}`, 'an online member goes from the banner straight to LOG IT, POST IT and the posts', async (open) => {
+      const page = await open(Object.assign(createBackend(), { scheduled_weeks: [scheduledWeek()], posts: [makePost('p1', 0)], classes: classSessions(TEST_MONDAY) }, ONLINE), MEMBER, viewport, startClock(TEST_MONDAY));
+      const community = page.getByTestId('community-scroll');
+      await shot(page, `community-online-${size}`);
+      const gone = [];
+      for (const id of ['todays-classes', 'see-full-schedule', 'date-strip', 'this-week-card']) gone.push(await community.getByTestId(id).count());
+      return { noClasses: gone.every((n) => n === 0), feed: await community.getByTestId('post-card-p1').isVisible(), _: gone };
     });
 
     for (const [kind, over, titles, pictures] of [
@@ -1759,12 +1747,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     check(`item6-log-results-notes-${size}`, 'a member picked in the LOG RESULTS notes is recorded when the result is posted', async (open) => {
       const db = createBackend();
       const page = await open(db, MEMBER, viewport);
-      // A plain weekday, so the workout and its LOG RESULTS button are there.
-      const day = new Date().getDay();
-      const ahead = [2, 1, 2, 1, 4, 3, 2][day];
-      await page.getByTestId(`date-strip-cell-${ahead}`).first().click();
-      await page.getByTestId('wod-bar-toggle').click();
-      await page.getByTestId('day-panel-log').click();
+      await openWorkoutLog(page);
       const notes = await pickJordanSmith(page, 'log-results-notes-input', () => shot(page, `mention-log-results-${size}`));
       // Tapped with the keyboard still up, on purpose: this tap used to be lost.
       await page.getByTestId('post-to-community').click();

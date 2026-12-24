@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { WeekdayKey, WEEKDAY_KEYS } from '../data/content';
+import { OpenWorkoutDay, parseWorkoutDay } from './weekDayDetail';
 import { navigateToTab } from './navigationRef';
 import { APP_SHARE_URL } from './links';
 import { primeActiveRoute } from './docsCowsBackOrigin';
@@ -77,14 +77,13 @@ export type ScreenUrlState = {
   scheduleOpen: boolean;
   movementVaultOpen: boolean;
   // CHECKPOINT 6 TUNE UP 2, item 1: a WOD/COW day opened from THIS WEEK's
-  // own list (Community or Your Workouts) gets a real address too, right
-  // under its own tab -- /community/wed, /your-workouts/mon -- so the
+  // own list on Your Workouts gets a real address too, right
+  // under its own tab -- /your-workouts/mon -- so the
   // phone's own back gesture and the browser's own back button close it
-  // the same way the back arrow does. Nothing else about either tab's own
-  // path changes -- the plain /community or /your-workouts path still
+  // the same way the back arrow does. Nothing else about the tab's own
+  // path changes -- the plain /your-workouts path still
   // means "the list, nothing open."
-  communityOpenDay: WeekdayKey | null;
-  docsWodsOpenDay: WeekdayKey | null;
+  docsWodsOpenDay: OpenWorkoutDay | null;
 };
 
 export type ScreenUrlSetters = {
@@ -113,8 +112,7 @@ export type ScreenUrlSetters = {
   setDocsInboxOpen: (v: boolean) => void;
   setScheduleOpen: (v: boolean) => void;
   setMovementVaultOpen: (v: boolean) => void;
-  setCommunityOpenDay: (v: WeekdayKey | null) => void;
-  setDocsWodsOpenDay: (v: WeekdayKey | null) => void;
+  setDocsWodsOpenDay: (v: OpenWorkoutDay | null) => void;
 };
 
 // Standalone screens are never prefixed with /menu, regardless of whether
@@ -187,19 +185,13 @@ const PATH_TO_TAB: Record<string, string> = Object.fromEntries(
 // path shape that's keyed on a TAB rather than a flat segment name --
 // /community/wed, /your-workouts/mon -- since the exact same day key means
 // something different on each of the two tabs that can ever open one.
-// Matches only Community/DocsWods's own tab path followed by a real
-// WeekdayKey; anything else (a stray /community/foo, or a day key under a
-// tab that never opens one) correctly falls through to "not a day detail."
-const DAY_DETAIL_TABS: Array<'Community' | 'DocsWods'> = ['Community', 'DocsWods'];
-function parseDayDetailSegment(segment: string): { tab: 'Community' | 'DocsWods'; day: WeekdayKey } | null {
-  for (const tab of DAY_DETAIL_TABS) {
+// "/your-workouts/mon", or "/your-workouts/2026-12-14-mon" for a past week.
+// An old "/community/mon" address opens the same workout where it lives now.
+// Anything else is not an opened day.
+function parseDayDetailSegment(segment: string): OpenWorkoutDay | null {
+  for (const tab of ['DocsWods', 'Community'] as const) {
     const prefix = `${TAB_PATH[tab]}/`;
-    if (segment.startsWith(prefix)) {
-      const day = segment.slice(prefix.length);
-      if ((WEEKDAY_KEYS as string[]).includes(day)) {
-        return { tab, day: day as WeekdayKey };
-      }
-    }
+    if (segment.startsWith(prefix) && parseWorkoutDay(segment.slice(prefix.length))) return segment.slice(prefix.length);
   }
   return null;
 }
@@ -223,8 +215,7 @@ function impliedActiveTabForPath(path: string): string {
   }
   if (rest === '/' || rest === '') return 'Community';
   const segment = rest.slice(1);
-  const dayDetail = parseDayDetailSegment(segment);
-  if (dayDetail) return dayDetail.tab;
+  if (parseDayDetailSegment(segment)) return 'DocsWods';
   return PATH_TO_TAB[segment] ?? 'Community';
 }
 
@@ -240,9 +231,6 @@ export function computeScreenPath(state: ScreenUrlState): string {
     }
   }
   if (!state.sidebarOpen) {
-    if (state.activeTab === 'Community' && state.communityOpenDay) {
-      return `/${TAB_PATH.Community}/${state.communityOpenDay}`;
-    }
     if (state.activeTab === 'DocsWods' && state.docsWodsOpenDay) {
       return `/${TAB_PATH.DocsWods}/${state.docsWodsOpenDay}`;
     }
@@ -284,7 +272,6 @@ export function applyScreenPath(path: string, setters: ScreenUrlSetters): void {
   setters.setDocsInboxOpen(false);
   setters.setScheduleOpen(false);
   setters.setMovementVaultOpen(false);
-  setters.setCommunityOpenDay(null);
   setters.setDocsWodsOpenDay(null);
 
   let rest = path;
@@ -383,9 +370,8 @@ export function applyScreenPath(path: string, setters: ScreenUrlSetters): void {
 
   const dayDetail = parseDayDetailSegment(segment);
   if (dayDetail) {
-    navigateToTab(dayDetail.tab);
-    if (dayDetail.tab === 'Community') setters.setCommunityOpenDay(dayDetail.day);
-    else setters.setDocsWodsOpenDay(dayDetail.day);
+    navigateToTab('DocsWods');
+    setters.setDocsWodsOpenDay(dayDetail);
     return;
   }
 

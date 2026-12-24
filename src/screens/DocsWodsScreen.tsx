@@ -18,7 +18,7 @@ import {
   WeekdayKey,
   WEEKDAY_KEYS,
 } from '../data/content';
-import { closeDocsWodsDay, openDocsWodsDay, useDocsWodsOpenDay } from '../lib/weekDayDetail';
+import { closeDocsWodsDay, openDocsWodsDay, parseWorkoutDay, useDocsWodsOpenDay } from '../lib/weekDayDetail';
 import { isCowDayFor, releasedWeekMonday } from '../lib/weekendContent';
 import { colors, fonts } from '../theme';
 
@@ -132,7 +132,7 @@ export default function DocsWodsScreen() {
   // undefined.
   const highlightedKey = weekdayKeyForDate(selectedDay.date, monday) ?? undefined;
 
-  const openDay: WeekdayKey | null = openDayKey;
+  const openDay: WeekdayKey | null = openDayKey ? parseWorkoutDay(openDayKey)?.key ?? null : null;
   const openIndex = openDay ? WEEKDAY_KEYS.indexOf(openDay) : -1;
   const openWeekDay = openIndex >= 0 ? week[openIndex] : null;
 
