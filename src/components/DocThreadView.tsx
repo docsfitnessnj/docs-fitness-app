@@ -267,7 +267,9 @@ export function DocThreadView({
     // whole real upload -- only cleared on a genuine success, so a
     // failure never has to "restore" anything it never actually lost.
     setSendingMedia(true);
-    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    // Not animated: iPhone drops a smooth scroll when the list changes at the
+    // same moment, which is exactly what sending does.
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
     const ok = await onSend({ text, media: mediaToSend });
     setSendingMedia(false);
     if (ok) {

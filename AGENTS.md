@@ -4440,3 +4440,18 @@ No migration.
 **Item 4: no Copy.** The three dots show only where there is something to do: your own message, or any message for Doc. `noTextSelect` is unchanged.
 
 **Checks.** `scripts/verify-composer-and-menus.js` gained `landing-pushes-` and `scroll-always-`, and its other checks were updated; all pass at 375x667 and 430x932. Four older checks in `verify-standalone-safe-area.js` were edited to match but have not been run, and neither was the full suite.
+
+## Round 132: CHECKPOINT 8 TUNE UP 16 FIX, stale app, keyboard and placeholder, give on every screen
+
+No migration.
+
+**Why Round 131 "failed" on the phone.** Both versions were run in WebKit as an iPhone. The version before Round 131 shows what Doc saw: keyboard open after sending, and a member's conversation with the tabs under it. Round 131 shows neither. It had been live for under half an hour, and an iPhone home screen app is frozen and thawed, not reloaded, so it keeps running its old code. This is the best explanation, not proof.
+- `appUpdate.ts` compares the running bundle with the live one on open and on every return to the front, and reloads onto a newer one. It waits while a box has text or focus, a photo is attached, or the picker is open, and it lands on a push tapped in the last 15 seconds. **An app already running an older build has no updater: close it fully once.**
+
+**Item 1.** `closeKeyboard()` is what every message or comment send calls: it blurs the focused box itself, checks again, and resets the placeholder so iPhone redraws all of it. The chopped placeholder never appeared in WebKit here, so that part needs a real iPhone. WebKit did show one real bug: it drops a smooth scroll when the list changes at the same moment, so a message sent while scrolled up stayed out of view. **Rule: never animate the scroll that follows a send.**
+
+**Item 3.** `injectAlwaysScrolls()` is one CSS rule giving every vertical ScrollView and FlatList one spare pixel, on touch screens only. Never add it per screen. A screen with no ScrollView gets none, so give it one; empty Notifications, empty Search and the locked story got theirs. Signed out screens get the same from `webDocumentScroll.ts`. Pull to refresh now accepts `scrollTop <= 1`. Small centered pop ups do not scroll and were left alone.
+
+**WebKit here.** Playwright's download host is blocked, but `cache.nixos.org` has the same build: `playwright-driver.browsers` with only WebKit, plus `mesa` for EGL, and an npm `playwright` of the matching version. Then run `ENGINE=webkit PLAYWRIGHT_PKG=<path> node scripts/verify-composer-and-menus.js <filter>`. It cannot script a drag or show the bounce or the real keyboard.
+
+**Checks.** New: `landing-bell-`, `update-`, `scroll-every-screen-`. The send, landing, update and scroll checks pass in WebKit at both sizes, and the whole script passes in Chromium. The full suite was not run.
