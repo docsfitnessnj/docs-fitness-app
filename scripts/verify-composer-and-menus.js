@@ -1675,17 +1675,19 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     });
 
     for (const [kind, over, titles, pictures] of [
-      ['online', ONLINE, ["DOC'S DAILY STORY", 'YOUR WEEK LIVES HERE', 'LOG IT. POST IT.', 'YOUR FOUR TABS', 'THE FOUR ROOMS'], [null, 'week-workout', 'log-and-post', null, null]],
-      ['in-person', { profile: {} }, ["DOC'S DAILY STORY", 'YOUR WEEK LIVES HERE', 'LOG IT. POST IT.', 'YOUR FOUR TABS', 'THE FOUR ROOMS'], [null, 'week-class', 'log-and-post', null, null]],
-      ['locked', LOCKED, ['YOUR WEEK LIVES HERE', "DOC'S WODS", 'YOUR FOUR TABS', 'LOG IT. POST IT.'], ['week-workout', 'your-workouts', null, 'log-and-post']],
+      ['online', ONLINE, ["DOC'S DAILY STORY", 'YOUR WEEK LIVES HERE', 'LOG IT. POST IT.', 'YOUR FOUR TABS', 'THE FOUR ROOMS'], [null, 'week', 'log-and-post', null, null]],
+      ['in-person', { profile: {} }, ["DOC'S DAILY STORY", 'YOUR WEEK LIVES HERE', 'LOG IT. POST IT.', 'YOUR FOUR TABS', 'THE FOUR ROOMS'], [null, 'week', 'log-and-post', null, null]],
+      ['locked', LOCKED, ['YOUR WEEK LIVES HERE', "DOC'S WODS", 'YOUR FOUR TABS', 'LOG IT. POST IT.'], ['week', 'your-workouts', null, 'log-and-post']],
     ]) {
-      check(`tour-${kind}-${size}`, 'every stop shows its own picture, the tab stop rings the whole tab bar, and no card covers its ring or leaves the screen', async (open) => {
-        const db = Object.assign(createBackend(), { scheduled_weeks: [scheduledWeek()], stories_feed: [{ id: 's1', media_url: 'https://x.supabase.co/storage/v1/object/public/a.jpg', media_type: 'photo', created_at: TEST_MONDAY, created_by: DOC }] }, over, { profile: { ...over.profile, tour_completed_at: null } });
+      check(`tour-${kind}-${size}`, 'every stop shows its own picture, the week stop rings the week on YOUR WORKOUTS, the tab stop rings the whole tab bar, and no card covers its ring or leaves the screen', async (open) => {
+        const db = Object.assign(createBackend(), { posts: ['a', 'b', 'c'].map((id, i) => makePost(id, 10 * (i + 1))), scheduled_weeks: [scheduledWeek()], stories_feed: [{ id: 's1', media_url: 'https://x.supabase.co/storage/v1/object/public/a.jpg', media_type: 'photo', created_at: TEST_MONDAY, created_by: DOC }] }, over, { profile: { ...over.profile, tour_completed_at: null } });
         const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
         const card = page.getByTestId('tour-card');
         const seen = [];
         let clear = true;
         let ringsBar = false;
+        let ringsWeek = false;
+        const onTab = async (p) => (await p.locator('[role="tab"][aria-selected="true"]').innerText()).split('\n').pop();
         for (let i = 0; i < titles.length; i++) {
           await card.waitFor();
           await page.waitForTimeout(900);
@@ -1699,6 +1701,10 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
             const tabs = await page.getByRole('tab').evaluateAll((all) => all.map((n) => n.getBoundingClientRect()).map((r) => [r.left, r.top, r.right, r.bottom]));
             ringsBar = tabs.length === 4 && tabs.every(([l, t, r, b]) => l >= ring.x && r <= ring.x + ring.width && t >= ring.y && b <= ring.y + ring.height);
           }
+          if (titles[i] === 'YOUR WEEK LIVES HERE') {
+            const strip = await page.getByTestId('date-strip').boundingBox();
+            ringsWeek = strip.x >= ring.x && strip.x + strip.width <= ring.x + ring.width && strip.y >= ring.y && strip.y + strip.height <= ring.y + ring.height && (await onTab(page)) === 'YOUR WORKOUTS';
+          }
           await shot(page, `tour-${kind}-${i + 1}-${size}`);
           await page.getByTestId('tour-next').click();
         }
@@ -1706,7 +1712,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         return {
           order: seen.map((s) => s[0]).join() === titles.join() && seen.every((s) => s[1]),
           pictures: JSON.stringify(seen.map((s) => s[2])) === JSON.stringify(pictures),
-          clear, ringsBar, ended: (await card.count()) === 0, _: { seen },
+          clear, ringsBar, ringsWeek, ended: (await card.count()) === 0 && (await onTab(page)) === 'COMMUNITY', _: { seen },
         };
       });
     }

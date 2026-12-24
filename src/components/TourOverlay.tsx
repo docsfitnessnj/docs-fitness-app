@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { MeasurableNode, TourTargetKey, useTour } from '../context/TourContext';
-import { useMembership } from '../context/MembershipContext';
-import { useProfile } from '../context/ProfileContext';
+import { navigateToTab } from '../lib/navigationRef';
 import { useIsDesktop } from '../lib/responsive';
 import { colors, fonts } from '../theme';
 
@@ -40,8 +39,7 @@ const measureRealTabRowBand = (): { top: number; bottom: number } | null => {
 // screens is redesigned, its picture has to be taken again.
 type Picture = { source: number; ratio: number; label: string };
 const PICTURES = {
-  weekWorkout: { source: require('../../assets/tour/week-workout.png'), ratio: 900 / 399, label: 'The week on Community with a day picked and its workout under it' },
-  weekClass: { source: require('../../assets/tour/week-class.png'), ratio: 900 / 415, label: 'The week on Community with a day picked and its class to sign up for' },
+  week: { source: require('../../assets/tour/week.png'), ratio: 900 / 459, label: 'The week on the Your Workouts tab with a day picked and its workout under it' },
   logAndPost: { source: require('../../assets/tour/log-and-post.png'), ratio: 900 / 407, label: 'The Log it Post it bar with a posted workout under it' },
   yourWorkouts: { source: require('../../assets/tour/your-workouts.png'), ratio: 900 / 459, label: 'The Your Workouts tab with this week locked' },
 };
@@ -77,7 +75,7 @@ const FULL_STOPS: Stop[] = [
   {
     key: 'date-strip',
     title: 'YOUR WEEK LIVES HERE',
-    body: "Tap any date to sign up for class at Doc's Fitness or see Doc's Workout of the Day.",
+    body: "Tap any day to see that day's workout and how the crew did.",
     radius: 16,
   },
   {
@@ -118,7 +116,7 @@ const LIMITED_STOPS: Stop[] = [
   {
     key: 'date-strip',
     title: 'YOUR WEEK LIVES HERE',
-    body: "Tap any date to sign up for class at Doc's Fitness.",
+    body: "Tap any day to see which workout the crew is doing.",
     radius: 16,
   },
   {
@@ -164,8 +162,6 @@ export function TourOverlay() {
   const [rootSize, setRootSize] = useState<{ width: number; height: number } | null>(null);
   const [mounted, setMounted] = useState(false);
   const [textHeight, setTextHeight] = useState(100);
-  const { tier } = useMembership();
-  const { howTrain } = useProfile();
   const overlayOpacity = useRef(new Animated.Value(0)).current;
   const pulse = useRef(new Animated.Value(0)).current;
   const rootRef = useRef<View>(null);
@@ -182,14 +178,9 @@ export function TourOverlay() {
     .filter((s): s is Stop => s !== undefined);
   const stop = STOPS[tour.stepIndex];
 
-  // The week looks different for somebody who books classes, so each member
-  // sees the one they actually have.
-  const booksClasses = tier === 'in_person_unlimited' || (tour.variant === 'limited' && howTrain !== 'online');
   const picture: Picture | null =
     stop?.key === 'date-strip'
-      ? booksClasses
-        ? PICTURES.weekClass
-        : PICTURES.weekWorkout
+      ? PICTURES.week
       : stop?.key === 'composer-bar'
         ? PICTURES.logAndPost
         : stop?.key === 'wods-tab'
@@ -218,6 +209,20 @@ export function TourOverlay() {
     return () => loop.stop();
   }, [tour.active, pulse]);
 
+  // Each stop shows on the tab its target lives on. The tab bar stops stay on
+  // whichever tab is open, and the tour ends back on Community.
+  const stopTab = !tour.active ? null : stop?.key === 'date-strip' ? 'DocsWods' : stop?.key === 'story-ring' || stop?.key === 'composer-bar' ? 'Community' : null;
+  const movedTab = useRef(false);
+  useEffect(() => {
+    if (stopTab === 'DocsWods') {
+      movedTab.current = true;
+      navigateToTab('DocsWods');
+    } else if (movedTab.current && (stopTab === 'Community' || !tour.active)) {
+      movedTab.current = false;
+      navigateToTab('Community');
+    }
+  }, [stopTab, tour.active]);
+
   useEffect(() => {
     // The root only exists once `mounted` has flipped true and this
     // component has actually rendered the ref'd view — without this guard,
@@ -240,48 +245,16 @@ export function TourOverlay() {
     let attempt = 0;
     // Generous — the fonts.ready wait below already absorbs most of the
     // real settling time, so this budget only needs to cover ordinary
-    // layout/paint jitter plus story-ring's extra sanity-check retries.
+    // layout/paint jitter.
     const MAX_ATTEMPTS = 40;
+    const MAX_WAIT_FRAMES = 600;
+    let waited = 0;
+    let scrolledIntoView = false;
 
     const measureNode = (node: MeasurableNode, rx: number, ry: number, onDone: (rect: Rect) => void) => {
       node.measureInWindow((x, y, width, height) => {
         if (cancelled) return;
         onDone({ x: x - rx, y: y - ry, width, height });
-      });
-    };
-
-    // Stop 1's target (the compact story ring) has a documented history of
-    // resolving to the wrong place specifically on the real production
-    // build — verified wrong, not just measured early, per the bug report
-    // this landed in. Rather than trust any single measurement, cross-check
-    // it against the date strip's own rect (stop 2's target): the ring is
-    // rendered directly inside that same row, so its vertical center must
-    // fall within the row's vertical span. A measurement that fails this
-    // check is logged and treated as not-yet-settled instead of accepted.
-    const passesStoryRingSanityCheck = (candidate: Rect, rx: number, ry: number, onResult: (ok: boolean) => void) => {
-      if (stop.key !== 'story-ring') {
-        onResult(true);
-        return;
-      }
-      const dateStripNode = tour.getTargetNode('date-strip');
-      if (!dateStripNode || typeof dateStripNode.measureInWindow !== 'function') {
-        // Nothing to cross-check against yet (date-strip hasn't registered
-        // either) — don't block on a check that can't run.
-        onResult(true);
-        return;
-      }
-      measureNode(dateStripNode, rx, ry, (dateStripRect) => {
-        if (cancelled) return;
-        const ringCenterY = candidate.y + candidate.height / 2;
-        const ok = ringCenterY >= dateStripRect.y - 4 && ringCenterY <= dateStripRect.y + dateStripRect.height + 4;
-        if (!ok) {
-          // eslint-disable-next-line no-console
-          console.warn('[tour] story-ring measurement rejected — outside the date strip row', {
-            ring: candidate,
-            dateStrip: dateStripRect,
-          });
-        }
-        onResult(ok);
       });
     };
 
@@ -316,10 +289,7 @@ export function TourOverlay() {
               finalRect = { ...rect, y: band.top - ry, height: band.bottom - band.top };
             }
           }
-          passesStoryRingSanityCheck(finalRect, rx, ry, (ok) => {
-            if (cancelled) return;
-            onDone(ok ? finalRect : null);
-          });
+          onDone(finalRect);
         });
       });
     };
@@ -331,13 +301,32 @@ export function TourOverlay() {
       if (cancelled) return;
       measureOnce((next) => {
         if (cancelled) return;
-        attempt += 1;
-        const settled = next && next.width > 0 && next.height > 0 && sameRect(next, lastMeasured);
-        if (settled) {
-          if (stop.key === 'story-ring') {
-            // eslint-disable-next-line no-console
-            console.info('[tour] story-ring settled at', next);
+        // Its tab is still opening. Hidden tabs sit off to the side, so a
+        // place outside the screen is not where it will end up.
+        const middle = next ? next.x + next.width / 2 : -1;
+        if (!next || next.width === 0 || middle < 0 || middle > winWidth) {
+          waited += 1;
+          if (waited < MAX_WAIT_FRAMES) frameId = requestAnimationFrame(tick);
+          return;
+        }
+        if (!scrolledIntoView) {
+          // Lower down than the screen shows, or in a tab somebody scrolled.
+          // Does nothing for the tab bar, which never scrolls.
+          scrolledIntoView = true;
+          const scrollable = tour.getTargetNode(stop.key) as unknown as { scrollIntoView?: (opts?: unknown) => void };
+          if (typeof scrollable?.scrollIntoView === 'function') {
+            // The post bar goes near the top, so its picture fits underneath
+            // even on a small phone with a class card above it.
+            const nearTop = stop.key === 'composer-bar';
+            if (nearTop) (scrollable as unknown as HTMLElement).style.scrollMarginTop = '24px';
+            scrollable.scrollIntoView({ block: nearTop ? 'start' : 'center', inline: 'nearest', behavior: 'instant' });
+            frameId = requestAnimationFrame(tick);
+            return;
           }
+        }
+        attempt += 1;
+        const settled = next.height > 0 && sameRect(next, lastMeasured);
+        if (settled) {
           setRect(next);
           return;
         }
@@ -345,7 +334,7 @@ export function TourOverlay() {
         if (attempt >= MAX_ATTEMPTS) {
           // Never got two frames in a row to agree (rare) — still show the
           // last real reading instead of leaving the ring undrawn forever.
-          if (next) setRect(next);
+          setRect(next);
           return;
         }
         frameId = requestAnimationFrame(tick);
@@ -367,26 +356,6 @@ export function TourOverlay() {
     const beginMeasuring = () => {
       if (cancelled || startedMeasuring) return;
       startedMeasuring = true;
-      // Scroll this stop's own target fully into view before ever
-      // measuring it -- a real device found a tall, full-access Community
-      // screen (the YOU'RE PART OF THE CREW banner, the date strip, then
-      // the THIS WEEK card) pushes the composer bar below the fold, so the
-      // old "measure wherever it currently sits" logic drew the ring at
-      // the real, off-screen position, which visually collided with the
-      // fixed tab bar instead. The registered ref is the real underlying
-      // DOM node on web (react-native-web attaches measureInWindow etc.
-      // directly onto hostNode), so it supports scrollIntoView natively --
-      // the browser finds whichever ancestor is actually scrollable on its
-      // own, with nothing here needing to know which one that is. A
-      // target with no scrollable ancestor at all (tab-bar/wods-tab, both
-      // pinned to the screen's own bottom edge outside any ScrollView) is
-      // already fully visible by construction, so this is a correct no-op
-      // for those two.
-      const targetNode = tour.getTargetNode(stop.key);
-      const scrollable = targetNode as unknown as { scrollIntoView?: (opts?: unknown) => void };
-      if (targetNode && typeof scrollable.scrollIntoView === 'function') {
-        scrollable.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-      }
       frameId = requestAnimationFrame(tick);
     };
     if (typeof document !== 'undefined' && 'fonts' in document) {
