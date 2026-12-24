@@ -5,9 +5,9 @@ import {
   BottomTabBar,
   BottomTabBarHeightCallbackContext,
   BottomTabBarProps,
-  createBottomTabNavigator,
 } from '@react-navigation/bottom-tabs';
 import { useStable } from './src/lib/afterPaint';
+import { createFastTabNavigator } from './src/navigation/FastTabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppSafeAreaProvider } from './src/components/AppSafeAreaProvider';
 import { StatusBar } from 'expo-status-bar';
@@ -175,7 +175,7 @@ injectWebFocusStyles();
 injectAlwaysScrolls();
 startAppUpdates();
 
-const Tab = createBottomTabNavigator();
+const Tab = createFastTabNavigator();
 
 type IconRenderer = (props: { color: string; size: number }) => React.ReactNode;
 
