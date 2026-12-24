@@ -76,7 +76,7 @@ function chatMessage(id, sender, body, min) {
 
 // One in-memory backend shared by every page, so two signed in accounts in
 // two browser contexts genuinely see each other's writes.
-async function openAs(browser, db, userId, base, viewport) {
+async function openAs(browser, db, userId, base, viewport, beforeLoad) {
   const context = await browser.newContext(IPHONE ? { ...IPHONE, viewport, screen: viewport, serviceWorkers: 'block' } : { viewport, hasTouch: true, isMobile: true, serviceWorkers: 'block' });
   const page = await context.newPage();
   const json = (route, body, status = 200, headers) =>
@@ -236,6 +236,7 @@ async function openAs(browser, db, userId, base, viewport) {
       expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'r', user: u,
     }));
   }, { ref: PROJECT_REF, u: user });
+  if (beforeLoad) await beforeLoad(page, json);
   await page.goto(`${base}/`, { waitUntil: 'networkidle' });
   await page.getByTestId('open-sidebar').waitFor({ timeout: 15000 });
   await page.waitForTimeout(700);
