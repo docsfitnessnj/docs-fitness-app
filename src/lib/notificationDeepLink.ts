@@ -90,10 +90,18 @@ function readSessionIntent(): PushNotificationIntent | null {
   }
 }
 
+// The full address of a notification tapped in the last few seconds, so an
+// app update that reloads right then (appUpdate.ts) still lands on it.
+let lastPush: { url: string; at: number } | null = null;
+export function recentPushUrl(): string | null {
+  return lastPush && Date.now() - lastPush.at < 15000 ? lastPush.url : null;
+}
+
 function readFromUrlOnce(): PushNotificationIntent | null {
   if (typeof window === 'undefined' || typeof window.location === 'undefined') return null;
   const intent = parseIntentFromSearch(window.location.search);
   if (!intent) return null;
+  lastPush = { url: window.location.href, at: Date.now() };
   // Strip the query string immediately, same as every other query-param
   // entry point in this app (checkoutRedirect.ts, pilatesDeepLink.ts) — a
   // later refresh shouldn't replay this.
@@ -188,6 +196,7 @@ if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
       intent = null;
     }
     if (!intent) return;
+    lastPush = { url: data.url, at: Date.now() };
     if (liveListener) {
       liveListener(intent);
     } else {
