@@ -4479,7 +4479,7 @@ No migration. Nothing looks different apart from the BACK buttons below.
 ## Round 134 (migration_064): CHECKPOINT 8 TUNE UP 17, every attempt kept, LAST TIME, media in My Completed Workouts, small media on POST
 
 **Items 1 to 3: attempts.** `wod_completions` and `deck_completions` now hold one row per attempt. **Rule: a row is only ever changed or deleted by its own `id`, never by `day_key` or `card_id`.** `useAttempts.ts` is the one place both tables are read and written; both contexts are thin layers over it.
-- Done means at least one attempt. Badges, the share card number and the hamburger count read `completedDayCount` and the deck `completedCount`, which count a day or card once. Use those for totals, never `completedWorkouts.length` or `attempts.length`.
+- *(Superseded by Round 136: done, totals and MARK COMPLETE now work by week.)* Done means at least one attempt. Badges, the share card number and the hamburger count read `completedDayCount` and the deck `completedCount`, which count a day or card once. Use those for totals, never `completedWorkouts.length` or `attempts.length`.
 - Every open of LOG RESULTS is a new attempt; saving again on the same visit updates it. Logging right after a bare MARK COMPLETE fills in that row. MARK COMPLETE only ever takes back this same day's workout (or the latest card attempt), never an older week's.
 - WOD attempts are grouped by workout name, because a weekday slot holds a different workout each week.
 - A post is filed under `attempt:<id>`; `olderKeys` finds posts made before that.
@@ -4492,7 +4492,7 @@ No migration. Nothing looks different apart from the BACK buttons below.
 
 **Item 6.** `useMentionPicker.select` writes the name into the box with `setRangeText` during the tap, so the caret is right before the next key. **Rule: never set text through React and move the caret a frame later.**
 
-**Left as it was, worth knowing:** a weekday stays COMPLETED on the next week's workout, and since WOD totals count weekday slots, HUNDRED DOWN is out of reach.
+**Left as it was:** a weekday stayed COMPLETED on the next week's workout. Fixed in Round 136.
 
 **Checks.** `attempts-`, `post-media-small-` and `mention-caret-` in `verify-composer-and-menus.js` pass at both sizes, in Chromium and WebKit. This container's WebKit crashes on any video, so video runs in Chromium only. `measure-taps.js` now has a real history and times My Completed Workouts; every tap matches main or beats it. The full older suite was not run, and its checks that assume one log per workout are not updated.
 
@@ -4501,3 +4501,20 @@ No migration. Nothing looks different apart from the BACK buttons below.
 No migration. The gold line under WELCOME TO DOC'S FITNESS is now "Grab a kettlebell. I'll tell you what to do.", 19px (was 15) and bold (was semibold), 24px on desktop. The same line sits under Doc's photo and the WHO'S DOC heading. Both are in `AboutScreen.tsx`, from one `GOLD_LINE` constant and one style. Its second sentence uses non breaking spaces so a narrow phone breaks after "kettlebell."; a check that matches the text exactly should use the testIDs `about-gold-line` and `about-whos-doc-gold-line`.
 
 `verify-standalone-safe-area.js` still looks for the old line in its `about-v2/hero` check, which will fail until that one string is updated. The full suite was not run.
+
+## Round 136: CHECKPOINT 8 TUNE UP 18, weekly reset, every week counts, DO THIS ONE AGAIN, search starts with
+
+No migration.
+
+**Items 1 and 2: weeks.** A weekday slot comes round every week, so a weekly workout is known by its slot and its week together. `workoutWeek()` in `workoutWeek.ts` is the one place that decides the week: the workout's own day, then `date_label`, then when it was logged. **Rule: never read `day_key` on its own.**
+- `isCompleted(dayKey, date)` needs the date of the day on screen. `weeklyWorkoutCount` counts each slot once per week and feeds the menu, badges, share card and the WODS header. It can never be lower than the old count of slots.
+- ON FIRE counts this week's workouts only. One already granted this week stays until Monday, which is what other members see. Members who had old logs in every slot used to be given it every week.
+- The history panel looks up the workout by slot and week, so a late log shows the right one.
+
+**Item 3.** COMPLETED is a `View`, not a button. `markCompleted` and the deck's `markComplete` only ever add. `WorkoutActions` holds the weekly buttons and `DoThisOneAgain` opens `LogResultsModal` with `again`, which always starts a new attempt. The only caller of `deleteAttempt` is My Completed Workouts. **Keep it that way.**
+
+**Item 4.** `searchMatch.ts` replaces `wordStartMatch.ts`. Titles, cards, posts and movements match from the first letter only; names from the first or last name. Post results now lead with the title that matched, with the author under it. MEMBERS reads the shared member list, so someone who never posted is found too.
+
+**Left as it was, worth knowing:** WORKOUTS in search still lists only the five built in workouts in `WEEKDAY_WODS`, not Doc's own scheduled ones. Notes typed on LOG RESULTS and never saved are kept by weekday, so they still show up in the same weekday's box the week after.
+
+**Checks.** `week-`, `again-` and `search-` in `verify-composer-and-menus.js` pass at both sizes in Chromium and WebKit. The full older suite was not run, and its checks that tap COMPLETED to undo it, or search by a later word, will need updating.
