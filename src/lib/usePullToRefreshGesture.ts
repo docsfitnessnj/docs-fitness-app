@@ -219,7 +219,9 @@ export function usePullToRefreshGesture({ scrollRef, enabled, onRefresh }: Optio
         gestureRef.current = null;
         return;
       }
-      const atTop = el.scrollTop === 0 && !keyboardShellOpen();
+      // 1, not 0: a screen whose content fits has one spare pixel to scroll
+      // (see alwaysScrolls.ts) and may be resting at the end of it.
+      const atTop = el.scrollTop <= 1 && !keyboardShellOpen();
       gestureRef.current = {
         locked: atTop ? 'pending' : 'other',
         startX: e.touches[0].clientX,

@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { AppModal } from './AppModal';
 import { ModalHeader } from './ModalHeader';
 import { JoinBoathouseLock } from './JoinBoathouseLock';
@@ -18,7 +18,9 @@ export function StoryLockedModal({ visible, onClose }: Props) {
     <AppModal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container} nativeID="story-locked-safe-top">
         <ModalHeader title="DOC'S DAILY STORY" onBack={onClose} backTestID="close-story-locked" />
-        <JoinBoathouseLock subtext="Doc's Daily Story is for members." onUnlock={onClose} />
+        <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+          <JoinBoathouseLock subtext="Doc's Daily Story is for members." onUnlock={onClose} />
+        </ScrollView>
       </View>
     </AppModal>
   );

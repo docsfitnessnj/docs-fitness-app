@@ -170,10 +170,10 @@ export function NotificationsScreen({ visible, onClose, onOpenItem }: Props) {
     <View style={styles.container}>
       <ModalHeader title="NOTIFICATIONS" onBack={onClose} backTestID="close-notifications" rightElement={markAllReadButton} />
       {notifications.length === 0 ? (
-        <View style={styles.emptyWrap} testID="notifications-empty-state">
+        <ScrollView contentContainerStyle={styles.emptyWrap} testID="notifications-empty-state">
           <Ionicons name="notifications-outline" size={32} color={colors.textMuted} />
           <Text style={styles.emptyText}>You're all caught up.</Text>
-        </View>
+        </ScrollView>
       ) : (
         <ScrollView contentContainerStyle={styles.scrollBody} showsVerticalScrollIndicator={false}>
           <NotificationGroup label="TODAY" items={today} onOpenItem={onOpenItem} />
@@ -207,7 +207,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   emptyWrap: {
-    flex: 1,
+    flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,

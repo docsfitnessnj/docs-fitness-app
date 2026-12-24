@@ -207,10 +207,12 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
         </AppPressable>
       </View>
 
-      {query.trim().length === 0 ? (
-        <Text style={styles.hint}>Start typing to search the whole app.</Text>
-      ) : results.length === 0 ? (
-        <Text style={styles.hint}>No results for "{query}".</Text>
+      {results.length === 0 || query.trim().length === 0 ? (
+        <ScrollView style={styles.resultsScroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+          <Text style={styles.hint}>
+            {query.trim().length === 0 ? 'Start typing to search the whole app.' : `No results for "${query}".`}
+          </Text>
+        </ScrollView>
       ) : (
         <ScrollView
           style={styles.resultsScroll}

@@ -34,6 +34,7 @@ export function useWebDocumentScroll(locked: boolean) {
         el.style.removeProperty('height');
         el.style.removeProperty('min-height');
         el.style.removeProperty('overflow');
+        el.style.removeProperty('overscroll-behavior-y');
       });
       // #root is pinned with position: fixed instead of being left as a
       // normal in-flow child of html/body — see the Round 5 comment above
@@ -65,7 +66,11 @@ export function useWebDocumentScroll(locked: boolean) {
       el.style.setProperty('height', 'auto');
       el.style.setProperty('min-height', '100%');
       el.style.setProperty('overflow', 'visible');
+      // The page itself is the content here, so it gets the same drag and
+      // bounce every other scroll area has (see alwaysScrolls.ts).
+      el.style.setProperty('overscroll-behavior-y', 'contain');
     });
+    if (window.matchMedia('(pointer: coarse)').matches) document.body.style.setProperty('min-height', 'calc(100dvh + 1px)');
     root?.style.removeProperty('position');
     root?.style.removeProperty('top');
     root?.style.removeProperty('left');
@@ -90,6 +95,7 @@ export function useWebDocumentScroll(locked: boolean) {
         el.style.removeProperty('height');
         el.style.removeProperty('min-height');
         el.style.removeProperty('overflow');
+        el.style.removeProperty('overscroll-behavior-y');
       });
       root?.style.removeProperty('transform');
     };
