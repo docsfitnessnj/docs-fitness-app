@@ -1744,6 +1744,38 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
     });
 
+    check(`deck-video-${size}`, 'every card shows the same video cover, the one the weekly workouts use, at the same size and shape, on suits and Jokers', async (open) => {
+      const db = Object.assign(createBackend(), ONLINE);
+      const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      const cover = page.getByTestId('deck-watch-video-breakdown');
+      const look = async () => {
+        await cover.waitFor();
+        await page.waitForTimeout(500);
+        return cover.evaluate((n) => {
+          const r = n.getBoundingClientRect();
+          const s = getComputedStyle(n);
+          const play = n.querySelector('[data-testid="watch-video-breakdown-play"]').getBoundingClientRect();
+          return [r.width, r.height, r.width / r.height, play.width].map((v) => Math.round(v * 100) / 100).concat(s.backgroundImage, s.borderRadius).join('|');
+        });
+      };
+      await page.getByRole('tab', { name: /THE DECK/ }).click();
+      await page.getByText('BROWSE DECK', { exact: true }).click();
+      await page.getByTestId('browse-card-joker-red').waitFor();
+      const looks = {};
+      for (const id of ['A-spade', '10-heart', 'K-club', '3-diamond', 'joker-black']) {
+        await page.getByTestId(`browse-card-${id}`).click();
+        looks[id] = await look();
+        if (id === 'A-spade' || id === 'joker-black') await shot(page, `deck-video-${id}-${size}`);
+        await page.getByTestId('deck-card-close').click();
+        await page.waitForTimeout(300);
+      }
+      await page.getByTestId('browse-card-A-spade').click();
+      await cover.click();
+      await page.waitForTimeout(400);
+      const plays = (await page.locator('iframe[src*="youtube"]').count()) === 1;
+      return { same: new Set(Object.values(looks)).size === 1, wide: looks['A-spade'].split('|')[2] === '1.78', plays, _: looks };
+    });
+
     check(`dots-${size}`, 'the landing page dot always matches the testimonial on screen, for a swipe and for a tap', async (open) => {
       const page = await open(createBackend(), null, viewport);
       const dots = page.getByTestId('about-testimonial-dots');

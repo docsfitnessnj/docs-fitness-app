@@ -4,8 +4,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
 import { JoinBoathouseLock } from './JoinBoathouseLock';
 import { DoThisOneAgain } from './DoThisOneAgain';
-import { DeckVideoWatchLine } from './DeckVideoWatchLine';
 import { LogResultsModal } from './LogResultsModal';
+import { WorkoutVideoBreakdown } from './WorkoutVideoBreakdown';
 import { MovementLookupList } from './movement/MovementLookupList';
 import { movementAlreadyNumbered, shouldNumberMovements } from '../data/content';
 import { DeckCardData, deckCardLabel, isRedSuit } from '../data/deckCards';
@@ -64,7 +64,7 @@ export function DeckCardDetailModal({ card, onClose, isComplete, onMarkComplete,
   return (
     <AppModal visible transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable style={[styles.card, card.joker && { borderColor: jokerColor, borderWidth: 2 }]} onPress={() => {}}>
+        <Pressable style={[styles.card, card.joker && { borderColor: jokerColor, borderWidth: 2, paddingHorizontal: 19 }]} onPress={() => {}}>
           <Pressable onPress={onClose} hitSlop={8} style={styles.closeButton} testID="deck-card-close">
             <Ionicons name="close" size={22} color={colors.textMuted} />
           </Pressable>
@@ -74,7 +74,10 @@ export function DeckCardDetailModal({ card, onClose, isComplete, onMarkComplete,
           <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
             <Text style={styles.title}>{card.title}</Text>
             {card.format ? <Text style={styles.format}>{card.format}</Text> : null}
-            <DeckVideoWatchLine videoUrl={card.videoUrl} />
+            {/* The same cover the weekly workouts use, the same size on every card. */}
+            <View style={styles.video}>
+              <WorkoutVideoBreakdown key={card.id} videoUrl={card.videoUrl} name={card.title} testID="deck-watch-video-breakdown" />
+            </View>
 
             <View style={styles.divider} />
 
@@ -210,6 +213,10 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 19,
     marginTop: 6,
+  },
+  video: {
+    marginTop: 14,
+    marginBottom: -14,
   },
   divider: {
     height: 1,

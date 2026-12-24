@@ -16,7 +16,7 @@ export type DeckCardData = {
   // a real video this round; the other 11 are left unset exactly as
   // before, rather than invented -- see the Round 41 PR description for
   // the full match table and which playlist videos were skipped and why.
-  // DeckVideoWatchLine (see that component) correctly shows nothing when
+  // WorkoutVideoBreakdown correctly shows nothing when
   // this is unset.
   videoUrl?: string;
 };
