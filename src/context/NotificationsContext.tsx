@@ -196,7 +196,11 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
 
   const markRead = useCallback(
     (id: string) => {
-      setNotifications((prev) => prev.map((n) => (n.id === id && n.readAt === null ? { ...n, readAt: Date.now() } : n)));
+      setNotifications((prev) =>
+        prev.some((n) => n.id === id && n.readAt === null)
+          ? prev.map((n) => (n.id === id && n.readAt === null ? { ...n, readAt: Date.now() } : n))
+          : prev
+      );
       supabase
         .rpc('mark_notification_read', { p_notification_id: id })
         .then(({ error: rpcError }) => {
@@ -218,7 +222,13 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
 
   const markTypeRead = useCallback((type: string) => {
     const now = Date.now();
-    setNotifications((prev) => prev.map((n) => (n.type === type && n.readAt === null ? { ...n, readAt: now } : n)));
+    // SPEED ROUND: this runs on every tab switch, so with nothing unread it
+    // hands back the same list and nothing on screen is drawn again.
+    setNotifications((prev) =>
+      prev.some((n) => n.type === type && n.readAt === null)
+        ? prev.map((n) => (n.type === type && n.readAt === null ? { ...n, readAt: now } : n))
+        : prev
+    );
     supabase
       .rpc('mark_notifications_of_type_read', { p_type: type })
       .then(({ error: rpcError }) => {

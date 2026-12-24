@@ -275,6 +275,17 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
 
   const totalWorkoutsLogged = completedWorkouts.length + deckCompletedCount;
   const weekPeriodKey = currentWeekPeriodKey();
+  // SPEED ROUND: badges only care how many workouts this member posted this
+  // week, so only that number (not the whole feed) makes them work it all out
+  // again. Before this, opening any post redrew the badges on every post.
+  const regularWeekStart = getWeekStart().getTime();
+  const regularPostCount = useMemo(
+    () => posts.filter((p) => p.author === displayName && p.kind === 'wod' && p.createdAt >= regularWeekStart).length,
+    [posts, displayName, regularWeekStart]
+  );
+  const addTextPostRef = useRef(addTextPost);
+  addTextPostRef.current = addTextPost;
+  const attemptedGrantsRef = useRef<Set<string>>(new Set());
 
   const myGrantedIds = useMemo(
     () => new Set(grants.filter((g) => g.user_id === user?.id).map((g) => g.badge_id)),
@@ -305,8 +316,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
       toGrant.push({ badge_id: 'on_fire', period_key: weekPeriodKey });
     }
 
-    const weekStart = getWeekStart().getTime();
-    const regularCount = posts.filter((p) => p.author === displayName && p.kind === 'wod' && p.createdAt >= weekStart).length;
+    const regularCount = regularPostCount;
     const hasRegularThisWeek = grants.some(
       (g) => g.user_id === user.id && g.badge_id === 'the_regular' && g.period_key === weekPeriodKey
     );
@@ -338,16 +348,21 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
       toGrant.push({ badge_id: 'upstairs', period_key: weekPeriodKey });
     }
 
-    if (toGrant.length === 0) return;
+    // Each badge is asked for once per app open. If the write never shows up
+    // in what comes back, asking again straight away would loop forever and
+    // keep redrawing the whole app.
+    const fresh = toGrant.filter((g) => !attemptedGrantsRef.current.has(`${user.id}:${g.badge_id}:${g.period_key}`));
+    if (fresh.length === 0) return;
+    fresh.forEach((g) => attemptedGrantsRef.current.add(`${user.id}:${g.badge_id}:${g.period_key}`));
     supabase
       .from('badge_grants')
       .upsert(
-        toGrant.map((g) => ({ user_id: user.id, ...g })),
+        fresh.map((g) => ({ user_id: user.id, ...g })),
         { onConflict: 'user_id,badge_id,period_key' }
       )
       .then(() => refetchGrants());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, totalWorkoutsLogged, completedWorkouts, posts, displayName, weekPeriodKey, grants, legacyStartingCount, myBookings, scheduledCurrentWeek]);
+  }, [user, totalWorkoutsLogged, completedWorkouts, regularPostCount, displayName, weekPeriodKey, grants, legacyStartingCount, myBookings, scheduledCurrentWeek]);
 
   const value = useMemo<BadgeContextValue>(() => {
     const dayOneDougGrant = grants.find((g) => g.user_id === user?.id && g.badge_id === 'day_one_doug');
@@ -377,8 +392,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     const onFireCount = weekdayKeys.filter((key) => completedWorkouts.some((w) => w.dayKey === key)).length;
     const onFireProgress = { count: onFireCount, target: weekdayKeys.length, earned: onFireCount >= weekdayKeys.length };
 
-    const weekStart = getWeekStart().getTime();
-    const regularCount = posts.filter((p) => p.author === displayName && p.kind === 'wod' && p.createdAt >= weekStart).length;
+    const regularCount = regularPostCount;
     const regularProgress = { count: regularCount, target: REGULAR_TARGET, earned: regularCount >= REGULAR_TARGET };
 
     // LEGACY — live-computed from this account's own data, so it's always
@@ -540,11 +554,11 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
         setFoundingFiftyGrants((prev) => ({ ...prev, [name]: { granted: true, grantedAt: Date.now() } })),
       previewMonthlyRecap: () => {
         if (!realAdmin) return;
-        addTextPost('Doc', buildRecapTitle(), buildRecapBody({ getBadgesForAuthor, displayName, grants }), 'Announcement');
+        addTextPostRef.current('Doc', buildRecapTitle(), buildRecapBody({ getBadgesForAuthor, displayName, grants }), 'Announcement');
       },
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [grants, myGrantedIds, foundingFiftyGrants, foundingFiftyMembers, crewAccessIds, displayName, completedWorkouts, posts, totalWorkoutsLogged, fullContentAccess, loading, error, user, weekPeriodKey, realAdmin, legacyStartingCount, myBookings, scheduledCurrentWeek]);
+  }, [grants, myGrantedIds, foundingFiftyGrants, foundingFiftyMembers, crewAccessIds, displayName, completedWorkouts, regularPostCount, totalWorkoutsLogged, fullContentAccess, loading, error, user, weekPeriodKey, realAdmin, legacyStartingCount, myBookings, scheduledCurrentWeek]);
 
   // Auto-generate the monthly recap on the 1st, once per month — only when
   // the signed-in member is a real admin, since a recap posted under "Doc"

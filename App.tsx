@@ -1,7 +1,13 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import {
+  BottomTabBar,
+  BottomTabBarHeightCallbackContext,
+  BottomTabBarProps,
+} from '@react-navigation/bottom-tabs';
+import { useStable } from './src/lib/afterPaint';
+import { createFastTabNavigator } from './src/navigation/FastTabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppSafeAreaProvider } from './src/components/AppSafeAreaProvider';
 import { StatusBar } from 'expo-status-bar';
@@ -169,7 +175,7 @@ injectWebFocusStyles();
 injectAlwaysScrolls();
 startAppUpdates();
 
-const Tab = createBottomTabNavigator();
+const Tab = createFastTabNavigator();
 
 type IconRenderer = (props: { color: string; size: number }) => React.ReactNode;
 
@@ -287,11 +293,54 @@ function TabLabel({ label, color }: { label: string; color: string }) {
   );
 }
 
+// SPEED ROUND: each icon reads its own lock and its own dot, so the four tabs
+// and every screen under them are not drawn again when one of those changes.
+function LiveTabIcon({ tab, color }: { tab: (typeof TABS)[number]; color: string }) {
+  const membership = useMembership();
+  const { hasUnreadOfType } = useNotifications();
+  return (
+    <TabIcon
+      renderIcon={tab.renderIcon}
+      color={color}
+      locked={tab.isLocked(membership)}
+      hasUnread={!!tab.unreadType && hasUnreadOfType(tab.unreadType)}
+      tabName={tab.name}
+    />
+  );
+}
+
+const TAB_OPTIONS = Object.fromEntries(
+  TABS.map((tab) => [
+    tab.name,
+    {
+      title: tab.navLabel,
+      tabBarIcon: ({ color }: { color: string }) => <LiveTabIcon tab={tab} color={color} />,
+      // Overrides the default Label entirely -- the Label element in
+      // @react-navigation/elements has its own fontSize baked in that
+      // tabBarLabelStyle can't cleanly outrank.
+      tabBarLabel: ({ color }: { color: string }) => <TabLabel label={tab.navLabel} color={color} />,
+    },
+  ])
+);
+
+// SPEED ROUND: hiding the tab bar only touches the bar itself. It used to be
+// a navigator option, which drew all four tabs again every time a full screen
+// opened or closed over them.
+const TabBarHiddenContext = createContext(false);
+const ignoreTabBarHeight = () => {};
+
+function HideableTabBar(props: BottomTabBarProps) {
+  const hidden = useContext(TabBarHiddenContext);
+  const bar = useMemo(() => <BottomTabBar {...props} />, [props]);
+  return (
+    <View style={hidden && styles.tabBarHidden}>
+      <BottomTabBarHeightCallbackContext.Provider value={ignoreTabBarHeight}>{bar}</BottomTabBarHeightCallbackContext.Provider>
+    </View>
+  );
+}
+const renderTabBar = (props: BottomTabBarProps) => <HideableTabBar {...props} />;
+
 type RootNavigatorProps = {
-  // The hamburger drawer is the one intentional exception to the persistent
-  // tab bar rule — it's its own space, not a second navigation, so the tab
-  // bar hides while it's open and reappears once the drawer closes.
-  tabBarHidden: boolean;
   // Called on every tab button press, active tab or not (react-navigation's
   // own `tabPress` event, not a route-change effect — the latter never
   // fires for a press on the ALREADY-active tab, which is exactly the case
@@ -305,52 +354,31 @@ type RootNavigatorProps = {
   onTabPress: (event: { target?: string }) => void;
 };
 
-function RootNavigator({ tabBarHidden, onTabPress }: RootNavigatorProps) {
-  const membership = useMembership();
-  const { hasUnreadOfType } = useNotifications();
+const RootNavigator = React.memo(function RootNavigator({ onTabPress }: RootNavigatorProps) {
   const insets = useSafeAreaInsets();
   const tabBarHeight = useTabBarHeight();
 
-  const tabBarStyle = useMemo(
-    () => [
-      styles.tabBar,
-      { height: tabBarHeight, paddingBottom: Math.max(insets.bottom, 6), paddingTop: 6 },
-      tabBarHidden && styles.tabBarHidden,
-    ],
-    [tabBarHeight, insets.bottom, tabBarHidden]
+  const screenOptions = useMemo(
+    () => ({
+      headerShown: false,
+      tabBarStyle: [
+        styles.tabBar,
+        { height: tabBarHeight, paddingBottom: Math.max(insets.bottom, 6), paddingTop: 6 },
+      ],
+      tabBarActiveTintColor: colors.gold,
+      tabBarInactiveTintColor: colors.textMuted,
+    }),
+    [tabBarHeight, insets.bottom]
   );
 
   return (
-    <Tab.Navigator
-      screenOptions={{
-        headerShown: false,
-        tabBarStyle,
-        tabBarActiveTintColor: colors.gold,
-        tabBarInactiveTintColor: colors.textMuted,
-      }}
-      screenListeners={{ tabPress: onTabPress }}
-    >
-      {TABS.map(({ name, navLabel, renderIcon, component, isLocked, unreadType }) => {
-        const locked = isLocked(membership);
-        const hasUnread = !!unreadType && hasUnreadOfType(unreadType);
-        return (
-          <Tab.Screen
-            key={name}
-            name={name}
-            component={component}
-            options={{
-              title: navLabel,
-              tabBarIcon: ({ color }) => (
-                <TabIcon renderIcon={renderIcon} color={color} locked={locked} hasUnread={hasUnread} tabName={name} />
-              ),
-              tabBarLabel: ({ color }) => <TabLabel label={navLabel} color={color} />,
-            }}
-          />
-        );
-      })}
+    <Tab.Navigator screenOptions={screenOptions} screenListeners={{ tabPress: onTabPress }} tabBar={renderTabBar}>
+      {TABS.map(({ name, component }) => (
+        <Tab.Screen key={name} name={name} component={component} options={TAB_OPTIONS[name]} />
+      ))}
     </Tab.Navigator>
   );
-}
+});
 
 type OnboardingStep =
   | 'about'
@@ -614,6 +642,59 @@ function WodsTabTourMarker() {
   );
 }
 
+// SPEED ROUND: these two keep their own state, so opening one draws that one
+// and not the whole app around it. (See deckCardModal.ts / postDetailModal.ts.)
+const GlobalDeckCard = React.memo(function GlobalDeckCard() {
+  const [deckCardId, setDeckCardId] = useDeckCardModalState();
+  const { isComplete: isDeckCardComplete, toggleComplete: toggleDeckCardComplete } = useDeckProgress();
+  const { fullContentAccess } = useMembership();
+  return (
+    <DeckCardDetailModal
+      card={deckCardId ? DECK_CARDS.find((c) => c.id === deckCardId) ?? null : null}
+      onClose={() => setDeckCardId(null)}
+      isComplete={deckCardId ? isDeckCardComplete(deckCardId) : false}
+      onToggleComplete={() => {
+        if (!deckCardId) return;
+        // Round 33: THE COMPLETION SHARE CARD opens only on the
+        // incomplete -> complete transition, never on un-completing --
+        // checked before the toggle itself flips it.
+        const card = DECK_CARDS.find((c) => c.id === deckCardId);
+        const wasComplete = isDeckCardComplete(deckCardId);
+        toggleDeckCardComplete(deckCardId);
+        if (card && !wasComplete) openCompletionShareCard({ kind: 'deck', card, date: new Date() });
+      }}
+      locked={!fullContentAccess}
+    />
+  );
+});
+
+const GlobalPostDetail = React.memo(function GlobalPostDetail() {
+  const [searchPostId, setSearchPostId, searchPostScrollToCommentId] = usePostDetailModalState();
+  const { posts } = useCommunity();
+  const { communityAccess } = useMembership();
+  return (
+    <PostDetailModal
+      post={searchPostId ? posts.find((p) => p.id === searchPostId) ?? null : null}
+      onClose={() => setSearchPostId(null)}
+      canInteract={communityAccess === 'full'}
+      scrollToCommentId={searchPostScrollToCommentId}
+    />
+  );
+});
+
+// Always on the page but almost never showing: only drawn again when
+// something they are handed really changes.
+const StillInvite = React.memo(InviteFriendModal);
+const StillShareCard = React.memo(CompletionShareCardOverlay);
+const StillHomeScreenGuide = React.memo(AddToHomeScreenGuideOverlay);
+const StillTrialExpiry = React.memo(TrialExpiryModal);
+const StillTour = React.memo(TourOverlay);
+const StillCelebration = React.memo(PurchaseCelebrationOverlay);
+const StillMenu = React.memo(SidebarDrawer);
+const StillTopBar = React.memo(AppTopBar);
+const StillTabBarMarker = React.memo(TabBarTourMarker);
+const StillWodsMarker = React.memo(WodsTabTourMarker);
+
 type MainAppProps = {
   messagesOpen: boolean;
   onOpenMessages: () => void;
@@ -649,12 +730,8 @@ function MainApp({
   // on the exact same results, per the app-wide "back retraces your path"
   // rule this round's search fixes need to honor.
   const [searchQuery, setSearchQuery] = useState('');
-  const [deckCardId, setDeckCardId] = useDeckCardModalState();
-  const [searchPostId, setSearchPostId, searchPostScrollToCommentId] = usePostDetailModalState();
   const [searchMemberId, setSearchMemberId] = useMemberProfileModalState();
-  const { posts } = useCommunity();
-  const { isComplete: isDeckCardComplete, toggleComplete: toggleDeckCardComplete } = useDeckProgress();
-  const { communityAccess, fullContentAccess } = useMembership();
+  const { fullContentAccess } = useMembership();
   // PERFORMANCE ROUND, requirement 6 — "start fetching the chat in the
   // background when the app opens." MainApp is mounted exactly once per
   // signed-in session (never remounted by tab switches, the hamburger
@@ -817,11 +894,11 @@ function MainApp({
   // (Memberships), not just fresh out of onboarding — close whatever's open
   // over the tab bar and jump to Community so GET STARTED always lands
   // there, per spec.
-  const closeEverythingAndGoToCommunity = () => {
+  const closeEverythingAndGoToCommunity = useStable(() => {
     setSidebarOpen(false);
     setMembershipsOpen(false);
     navigateToTab('Community');
-  };
+  });
 
   // Round 30: a real device reported that tapping a bottom tab while
   // Movement Vault's detail view was open lit the tab gold (react-navigation
@@ -894,7 +971,12 @@ function MainApp({
     const target = event?.target;
     if (target) {
       const dash = target.indexOf('-');
-      if (dash > 0) recordDirectTabPress(target.slice(0, dash));
+      if (dash > 0) {
+        recordDirectTabPress(target.slice(0, dash));
+        // SPEED ROUND: the top bar changes in the same frame as the tab,
+        // instead of a second one after it.
+        setActiveTab(target.slice(0, dash));
+      }
     }
   };
 
@@ -1107,6 +1189,65 @@ function MainApp({
   const tabBarHidden =
     sidebarOpen || keyboardVisible || groupChatOpen || messagesOpen || docsInboxOpen || homeScreenGuideFullVisible;
 
+  // SPEED ROUND: the same functions every time, so the screens under and
+  // behind whatever just opened are left alone.
+  const onTabPress = useStable(handleTabPress);
+  const openGroupChat = useStable(onOpenGroupChat);
+  const openSidebar = useStable(() => setSidebarOpen(true));
+  const openSearch = useStable(() => setSearchOpen(true));
+  const openNotifications = useStable(() => setNotificationsOpen(true));
+  const openDebugOverlay = useStable(() => setDebugOverlayOpen(true));
+  const closeInvite = useStable(() => setInviteOpen(false));
+  const openGuide = useStable(() => {
+    guideFromMenuRef.current = false;
+    setHomeScreenGuideManualOpen(true);
+  });
+  const closeGuide = useStable(() => setHomeScreenGuideManualOpen(false));
+  // The guide's menu row closes the menu first, so BACK opens it again. From
+  // Settings or the banner, what the member came from is still underneath.
+  const guideFromMenuRef = useRef(false);
+  const backFromGuide = useStable(() => {
+    setHomeScreenGuideManualOpen(false);
+    if (guideFromMenuRef.current) setSidebarOpen(true);
+    guideFromMenuRef.current = false;
+  });
+  const goBackFromTopBar = useStable(() => {
+    if (activeTab === 'Community' && communityOpenDay) {
+      closeCommunityDay();
+      return;
+    }
+    if (activeTab === 'DocsWods' && docsWodsOpenDay) {
+      closeDocsWodsDay();
+      return;
+    }
+    goBackFromDocsCows();
+  });
+  const onOpenMessagesStable = useStable(onOpenMessages);
+  const menuActions = useRef({
+    onOpenMessages: onOpenMessagesStable,
+    onClose: () => setSidebarOpen(false),
+    onOpenProfile: () => setProfileOpen(true),
+    onOpenMemberships: () => openMemberships('all'),
+    onOpenMyWorkouts: () => setMyWorkoutsOpen(true),
+    onOpenCloseFriends: () => setCloseFriendsOpen(true),
+    onOpenAdminRoster: () => setAdminRosterOpen(true),
+    onOpenSettings: () => setSettingsOpen(true),
+    onOpenTrophyCase: () => setTrophyCaseOpen(true),
+    onOpenMemberManager: () => setMemberManagerOpen(true),
+    onOpenFoundingFiftyAdmin: () => setFoundingFiftyAdminOpen(true),
+    onOpenEmailAdmin: () => setEmailAdminOpen(true),
+    onOpenSwitchoverAdmin: () => setSwitchoverAdminOpen(true),
+    onOpenPushSetup: () => setPushSetupOpen(true),
+    onOpenAnnouncements: () => setAnnouncementsOpen(true),
+    onOpenContentLibrary: () => setContentLibraryOpen(true),
+    onOpenDocsInbox: () => setDocsInboxOpen(true),
+    onOpenInvite: () => setInviteOpen(true),
+    onOpenAddToHomeScreen: () => {
+      guideFromMenuRef.current = true;
+      setHomeScreenGuideManualOpen(true);
+    },
+  }).current;
+
   return (
     <NavigationContainer
       ref={navigationRef}
@@ -1123,13 +1264,13 @@ function MainApp({
       }}
     >
       <View style={styles.mainAppRoot}>
-        <AppTopBar
+        <StillTopBar
           subtitle={TAB_SUBTITLES[activeTab]}
-          onOpenSidebar={() => setSidebarOpen(true)}
-          onOpenSearch={() => setSearchOpen(true)}
-          onOpenGroupChat={activeTab === 'Community' ? onOpenGroupChat : undefined}
-          onOpenNotifications={() => setNotificationsOpen(true)}
-          onOpenDebugOverlay={Platform.OS === 'web' ? () => setDebugOverlayOpen(true) : undefined}
+          onOpenSidebar={openSidebar}
+          onOpenSearch={openSearch}
+          onOpenGroupChat={activeTab === 'Community' ? openGroupChat : undefined}
+          onOpenNotifications={openNotifications}
+          onOpenDebugOverlay={Platform.OS === 'web' ? openDebugOverlay : undefined}
           // CHECKPOINT 6 TUNE UP 2, item 1: a day opened from THIS WEEK's
           // own list, on either Community or Your Workouts, gets the exact
           // same top-left back arrow every other screen reached by tapping
@@ -1140,27 +1281,16 @@ function MainApp({
             (activeTab === 'Community' && !!communityOpenDay) ||
             (activeTab === 'DocsWods' && !!docsWodsOpenDay)
           }
-          onBackPress={() => {
-            if (activeTab === 'Community' && communityOpenDay) {
-              closeCommunityDay();
-              return;
-            }
-            if (activeTab === 'DocsWods' && docsWodsOpenDay) {
-              closeDocsWodsDay();
-              return;
-            }
-            goBackFromDocsCows();
-          }}
+          onBackPress={goBackFromTopBar}
         />
-        <RootNavigator
-          tabBarHidden={tabBarHidden}
-          onTabPress={handleTabPress}
-        />
+        <TabBarHiddenContext.Provider value={tabBarHidden}>
+          <RootNavigator onTabPress={onTabPress} />
+        </TabBarHiddenContext.Provider>
         {!tabBarHidden && (
           <SafeAreaBottomFill nativeID="tab-bar-safe-area-fill" backgroundColor={colors.card} />
         )}
-        <TabBarTourMarker />
-        <WodsTabTourMarker />
+        <StillTabBarMarker />
+        <StillWodsMarker />
       </View>
       <DebugOverlay visible={debugOverlayOpen} onClose={() => setDebugOverlayOpen(false)} />
       {/* fullBleed is tied to `keyboardVisible`, not unconditional -- a real
@@ -1206,29 +1336,9 @@ function MainApp({
           first. A limited tier (no Deck access) gets the same "JOIN THE
           BOATHOUSE" lock treatment the Deck tab itself already shows,
           never the real card content or its own MARK COMPLETE button. */}
-      <DeckCardDetailModal
-        card={deckCardId ? DECK_CARDS.find((c) => c.id === deckCardId) ?? null : null}
-        onClose={() => setDeckCardId(null)}
-        isComplete={deckCardId ? isDeckCardComplete(deckCardId) : false}
-        onToggleComplete={() => {
-          if (!deckCardId) return;
-          // Round 33: THE COMPLETION SHARE CARD opens only on the
-          // incomplete -> complete transition, never on un-completing --
-          // checked before the toggle itself flips it.
-          const card = DECK_CARDS.find((c) => c.id === deckCardId);
-          const wasComplete = isDeckCardComplete(deckCardId);
-          toggleDeckCardComplete(deckCardId);
-          if (card && !wasComplete) openCompletionShareCard({ kind: 'deck', card, date: new Date() });
-        }}
-        locked={!fullContentAccess}
-      />
-      <CompletionShareCardOverlay />
-      <PostDetailModal
-        post={searchPostId ? posts.find((p) => p.id === searchPostId) ?? null : null}
-        onClose={() => setSearchPostId(null)}
-        canInteract={communityAccess === 'full'}
-        scrollToCommentId={searchPostScrollToCommentId}
-      />
+      <GlobalDeckCard />
+      <StillShareCard />
+      <GlobalPostDetail />
       {/* Reuses the exact same ProfileScreen the signed-in member edits
           their own profile with -- passing `memberId` switches it into a
           read-only "viewing someone else" render (see ProfileScreen.tsx).
@@ -1240,28 +1350,7 @@ function MainApp({
         <ProfileScreen visible={!!searchMemberId} memberId={searchMemberId} onClose={() => setSearchMemberId(null)} />
       </ScreenOverlay>
       <ScreenOverlay visible={sidebarOpen} fullBleed topFillColor={colors.green} topBasePadding={60}>
-        <SidebarDrawer
-          visible={sidebarOpen}
-          onClose={() => setSidebarOpen(false)}
-          onOpenProfile={() => setProfileOpen(true)}
-          onOpenMemberships={() => openMemberships('all')}
-          onOpenMyWorkouts={() => setMyWorkoutsOpen(true)}
-          onOpenCloseFriends={() => setCloseFriendsOpen(true)}
-          onOpenMessages={onOpenMessages}
-          onOpenAdminRoster={() => setAdminRosterOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenTrophyCase={() => setTrophyCaseOpen(true)}
-          onOpenMemberManager={() => setMemberManagerOpen(true)}
-          onOpenFoundingFiftyAdmin={() => setFoundingFiftyAdminOpen(true)}
-          onOpenEmailAdmin={() => setEmailAdminOpen(true)}
-          onOpenSwitchoverAdmin={() => setSwitchoverAdminOpen(true)}
-          onOpenPushSetup={() => setPushSetupOpen(true)}
-          onOpenAnnouncements={() => setAnnouncementsOpen(true)}
-          onOpenContentLibrary={() => setContentLibraryOpen(true)}
-          onOpenDocsInbox={() => setDocsInboxOpen(true)}
-          onOpenInvite={() => setInviteOpen(true)}
-          onOpenAddToHomeScreen={() => setHomeScreenGuideManualOpen(true)}
-        />
+        <StillMenu visible={sidebarOpen} {...menuActions} />
       </ScreenOverlay>
       {/* Rendered directly above (before) Messages' own ScreenOverlay
           below -- EDIT EVERYTHING ROUND, item 5: the one case these two
@@ -1365,7 +1454,7 @@ function MainApp({
       <ScreenOverlay visible={closeFriendsOpen} fullBleed={sidebarOpen} topBasePadding={60}>
         <CloseFriendsScreen visible={closeFriendsOpen} onClose={() => setCloseFriendsOpen(false)} />
       </ScreenOverlay>
-      <InviteFriendModal visible={inviteOpen} onClose={() => setInviteOpen(false)} />
+      <StillInvite visible={inviteOpen} onClose={closeInvite} />
       <ScreenOverlay visible={adminRosterOpen} fullBleed={sidebarOpen} topBasePadding={60}>
         <AdminRosterScreen visible={adminRosterOpen} onClose={() => setAdminRosterOpen(false)} />
       </ScreenOverlay>
@@ -1377,7 +1466,7 @@ function MainApp({
             setSettingsOpen(false);
             openMemberships('all');
           }}
-          onOpenAddToHomeScreen={() => setHomeScreenGuideManualOpen(true)}
+          onOpenAddToHomeScreen={openGuide}
         />
       </ScreenOverlay>
       <ScreenOverlay visible={memberManagerOpen} fullBleed={sidebarOpen} topBasePadding={60}>
@@ -1437,15 +1526,16 @@ function MainApp({
           slot synchronously at module load (see homeScreenGuideGate.ts),
           before either of those two components' own mount effects could
           otherwise win a same-commit race to claim it first. */}
-      <AddToHomeScreenGuideOverlay
+      <StillHomeScreenGuide
         manualOpen={homeScreenGuideManualOpen}
-        onCloseManual={() => setHomeScreenGuideManualOpen(false)}
-        onRequestOpen={() => setHomeScreenGuideManualOpen(true)}
+        onCloseManual={closeGuide}
+        onBackManual={backFromGuide}
+        onRequestOpen={openGuide}
         onFullVisibleChange={setHomeScreenGuideFullVisible}
       />
-      <TrialExpiryModal />
-      <TourOverlay />
-      <PurchaseCelebrationOverlay onGetStarted={closeEverythingAndGoToCommunity} />
+      <StillTrialExpiry />
+      <StillTour />
+      <StillCelebration onGetStarted={closeEverythingAndGoToCommunity} />
     </NavigationContainer>
   );
 }

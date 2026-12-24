@@ -294,14 +294,14 @@ export function SidebarDrawer({
 
   return (
       <View style={styles.root}>
+        {/* Above the list, not in it, so BACK stays put on the lower rows. */}
+        <View style={styles.backRow}>
+          <AppPressable onPress={onClose} hitSlop={8} style={styles.backButton} testID="close-sidebar">
+            <Ionicons name="chevron-back" size={20} color={colors.white} />
+            <Text style={styles.backButtonText}>BACK</Text>
+          </AppPressable>
+        </View>
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-          <View style={styles.backRow}>
-            <AppPressable onPress={onClose} hitSlop={8} style={styles.backButton} testID="close-sidebar">
-              <Ionicons name="chevron-back" size={20} color={colors.white} />
-              <Text style={styles.backButtonText}>BACK</Text>
-            </AppPressable>
-          </View>
-
           <View style={styles.badgeWrap}>
             <DocsBadge variant="black" size={104} />
           </View>

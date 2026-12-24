@@ -46,7 +46,7 @@ type Props = {
 // mask, the identical mechanical-recolor principle shareCardRender.ts's own
 // getTintedKettlewave() already established for the kettlewave mark, just
 // via a CSS filter instead of a canvas composite).
-const BADGE_IMAGE = require('../../../assets/brand/badge-black.png');
+const BADGE_IMAGE = require('../../../assets/brand/badge-black-384.png');
 
 // Round 39, Part 2: the COW's own video is presented as a designed cover,
 // not a raw video frame, so it looks intentional every week. Gold-on-gold

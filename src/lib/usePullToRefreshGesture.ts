@@ -204,14 +204,29 @@ export function usePullToRefreshGesture({ scrollRef, enabled, onRefresh }: Optio
     startY: number;
   } | null>(null);
 
+  // SPEED ROUND: the listeners stay on the feed for as long as it exists, and
+  // only listen while its tab is showing. Adding or removing a touch listener
+  // makes Safari style everything inside that element again, which on the
+  // feed was most of the wait when switching to or from COMMUNITY.
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+  useEffect(() => {
+    if (enabled) return;
+    // Left mid-drag: nothing is coming to let go of it, so put it back.
+    if (gestureRef.current?.locked === 'vertical') {
+      stopAnim();
+      setPullDistance(0);
+    }
+    gestureRef.current = null;
+  }, [enabled, stopAnim, setPullDistance]);
+
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
-    if (!enabled) return;
     const el: HTMLElement | null = scrollRef.current;
     if (!el) return;
 
     const onTouchStart = (e: TouchEvent) => {
-      if (phaseRef.current !== 'idle') {
+      if (phaseRef.current !== 'idle' || !enabledRef.current) {
         gestureRef.current = null;
         return;
       }
@@ -277,17 +292,10 @@ export function usePullToRefreshGesture({ scrollRef, enabled, onRefresh }: Optio
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('touchcancel', onTouchEnd);
-      // A drag mid-flight when the tab loses focus (or this screen
-      // unmounts) has no touchend left to resolve it — snap back
-      // immediately rather than leave the content visibly stuck
-      // translated down with nothing left listening to release it.
-      if (gestureRef.current?.locked === 'vertical') {
-        stopAnim();
-        setPullDistance(0);
-      }
+      stopAnim();
       gestureRef.current = null;
     };
-  }, [enabled, scrollRef, runRefresh, springTo, setPullDistance, stopAnim]);
+  }, [scrollRef, runRefresh, springTo, setPullDistance, stopAnim]);
 
   const progress = Math.max(0, Math.min(1, pullDistance / PULL_TO_REFRESH_THRESHOLD));
   return { pullDistance, progress, phase };

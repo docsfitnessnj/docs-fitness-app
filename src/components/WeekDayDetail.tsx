@@ -1,3 +1,4 @@
+import { dateFormatter } from '../lib/dateFormat';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -62,7 +63,7 @@ export function WeekDayDetail({ day, wodUnlocked }: Props) {
   const dayKey = wod?.key ?? (isSaturday ? STEADY_STATE_SATURDAY_KEY : `rest-${day.label}`);
   const isComplete = wod ? isCompleted(dayKey) : isSaturday ? isCompleted(STEADY_STATE_SATURDAY_KEY) : false;
 
-  const lockedDayLabelFull = day.date.toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase();
+  const lockedDayLabelFull = dateFormatter({ weekday: 'long' }).format(day.date).toUpperCase();
   const lockedDayName = wod?.title ?? (isSaturday ? STEADY_STATE_SATURDAY_NAME : isSunday ? SUNDAY_SETUP_NAME : '');
 
   const toggleComplete = () => {

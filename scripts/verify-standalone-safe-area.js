@@ -274,6 +274,10 @@ const VOICE_CHROME_FIXTURE = fs.readFileSync(path.join(__dirname, 'fixtures', 'v
 const VOICE_SAFARI_FIXTURE = fs.readFileSync(path.join(__dirname, 'fixtures', 'voice-safari.m4a'));
 
 async function setupMocks(page, userId = USER_ID) {
+  // Hidden tabs are normally kept drawn off to the side (src/navigation/
+  // FastTabs.tsx). The checks here were written for tabs that are built on
+  // the first visit and then display: none, so they ask for that.
+  await page.addInitScript(() => { window.__plainTabs = true; }).catch(() => {});
   await page.route('**/auth/v1/token*', (route) =>
     route.fulfill({
       status: 200,

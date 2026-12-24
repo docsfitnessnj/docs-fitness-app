@@ -10,6 +10,7 @@ import { UnreadDot } from '../components/UnreadDot';
 import { DocThreadView } from '../components/DocThreadView';
 import { MemberSearchScreen } from './MemberSearchScreen';
 import { useDocsInbox } from '../context/DocsInboxContext';
+import { afterPaint, useRowsToDraw, useStable } from '../lib/afterPaint';
 import { useDocThread } from '../lib/useDocThread';
 import { colors, fonts } from '../theme';
 
@@ -45,12 +46,14 @@ function relativeTimeLabel(ms: number): string {
 // (DocsInboxContext + migration_047's doc_thread_summaries()) rather than
 // a scan of every message ever sent.
 export function DocsInboxScreen({ visible, onClose, initialThread }: Props) {
-  const inbox = useDocsInbox();
-  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
-  // CHECKPOINT 8 TUNE UP 14, item 4 -- the deep link itself. Only fires
-  // when there's a real id to jump to; backing out to the list afterward
-  // (selectedMemberId back to null) never re-fires this, since neither
-  // dependency changes when that happens.
+  // A push or the bell can open straight onto one member's conversation.
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(() => initialThread?.memberId ?? null);
+  // Only a fallback name for a conversation MemberSearchScreen just started,
+  // which the list's own summary has not caught up with yet.
+  const [newThreadMemberName, setNewThreadMemberName] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  // Only fires when there is a real id to jump to; backing out to the list
+  // never re-fires it, since neither dependency changes then.
   useEffect(() => {
     if (visible && initialThread) {
       setSearchOpen(false);
@@ -58,141 +61,174 @@ export function DocsInboxScreen({ visible, onClose, initialThread }: Props) {
       setSelectedMemberId(initialThread.memberId);
     }
   }, [visible, initialThread]);
-  // Only ever a fallback for a thread MemberSearchScreen just started --
-  // inbox.threads (the list's own cached summary) hasn't refetched yet, so
-  // this is what keeps the header reading the real name instead of a bare
-  // "MEMBER" on a brand new conversation's very first open. A thread
-  // reached from the list below always has a real summary already, so this
-  // stays null for that path.
-  const [newThreadMemberName, setNewThreadMemberName] = useState<string | null>(null);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const thread = useDocThread(selectedMemberId, visible && !!selectedMemberId);
+
+  // SPEED ROUND: the list stays where it is, scroll and all, under an open
+  // conversation, so BACK only has to show it again. Opened straight onto a
+  // conversation, the list is drawn once that conversation is showing.
+  const [listReady, setListReady] = useState(!initialThread);
+  useEffect(() => {
+    if (!listReady) return afterPaint(() => setListReady(true));
+  }, [listReady]);
+  const covered = searchOpen || !!selectedMemberId;
+  const close = useStable(onClose);
 
   if (!visible) return null;
 
-  // FIX ROUND, item 8: tapping a search result opens the exact same
-  // useDocThread(memberId) path a reply from the list already uses -- a
-  // brand new conversation and an existing one are indistinguishable here,
-  // since the thread row is created lazily the instant that hook's own
-  // markRead() upserts, never by this screen itself.
-  if (searchOpen) {
-    return (
-      <MemberSearchScreen
-        visible
-        onBack={() => setSearchOpen(false)}
-        onSelect={(memberId, memberName) => {
-          setSearchOpen(false);
-          setNewThreadMemberName(memberName);
-          setSelectedMemberId(memberId);
-        }}
-      />
-    );
-  }
-
-  if (selectedMemberId) {
-    const summary = inbox.threads.find((t) => t.memberId === selectedMemberId);
-    return (
-      <View style={styles.container}>
-        <ModalHeader
-          title={summary?.memberName ?? newThreadMemberName ?? 'MEMBER'}
+  return (
+    <View style={styles.container}>
+      {(listReady || !covered) && (
+        <View style={[styles.container, covered && styles.covered]}>
+          <InboxList onClose={close} onOpenThread={setSelectedMemberId} onOpenSearch={setSearchOpen} />
+        </View>
+      )}
+      {searchOpen ? (
+        <MemberSearchScreen
+          visible
+          onBack={() => setSearchOpen(false)}
+          // FIX ROUND, item 8: a search result opens the exact same
+          // conversation a tap on the list does. A brand new one is created
+          // lazily, the first time it is marked read.
+          onSelect={(memberId, memberName) => {
+            setSearchOpen(false);
+            setNewThreadMemberName(memberName);
+            setSelectedMemberId(memberId);
+          }}
+        />
+      ) : selectedMemberId ? (
+        <InboxThread
+          key={selectedMemberId}
+          memberId={selectedMemberId}
+          fallbackName={newThreadMemberName}
           onBack={() => {
             setSelectedMemberId(null);
             setNewThreadMemberName(null);
           }}
-          backTestID="docs-inbox-thread-back"
         />
-        <DocThreadView
-          messages={thread.messages}
-          onSend={thread.sendMessage}
-          onUnsend={thread.unsendMessage}
-          onEdit={thread.editMessage}
-          toggleReaction={thread.toggleReaction}
-          emptyStateText="No messages in this thread yet."
-          loading={thread.loading}
-          loadingOlder={thread.loadingOlder}
-          hasMoreOlder={thread.hasMoreOlder}
-          onLoadOlder={thread.loadOlder}
-          error={thread.error}
-          sending={thread.sending}
-          // EDIT EVERYTHING ROUND, item 3 -- this screen is always Doc's own
-          // admin view of the thread, so she can unsend any message in it,
-          // not just her own (the database already allowed this; see
-          // DocThreadView's own isAdmin prop comment).
-          isAdmin
-        />
-      </View>
-    );
-  }
-
-  // FIX ROUND, item 8: a NEW MESSAGE button at the top of Doc's inbox --
-  // Doc must be able to message any member first, not just reply to one
-  // who already wrote in. Shown in every list-level state (loading,
-  // errored, or populated) since there's no reason to withhold it just
-  // because the existing-threads fetch happens to still be in flight.
-  const newMessageButton = (
-    <AppPressable onPress={() => setSearchOpen(true)} hitSlop={8} style={styles.newMessageButton} testID="docs-inbox-new-message">
-      <Ionicons name="create-outline" size={20} color={colors.green} />
-    </AppPressable>
-  );
-
-  if (inbox.loading) {
-    return (
-      <View style={styles.container}>
-        <ModalHeader title="DOC'S INBOX" onBack={onClose} backTestID="close-docs-inbox" rightElement={newMessageButton} />
-        <View style={styles.listLoading} testID="docs-inbox-list-loading">
-          <MediaLoadingOverlay />
-        </View>
-      </View>
-    );
-  }
-
-  if (inbox.error) {
-    return (
-      <View style={styles.container}>
-        <ModalHeader title="DOC'S INBOX" onBack={onClose} backTestID="close-docs-inbox" rightElement={newMessageButton} />
-        <BackendErrorNotice message={inbox.error} />
-      </View>
-    );
-  }
-
-  return (
-    <View style={styles.container}>
-      <ModalHeader title="DOC'S INBOX" onBack={onClose} backTestID="close-docs-inbox" rightElement={newMessageButton} />
-      <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-        {inbox.threads.length === 0 ? (
-          <Text style={styles.emptyText}>No conversations yet.</Text>
-        ) : (
-          inbox.threads.map((item) => (
-            <Pressable
-              key={item.memberId}
-              style={styles.threadRow}
-              onPress={() => setSelectedMemberId(item.memberId)}
-              testID={`docs-inbox-thread-${item.memberId}`}
-            >
-              <Avatar name={item.memberName} uri={item.memberAvatarUrl} size={44} />
-              <View style={styles.threadTextWrap}>
-                <View style={styles.threadTopRow}>
-                  <Text style={styles.threadName} numberOfLines={1}>
-                    {item.memberName}
-                  </Text>
-                  <Text style={styles.threadTime}>{relativeTimeLabel(item.lastActivityAt)}</Text>
-                </View>
-                <View style={styles.threadPreviewRow}>
-                  {item.unread && <UnreadDot style={styles.threadUnreadDot} />}
-                  <Text style={[styles.threadPreview, item.unread && styles.threadPreviewUnread]} numberOfLines={1}>
-                    {item.lastPreviewText}
-                  </Text>
-                </View>
-              </View>
-            </Pressable>
-          ))
-        )}
-      </ScrollView>
+      ) : null}
     </View>
   );
 }
 
+function InboxThread({
+  memberId,
+  fallbackName,
+  onBack,
+}: {
+  memberId: string;
+  fallbackName: string | null;
+  onBack: () => void;
+}) {
+  const inbox = useDocsInbox();
+  const thread = useDocThread(memberId, true);
+  const summary = inbox.threads.find((t) => t.memberId === memberId);
+  return (
+    <View style={styles.container}>
+      <ModalHeader
+        title={summary?.memberName ?? fallbackName ?? 'MEMBER'}
+        onBack={onBack}
+        backTestID="docs-inbox-thread-back"
+      />
+      <DocThreadView
+        messages={thread.messages}
+        onSend={thread.sendMessage}
+        onUnsend={thread.unsendMessage}
+        onEdit={thread.editMessage}
+        toggleReaction={thread.toggleReaction}
+        emptyStateText="No messages in this thread yet."
+        loading={thread.loading}
+        loadingOlder={thread.loadingOlder}
+        hasMoreOlder={thread.hasMoreOlder}
+        onLoadOlder={thread.loadOlder}
+        error={thread.error}
+        sending={thread.sending}
+        // Doc's own admin view, so any message here can be unsent, not just
+        // Doc's own (see DocThreadView's isAdmin prop).
+        isAdmin
+      />
+    </View>
+  );
+}
+
+const InboxList = React.memo(function InboxList({
+  onClose,
+  onOpenThread,
+  onOpenSearch,
+}: {
+  onClose: () => void;
+  onOpenThread: (memberId: string) => void;
+  onOpenSearch: (open: boolean) => void;
+}) {
+  const inbox = useDocsInbox();
+  const rowsToDraw = useRowsToDraw(inbox.threads.length, 12);
+
+  // FIX ROUND, item 8: Doc can message any member first, not just reply, so
+  // this button shows while the list is loading or could not load too.
+  const newMessageButton = (
+    <AppPressable onPress={() => onOpenSearch(true)} hitSlop={8} style={styles.newMessageButton} testID="docs-inbox-new-message">
+      <Ionicons name="create-outline" size={20} color={colors.green} />
+    </AppPressable>
+  );
+
+  return (
+    <>
+      <ModalHeader title="DOC'S INBOX" onBack={onClose} backTestID="close-docs-inbox" rightElement={newMessageButton} />
+      {inbox.loading ? (
+        <View style={styles.listLoading} testID="docs-inbox-list-loading">
+          <MediaLoadingOverlay />
+        </View>
+      ) : inbox.error ? (
+        <BackendErrorNotice message={inbox.error} />
+      ) : (
+        <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+          {inbox.threads.length === 0 ? (
+            <Text style={styles.emptyText}>No conversations yet.</Text>
+          ) : (
+            inbox.threads.slice(0, rowsToDraw).map((item) => <ThreadRow key={item.memberId} item={item} onOpen={onOpenThread} />)
+          )}
+        </ScrollView>
+      )}
+    </>
+  );
+});
+
+type ThreadSummary = ReturnType<typeof useDocsInbox>['threads'][number];
+
+const ThreadRow = React.memo(function ThreadRow({
+  item,
+  onOpen,
+}: {
+  item: ThreadSummary;
+  onOpen: (memberId: string) => void;
+}) {
+  return (
+    <Pressable
+      style={styles.threadRow}
+      onPress={() => onOpen(item.memberId)}
+      testID={`docs-inbox-thread-${item.memberId}`}
+    >
+      <Avatar name={item.memberName} uri={item.memberAvatarUrl} size={44} />
+      <View style={styles.threadTextWrap}>
+        <View style={styles.threadTopRow}>
+          <Text style={styles.threadName} numberOfLines={1}>
+            {item.memberName}
+          </Text>
+          <Text style={styles.threadTime}>{relativeTimeLabel(item.lastActivityAt)}</Text>
+        </View>
+        <View style={styles.threadPreviewRow}>
+          {item.unread && <UnreadDot style={styles.threadUnreadDot} />}
+          <Text style={[styles.threadPreview, item.unread && styles.threadPreviewUnread]} numberOfLines={1}>
+            {item.lastPreviewText}
+          </Text>
+        </View>
+      </View>
+    </Pressable>
+  );
+});
+
 const styles = StyleSheet.create({
+  covered: {
+    display: 'none',
+  },
   // No paddingTop here -- ScreenOverlay's own fill (topBasePadding={60})
   // provides it as a single additive source with the real top inset. See
   // AGENTS.md's "Web safe-area insets always report zero" writeup.

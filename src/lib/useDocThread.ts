@@ -1,3 +1,4 @@
+import { afterPaint } from './afterPaint';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useDocsInbox } from '../context/DocsInboxContext';
@@ -165,7 +166,8 @@ export function useDocThread(memberId: string | null, active: boolean) {
   // side's unread dot this thread drives, immediately, same as
   // useGroupChat calling markRead() on becoming active.
   useEffect(() => {
-    if (active && memberId) inbox.markRead(memberId);
+    // After the conversation is showing: this redraws the list behind it.
+    if (active && memberId) return afterPaint(() => inbox.markRead(memberId));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, memberId]);
 

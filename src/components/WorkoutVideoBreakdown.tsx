@@ -61,7 +61,7 @@ const GREEN_GRADIENT = {
 // 1384x1384 square, so no separate aspect ratio to compute. Unchanged this
 // round -- white reads correctly against this thumbnail's own deep green
 // background, so only its SIZE changes (see videoThumbnailShared.ts).
-const BADGE_IMAGE = require('../../assets/brand/badge-black.png');
+const BADGE_IMAGE = require('../../assets/brand/badge-black-384.png');
 
 export function WorkoutVideoBreakdown({ videoUrl, name }: Props) {
   const [playing, setPlaying] = useState(false);

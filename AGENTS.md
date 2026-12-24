@@ -4455,3 +4455,23 @@ No migration.
 **WebKit here.** Playwright's download host is blocked, but `cache.nixos.org` has the same build: `playwright-driver.browsers` with only WebKit, plus `mesa` for EGL, and an npm `playwright` of the matching version. Then run `ENGINE=webkit PLAYWRIGHT_PKG=<path> node scripts/verify-composer-and-menus.js <filter>`. It cannot script a drag or show the bounce or the real keyboard.
 
 **Checks.** New: `landing-bell-`, `update-`, `scroll-every-screen-`. The send, landing, update and scroll checks pass in WebKit at both sizes, and the whole script passes in Chromium. The full suite was not run.
+
+## Round 133: CHECKPOINT 8 SPEED ROUND, every tap and BACK
+
+No migration. Nothing looks different apart from the BACK buttons below.
+
+**Measuring.** `scripts/measure-taps.js` times each tap from the finger lifting to the next screen being painted, at 4x slowdown, in Chromium or WebKit (`ENGINE=webkit`, see Round 132), with a busy gym's data. WebKit has no throttle, so its process is held to a quarter of a core; its painting shares that quarter here, so its numbers run higher than a phone's.
+
+**What was slow, and the rules that follow.**
+- **Hidden tabs.** `FastTabs.tsx` replaces the stock bottom tabs. A hidden tab stays drawn and is moved off to the side with an inline `transform`; the other three are built quietly once the member is still. **Never hide a tab with `display: none`:** Safari restyles all of it on the way back. `window.__plainTabs` is for the older test suite only.
+- **Touch listeners.** Adding or removing one makes Safari restyle everything inside that element. Attach once and check a ref, as `usePullToRefreshGesture.ts` now does.
+- **Re-renders.** Opening anything re-rendered every tab. Screens under an overlay are memoized in `App.tsx`; pass them `useStable` functions, never inline ones, or it all comes back.
+- **Long lists.** `useRowsToDraw` draws a screenful first and the rest right after.
+- **Reading a size in an effect on mount** forces a layout. Use `afterPaint`.
+- **Badges** at small sizes use the 384px copies, not the 1384px originals.
+
+`appUpdate.ts` is untouched.
+
+**BACK.** `BackButton` is for full screens without a `ModalHeader`: search, new post, photo viewer, story, both completion card screens, the finished workout panel, and the home screen guide when opened by hand. The menu's BACK no longer scrolls away. Pop ups keep their X.
+
+**Checks.** `back-every-screen-` walks 35 screens at both sizes and proves BACK returns to what was tapped. Every check in `verify-composer-and-menus.js` passes in Chromium and WebKit. The full older suite was not run. In WebKit the mention check can drop a letter typed straight after picking a name; the old build does the same.

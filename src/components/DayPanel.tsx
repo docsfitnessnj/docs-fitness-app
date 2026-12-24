@@ -1,3 +1,4 @@
+import { dateFormatter } from '../lib/dateFormat';
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { AppPressable } from './AppPressable';
@@ -93,7 +94,7 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
   const isComplete = wod ? isCompleted(dayKey) : isSaturday ? isCompleted(STEADY_STATE_SATURDAY_KEY) : false;
   const dateKey = formatDateKey(day.date);
   const dateLabel = formatFullDate(day.date);
-  const weekdayName = day.date.toLocaleDateString('en-US', { weekday: 'long' });
+  const weekdayName = dateFormatter({ weekday: 'long' }).format(day.date);
   // FIX ROUND item 3: the exact copy for a locked WOD day's own "[DAY] ·
   // [WORKOUT NAME]" line -- real regardless of lock state (useWeekdayWod
   // never itself gates on access) and real regardless of which real

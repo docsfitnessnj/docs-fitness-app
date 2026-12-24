@@ -14,6 +14,8 @@
 // arithmetic (this file only ever adds whole days to a Y/M/D triple) and a
 // fresh per-boundary conversion are safe.
 
+import { dateFormatter } from './dateFormat';
+
 export type EasternParts = {
   year: number;
   month: number; // 1-12
@@ -26,7 +28,7 @@ export type EasternParts = {
 const WEEKDAY_INDEX: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 
 export function getEasternParts(date: Date): EasternParts {
-  const parts = new Intl.DateTimeFormat('en-US', {
+  const parts = dateFormatter({
     timeZone: 'America/New_York',
     year: 'numeric',
     month: '2-digit',
@@ -139,7 +141,7 @@ export function isChristmasClassicLive(now: number = Date.now()): boolean {
 // the full Weekly Challenge screen and the sidebar's preview module so the
 // two never drift into different wording for the same instant.
 export function formatEtTime(ms: number): string {
-  return new Intl.DateTimeFormat('en-US', {
+  return dateFormatter({
     timeZone: 'America/New_York',
     weekday: 'long',
     hour: 'numeric',

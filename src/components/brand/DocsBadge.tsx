@@ -14,6 +14,14 @@ const SOURCES = {
   black: require('../../../assets/brand/badge-black.png'),
 };
 
+// SPEED ROUND: the same artwork at 384 pixels, sharp up to 128 points on any
+// iPhone. The full size one took longer to unpack than the rest of the menu
+// took to open.
+const SMALL_SOURCES = {
+  white: require('../../../assets/brand/badge-white-384.png'),
+  black: require('../../../assets/brand/badge-black-384.png'),
+};
+
 // The artwork itself is cropped tight to its own ink (zero margin), so
 // rendering it at the component's full `size` inside a circular mask leaves
 // no tolerance at all — any real-world anti-aliasing/rounding clips the
@@ -29,7 +37,7 @@ export function DocsBadge({ variant, size = 96 }: Props) {
   const artSize = size * INSET_RATIO;
   return (
     <View style={[styles.frame, { width: size, height: size, borderRadius: size / 2 }]}>
-      <Image source={SOURCES[variant]} resizeMode="contain" style={{ width: artSize, height: artSize }} />
+      <Image source={(size <= 128 ? SMALL_SOURCES : SOURCES)[variant]} resizeMode="contain" style={{ width: artSize, height: artSize }} />
     </View>
   );
 }

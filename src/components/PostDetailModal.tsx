@@ -20,6 +20,7 @@ import { useMentionPicker } from '../lib/useMentionPicker';
 import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { closeKeyboard } from '../lib/closeKeyboard';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
+import { useRowsToDraw, useStable } from '../lib/afterPaint';
 import { useFocusRing } from '../lib/useFocusRing';
 import { colors, fonts } from '../theme';
 import { VideoThumbnailBox } from './VideoThumbnailBox';
@@ -50,6 +51,100 @@ function CategoryTag({ category }: { category: string }) {
     </View>
   );
 }
+
+// One comment. SPEED ROUND: drawn again only when that comment changes, never
+// because of typing or because something else in the app did.
+const CommentRow = React.memo(function CommentRow({
+  comment,
+  isReply,
+  canManage,
+  onMenu,
+  onReact,
+  onReply,
+}: {
+  comment: Comment;
+  isReply: boolean;
+  canManage: boolean;
+  onMenu: (comment: Comment) => void;
+  onReact: (comment: Comment, emoji: (typeof REACTION_EMOJIS)[number]) => void;
+  onReply: (comment: Comment) => void;
+}) {
+  return (
+    <View
+      style={[styles.commentRow, isReply && styles.replyRow]}
+      nativeID={`post-detail-comment-${comment.id}`}
+    >
+      <Avatar name={comment.author} uri={comment.authorAvatarUrl ?? undefined} size={isReply ? 28 : undefined} />
+      <View style={{ flex: 1 }}>
+        <View style={styles.commentHeaderRow}>
+          <View style={styles.commentAuthorRow}>
+            <Text style={styles.commentAuthor}>{comment.author}</Text>
+            <PostAuthorBadges author={comment.author} authorId={comment.authorId} />
+          </View>
+          {canManage && (
+            <AppPressable
+              onPress={() => onMenu(comment)}
+              hitSlop={8}
+              testID={`comment-menu-${comment.id}`}
+            >
+              <Ionicons name="ellipsis-horizontal" size={14} color={colors.textMuted} />
+            </AppPressable>
+          )}
+        </View>
+        {!!comment.text && <Text style={styles.commentText}><MentionText text={comment.text} /></Text>}
+        {!!comment.mediaUrl && (
+          <LoadingImage
+            uri={comment.mediaUrl}
+            style={styles.commentGifImage}
+            resizeMode="cover"
+            testID={`comment-gif-${comment.id}`}
+          />
+        )}
+        <View style={styles.commentReactionRow}>
+          {REACTION_EMOJIS.map((emoji) => {
+            const mine = comment.myReactions.includes(emoji);
+            return (
+              <AppPressable
+                key={emoji}
+                style={[styles.commentReactionPill, mine && styles.commentReactionPillActive]}
+                onPress={() => onReact(comment, emoji)}
+                hitSlop={4}
+                testID={`comment-reaction-${comment.id}-${emoji}`}
+              >
+                <Text style={styles.commentReactionEmoji}>{emoji}</Text>
+                {comment.reactions[emoji] > 0 && (
+                  <Text style={[styles.commentReactionCount, mine && styles.commentReactionCountActive]}>
+                    {comment.reactions[emoji]}
+                  </Text>
+                )}
+              </AppPressable>
+            );
+          })}
+        </View>
+        <View style={styles.commentMetaRow}>
+          <Text style={styles.commentMeta}>{comment.timeLabel}</Text>
+          {comment.edited && (
+            <>
+              <Text style={styles.commentMeta}>·</Text>
+              <Text style={styles.editedTagSmall} testID={`comment-edited-${comment.id}`}>
+                EDITED
+              </Text>
+            </>
+          )}
+          <Text style={styles.commentMeta}>·</Text>
+          <AppPressable
+            {...preventBlurOnPress}
+            onPress={() => onReply(comment)}
+            hitSlop={8}
+            testID={`comment-reply-${comment.id}`}
+          >
+            <Text style={styles.commentReplyButtonText}>REPLY</Text>
+          </AppPressable>
+        </View>
+      </View>
+    </View>
+  );
+});
 
 // The full-post view: complete (untruncated) text, full-size media, reactions,
 // and the comment thread — this is where comments are actually read and
@@ -101,7 +196,9 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
   useEffect(() => {
     const node = scrollRef.current as unknown as HTMLElement | null;
     if (!node || typeof ResizeObserver === 'undefined' || typeof node.getBoundingClientRect !== 'function') return;
-    let lastHeight = node.clientHeight;
+    // The first call, right after the post is on screen, is the starting
+    // height. Reading it here instead would hold up opening the post.
+    let lastHeight = 0;
     const observer = new ResizeObserver(() => {
       const lost = lastHeight - node.clientHeight;
       lastHeight = node.clientHeight;
@@ -123,9 +220,28 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
     repinRef.current();
   }, [commentCount]);
 
-  if (!post) return null;
+  // Item 9 -- one level deep, like Instagram: every comment whose own
+  // parentCommentId is set renders indented directly under its real top level
+  // parent, in the order it was posted. A reply to a reply still attaches
+  // here, since the server side flatten_comment_reply_depth() trigger already
+  // rewrote its own parentCommentId to the top level ancestor.
+  const topLevel = (post?.comments ?? []).filter((c) => !c.parentCommentId);
+  const repliesByParent: Record<string, Comment[]> = {};
+  post?.comments.forEach((c) => {
+    if (c.parentCommentId) (repliesByParent[c.parentCommentId] ??= []).push(c);
+  });
+  // SPEED ROUND: a screenful of comments comes with the tap, the rest right
+  // after. All of them at once when there is one to scroll straight to.
+  const rows = useRowsToDraw(topLevel.length, scrollToCommentId ? topLevel.length : 4, 10, post?.id);
+  const onMenu = useStable((comment: Comment) => openCommentMenu(comment));
+  const onReact = useStable((comment: Comment, emoji: (typeof REACTION_EMOJIS)[number]) =>
+    canInteract ? addCommentReaction(post!.id, comment.id, emoji) : interactionBlockedNudge()
+  );
+  const onReply = useStable((comment: Comment) => (canInteract ? startReply(comment) : interactionBlockedNudge()));
 
   const interactionBlockedNudge = () => showAlert('Join to Participate', 'Sign up to like, comment, and post in the community.');
+
+  if (!post) return null;
 
   // CHECKPOINT 8 TUNE UP 8, item 5 -- scroll so one specific comment sits
   // fully visible directly above the composer (scrollIntoView on the
@@ -316,108 +432,21 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
           </View>
 
           <View style={styles.commentsBlock}>
-            {(() => {
-              // Item 9 -- one level deep, like Instagram: every comment
-              // whose own parentCommentId is set renders indented directly
-              // under its real top level parent, in the order it was
-              // posted. A reply to a reply still attaches here, since the
-              // server side flatten_comment_reply_depth() trigger already
-              // rewrote its own parentCommentId to the top level ancestor.
-              const topLevel = post.comments.filter((c) => !c.parentCommentId);
-              const repliesByParent: Record<string, Comment[]> = {};
-              post.comments.forEach((c) => {
-                if (c.parentCommentId) {
-                  (repliesByParent[c.parentCommentId] ??= []).push(c);
-                }
-              });
-
-              const renderRow = (comment: Comment, isReply: boolean) => {
-                const ownComment = comment.author === displayName;
-                return (
-                  <View
-                    key={comment.id}
-                    style={[styles.commentRow, isReply && styles.replyRow]}
-                    nativeID={`post-detail-comment-${comment.id}`}
-                  >
-                    <Avatar name={comment.author} uri={comment.authorAvatarUrl ?? undefined} size={isReply ? 28 : undefined} />
-                    <View style={{ flex: 1 }}>
-                      <View style={styles.commentHeaderRow}>
-                        <View style={styles.commentAuthorRow}>
-                          <Text style={styles.commentAuthor}>{comment.author}</Text>
-                          <PostAuthorBadges author={comment.author} authorId={comment.authorId} />
-                        </View>
-                        {(isAdmin || ownComment) && (
-                          <AppPressable
-                            onPress={() => openCommentMenu(comment)}
-                            hitSlop={8}
-                            testID={`comment-menu-${comment.id}`}
-                          >
-                            <Ionicons name="ellipsis-horizontal" size={14} color={colors.textMuted} />
-                          </AppPressable>
-                        )}
-                      </View>
-                      {!!comment.text && <Text style={styles.commentText}><MentionText text={comment.text} /></Text>}
-                      {!!comment.mediaUrl && (
-                        <LoadingImage
-                          uri={comment.mediaUrl}
-                          style={styles.commentGifImage}
-                          resizeMode="cover"
-                          testID={`comment-gif-${comment.id}`}
-                        />
-                      )}
-                      <View style={styles.commentReactionRow}>
-                        {REACTION_EMOJIS.map((emoji) => {
-                          const mine = comment.myReactions.includes(emoji);
-                          return (
-                            <AppPressable
-                              key={emoji}
-                              style={[styles.commentReactionPill, mine && styles.commentReactionPillActive]}
-                              onPress={() => (canInteract ? addCommentReaction(post.id, comment.id, emoji) : interactionBlockedNudge())}
-                              hitSlop={4}
-                              testID={`comment-reaction-${comment.id}-${emoji}`}
-                            >
-                              <Text style={styles.commentReactionEmoji}>{emoji}</Text>
-                              {comment.reactions[emoji] > 0 && (
-                                <Text style={[styles.commentReactionCount, mine && styles.commentReactionCountActive]}>
-                                  {comment.reactions[emoji]}
-                                </Text>
-                              )}
-                            </AppPressable>
-                          );
-                        })}
-                      </View>
-                      <View style={styles.commentMetaRow}>
-                        <Text style={styles.commentMeta}>{comment.timeLabel}</Text>
-                        {comment.edited && (
-                          <>
-                            <Text style={styles.commentMeta}>·</Text>
-                            <Text style={styles.editedTagSmall} testID={`comment-edited-${comment.id}`}>
-                              EDITED
-                            </Text>
-                          </>
-                        )}
-                        <Text style={styles.commentMeta}>·</Text>
-                        <AppPressable
-                          {...preventBlurOnPress}
-                          onPress={() => (canInteract ? startReply(comment) : interactionBlockedNudge())}
-                          hitSlop={8}
-                          testID={`comment-reply-${comment.id}`}
-                        >
-                          <Text style={styles.commentReplyButtonText}>REPLY</Text>
-                        </AppPressable>
-                      </View>
-                    </View>
-                  </View>
-                );
-              };
-
-              return topLevel.map((comment) => (
-                <React.Fragment key={comment.id}>
-                  {renderRow(comment, false)}
-                  {(repliesByParent[comment.id] ?? []).map((reply) => renderRow(reply, true))}
-                </React.Fragment>
-              ));
-            })()}
+            {topLevel.slice(0, rows).map((comment) => (
+              <React.Fragment key={comment.id}>
+                {[comment, ...(repliesByParent[comment.id] ?? [])].map((c) => (
+                  <CommentRow
+                    key={c.id}
+                    comment={c}
+                    isReply={c !== comment}
+                    canManage={isAdmin || c.author === displayName}
+                    onMenu={onMenu}
+                    onReact={onReact}
+                    onReply={onReply}
+                  />
+                ))}
+              </React.Fragment>
+            ))}
             {post.comments.length === 0 && <Text style={styles.noComments}>No comments yet. Be the first.</Text>}
           </View>
         </ScrollView>
@@ -487,7 +516,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
                 growCommentInput();
                 mentions.track(v);
               }}
-              onContentSizeChange={(e) => setCommentContentHeight(e.nativeEvent.contentSize.height)}
+              onContentSizeChange={!commentText ? undefined : (e) => setCommentContentHeight(e.nativeEvent.contentSize.height)}
               placeholder={canInteract ? 'Write a comment...' : 'Sign up to comment'}
               placeholderTextColor={colors.textMuted}
               multiline

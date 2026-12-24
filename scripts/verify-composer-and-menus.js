@@ -76,7 +76,7 @@ function chatMessage(id, sender, body, min) {
 
 // One in-memory backend shared by every page, so two signed in accounts in
 // two browser contexts genuinely see each other's writes.
-async function openAs(browser, db, userId, base, viewport) {
+async function openAs(browser, db, userId, base, viewport, beforeLoad) {
   const context = await browser.newContext(IPHONE ? { ...IPHONE, viewport, screen: viewport, serviceWorkers: 'block' } : { viewport, hasTouch: true, isMobile: true, serviceWorkers: 'block' });
   const page = await context.newPage();
   const json = (route, body, status = 200, headers) =>
@@ -103,6 +103,7 @@ async function openAs(browser, db, userId, base, viewport) {
         tour_completed_at: ago(43200), group_chat_muted: false,
       }]);
     }
+    if (table === 'stories_feed') return json(route, db.stories_feed || []);
     if (table === 'subscriptions') {
       return json(route, [{ user_id: userId, plan: 'in_person_monthly', status: 'active', current_period_end: ago(-30000), trial_end: null, cancel_at_period_end: false }]);
     }
@@ -236,6 +237,7 @@ async function openAs(browser, db, userId, base, viewport) {
       expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'r', user: u,
     }));
   }, { ref: PROJECT_REF, u: user });
+  if (beforeLoad) await beforeLoad(page, json);
   await page.goto(`${base}/`, { waitUntil: 'networkidle' });
   await page.getByTestId('open-sidebar').waitFor({ timeout: 15000 });
   await page.waitForTimeout(700);
@@ -455,9 +457,11 @@ async function isPlaying(page, testId) {
   await box.scrollIntoViewIfNeeded();
   await page.waitForTimeout(500);
   const looks = new Set();
-  for (let i = 0; i < 6; i++) {
+  // Uneven gaps: an even one can fall into step with the GIF's own loop and
+  // catch the same frame every time.
+  for (let i = 0; i < 12 && looks.size < 2; i++) {
     looks.add((await box.screenshot()).toString('base64'));
-    await page.waitForTimeout(130);
+    await page.waitForTimeout(60 + (i % 4) * 70);
   }
   return looks.size > 1;
 }
@@ -824,6 +828,87 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         out[name] = r.room >= 1 && r.moved && r.shellStill;
       }
       return { ...out, _: seen };
+    }));
+
+    // Every screen opened from a tab, the menu, the bell, search or another
+    // screen: BACK sits in the top left, and tapping it puts whatever was
+    // tapped to get there back under the finger. Each row is a way in.
+    const MENU = 'open-sidebar';
+    const TRAILS = [
+      ...['profile', 'memberships', 'workouts', 'friends', 'invite', 'trophy-case', 'movement-vault', 'schedule', 'settings', 'docs-inbox', 'admin-roster', 'member-manager', 'founding-fifty-admin', 'content-library', 'email-admin', 'switchover-admin', 'push-setup', 'announcements'].map((k) => [DOC, MENU, `sidebar-${k}`]),
+      [MEMBER, MENU, 'sidebar-message'],
+      [MEMBER, 'open-group-chat', 'group-chat-message-media-m1'],
+      [MEMBER, 'open-notifications'], [MEMBER, 'open-search'], [MEMBER, 'composer-bar'],
+      [MEMBER, 'post-card-p1'], [MEMBER, 'story-ring-doc'],
+      [MEMBER, 'tab YOUR WORKOUTS', 'this-week-row-mon', 'lookup-movement'],
+      [MEMBER, 'tab YOUR WORKOUTS', 'this-week-row-mon', 'text LOG RESULTS'],
+      [MEMBER, 'tab YOUR WORKOUTS', 'this-week-row-wed'],
+      [MEMBER, 'tab YOUR WORKOUTS', 'this-week-row-mon', 'complete-circle'],
+      [DOC, MENU, 'sidebar-docs-inbox', `docs-inbox-thread-${MEMBER}`],
+      [DOC, MENU, 'sidebar-docs-inbox', 'docs-inbox-new-message'],
+      [DOC, MENU, 'sidebar-movement-vault', '^vault-movement-'],
+      [DOC, MENU, 'sidebar-content-library', 'content-new-workout'],
+      [DOC, MENU, 'sidebar-content-library', 'content-bulk-import-open'],
+      [MEMBER, MENU, 'sidebar-workouts', 'my-workouts-section-deck?', '^my-workout-', 'completion-card-preview'],
+    ];
+    [0, 1, 2, 3].forEach((part) => check(`back-every-screen-${part + 1}-${size}`, 'every screen has BACK in the top left, and it returns to where the member came from', async (open) => {
+      const db = createBackend();
+      db.doc_messages = [docMessage('d1', MEMBER, 'Hi Doc', 60)];
+      db.group_chat_messages = [{ ...chatMessage('m1', OTHER, '', 60), media_url: GIF_URL, media_type: 'image', media_width: 150, media_height: 100 }];
+      db.deck_completions = [{ id: 'dc1', user_id: MEMBER, card_id: 'A-spade', completed_at: ago(600), rounds: '', reps: null, time_taken: '', kettlebell_kg: null, media_url: null, media_type: null, edited_at: null, notes: 'Good one', movement_weights: {}, is_pb: false }];
+      db.posts = [{ id: 'p1', author_id: OTHER, kind: 'text', category: 'General', title: 'Hello', body: 'First post', created_at: ago(90), pinned: false, profiles: { display_name: NAMES[OTHER], avatar_url: null }, community_comments: [], community_reactions: [] }];
+      db.stories_feed = [{ id: 's1', media_url: GIF_URL, media_type: 'photo', created_at: ago(30) }];
+      const out = {};
+      const pages = {};
+      for (const [user, ...trail] of TRAILS.filter((_, i) => i % 4 === part)) {
+        const page = (pages[user] ||= await open(db, user, viewport));
+        page.setDefaultTimeout(6000);
+        const name = trail.filter((t) => !t.endsWith('?')).pop();
+        const find = (t) => {
+          const id = t.replace(/\?$/, '');
+          const loc = id.startsWith('tab ') ? page.getByRole('tab', { name: id.slice(4) })
+            : id.startsWith('text ') ? page.getByText(id.slice(5), { exact: true })
+              : id.startsWith('^') ? page.locator(`[data-testid^="${id.slice(1)}"]`) : page.getByTestId(id);
+          return loc.filter({ visible: true });
+        };
+        try {
+          await page.goto(`${base}/`);
+          await page.getByTestId('open-sidebar').waitFor({ timeout: 15000 });
+          await page.waitForTimeout(500);
+          const opened = [];
+          for (const t of trail) {
+            const target = t.startsWith('^') ? find(t).first() : find(t).last();
+            await target.click();
+            await page.waitForTimeout(600);
+            if (!t.startsWith('tab ') && !t.endsWith('?')) opened.push(target);
+          }
+          let ok = true;
+          for (const target of opened.reverse()) {
+            const at = await page.evaluate(() => {
+              for (const el of document.querySelectorAll('[data-testid]')) {
+                const b = el.getBoundingClientRect();
+                if (!b.width || b.left < 0 || b.left > 40 || b.top < 0 || b.top > 150) continue;
+                if (el.innerText.trim().split('\n').pop() !== 'BACK' && el.dataset.testid !== 'docs-cows-back' && el.dataset.testid !== 'close-sidebar') continue;
+                const p = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+                if (el.contains(document.elementFromPoint(p.x, p.y))) return p;
+              }
+              return null;
+            });
+            if (!at) { ok = 'no BACK'; break; }
+            await page.touchscreen.tap(at.x, at.y);
+            await page.waitForTimeout(700);
+            const back = await target.evaluate((el) => {
+              const b = el.getBoundingClientRect();
+              return el.contains(document.elementFromPoint(b.left + b.width / 2, b.top + Math.min(b.height / 2, 200)));
+            }).catch(() => false);
+            if (!back) { ok = 'BACK landed elsewhere'; break; }
+          }
+          out[`${name}${user === DOC ? '' : ' '}`] = ok;
+        } catch (e) {
+          out[name] = String(e.message).split('\n')[0];
+        }
+      }
+      return out;
     }));
 
     check(`scroll-always-${size}`, 'every conversation moves under a finger, with one message, none, or many', async (open) => {

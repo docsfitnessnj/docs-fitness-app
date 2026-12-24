@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { BackButton } from './BackButton';
 import { AppPressable } from './AppPressable';
 import { HUNDRED_DOWN_TARGET, useBadges } from '../context/BadgeContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
@@ -190,9 +191,7 @@ export function CompletionShareCardOverlay() {
       <Text style={styles.hiddenDebugText} testID="completion-share-card-debug">
         {JSON.stringify(debugInfo)}
       </Text>
-      <AppPressable style={styles.closeButton} onPress={handleClose} testID="completion-share-card-close" hitSlop={10}>
-        <Ionicons name="close" size={26} color={colors.white} />
-      </AppPressable>
+      <BackButton onPress={handleClose} testID="completion-share-card-close" color={colors.white} style={styles.back} />
 
       <View style={[styles.cardWrap, { height: previewHeight }]} testID="completion-share-card-wrap">
         <View nativeID="completion-share-card-canvas-host" style={styles.canvasHost} testID="completion-share-card-canvas" />
@@ -248,16 +247,11 @@ const styles = StyleSheet.create({
     height: 0,
     opacity: 0,
   },
-  closeButton: {
+  back: {
     position: 'absolute',
     top: 54,
-    right: 20,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.14)',
+    left: 12,
+    zIndex: 10,
   },
   cardWrap: {
     // Round 33 "final touch": the card's own border is now a square frame

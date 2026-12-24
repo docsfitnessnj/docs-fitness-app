@@ -1,3 +1,5 @@
+import { useStable } from '../lib/afterPaint';
+import { dateFormatter } from '../lib/dateFormat';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Linking, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppPressable } from './AppPressable';
@@ -30,7 +32,7 @@ import { colors, fonts } from '../theme';
 // rather than cross-imported (this app's own established convention --
 // groupChatCache.ts/docsInboxCache.ts never cross-import either).
 function timeLabel(ms: number) {
-  return new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+  return dateFormatter({ hour: 'numeric', minute: '2-digit', hour12: true }).format(ms);
 }
 
 // TUNE UP 14, item 2 -- the exact same "only what's active" reaction pill
@@ -110,7 +112,7 @@ function MediaReactionRowDoc({
 // two turned out to double-count padding on web; see the PR description).
 // One line settles at 20px; the cap below (~4 lines) lets a longer message
 // grow the input without ever pushing the conversation off screen.
-const MIN_INPUT_HEIGHT = 20;
+const MIN_INPUT_HEIGHT = 21;
 const MAX_INPUT_HEIGHT = 80;
 
 // Below this, a recording is almost certainly an accidental tap-and-release
@@ -157,6 +159,122 @@ type Props = {
   // notification of any kind, per the brief.
   toggleReaction: (message: DocMessage, emoji: string) => void;
 };
+
+// SPEED ROUND: its own memoized piece, so typing, recording or reacting only
+// draws the one message that changed, never the whole conversation.
+const MessageBubble = React.memo(function MessageBubble({
+  message,
+  isAdmin,
+  pickerOpen,
+  onOpenMenu,
+  onOpenMedia,
+  onTogglePicker,
+  onReact,
+  onPick,
+}: {
+  message: DocMessage;
+  isAdmin: boolean;
+  pickerOpen: boolean;
+  onOpenMenu: (message: DocMessage) => void;
+  onOpenMedia: (message: DocMessage) => void;
+  onTogglePicker: (id: string) => void;
+  onReact: (message: DocMessage, emoji: string) => void;
+  onPick: (message: DocMessage, emoji: string) => void;
+}) {
+  const hasMediaOrVoice = !!message.media || !!message.voice;
+  const canOpenMenu = !message.pending && (message.mine || isAdmin);
+  return (
+    <View style={[styles.bubble, message.mine ? styles.bubbleMe : styles.bubbleDoc]} testID={`message-bubble-${message.id}`}>
+      <View style={styles.bubbleHeaderRow}>
+        {!message.pending && (
+          <Text style={[styles.bubbleTimeText, message.mine && styles.bubbleTimeTextMe]} testID={`message-time-${message.id}`}>
+            {timeLabel(message.createdAt)}
+          </Text>
+        )}
+        {canOpenMenu && (
+          <AppPressable
+            {...preventBlurOnPress}
+            onPress={() => onOpenMenu(message)}
+            hitSlop={8}
+            testID={`message-menu-${message.id}`}
+          >
+            <Ionicons name="ellipsis-horizontal" size={16} color={message.mine ? 'rgba(255,255,255,0.7)' : colors.textMuted} />
+          </AppPressable>
+        )}
+      </View>
+      {hasMediaOrVoice ? (
+        <>
+          {message.media && (
+            <AppPressable onPress={() => onOpenMedia(message)} testID={`message-media-${message.id}`}>
+              {message.media.type === 'image' ? (
+                <LoadingImage uri={message.media.uri} style={styles.bubbleImage} />
+              ) : (
+                <VideoThumbnailBox
+                  uri={message.media.uri}
+                  width={200}
+                  maxHeight={260}
+                  borderRadius={10}
+                  playIconSize={40}
+                  testID={`message-media-${message.id}-video`}
+                  style={styles.bubbleVideoMargin}
+                />
+              )}
+            </AppPressable>
+          )}
+          {message.voice && (
+            <VoiceNotePlayer
+              uri={message.voice.uri}
+              durationMs={message.voice.durationMs}
+              variant={message.mine ? 'bubbleMine' : 'bubbleDoc'}
+              testIDPrefix={`message-voice-${message.id}`}
+            />
+          )}
+          {message.text.length > 0 && (
+            <Text style={[styles.bubbleText, message.mine && styles.bubbleTextMe, noTextSelect]}>{message.text}</Text>
+          )}
+          {message.editedAt != null && (
+            <Text style={[styles.editedTag, message.mine && styles.editedTagMe, noTextSelect]} testID={`message-edited-${message.id}`}>
+              Edited
+            </Text>
+          )}
+          <MediaReactionRowDoc message={message} onReact={(emoji) => onReact(message, emoji)} />
+        </>
+      ) : (
+        <>
+          <AppPressable
+            onPress={() => onTogglePicker(message.id)}
+            testID={`message-body-${message.id}`}
+          >
+            {message.text.length > 0 && (
+              <Text style={[styles.bubbleText, message.mine && styles.bubbleTextMe, noTextSelect]}>{message.text}</Text>
+            )}
+            {message.editedAt != null && (
+              <Text style={[styles.editedTag, message.mine && styles.editedTagMe, noTextSelect]} testID={`message-edited-${message.id}`}>
+                Edited
+              </Text>
+            )}
+          </AppPressable>
+          <ActiveReactionRowDoc message={message} onReact={(emoji) => onReact(message, emoji)} />
+          {pickerOpen && (
+            <View style={styles.reactionPicker} testID={`message-reaction-picker-${message.id}`}>
+              {REACTION_EMOJIS.map((emoji) => (
+                <AppPressable
+                  key={emoji}
+                  style={styles.reactionPickerOption}
+                  onPress={() => onPick(message, emoji)}
+                  hitSlop={6}
+                  testID={`message-reaction-picker-${message.id}-${emoji}`}
+                >
+                  <Text style={styles.reactionPickerEmoji}>{emoji}</Text>
+                </AppPressable>
+              ))}
+            </View>
+          )}
+        </>
+      )}
+    </View>
+  );
+});
 
 // The shared thread UI for a member <-> Doc conversation — bubbles, auto-
 // grow input, voice notes, media attach/preview, unsend. Used both by
@@ -385,105 +503,26 @@ export function DocThreadView({
   // tap); a plain text message gets the tap to reveal ActiveReactionRowDoc
   // plus the full picker, via pickerMessageId, exactly mirroring
   // DocsGroupChatScreen.tsx's own text only branch.
-  const renderItem = ({ item: message }: { item: DocMessage }) => {
-    const hasMediaOrVoice = !!message.media || !!message.voice;
-    const pickerOpen = pickerMessageId === message.id;
-    const canOpenMenu = !message.pending && (message.mine || isAdmin);
-    return (
-      <View style={[styles.bubble, message.mine ? styles.bubbleMe : styles.bubbleDoc]} testID={`message-bubble-${message.id}`}>
-        <View style={styles.bubbleHeaderRow}>
-          {!message.pending && (
-            <Text style={[styles.bubbleTimeText, message.mine && styles.bubbleTimeTextMe]} testID={`message-time-${message.id}`}>
-              {timeLabel(message.createdAt)}
-            </Text>
-          )}
-          {canOpenMenu && (
-            <AppPressable
-              {...preventBlurOnPress}
-              onPress={() => openMessageMenu(message)}
-              hitSlop={8}
-              testID={`message-menu-${message.id}`}
-            >
-              <Ionicons name="ellipsis-horizontal" size={16} color={message.mine ? 'rgba(255,255,255,0.7)' : colors.textMuted} />
-            </AppPressable>
-          )}
-        </View>
-        {hasMediaOrVoice ? (
-          <>
-            {message.media && (
-              <AppPressable onPress={() => setViewerMedia(message.media!)} testID={`message-media-${message.id}`}>
-                {message.media.type === 'image' ? (
-                  <LoadingImage uri={message.media.uri} style={styles.bubbleImage} />
-                ) : (
-                  <VideoThumbnailBox
-                    uri={message.media.uri}
-                    width={200}
-                    maxHeight={260}
-                    borderRadius={10}
-                    playIconSize={40}
-                    testID={`message-media-${message.id}-video`}
-                    style={styles.bubbleVideoMargin}
-                  />
-                )}
-              </AppPressable>
-            )}
-            {message.voice && (
-              <VoiceNotePlayer
-                uri={message.voice.uri}
-                durationMs={message.voice.durationMs}
-                variant={message.mine ? 'bubbleMine' : 'bubbleDoc'}
-                testIDPrefix={`message-voice-${message.id}`}
-              />
-            )}
-            {message.text.length > 0 && (
-              <Text style={[styles.bubbleText, message.mine && styles.bubbleTextMe, noTextSelect]}>{message.text}</Text>
-            )}
-            {message.editedAt != null && (
-              <Text style={[styles.editedTag, message.mine && styles.editedTagMe, noTextSelect]} testID={`message-edited-${message.id}`}>
-                Edited
-              </Text>
-            )}
-            <MediaReactionRowDoc message={message} onReact={(emoji) => toggleReaction(message, emoji)} />
-          </>
-        ) : (
-          <>
-            <AppPressable
-              onPress={() => setPickerMessageId((cur) => (cur === message.id ? null : message.id))}
-              testID={`message-body-${message.id}`}
-            >
-              {message.text.length > 0 && (
-                <Text style={[styles.bubbleText, message.mine && styles.bubbleTextMe, noTextSelect]}>{message.text}</Text>
-              )}
-              {message.editedAt != null && (
-                <Text style={[styles.editedTag, message.mine && styles.editedTagMe, noTextSelect]} testID={`message-edited-${message.id}`}>
-                  Edited
-                </Text>
-              )}
-            </AppPressable>
-            <ActiveReactionRowDoc message={message} onReact={(emoji) => toggleReaction(message, emoji)} />
-            {pickerOpen && (
-              <View style={styles.reactionPicker} testID={`message-reaction-picker-${message.id}`}>
-                {REACTION_EMOJIS.map((emoji) => (
-                  <AppPressable
-                    key={emoji}
-                    style={styles.reactionPickerOption}
-                    onPress={() => {
-                      toggleReaction(message, emoji);
-                      setPickerMessageId(null);
-                    }}
-                    hitSlop={6}
-                    testID={`message-reaction-picker-${message.id}-${emoji}`}
-                  >
-                    <Text style={styles.reactionPickerEmoji}>{emoji}</Text>
-                  </AppPressable>
-                ))}
-              </View>
-            )}
-          </>
-        )}
-      </View>
-    );
-  };
+  const openMenu = useStable(openMessageMenu);
+  const openMedia = useStable((message: DocMessage) => setViewerMedia(message.media!));
+  const togglePicker = useStable((id: string) => setPickerMessageId((cur) => (cur === id ? null : id)));
+  const react = useStable(toggleReaction);
+  const pickReaction = useStable((message: DocMessage, emoji: string) => {
+    toggleReaction(message, emoji);
+    setPickerMessageId(null);
+  });
+  const renderItem = ({ item: message }: { item: DocMessage }) => (
+    <MessageBubble
+      message={message}
+      isAdmin={isAdmin}
+      pickerOpen={pickerMessageId === message.id}
+      onOpenMenu={openMenu}
+      onOpenMedia={openMedia}
+      onTogglePicker={togglePicker}
+      onReact={react}
+      onPick={pickReaction}
+    />
+  );
 
   // JOB 1, item 3 -- this sandbox has no way to genuinely reproduce a real-
   // device crash from inside the thread view (that's a process-level
@@ -509,6 +548,10 @@ export function DocThreadView({
             ref={listRef}
             testID="doc-thread-list"
             data={items}
+            // SPEED ROUND: enough for one screen comes with the tap. Fewer
+            // than that and the list drew itself twice before it settled.
+            maxToRenderPerBatch={6}
+            updateCellsBatchingPeriod={150}
             renderItem={renderItem}
             keyExtractor={(item) => item.id}
             inverted
@@ -650,7 +693,9 @@ export function DocThreadView({
                 // own default of rows="2" inflates the very first
                 // onContentSizeChange reading before any text is typed.
                 {...({ rows: 1 } as { rows?: number })}
-                onContentSizeChange={(e) => setDraftHeight(e.nativeEvent.contentSize.height)}
+                // SPEED ROUND: an empty box is one line. Measuring it anyway held up
+            // opening the screen.
+            onContentSizeChange={!draft ? undefined : (e) => setDraftHeight(e.nativeEvent.contentSize.height)}
                 nativeID="message-draft-input"
                 aria-label="Message"
               />

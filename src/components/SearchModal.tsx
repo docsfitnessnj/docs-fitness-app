@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { BackButton } from './BackButton';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { useCommunity } from '../context/CommunityContext';
@@ -185,6 +186,7 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
 
   return (
     <View style={styles.container} nativeID="search-screen-container">
+      <BackButton onPress={onClose} testID="search-back" style={styles.back} />
       <View style={[styles.searchRow, { borderColor: focusRing.borderColor }]}>
         <Ionicons name="search" size={18} color={colors.green} />
         <TextInput
@@ -253,6 +255,11 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
     paddingHorizontal: 20,
+  },
+  back: {
+    alignSelf: 'flex-start',
+    marginLeft: -8,
+    marginBottom: 8,
   },
   searchRow: {
     flexDirection: 'row',
