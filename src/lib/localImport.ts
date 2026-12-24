@@ -4,6 +4,7 @@ import { DECK_CARDS } from '../data/deckCards';
 import { DECK_SHUFFLE_ORDER_RESCUE_KEY } from '../context/DeckProgressContext';
 import { loadJSON, saveJSON } from './storage';
 import { supabase } from './supabaseClient';
+import { insertAttempt, newAttemptId } from './useAttempts';
 
 const IMPORT_DONE_KEY = 'docsfitness.localImportDone.v1';
 
@@ -18,6 +19,23 @@ const LEGACY_DECK_COMPLETED_AT_KEY = 'docsfitness.deckProgressCompletedAt.v1';
 type LegacyWorkoutLog = { rounds: string; time: string; kettlebell: string; notes: string; media: { uri: string; type: 'image' | 'video' } | null };
 type LegacyCompletedMeta = { workoutTitle: string; dateLabel: string; timestamp: number; completedAt: number };
 
+// Adds each old local completion as its own row, and never touches one that
+// is already in the account. A retry after a dropped connection skips
+// whatever made it across the first time.
+async function importAttempts(source: 'wod' | 'deck', userId: string, rows: (Record<string, unknown> & { key: string; completed_at: string })[]) {
+  if (rows.length === 0) return;
+  const [table, column] = source === 'wod' ? ['wod_completions', 'day_key'] : ['deck_completions', 'card_id'];
+  const { data, error } = await supabase.from(table).select(`${column}, completed_at`).eq('user_id', userId);
+  if (error) throw error;
+  const saved = (data ?? []) as unknown as Record<string, string>[];
+  for (const row of rows) {
+    const time = new Date(row.completed_at).getTime();
+    if (saved.some((r) => r[column].split('#')[0] === row.key && new Date(r.completed_at).getTime() === time)) continue;
+    const insertError = await insertAttempt(source, { ...row, id: newAttemptId(), user_id: userId });
+    if (insertError) throw insertError;
+  }
+}
+
 async function importLocalDataForUser(userId: string): Promise<void> {
   const logs = loadJSON<Record<string, LegacyWorkoutLog>>(LEGACY_WORKOUT_LOGS_KEY, {});
   const completed = loadJSON<Record<string, LegacyCompletedMeta>>(LEGACY_WORKOUT_COMPLETED_KEY, {});
@@ -27,8 +45,7 @@ async function importLocalDataForUser(userId: string): Promise<void> {
   const wodRows = Object.entries(completed).map(([dayKey, meta]) => {
     const log = logs[dayKey];
     return {
-      user_id: userId,
-      day_key: dayKey,
+      key: dayKey,
       workout_title: meta.workoutTitle,
       date_label: meta.dateLabel,
       workout_timestamp: meta.timestamp,
@@ -45,23 +62,17 @@ async function importLocalDataForUser(userId: string): Promise<void> {
   const deckRows = Object.keys(deckCompleted)
     .filter((cardId) => deckCompleted[cardId])
     .map((cardId) => ({
-      user_id: userId,
-      card_id: cardId,
-      completed_at: new Date(deckCompletedAt[cardId] ?? Date.now()).toISOString(),
+      key: cardId,
+      // No saved time means a very old mark: a fixed one, so a retry matches.
+      completed_at: new Date(deckCompletedAt[cardId] ?? 0).toISOString(),
     }));
 
   // No local posts to import — the previous local-only version never
   // persisted Community posts at all (pure in-memory demo seed, reset on
   // every reload), so there's nothing there to bring forward.
 
-  if (wodRows.length > 0) {
-    const { error } = await supabase.from('wod_completions').upsert(wodRows, { onConflict: 'user_id,day_key' });
-    if (error) throw error;
-  }
-  if (deckRows.length > 0) {
-    const { error } = await supabase.from('deck_completions').upsert(deckRows, { onConflict: 'user_id,card_id' });
-    if (error) throw error;
-  }
+  await importAttempts('wod', userId, wodRows);
+  await importAttempts('deck', userId, deckRows);
 
   // Deck browse-grid order (migration_020) — this one wasn't an old
   // pre-backend key, it's the CURRENT key DeckProgressContext wrote to

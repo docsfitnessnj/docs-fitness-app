@@ -67,13 +67,11 @@ export function WeekDayDetail({ day, wodUnlocked }: Props) {
   const lockedDayName = wod?.title ?? (isSaturday ? STEADY_STATE_SATURDAY_NAME : isSunday ? SUNDAY_SETUP_NAME : '');
 
   const toggleComplete = () => {
-    const wasComplete = isComplete;
+    // The share card opens only when this recorded a new completion.
     if (wod) {
-      toggleCompleted(dayKey, wod.title, formatFullDate(day.date), day.date.getTime());
-      if (!wasComplete) openCompletionShareCard({ kind: 'wod', title: wod.title, date: day.date, dayKey });
+      if (toggleCompleted(dayKey, wod.title, formatFullDate(day.date), day.date.getTime())) openCompletionShareCard({ kind: 'wod', title: wod.title, date: day.date, dayKey });
     } else if (isSaturday) {
-      toggleCompleted(dayKey, STEADY_STATE_SATURDAY_NAME, formatFullDate(day.date), day.date.getTime());
-      if (!wasComplete) openCompletionShareCard({ kind: 'wod', title: STEADY_STATE_SATURDAY_NAME, date: day.date, dayKey });
+      if (toggleCompleted(dayKey, STEADY_STATE_SATURDAY_NAME, formatFullDate(day.date), day.date.getTime())) openCompletionShareCard({ kind: 'wod', title: STEADY_STATE_SATURDAY_NAME, date: day.date, dayKey });
     }
   };
 

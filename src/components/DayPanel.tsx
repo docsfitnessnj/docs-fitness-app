@@ -120,16 +120,11 @@ export function DayPanel({ day, wodUnlocked, showClassCard, hideWodBar = false }
     : "DOC'S WORKOUT OF THE DAY";
 
   const toggleComplete = () => {
-    // Round 33: THE COMPLETION SHARE CARD opens only on the incomplete ->
-    // complete transition, never on un-completing -- `isComplete` above
-    // already reflects the PRE-toggle state.
-    const wasComplete = isComplete;
+    // The share card opens only when this recorded a new completion.
     if (wod) {
-      toggleCompleted(dayKey, wod.title, dateLabel, day.date.getTime());
-      if (!wasComplete) openCompletionShareCard({ kind: 'wod', title: wod.title, date: day.date, dayKey });
+      if (toggleCompleted(dayKey, wod.title, dateLabel, day.date.getTime())) openCompletionShareCard({ kind: 'wod', title: wod.title, date: day.date, dayKey });
     } else if (isSaturday) {
-      toggleCompleted(dayKey, STEADY_STATE_SATURDAY_NAME, dateLabel, day.date.getTime());
-      if (!wasComplete) openCompletionShareCard({ kind: 'wod', title: STEADY_STATE_SATURDAY_NAME, date: day.date, dayKey });
+      if (toggleCompleted(dayKey, STEADY_STATE_SATURDAY_NAME, dateLabel, day.date.getTime())) openCompletionShareCard({ kind: 'wod', title: STEADY_STATE_SATURDAY_NAME, date: day.date, dayKey });
     }
   };
 

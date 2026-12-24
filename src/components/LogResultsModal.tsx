@@ -1,21 +1,24 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from './AppPressable';
 import { AppModal } from './AppModal';
 import { GifPicker } from './GifPicker';
+import { LastTimeBox } from './LastTimeBox';
 import { MediaAttachmentPicker } from './MediaAttachmentPicker';
 import { ModalHeader } from './ModalHeader';
 import { TappableMovementText } from './movement/TappableMovementText';
 import { useCommunity } from '../context/CommunityContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { useDisplayName } from '../context/ProfileContext';
-import { formatResultsLine, useWorkoutLog, WorkoutLog } from '../context/WorkoutLogContext';
-import { formatDateKey, formatShortDate, parseMoveRow } from '../data/content';
+import { Attempt, formatResultsLine, hasLoggedResults, isSameOccurrence, isSameWorkout, useWorkoutLog } from '../context/WorkoutLogContext';
+import { dateForWeekdayKey, formatDateKey, formatShortDate, getWeekStart, isSameDay, parseMoveRow, WeekdayKey, WEEKDAY_KEYS } from '../data/content';
 import { showAlert } from '../lib/alert';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { MentionPicker } from './MentionPicker';
 import { useMentionPicker } from '../lib/useMentionPicker';
+import { clearDraft, getDraft, setDraft } from '../lib/logDrafts';
+import { ViewableMedia } from '../lib/media';
 import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { useActionCompletion } from '../lib/useActionCompletion';
@@ -63,10 +66,17 @@ type Props = {
   // round, only a binary MARK COMPLETE; this is the first time they get
   // the richer form the WOD path already had.
   logSource?: 'wod' | 'deck';
+  // Set to change one saved attempt (from My Completed Workouts). Without it,
+  // this screen always starts a new one.
+  editing?: Attempt;
 };
 
-export function LogResultsModal({
-  visible,
+// The form itself only exists while it is open, so every open starts fresh.
+export function LogResultsModal(props: Props) {
+  return props.visible ? <LogResultsForm {...props} /> : null;
+}
+
+function LogResultsForm({
   onClose,
   dayKey,
   workoutTitle,
@@ -76,6 +86,7 @@ export function LogResultsModal({
   format,
   howToText,
   logSource = 'wod',
+  editing: editingAtOpen,
 }: Props) {
   const [howToOpen, setHowToOpen] = useState(false);
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
@@ -85,110 +96,50 @@ export function LogResultsModal({
   const deckSource = useDeckProgress();
   const isDeck = logSource === 'deck';
 
-  // Round 44 — WorkoutLogContext and DeckProgressContext expose the same
-  // *shape* of log data (getLog/updateLog/setLogMedia) but different method
-  // names for isCompleted/toggleCompleted (deck's own toggle takes no
-  // workoutTitle/dateLabel/timestamp, since a deck completion's identity is
-  // just the card id) — this is the one place that difference is bridged,
-  // so the rest of this component never has to branch on `isDeck` again
-  // below.
-  const getLog = isDeck ? deckSource.getLog : wodSource.getLog;
-  const updateLogEntry = isDeck ? deckSource.updateLog : wodSource.updateLog;
-  const setLogMedia = isDeck ? deckSource.setLogMedia : wodSource.setLogMedia;
-  const isCompleted = isDeck ? deckSource.isComplete : wodSource.isCompleted;
-  const toggleCompletedForSource = () => {
-    if (isDeck) deckSource.toggleComplete(dayKey);
-    else wodSource.toggleCompleted(dayKey, workoutTitle, dateLabel, Date.now());
-  };
+  // Every other time this same workout or card was logged, newest first.
+  const attempts: Attempt[] = isDeck
+    ? deckSource.attempts.filter((a) => a.key === dayKey)
+    : wodSource.completedWorkouts.filter((w) => isSameWorkout(w, dayKey, workoutTitle));
 
-  const log = getLog(dayKey);
+  const [openedAt] = useState(() => Date.now());
+  const [editing, setEditing] = useState(editingAtOpen);
 
-  // This screen no longer asks for rounds, reps, time or a kettlebell size
-  // (CHECKPOINT 8 TUNE UP 15), so the only numbers a post may carry are ones
-  // already saved with THIS completion. A leftover draft, or last week's row
-  // still sitting in the same weekday slot, can hold numbers the member can
-  // no longer see or clear, so those never reach a new post.
-  const savedCompletion = wodSource.completedWorkouts.find((w) => w.dayKey === dayKey);
-  const hasOwnSavedNumbers = isDeck ? isCompleted(dayKey) : savedCompletion?.dateLabel === dateLabel;
-  const isPbNow = isDeck
-    ? !!deckSource.pbCardIds[dayKey]
-    : !!savedCompletion?.isPb && hasOwnSavedNumbers;
+  // The attempt SAVE and POST write to. Nothing yet on a fresh open, so the
+  // first save adds a new row and any later save on this same visit updates
+  // that one. The exception is a bare MARK COMPLETE from this same session:
+  // logging right after tapping it is one workout, not two, so the notes go
+  // on that checkmark.
+  const [current, setCurrent] = useState<Attempt | undefined>(() => {
+    if (editingAtOpen) return editingAtOpen;
+    const bare = isDeck
+      ? attempts.find((a) => isSameDay(new Date(a.completedAt), new Date()))
+      : wodSource.completedWorkouts.find((w) => w.dayKey === dayKey && isSameOccurrence(w, workoutTitle, dateLabel, date.getTime()));
+    return bare && !hasLoggedResults(bare.log) ? bare : undefined;
+  });
 
-  // CHECKPOINT 8 TUNE UP 10, item 1 -- the real identity of this exact
-  // logged occurrence, so CommunityContext.addWodResultPost can find and
-  // update a community post it already created for it instead of always
-  // inserting a brand-new one (the confirmed root cause of Casey's own
-  // duplicate FULL BODY BASICS 7.0 post: POST TO COMMUNITY was a plain,
-  // unconditional insert, with nothing recording "a post for this
-  // completion already exists," on every tap, including a second one from
-  // reopening this exact same screen). A WOD's own dayKey ('mon'..'fri') is
-  // reused every single week (wod_completions is a true singleton per
-  // (user, day_key), overwritten weekly), so the real calendar date has to
-  // ride along too, or a brand-new week's own Monday workout would
-  // incorrectly overwrite last week's already-posted one instead of
-  // creating its own post.
-  //
-  // CHECKPOINT 8 TUNE UP 11, item 2 -- a deck card's own dayKey ('A-spade')
-  // is a permanent, never-reused card id, but that alone turned out not to
-  // be a safe key either: a member can un-complete a deck card and
-  // complete it again on a LATER date, and that second completion is a
-  // genuinely new occurrence that must get its own new post, never
-  // silently overwrite the first one's. The fix mirrors the WOD key's own
-  // shape exactly -- a real calendar date rides along here too. The real
-  // date to use is deckSource.completedAt[dayKey], the already-persisted
-  // completed_at this exact completion was saved under (set the instant
-  // toggleComplete() first marks the card complete, read back here on
-  // every later open/edit of that same completion) -- never the `date`
-  // prop, which is only ever "right now" at this modal's own mount time
-  // and would silently mismatch across a midnight boundary (complete the
-  // card at 11:59pm, reopen later to edit notes and re-post at 12:05am the
-  // next calendar day -- the completion itself never changed, but a
-  // mount-time "now" would read as a different day and wrongly create a
-  // second post). Falls back to `date` only for the one case completedAt
-  // can't cover yet: a brand-new completion, logged and posted in the same
-  // tap, before markCompleteIfNeeded() (called a moment later, inside this
-  // same POST TO COMMUNITY handler below) has had any chance to actually
-  // set it -- at that exact instant `date` (this modal's own mount time)
-  // and the real completed_at toggleComplete() is about to write are, for
-  // all practical purposes, the same moment, so there's nothing for this
-  // fallback to get wrong. Existing, already-posted deck posts that used
-  // the old, dateless 'deck:CARD' key keep working untouched: they simply
-  // no longer match ANY new key this screen can ever produce (every one
-  // now carries a real date), so re-editing one of them can only ever
-  // create a fresh post going forward, never silently corrupt the old
-  // row -- the old post itself is never read, written, or deleted by this
-  // change.
-  const occurrenceKey = isDeck
-    ? `deck:${dayKey}:${formatDateKey(
-        deckSource.completedAt[dayKey] != null ? new Date(deckSource.completedAt[dayKey]) : date
-      )}`
-    : `wod:${dayKey}:${formatDateKey(date)}`;
+  const lastTime = editing ? undefined : attempts.find((a) => a.id !== current?.id && a.completedAt < openedAt);
+
+  // Unsaved typing is kept on the device: under the workout until there is a
+  // saved attempt to belong to, under that attempt from then on.
+  const [draftKey, setDraftKey] = useState(editingAtOpen?.id ?? dayKey);
+  const [start] = useState(() => {
+    const draft = getDraft(logSource, draftKey, editingAtOpen?.log.media);
+    return { draft, log: draft ?? { notes: editingAtOpen?.log.notes ?? '', media: editingAtOpen?.log.media ?? null } };
+  });
+  const [notes, setNotes] = useState(start.log.notes);
+  const [media, setMedia] = useState<ViewableMedia | null>(start.log.media);
+  // Counts changes, so a save knows whether anything moved since the last one.
+  const version = useRef(0);
+  const savedVersion = useRef(start.draft ? -1 : 0);
 
   // Auto-fills as "WORKOUT NAME · DATE" but stays fully editable so the
   // member can append their own note before posting to the community.
-  const defaultTitle = `${workoutTitle} · ${formatShortDate(date)}`;
-  const [title, setTitle] = useState(defaultTitle);
+  const [title, setTitle] = useState(`${workoutTitle} · ${formatShortDate(date)}`);
 
-  // Round 35: SAVE RESULTS/POST TO COMMUNITY are now IN-PLACE
-  // confirmations -- the button itself transforms to SAVED/POSTED and the
-  // member stays on this screen (no onClose(), no navigation), exactly
-  // the house's own COMPLETED button pattern (DayPanel.tsx's
-  // completeButtonDone/completeButtonTextDone). These are plain local
-  // state, not persisted anywhere, and reset the instant any field
-  // changes (including switching to a different day's log while this
-  // same modal instance stays mounted) -- the member re-saves/re-posts
-  // the same way they always have, there's just no longer a forced exit.
+  // SAVED and POSTED stay on the buttons, and the member stays on this
+  // screen, until something is changed.
   const [saved, setSaved] = useState(false);
   const [posted, setPosted] = useState(false);
-
-  useEffect(() => {
-    setTitle(defaultTitle);
-    setSaved(false);
-    setPosted(false);
-    setHowToOpen(false);
-    setGifPickerOpen(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dayKey]);
 
   const handleTitleChange = (value: string) => {
     setTitle(value);
@@ -196,61 +147,90 @@ export function LogResultsModal({
     setPosted(false);
   };
 
-  const updateNotes = (value: string) => {
-    updateLogEntry(dayKey, 'notes', value);
+  const changeLog = (next: { notes: string; media: ViewableMedia | null }) => {
+    version.current += 1;
+    setNotes(next.notes);
+    setMedia(next.media);
+    setDraft(logSource, draftKey, next);
     setSaved(false);
     setPosted(false);
   };
+  const updateNotes = (value: string) => changeLog({ notes: value, media });
+  const handleMediaChange = (value: ViewableMedia | null) => changeLog({ notes, media: value });
 
-  const mentions = useMentionPicker('log-results-notes-input', log.notes, updateNotes);
+  const mentions = useMentionPicker('log-results-notes-input', notes, updateNotes);
 
-  const handleMediaChange = (media: Parameters<typeof setLogMedia>[1]) => {
-    setLogMedia(dayKey, media);
-    setSaved(false);
-    setPosted(false);
+  // For a member who came back only to add to what they logged earlier today.
+  const editLastTimeInstead =
+    lastTime && !current && !notes && !media && isSameDay(new Date(lastTime.completedAt), new Date())
+      ? () => {
+          const draft = getDraft(logSource, lastTime.id, lastTime.log.media);
+          const log = draft ?? { notes: lastTime.log.notes, media: lastTime.log.media };
+          savedVersion.current = draft ? -1 : version.current;
+          setEditing(lastTime);
+          setCurrent(lastTime);
+          setDraftKey(lastTime.id);
+          setNotes(log.notes);
+          setMedia(log.media);
+        }
+      : undefined;
+
+  // Saves this attempt, uploading its photo or video first, and resolves to
+  // the saved row. SAVE and POST share one save if both are tapped.
+  const saving = useRef<Promise<Attempt> | null>(null);
+  const saveLog = (): Promise<Attempt> => {
+    if (saving.current) return saving.current;
+    if (current && savedVersion.current === version.current) return Promise.resolve(current);
+    const savingVersion = version.current;
+    const log = { notes, media };
+    const write = current
+      ? (isDeck ? deckSource : wodSource).updateAttempt(current.id, log, !!editing)
+      : isDeck
+        ? deckSource.saveAttempt(dayKey, log)
+        : wodSource.saveAttempt(dayKey, log, { workout_title: workoutTitle, date_label: dateLabel, workout_timestamp: date.getTime() });
+    saving.current = write
+      .then((row) => {
+        savedVersion.current = savingVersion;
+        setCurrent(row);
+        if (version.current === savingVersion) clearDraft(logSource, draftKey);
+        setDraftKey(row.id);
+        return row;
+      })
+      .catch((e: Error) => {
+        showAlert("Didn't Save", e.message);
+        throw e;
+      })
+      .finally(() => {
+        saving.current = null;
+      });
+    return saving.current;
   };
 
-  // The Trophy Case counts a workout the moment it's logged, not only when
-  // MARK COMPLETE is tapped separately — so logging results for a day that
-  // isn't already marked complete quietly marks it complete too (toggle is
-  // a flip, so this only ever fires when it's not already done).
-  const markCompleteIfNeeded = () => {
-    if (!isCompleted(dayKey)) {
-      toggleCompletedForSource();
-    }
+  // Every attempt gets its own post, and posting the same attempt again
+  // updates that post. Posts made before attempts had ids were filed under
+  // the workout and its date, so the first attempt of a day looks there too.
+  const postKeys = (row: Attempt) => {
+    const key = `attempt:${row.id}`;
+    const day = new Date(row.completedAt);
+    const firstThatDay = !attempts.some((a) => a.completedAt < row.completedAt && isSameDay(new Date(a.completedAt), day));
+    if (row.completedAt >= openedAt || !firstThatDay) return { occurrenceKey: key };
+    const days = isDeck ? [day] : [date, day];
+    if (!isDeck && WEEKDAY_KEYS.includes(dayKey as WeekdayKey)) days.push(dateForWeekdayKey(getWeekStart(day), dayKey as WeekdayKey));
+    return { occurrenceKey: key, olderKeys: [...new Set(days.map((d) => `${logSource}:${dayKey}:${formatDateKey(d)}`))] };
   };
 
   // Sized from the text itself after every change, so a saved note, a picked
   // mention and ordinary typing all end up at the right height.
   const [notesHeight, setNotesHeight] = useState(NOTES_MIN_HEIGHT);
   useEffect(() => {
-    if (visible) syncAutoGrowHeight('log-results-notes-input', NOTES_MIN_HEIGHT, Infinity, setNotesHeight);
-  }, [visible, log.notes]);
+    syncAutoGrowHeight('log-results-notes-input', NOTES_MIN_HEIGHT, Infinity, setNotesHeight);
+  }, [notes]);
 
   const { status: saveStatus, run: runSave } = useActionCompletion();
   const { status: postStatus, run: runPost } = useActionCompletion();
 
-  // Round 36 (owner decision, final, supersedes Round 34's transition
-  // rule): THE COMPLETION SHARE CARD fires ONLY from a real MARK COMPLETE
-  // button press (a Doc's WOD or a deck card) -- never from SAVE RESULTS,
-  // POST TO COMMUNITY, or a COW entry, even on a genuine first completion.
-  // markCompleteIfNeeded() below calls WorkoutLogContext's own
-  // toggleCompleted() directly, which has never itself opened the card --
-  // the card trigger has always lived in DayPanel.tsx's/DocsWodsScreen.tsx's
-  // own toggleComplete() wrapper around that same function, not inside it
-  // -- so this screen marking a day complete as a side effect of saving/
-  // posting results was never going to open the card on its own; the only
-  // thing this round removes is the explicit openCompletionShareCard()
-  // calls that used to sit alongside markCompleteIfNeeded() here.
-
-  // Round 36: SAVE RESULTS is a toggle, by owner decision -- tapping it a
-  // second time (while `saved` is true) UNSAVES: it flips straight back to
-  // the editable SAVE RESULTS state with no network call, since nothing
-  // server-side needs undoing (the day's own completion status is left
-  // alone; only the "saved this exact version" UI flag reverts). The member
-  // edits whatever they like (which also resets `saved`, same as any other
-  // field edit) and re-saves, and the latest save simply overwrites the
-  // previous one -- there is only ever one saved log per workout.
+  // Tapping SAVED again just makes it editable; the row stays saved, and the
+  // next save updates it. The share card never opens from this screen.
   const handleSaveResults = () => {
     // The tap has landed (preventBlurOnPress), so typing is over: put the
     // keyboard away now, before anything it would shift can be tapped.
@@ -259,19 +239,15 @@ export function LogResultsModal({
       setSaved(false);
       return;
     }
-    runSave(() => {
-      markCompleteIfNeeded();
+    const savingVersion = version.current;
+    runSave(async () => {
+      await saveLog();
     }, () => {
-      setSaved(true);
+      if (version.current === savingVersion) setSaved(true);
     });
   };
 
-  // Round 36: the pre-post confirmation is back, by owner decision -- one
-  // more tap than Round 35 shipped, with reassurance copy so nobody feels
-  // trapped by a mistaken or unfinished post. Cancel/X leave everything
-  // untouched (AlertHost's own standing escape-hatch guarantee -- neither
-  // ever calls a button's own onPress); only POST IT actually runs the
-  // post and transforms the button to the in-place POSTED confirmation.
+  // CANCEL and X leave everything untouched; only POST IT posts.
   const handlePostToCommunity = () => {
     Keyboard.dismiss();
     showAlert(
@@ -282,32 +258,25 @@ export function LogResultsModal({
         {
           text: 'POST IT',
           onPress: () => {
-            runPost(() => {
-              markCompleteIfNeeded();
-              // Round 44 — `isPbNow` (above) already reads whatever is_pb
-              // the row currently carries. Every path that can set it
-              // (toggleCompleted's own first-completion write, or a field
-              // edit's syncCompletedRow write) runs and settles into a
-              // fresh render BEFORE this button can be tapped -- a live
-              // edit already persists its own correct is_pb the instant it
-              // changes (LogResultsModal never holds score fields back
-              // until a separate save step), so there is no "stale" value
-              // left to recompute here; reading the same flag My Workouts
-              // reads is both correct and the simplest answer. A brand-new
-              // completion (markCompleteIfNeeded just above) is always
-              // is_pb: false by construction, which is exactly what a
-              // not-yet-rendered isPbNow already reads too.
-              const isPb = isPbNow;
-              // Awaited by useActionCompletion's own run() -- see
-              // CommunityContext.tsx's addWodResultPost, which now uploads
-              // a locally-picked photo/video to real Storage before writing
-              // the post, so POSTED waits for that to actually finish.
-              return addWodResultPost(
+            runPost(async () => {
+              // The log is saved first, so the post uses the photo or video
+              // that is already uploaded with it.
+              const row = await saveLog();
+              await addWodResultPost(
                 displayName,
                 title,
-                { workoutTitle, dateLabel, notes: log.notes.trim(), resultsLine: hasOwnSavedNumbers ? formatResultsLine(log) : undefined, occurrenceKey, mentionedIds: mentions.mentionedIds(log.notes) },
-                log.media,
-                isPb
+                {
+                  workoutTitle,
+                  dateLabel,
+                  notes: notes.trim(),
+                  // This screen asks for no numbers, so a post only carries
+                  // ones an older log was already saved with.
+                  resultsLine: formatResultsLine(row.log),
+                  ...postKeys(row),
+                  mentionedIds: mentions.mentionedIds(notes),
+                },
+                row.log.media,
+                row.isPb
               );
             }, () => {
               setPosted(true);
@@ -319,7 +288,7 @@ export function LogResultsModal({
   };
 
   return (
-    <AppModal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <AppModal visible animationType="slide" onRequestClose={onClose}>
       <View style={styles.container} nativeID="log-results-safe-top">
         <ModalHeader title="LOG RESULTS" onBack={onClose} backTestID="close-log-results" />
 
@@ -354,6 +323,8 @@ export function LogResultsModal({
               )}
             </View>
           )}
+
+          {lastTime && <LastTimeBox attempt={lastTime} onEdit={editLastTimeInstead} />}
 
           {movements.length > 0 && (
             <View style={styles.movementsBlock} testID="log-results-movements">
@@ -393,7 +364,7 @@ export function LogResultsModal({
           <Text nativeID="log-results-notes-label" style={styles.label}>NOTES</Text>
           <TextInput
             style={[styles.input, styles.notesInput, { height: notesHeight }]}
-            value={log.notes}
+            value={notes}
             onChangeText={(v) => {
               updateNotes(v);
               mentions.track(v);
@@ -411,16 +382,10 @@ export function LogResultsModal({
 
           <Text style={styles.label}>PHOTO / VIDEO / GIF</Text>
           <View style={styles.mediaWrap}>
-            {/* POLISH ROUND, item 3 -- only POST TO COMMUNITY (runPost,
-                via addWodResultPost -> resolveMedia) genuinely re-uploads
-                this attachment; SAVE RESULTS writes wod_completions
-                directly with no Storage upload at all (a real, separate,
-                pre-existing gap -- see AGENTS.md's Round 28 writeup), so
-                `uploading` is deliberately scoped to postStatus alone. */}
             <MediaAttachmentPicker
-              media={log.media}
+              media={media}
               onChange={handleMediaChange}
-              uploading={postStatus === 'busy' && !!log.media}
+              uploading={(saveStatus === 'busy' || postStatus === 'busy') && !!media}
               onAddGif={() => setGifPickerOpen(true)}
             />
           </View>
@@ -434,7 +399,7 @@ export function LogResultsModal({
               testID="save-results"
             >
               <Text style={[styles.saveButtonText, (saveStatus === 'completed' || saved) && styles.saveButtonTextDone]}>
-                {saveStatus === 'completed' || saved ? 'SAVED ✓' : 'SAVE RESULTS'}
+                {saveStatus === 'busy' ? 'SAVING' : saveStatus === 'completed' || saved ? 'SAVED ✓' : 'SAVE RESULTS'}
               </Text>
             </AppPressable>
             <AppPressable

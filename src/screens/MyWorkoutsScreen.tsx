@@ -2,13 +2,15 @@ import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from '../components/AppPressable';
+import { AttemptThumbnail } from '../components/AttemptThumbnail';
+import { MentionText } from '../components/MentionText';
 import { ModalHeader } from '../components/ModalHeader';
 import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { MyCompletedWorkoutDetailPanel, PanelSource } from '../components/MyCompletedWorkoutDetailPanel';
 import { useChallenge } from '../context/ChallengeContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { useDisplayName } from '../context/ProfileContext';
-import { hasLoggedResults, useWorkoutLog } from '../context/WorkoutLogContext';
+import { Attempt, formatLogSummary, hasLoggedResults, useWorkoutLog } from '../context/WorkoutLogContext';
 import { DECK_CARDS, deckCardLabel } from '../data/deckCards';
 import { hasAnyChallengeResult } from '../lib/challengeResultsLine';
 import { formatHistoryDate } from '../lib/historyDateFormat';
@@ -21,10 +23,19 @@ type Props = {
 
 type SectionKind = 'WOD' | 'COW' | 'DECK';
 
+// One line of the list: a workout, card or COW, with every time it was done.
+type Group = {
+  key: string;
+  title: string;
+  rows: Row[];
+};
+
 type Row = {
   key: string;
   timestamp: number;
   title: string;
+  // Only set where a workout can have several attempts.
+  log?: Attempt['log'];
   hasResults: boolean;
   isPb: boolean;
   edited: boolean;
@@ -49,22 +60,84 @@ const EMPTY_TEXT: Record<SectionKind, string> = {
   DECK: 'No Deck cards yet. Complete one to see it here.',
 };
 
+// How many attempts at one workout show before SHOW ALL.
+const FIRST_ATTEMPTS = 3;
+
+// Keeps newest first, both the groups and the attempts inside each.
+function groupRows(rows: Row[], keyOf: (row: Row) => string): Group[] {
+  const groups = new Map<string, Group>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const group = groups.get(key);
+    if (group) group.rows.push(row);
+    else groups.set(key, { key, title: row.title, rows: [row] });
+  }
+  return [...groups.values()];
+}
+
+// The date, then the PB and EDITED tags and a small check when anything was
+// logged; nothing at all otherwise.
+function DateLine({ row }: { row: Row }) {
+  return (
+    <View style={styles.cardTopRow}>
+      <Text style={styles.date}>{formatHistoryDate(row.timestamp)}</Text>
+      <View style={styles.cardTopRowRight}>
+        {row.isPb && (
+          <View style={styles.pbTag} testID={`my-workout-pb-${row.key}`}>
+            <Text style={styles.pbTagText}>PB</Text>
+          </View>
+        )}
+        {row.edited && (
+          <Text style={styles.editedTag} testID={`my-workout-edited-${row.key}`}>
+            EDITED
+          </Text>
+        )}
+        {row.hasResults && (
+          <Ionicons
+            name="checkmark-circle"
+            size={16}
+            color={colors.green}
+            testID={`my-workout-results-mark-${row.key}`}
+          />
+        )}
+      </View>
+    </View>
+  );
+}
+
+// One attempt inside a workout done more than once.
+function AttemptLine({ row, onPress }: { row: Row; onPress: () => void }) {
+  const notes = row.log?.notes.trim();
+  const results = row.log && formatLogSummary(row.log);
+  return (
+    <AppPressable style={styles.attempt} onPress={onPress} testID={`my-workout-attempt-${row.source.id}`}>
+      <DateLine row={row} />
+      <View style={styles.attemptBody}>
+        <View style={styles.attemptText}>
+          {!!results && <Text style={styles.attemptResults}>{results}</Text>}
+          {!!notes && (
+            <Text style={styles.attemptNotes} numberOfLines={3}>
+              <MentionText text={notes} />
+            </Text>
+          )}
+        </View>
+        {row.log?.media && <AttemptThumbnail media={row.log.media} size={56} testID="my-workout-attempt-media" />}
+      </View>
+    </AppPressable>
+  );
+}
+
 export function MyWorkoutsScreen({ visible, onClose }: Props) {
-  const { completedWorkouts, deleteCompletion: deleteWodCompletion, error: wodError } = useWorkoutLog();
-  const {
-    completedAt: deckCompletedAt,
-    pbCardIds,
-    editedCardIds,
-    getLog: getDeckLog,
-    deleteCompletion: deleteDeckCompletion,
-    error: deckError,
-  } = useDeckProgress();
+  const { completedWorkouts, deleteAttempt: deleteWod, error: wodError } = useWorkoutLog();
+  const { attempts: deckAttempts, deleteAttempt: deleteDeckAttempt, error: deckError } = useDeckProgress();
   const { entries: challengeEntries, deleteEntry: deleteChallengeEntry, error: challengeError } = useChallenge();
   const displayName = useDisplayName();
 
   // Item 4 -- WODS starts open, the other two start closed.
   const [openSections, setOpenSections] = useState<Record<SectionKind, boolean>>({ WOD: true, COW: false, DECK: false });
-  const [panelSource, setPanelSource] = useState<PanelSource | null>(null);
+  // By id, so the open panel follows its own attempt through an edit.
+  const [panelId, setPanelId] = useState<string | null>(null);
+  const [allShown, setAllShown] = useState<Record<string, boolean>>({});
 
   if (!visible) return null;
 
@@ -78,54 +151,25 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
     );
   }
 
-  const wodRows: Row[] = completedWorkouts
-    .map((w): Row => ({
-      key: `wod-${w.dayKey}`,
-      timestamp: w.completedAt,
-      title: w.workoutTitle,
-      hasResults: hasLoggedResults(w.log),
-      isPb: w.isPb,
-      edited: w.editedAt != null,
-      source: {
-        kind: 'wod',
-        dayKey: w.dayKey,
-        title: w.workoutTitle,
-        timestamp: w.completedAt,
-        log: w.log,
-        isPb: w.isPb,
-        edited: w.editedAt != null,
-        onRemove: () => deleteWodCompletion(w.dayKey),
-      },
-    }))
-    .sort((a, b) => b.timestamp - a.timestamp);
+  const attemptRow = (kind: 'wod' | 'deck', attempt: Attempt, title: string, onRemove: () => void): Row => ({
+    key: `${kind}-${attempt.key}`,
+    timestamp: attempt.completedAt,
+    title,
+    log: attempt.log,
+    hasResults: hasLoggedResults(attempt.log),
+    isPb: attempt.isPb,
+    edited: attempt.edited,
+    source: { kind, id: attempt.id, attempt, title, timestamp: attempt.completedAt, isPb: attempt.isPb, edited: attempt.edited, onRemove },
+  });
 
-  const deckRows: Row[] = Object.entries(deckCompletedAt)
-    .map(([cardId, ts]): Row => {
-      const card = DECK_CARDS.find((c) => c.id === cardId);
-      // Item 8 -- the card's own rank+suit (or JOKER) stays in the name,
-      // exactly the way THE DECK itself already labels this card.
-      const title = card ? `${deckCardLabel(card)} · ${card.title}` : cardId;
-      const log = getDeckLog(cardId);
-      return {
-        key: `deck-${cardId}`,
-        timestamp: ts,
-        title,
-        hasResults: hasLoggedResults(log),
-        isPb: !!pbCardIds[cardId],
-        edited: !!editedCardIds[cardId],
-        source: {
-          kind: 'deck',
-          cardId,
-          title,
-          timestamp: ts,
-          log,
-          isPb: !!pbCardIds[cardId],
-          edited: !!editedCardIds[cardId],
-          onRemove: () => deleteDeckCompletion(cardId),
-        },
-      };
-    })
-    .sort((a, b) => b.timestamp - a.timestamp);
+  const wodRows = completedWorkouts.map((w) => attemptRow('wod', w, w.workoutTitle, () => deleteWod(w.id)));
+
+  const deckRows = deckAttempts.map((a) => {
+    const card = DECK_CARDS.find((c) => c.id === a.key);
+    // Item 8 -- the card's own rank+suit (or JOKER) stays in the name,
+    // exactly the way THE DECK itself already labels this card.
+    return attemptRow('deck', a, card ? `${deckCardLabel(card)} · ${card.title}` : a.key, () => deleteDeckAttempt(a.id));
+  });
 
   const cowRows: Row[] = challengeEntries
     .filter((e) => e.author === displayName)
@@ -138,6 +182,7 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
       edited: e.editedAt != null,
       source: {
         kind: 'cow',
+        id: e.id,
         title: e.challengeTitle,
         timestamp: e.createdAt,
         time: e.time,
@@ -151,7 +196,14 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
     }))
     .sort((a, b) => b.timestamp - a.timestamp);
 
-  const sections: Record<SectionKind, Row[]> = { WOD: wodRows, COW: cowRows, DECK: deckRows };
+  // The same workout is one entry however often it was done. A WOD is known by
+  // its name, since a weekday slot holds a different one every week.
+  const sections: Record<SectionKind, Group[]> = {
+    WOD: groupRows(wodRows, (r) => r.title.trim().toLowerCase() || r.key),
+    COW: cowRows.map((r) => ({ key: r.key, title: r.title, rows: [r] })),
+    DECK: groupRows(deckRows, (r) => r.key),
+  };
+  const panelSource = [...wodRows, ...cowRows, ...deckRows].find((r) => r.source.id === panelId)?.source ?? null;
 
   return (
     <View style={styles.container} testID="my-workouts-screen">
@@ -159,7 +211,7 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
 
       <ScrollView contentContainerStyle={styles.list}>
         {SECTION_ORDER.map((kind) => {
-          const rows = sections[kind];
+          const groups = sections[kind];
           const open = openSections[kind];
           const sectionKey = kind.toLowerCase();
           return (
@@ -172,62 +224,54 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
                 testID={`my-workouts-section-${sectionKey}`}
               >
                 <Text style={styles.sectionHeaderText}>
-                  {SECTION_LABELS[kind]} · {rows.length}
+                  {SECTION_LABELS[kind]} · {groups.length}
                 </Text>
                 <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
               </AppPressable>
 
               {open &&
-                (rows.length === 0 ? (
+                (groups.length === 0 ? (
                   <View style={styles.emptyState} testID={`my-workouts-empty-${sectionKey}`}>
                     <Text style={styles.emptyText}>{EMPTY_TEXT[kind]}</Text>
                   </View>
                 ) : (
-                  rows.map((row) => (
-                    <AppPressable
-                      key={row.key}
-                      style={styles.card}
-                      onPress={() => setPanelSource(row.source)}
-                      testID={`my-workout-${row.key}`}
-                    >
-                      <View style={styles.cardTopRow}>
-                        <Text style={styles.date}>{formatHistoryDate(row.timestamp)}</Text>
-                        <View style={styles.cardTopRowRight}>
-                          {/* Round 44 -- no popup, no card: the tag itself
-                              is the celebration. */}
-                          {row.isPb && (
-                            <View style={styles.pbTag} testID={`my-workout-pb-${row.key}`}>
-                              <Text style={styles.pbTagText}>PB</Text>
-                            </View>
-                          )}
-                          {row.edited && (
-                            <Text style={styles.editedTag} testID={`my-workout-edited-${row.key}`}>
-                              EDITED
-                            </Text>
-                          )}
-                          {/* Item 5 -- a small mark, nothing else, when
-                              results were logged; no mark at all
-                              otherwise (item 13). */}
-                          {row.hasResults && (
-                            <Ionicons
-                              name="checkmark-circle"
-                              size={16}
-                              color={colors.green}
-                              testID={`my-workout-results-mark-${row.key}`}
-                            />
-                          )}
-                        </View>
+                  groups.map((group) =>
+                    group.rows.length === 1 ? (
+                      <AppPressable
+                        key={group.key}
+                        style={styles.card}
+                        onPress={() => setPanelId(group.rows[0].source.id)}
+                        testID={`my-workout-${group.rows[0].key}`}
+                      >
+                        <DateLine row={group.rows[0]} />
+                        <Text style={styles.title}>{group.title}</Text>
+                      </AppPressable>
+                    ) : (
+                      <View key={group.key} style={styles.card} testID={`my-workout-group-${group.rows[0].key}`}>
+                        <Text style={styles.title}>{group.title}</Text>
+                        <Text style={styles.attemptCount}>DONE {group.rows.length} TIMES</Text>
+                        {(allShown[group.key] ? group.rows : group.rows.slice(0, FIRST_ATTEMPTS)).map((row) => (
+                          <AttemptLine key={row.source.id} row={row} onPress={() => setPanelId(row.source.id)} />
+                        ))}
+                        {group.rows.length > FIRST_ATTEMPTS && !allShown[group.key] && (
+                          <AppPressable
+                            style={styles.showAll}
+                            onPress={() => setAllShown((prev) => ({ ...prev, [group.key]: true }))}
+                            testID={`my-workout-show-all-${group.rows[0].key}`}
+                          >
+                            <Text style={styles.showAllText}>SHOW ALL {group.rows.length}</Text>
+                          </AppPressable>
+                        )}
                       </View>
-                      <Text style={styles.title}>{row.title}</Text>
-                    </AppPressable>
-                  ))
+                    )
+                  )
                 ))}
             </View>
           );
         })}
       </ScrollView>
 
-      <MyCompletedWorkoutDetailPanel source={panelSource} onClose={() => setPanelSource(null)} />
+      <MyCompletedWorkoutDetailPanel source={panelSource} onClose={() => setPanelId(null)} />
     </View>
   );
 }
@@ -315,6 +359,52 @@ const styles = StyleSheet.create({
     fontFamily: fonts.labelSemiBold,
     fontSize: 10,
     letterSpacing: 0.5,
+  },
+  attemptCount: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 12,
+    letterSpacing: 1,
+    marginTop: 2,
+  },
+  attempt: {
+    borderTopWidth: 1,
+    borderTopColor: colors.hairline,
+    marginTop: 12,
+    paddingTop: 12,
+  },
+  attemptBody: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 2,
+  },
+  attemptText: {
+    flex: 1,
+  },
+  attemptResults: {
+    color: colors.text,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  attemptNotes: {
+    color: colors.text,
+    fontFamily: fonts.body,
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  showAll: {
+    borderTopWidth: 1,
+    borderTopColor: colors.hairline,
+    marginTop: 12,
+    paddingTop: 14,
+    alignItems: 'center',
+  },
+  showAllText: {
+    color: colors.green,
+    fontFamily: fonts.labelBold,
+    fontSize: 12,
+    letterSpacing: 1,
   },
   title: {
     color: colors.text,

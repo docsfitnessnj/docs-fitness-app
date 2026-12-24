@@ -6,12 +6,13 @@ import { AppModal } from './AppModal';
 import { AppPressable } from './AppPressable';
 import { CompletionCardPreview } from './CompletionCardPreview';
 import { FeedMediaThumbnail } from './FeedMediaThumbnail';
+import { LogResultsModal } from './LogResultsModal';
 import { MovementLookupList } from './movement/MovementLookupList';
 import { TappableMovementText } from './movement/TappableMovementText';
-import { WorkoutLog, formatLogSummary, hasLoggedResults } from '../context/WorkoutLogContext';
+import { Attempt, formatLogSummary, hasLoggedResults } from '../context/WorkoutLogContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
 import { useContentLibrary } from '../context/ContentLibraryContext';
-import { movementAlreadyNumbered, shouldNumberMovements } from '../data/content';
+import { combineHowToText, movementAlreadyNumbered, shouldNumberMovements } from '../data/content';
 import { DECK_CARDS, deckCardLabel } from '../data/deckCards';
 import { showAlert } from '../lib/alert';
 import { formatChallengeResultsLine } from '../lib/challengeResultsLine';
@@ -25,16 +26,17 @@ import { colors, fonts } from '../theme';
 export type PanelSource =
   | {
       kind: 'wod';
-      dayKey: string;
+      id: string;
+      attempt: Attempt;
       title: string;
       timestamp: number;
-      log: WorkoutLog;
       isPb: boolean;
       edited: boolean;
       onRemove: () => void;
     }
   | {
       kind: 'cow';
+      id: string;
       title: string;
       timestamp: number;
       time: string;
@@ -47,10 +49,10 @@ export type PanelSource =
     }
   | {
       kind: 'deck';
-      cardId: string;
+      id: string;
+      attempt: Attempt;
       title: string;
       timestamp: number;
-      log: WorkoutLog;
       isPb: boolean;
       edited: boolean;
       onRemove: () => void;
@@ -141,16 +143,18 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
   const { workouts: contentWorkouts } = useContentLibrary();
 
   const [bodyWidth, setBodyWidth] = useState(0);
+  const [editOpen, setEditOpen] = useState(false);
   const translateY = useRef(new Animated.Value(HIDDEN_OFFSET)).current;
   const dragY = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    setEditOpen(false);
     if (!source) return;
     translateY.setValue(HIDDEN_OFFSET);
     dragY.setValue(0);
     Animated.timing(translateY, { toValue: 0, duration: 220, useNativeDriver: true }).start();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source]);
+  }, [source?.id]);
 
   const panResponder = useMemo(
     () =>
@@ -200,20 +204,28 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
   let showResults = true;
   let body: React.ReactNode = null;
   let cardPreview: React.ReactNode = null;
+  // What LOG RESULTS shows above the form when this attempt is edited.
+  let setup: { title: string; movements: string[]; format?: string; howToText?: string } | null = null;
 
   if (source.kind === 'wod') {
-    resultsLine = formatLogSummary(source.log);
+    resultsLine = formatLogSummary(source.attempt.log);
     hasAnyResult = !!resultsLine;
-    notes = source.log.notes?.trim() || undefined;
-    media = source.log.media;
-    showResults = !!resultsLine || !hasLoggedResults(source.log);
-    const historical = findHistoricalWod(source.dayKey, source.timestamp, source.title, scheduledWeeks, contentWorkouts);
+    notes = source.attempt.log.notes?.trim() || undefined;
+    media = source.attempt.log.media;
+    showResults = !!resultsLine || !hasLoggedResults(source.attempt.log);
+    const historical = findHistoricalWod(source.attempt.key, source.timestamp, source.title, scheduledWeeks, contentWorkouts);
+    setup = {
+      title: source.title,
+      movements: historical?.moves ?? [],
+      format: historical?.format,
+      howToText: combineHowToText(historical?.formatDescription, historical?.notes),
+    };
     cardPreview = (
       <CompletionCardPreview
         variant="standard"
         title={source.title}
         date={new Date(source.timestamp)}
-        completionKey={source.dayKey}
+        completionKey={source.attempt.key}
       />
     );
     body = historical ? (
@@ -352,19 +364,20 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
       </>
     );
   } else {
-    const card = DECK_CARDS.find((c) => c.id === source.cardId);
-    resultsLine = formatLogSummary(source.log);
+    const card = DECK_CARDS.find((c) => c.id === source.attempt.key);
+    resultsLine = formatLogSummary(source.attempt.log);
     hasAnyResult = !!resultsLine;
-    notes = source.log.notes?.trim() || undefined;
-    media = source.log.media;
-    showResults = !!resultsLine || !hasLoggedResults(source.log);
+    notes = source.attempt.log.notes?.trim() || undefined;
+    media = source.attempt.log.media;
+    showResults = !!resultsLine || !hasLoggedResults(source.attempt.log);
+    setup = { title: card?.title ?? source.title, movements: card?.movements ?? [], format: card?.format, howToText: card?.note || undefined };
     cardPreview = card ? (
       <CompletionCardPreview
         variant="deck"
         title={source.title}
         date={new Date(source.timestamp)}
         deckCard={card}
-        completionKey={source.cardId}
+        completionKey={source.attempt.key}
       />
     ) : null;
     body = card ? (
@@ -433,11 +446,31 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
 
           {body}
 
+          {setup && (
+            <AppPressable onPress={() => setEditOpen(true)} style={styles.editButton} testID="detail-panel-edit">
+              <Text style={styles.editButtonText}>EDIT NOTES OR PHOTO</Text>
+            </AppPressable>
+          )}
           <AppPressable onPress={handleRemove} style={styles.removeLink} testID="detail-panel-remove">
             <Text style={styles.removeLinkText}>Remove this workout</Text>
           </AppPressable>
         </ScrollView>
       </Animated.View>
+      {setup && source.kind !== 'cow' && (
+        <LogResultsModal
+          visible={editOpen}
+          onClose={() => setEditOpen(false)}
+          editing={source.attempt}
+          logSource={source.kind}
+          dayKey={source.attempt.key}
+          workoutTitle={setup.title}
+          dateLabel={dateLabel}
+          date={new Date(source.timestamp)}
+          movements={setup.movements}
+          format={setup.format}
+          howToText={setup.howToText}
+        />
+      )}
     </AppModal>
   );
 }
@@ -657,9 +690,23 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
     marginTop: 10,
   },
+  editButton: {
+    marginTop: 28,
+    borderWidth: 1.5,
+    borderColor: colors.green,
+    borderRadius: 10,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  editButtonText: {
+    color: colors.green,
+    fontFamily: fonts.labelBold,
+    fontSize: 13,
+    letterSpacing: 1,
+  },
   removeLink: {
     alignSelf: 'center',
-    marginTop: 32,
+    marginTop: 18,
     padding: 8,
   },
   removeLinkText: {
