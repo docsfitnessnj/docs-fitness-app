@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { ViewableMedia } from '../lib/media';
 import { loadJSON, saveJSON } from '../lib/storage';
@@ -198,6 +198,15 @@ type CommunityContextValue = {
 
 const CommunityContext = createContext<CommunityContextValue | undefined>(undefined);
 
+// SPEED ROUND: everything a post card can DO, on its own, with an identity
+// that never changes. A card that only needs these is not drawn again every
+// time any post anywhere changes.
+export type CommunityActions = Pick<
+  CommunityContextValue,
+  'addReaction' | 'togglePin' | 'deletePost' | 'markRead' | 'refetch'
+>;
+const CommunityActionsContext = createContext<CommunityActions | undefined>(undefined);
+
 // CHECKPOINT 8 TUNE UP 8, item 10 — avatar_url added so every viewer gets
 // the real author's own photo from the database directly, never a
 // per-viewer "is this my own post/comment" guess (see PostDetailModal's
@@ -353,6 +362,36 @@ function rowToPost(row: PostRow, userId: string | undefined, lastViewedAt: Recor
 // supabase/setup.sql for the schema and the RLS/trigger rules (max 3
 // pinned, pin/moderate-any is admin only) enforced in the database itself,
 // not just here in the UI.
+// SPEED ROUND: the same post stays the same object until something about it
+// really changes, so opening one post, reacting to it or reloading the feed
+// draws one card again instead of every card. The "5m ago" labels are worked
+// out again once a minute.
+type CachedPost = { post: Post; userId: string | undefined; viewedAt: number; minute: number };
+
+function cachedPost(
+  cache: WeakMap<PostRow, CachedPost>,
+  row: PostRow,
+  userId: string | undefined,
+  lastViewedAt: Record<string, number>
+): Post {
+  const viewedAt = lastViewedAt[row.id] ?? 0;
+  const minute = Math.floor(Date.now() / 60000);
+  const hit = cache.get(row);
+  if (hit && hit.userId === userId && hit.viewedAt === viewedAt && hit.minute === minute) return hit.post;
+  const fresh = rowToPost(row, userId, lastViewedAt);
+  const post = hit && JSON.stringify(hit.post) === JSON.stringify(fresh) ? hit.post : fresh;
+  cache.set(row, { post, userId, viewedAt, minute });
+  return post;
+}
+
+function keepUnchanged(before: PostRow[], after: PostRow[]): PostRow[] {
+  const byId = new Map(before.map((row) => [row.id, row]));
+  return after.map((row) => {
+    const old = byId.get(row.id);
+    return old && JSON.stringify(old) === JSON.stringify(row) ? old : row;
+  });
+}
+
 export function CommunityProvider({ children }: { children: React.ReactNode }) {
   const { user, authReady } = useAuth();
   const [rows, setRows] = useState<PostRow[]>([]);
@@ -372,7 +411,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         setError(null);
-        setRows((data as unknown as PostRow[]) ?? []);
+        setRows((prev) => keepUnchanged(prev, (data as unknown as PostRow[]) ?? []));
       });
   };
 
@@ -390,9 +429,11 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
     saveJSON(LAST_VIEWED_STORAGE_KEY, lastViewedAt);
   }, [lastViewedAt]);
 
+  const postCache = useRef(new WeakMap<PostRow, CachedPost>());
+
   const value = useMemo<CommunityContextValue>(() => {
     const posts = [...rows]
-      .map((row) => rowToPost(row, user?.id, lastViewedAt))
+      .map((row) => cachedPost(postCache.current, row, user?.id, lastViewedAt))
       .sort((a, b) => {
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
         return b.createdAt - a.createdAt;
@@ -659,7 +700,29 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, lastViewedAt, loading, error, user]);
 
-  return <CommunityContext.Provider value={value}>{children}</CommunityContext.Provider>;
+  const latest = useRef(value);
+  latest.current = value;
+  const actions = useRef<CommunityActions>({
+    addReaction: (...args) => latest.current.addReaction(...args),
+    togglePin: (...args) => latest.current.togglePin(...args),
+    deletePost: (...args) => latest.current.deletePost(...args),
+    markRead: (...args) => latest.current.markRead(...args),
+    refetch: () => latest.current.refetch(),
+  }).current;
+
+  return (
+    <CommunityActionsContext.Provider value={actions}>
+      <CommunityContext.Provider value={value}>{children}</CommunityContext.Provider>
+    </CommunityActionsContext.Provider>
+  );
+}
+
+export function useCommunityActions() {
+  const ctx = useContext(CommunityActionsContext);
+  if (!ctx) {
+    throw new Error('useCommunityActions must be used within a CommunityProvider');
+  }
+  return ctx;
 }
 
 export function useCommunity() {

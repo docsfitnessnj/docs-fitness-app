@@ -1,3 +1,4 @@
+import { useRowsToDraw, useStable } from '../lib/afterPaint';
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -82,10 +83,16 @@ function groupNotifications(notifications: NotificationRow[]) {
   return { today, thisWeek, earlier };
 }
 
-function NotificationItemRow({ item, onPress }: { item: NotificationRow; onPress: () => void }) {
+const NotificationItemRow = React.memo(function NotificationItemRow({
+  item,
+  onOpenItem,
+}: {
+  item: NotificationRow;
+  onOpenItem: (item: NotificationRow) => void;
+}) {
   const unread = item.readAt === null;
   return (
-    <Pressable style={styles.row} onPress={onPress} testID={`notification-row-${item.id}`}>
+    <Pressable style={styles.row} onPress={() => onOpenItem(item)} testID={`notification-row-${item.id}`}>
       <View style={styles.iconWrap}>
         <Ionicons name={iconForType(item.type)} size={20} color={unread ? colors.green : colors.textMuted} />
       </View>
@@ -105,7 +112,7 @@ function NotificationItemRow({ item, onPress }: { item: NotificationRow; onPress
       </View>
     </Pressable>
   );
-}
+});
 
 function NotificationGroup({
   label,
@@ -121,7 +128,7 @@ function NotificationGroup({
     <View style={styles.group}>
       <Text style={styles.groupLabel}>{label}</Text>
       {items.map((item) => (
-        <NotificationItemRow key={item.id} item={item} onPress={() => onOpenItem(item)} />
+        <NotificationItemRow key={item.id} item={item} onOpenItem={onOpenItem} />
       ))}
     </View>
   );
@@ -134,6 +141,8 @@ function NotificationGroup({
 // receive a class reminder, a reply, an announcement, and so on.
 export function NotificationsScreen({ visible, onClose, onOpenItem }: Props) {
   const { notifications, loading, error, markAllRead } = useNotifications();
+  const rowsToDraw = useRowsToDraw(notifications.length, 10);
+  const openItem = useStable(onOpenItem);
 
   if (!visible) return null;
 
@@ -164,7 +173,7 @@ export function NotificationsScreen({ visible, onClose, onOpenItem }: Props) {
     );
   }
 
-  const { today, thisWeek, earlier } = groupNotifications(notifications);
+  const { today, thisWeek, earlier } = groupNotifications(notifications.slice(0, rowsToDraw));
 
   return (
     <View style={styles.container}>
@@ -176,9 +185,9 @@ export function NotificationsScreen({ visible, onClose, onOpenItem }: Props) {
         </ScrollView>
       ) : (
         <ScrollView contentContainerStyle={styles.scrollBody} showsVerticalScrollIndicator={false}>
-          <NotificationGroup label="TODAY" items={today} onOpenItem={onOpenItem} />
-          <NotificationGroup label="THIS WEEK" items={thisWeek} onOpenItem={onOpenItem} />
-          <NotificationGroup label="EARLIER" items={earlier} onOpenItem={onOpenItem} />
+          <NotificationGroup label="TODAY" items={today} onOpenItem={openItem} />
+          <NotificationGroup label="THIS WEEK" items={thisWeek} onOpenItem={openItem} />
+          <NotificationGroup label="EARLIER" items={earlier} onOpenItem={openItem} />
         </ScrollView>
       )}
     </View>

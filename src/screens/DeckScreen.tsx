@@ -1,3 +1,4 @@
+import { useRowsToDraw } from '../lib/afterPaint';
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -122,7 +123,7 @@ function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
   );
 }
 
-function BrowseCard({
+const BrowseCard = React.memo(function BrowseCard({
   card,
   completed,
   onOpen,
@@ -165,21 +166,22 @@ function BrowseCard({
       </Pressable>
     </Animated.View>
   );
-}
+});
 
-function BrowseGrid({ onOpen }: { onOpen: (card: DeckCardData) => void }) {
+const BrowseGrid = React.memo(function BrowseGrid({ onOpen }: { onOpen: (card: DeckCardData) => void }) {
   const { isComplete, browseOrder } = useDeckProgress();
   const orderedCards = browseOrder
     .map((id) => DECK_CARDS.find((c) => c.id === id))
     .filter((c): c is DeckCardData => !!c);
+  const cardsToDraw = useRowsToDraw(orderedCards.length, 20, 12);
   return (
     <View style={styles.grid}>
-      {orderedCards.map((card) => (
+      {orderedCards.slice(0, cardsToDraw).map((card) => (
         <BrowseCard key={card.id} card={card} completed={isComplete(card.id)} onOpen={onOpen} />
       ))}
     </View>
   );
-}
+});
 
 function DeckOfWods() {
   const {

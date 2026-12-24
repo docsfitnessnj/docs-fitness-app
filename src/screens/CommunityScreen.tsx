@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Image, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MentionText } from '../components/MentionText';
 import { AppPressable } from '../components/AppPressable';
@@ -22,7 +22,8 @@ import { DayPanel } from '../components/DayPanel';
 import { ThisWeekCard } from '../components/ThisWeekCard';
 import { WeekDayDetail } from '../components/WeekDayDetail';
 import { useClassBookingData } from '../context/ClassBookingContext';
-import { Post, REACTION_EMOJIS, useCommunity } from '../context/CommunityContext';
+import { Post, REACTION_EMOJIS, useCommunity, useCommunityActions } from '../context/CommunityContext';
+import { afterPaint, useRowsToDraw, useStable } from '../lib/afterPaint';
 import { useAuth } from '../context/AuthContext';
 import { useMembership } from '../context/MembershipContext';
 import { prefetchGroupChat } from '../lib/groupChatCache';
@@ -85,7 +86,8 @@ function CategoryTag({ category }: { category: string }) {
   );
 }
 
-function PostCard({
+// SPEED ROUND: a card is only drawn again when its own post changes.
+const PostCard = React.memo(function PostCard({
   post,
   canInteract,
   onEdit,
@@ -96,7 +98,7 @@ function PostCard({
   onEdit: (post: Post) => void;
   onOpenDetail: (post: Post) => void;
 }) {
-  const { addReaction, togglePin, deletePost, markRead } = useCommunity();
+  const { addReaction, togglePin, deletePost, markRead } = useCommunityActions();
   const isAdmin = useCanModerate();
   const displayName = useDisplayName();
   const { photoUri } = useProfile();
@@ -113,8 +115,9 @@ function PostCard({
     showAlert('Join to Participate', 'Sign up to like, comment, and post in the community.');
 
   const openDetail = () => {
-    markRead(post.id);
     onOpenDetail(post);
+    // The dot on the card behind the post can go once the post is showing.
+    afterPaint(() => markRead(post.id));
   };
 
   // EDIT EVERYTHING ROUND, item 4 -- deletePost itself is now the shared
@@ -311,7 +314,7 @@ function PostCard({
       </View>
     </AppPressable>
   );
-}
+});
 
 function ClosedCommunityNotice() {
   return (
@@ -328,7 +331,7 @@ function ClosedCommunityNotice() {
   );
 }
 
-function CommunityFeed({
+const CommunityFeed = React.memo(function CommunityFeed({
   onOpenComposer,
   onEditPost,
   onOpenDetail,
@@ -350,6 +353,7 @@ function CommunityFeed({
   // it first -- the same "don't show empty before you know it's empty"
   // guard every other list-style empty state in this app already follows.
   const showEmptyState = !error && !loading && posts.length === 0;
+  const rowsToDraw = useRowsToDraw(posts.length, 6, 6);
   return (
     <View>
       <ComposerBar onOpen={onOpenComposer} />
@@ -365,105 +369,67 @@ function CommunityFeed({
             <Text style={styles.emptyFeedText}>No posts yet. Be the first to share something.</Text>
           </View>
         ) : (
-          posts.map((post) => (
+          posts.slice(0, rowsToDraw).map((post) => (
             <PostCard key={post.id} post={post} canInteract={canInteract} onEdit={onEditPost} onOpenDetail={onOpenDetail} />
           ))
         )}
       </View>
     </View>
   );
-}
+});
 
-export default function CommunityScreen() {
-  const [composerOpen, setComposerOpen] = useState(false);
-  const [editingPost, setEditingPost] = useState<Post | null>(null);
-  // Store just the id and re-derive the post from live context state each
-  // render — holding the Post object itself would freeze the detail view on
-  // a stale snapshot the moment a comment/like/reaction updates it in context.
-  const [detailPostId, setDetailPostId] = useState<string | null>(null);
-  useClosePostDetail(() => setDetailPostId(null));
-  const { posts, refetch: refetchPosts } = useCommunity();
-  const detailPost = detailPostId ? posts.find((p) => p.id === detailPostId) ?? null : null;
+// Opens a post, or the composer, over the feed. Each keeps its own state here
+// so opening or closing one leaves the whole Community screen under it alone.
+type FeedScreens = { openPost: (post: Post) => void; openComposer: (editing: Post | null) => void };
+
+const OpenedFromFeed = React.memo(
+  React.forwardRef<FeedScreens, { canInteract: boolean }>(function OpenedFromFeed({ canInteract }, ref) {
+    const [composerOpen, setComposerOpen] = useState(false);
+    const [editingPost, setEditingPost] = useState<Post | null>(null);
+    // The open post's id, not the post itself, so a comment, like or reaction
+    // that changes it shows here straight away instead of a stale copy.
+    const [detailPostId, setDetailPostId] = useState<string | null>(null);
+    useClosePostDetail(() => setDetailPostId(null));
+    useImperativeHandle(
+      ref,
+      () => ({
+        openPost: (post) => setDetailPostId(post.id),
+        openComposer: (editing) => {
+          setEditingPost(editing);
+          setComposerOpen(true);
+        },
+      }),
+      []
+    );
+    const { posts } = useCommunity();
+    const detailPost = detailPostId ? posts.find((p) => p.id === detailPostId) ?? null : null;
+    return (
+      <>
+        <CreatePostModal
+          visible={composerOpen}
+          onClose={() => {
+            setComposerOpen(false);
+            setEditingPost(null);
+          }}
+          editingPost={editingPost}
+        />
+        <PostDetailModal post={detailPost} onClose={() => setDetailPostId(null)} canInteract={canInteract} />
+      </>
+    );
+  })
+);
+
+// SPEED ROUND: everything that happens when this tab comes to the front. It
+// draws nothing, so switching tabs no longer draws the whole screen again.
+function OnCommunityFocus() {
   const {
-    tier,
-    wodAccessLevel,
-    communityAccess,
-    hasActivePack,
-    isAdmin: isAdminTier,
     fullContentAccess,
     stateLoading: membershipLoading,
     stateRefetching: membershipRefetching,
   } = useMembership();
-  const { howTrain, loading: profileLoading, refetching: profileRefetching } = useProfile();
-  const { activeStories, refetch: refetchStories } = useStories();
-  const isAdmin = useCanModerate();
+  const { loading: profileLoading, refetching: profileRefetching } = useProfile();
+  const { sessions, loading: sessionsLoading } = useClassBookingData();
   const tour = useTour();
-  const {
-    hasBookedDropInBefore,
-    sessions,
-    loading: sessionsLoading,
-    refetch: refetchClassBooking,
-  } = useClassBookingData();
-  // Online members train on their own, so the in-person class sign-up card
-  // and schedule strip aren't the front door for them the way they are for
-  // Boathouse locals — UNLESS they've layered in-person booking on top of
-  // their online plan (an active 10 Class Pack, or they've paid for a drop
-  // in before — a class pack/drop-in is always an ADDITION, never a
-  // competing plan, so it must show through regardless of what `howTrain`
-  // says). Everyone else (Boathouse members, guests, and anyone who hasn't
-  // answered yet) keeps today's booking-first layout either way.
-  // Deliberately derived from the member's profile/pack/booking-history
-  // alone, not from `days[selectedIndex]` or any other per-day state — this
-  // must never flip depending on which date happens to be selected.
-  //
-  // While the profile is still loading, `howTrain` reads as null (the same
-  // shape as "no answer on file"), which this same rule maps to the
-  // Boathouse-style layout — exactly wrong for a real online member on
-  // every cold load, for the whole real network round trip to Supabase. A
-  // mocked profile response resolves same-tick, so this window never shows
-  // up in a simulated test; it only exists once a real network delay is in
-  // the picture. See profileLoading below, which is what actually closes it.
-  const showClassCard = isAdminTier || howTrain !== 'online' || hasActivePack || hasBookedDropInBefore;
-
-  // ONLINE MEMBER JOURNEY ROUND: THIS WEEK CARD. An online tier (online
-  // monthly, online annual, Founding 50, online trial, or online free)
-  // gets the new THIS WEEK card in place of the class sign-up card.
-  // in_person_unlimited/ten_pack/drop_in and a Boathouse guest with no plan
-  // at all are deliberately excluded -- `tier` is a single enum value, so
-  // this list can never overlap with in_person_unlimited.
-  //
-  // FIX ROUND, owner decision, final: the PLAN alone decides for trial/
-  // online_paid/founding_50 -- these tiers only ever come from a real
-  // Stripe-paid online plan, so an account that holds one gets THIS WEEK
-  // card regardless of `howTrain` (a paying online member who's also
-  // dropped into the Boathouse in person, a stacked-plan scenario, still
-  // sees it -- rule 5's own "admin sees both" extends to any plan that
-  // genuinely stacks). online_free is the one tier this round's own brief
-  // keeps the howTrain distinction for, and for the reason the brief
-  // itself gives: that single enum value is shared by a genuine online
-  // free member AND a Boathouse guest with no plan at all (who came in
-  // through BOOK YOUR CLASS and never chose one) -- `tier` alone can't
-  // tell them apart, so howTrain === 'online' is still the one signal that
-  // does. The one place this can still diverge is Doc's own admin
-  // dev-preview toggle (setDevTier), which flips `tier` alone and never
-  // touches her real howTrain -- previewing online_free while her own
-  // profile's howTrain isn't 'online' shows the class card instead, a
-  // narrow, low-stakes dev-tooling gap reported here rather than papered
-  // over with a second, parallel simulation of howTrain. Admin always sees
-  // both cards regardless (isAdminTier, rule 5) -- that's the real 'admin'
-  // tier itself, never conditioned on howTrain at all.
-  const isOnlineTier =
-    tier === 'trial' ||
-    tier === 'online_paid' ||
-    tier === 'founding_50' ||
-    (tier === 'online_free' && howTrain === 'online');
-  const showThisWeekCard = isAdminTier || isOnlineTier;
-  // Hide the collapsible DOC'S WORKOUT OF THE DAY bar for every member who
-  // sees THIS WEEK card (stacked members and admin included) -- it would
-  // otherwise duplicate exactly what the new card already shows for
-  // today's own day. Members who only ever see the class sign-up card keep
-  // the bar exactly as it was.
-  const hideWodBar = showThisWeekCard;
 
   // First-open spotlight tour: fires once per install. tour.start() is the
   // tour's single gated entry point (see TourContext) — it already refuses
@@ -543,6 +509,87 @@ export default function CommunityScreen() {
     handleSignUp(pilatesSession, label);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isFocused, memberStateSettled, sessionsLoading, sessions]);
+
+  return null;
+}
+
+export default function CommunityScreen() {
+  const feedScreens = useRef<FeedScreens>(null);
+  const { refetch: refetchPosts } = useCommunityActions();
+  const {
+    tier,
+    wodAccessLevel,
+    communityAccess,
+    hasActivePack,
+    isAdmin: isAdminTier,
+  } = useMembership();
+  const { howTrain, loading: profileLoading } = useProfile();
+  const { activeStories, refetch: refetchStories } = useStories();
+  const isAdmin = useCanModerate();
+  const {
+    hasBookedDropInBefore,
+    refetch: refetchClassBooking,
+  } = useClassBookingData();
+  // Online members train on their own, so the in-person class sign-up card
+  // and schedule strip aren't the front door for them the way they are for
+  // Boathouse locals — UNLESS they've layered in-person booking on top of
+  // their online plan (an active 10 Class Pack, or they've paid for a drop
+  // in before — a class pack/drop-in is always an ADDITION, never a
+  // competing plan, so it must show through regardless of what `howTrain`
+  // says). Everyone else (Boathouse members, guests, and anyone who hasn't
+  // answered yet) keeps today's booking-first layout either way.
+  // Deliberately derived from the member's profile/pack/booking-history
+  // alone, not from `days[selectedIndex]` or any other per-day state — this
+  // must never flip depending on which date happens to be selected.
+  //
+  // While the profile is still loading, `howTrain` reads as null (the same
+  // shape as "no answer on file"), which this same rule maps to the
+  // Boathouse-style layout — exactly wrong for a real online member on
+  // every cold load, for the whole real network round trip to Supabase. A
+  // mocked profile response resolves same-tick, so this window never shows
+  // up in a simulated test; it only exists once a real network delay is in
+  // the picture. See profileLoading below, which is what actually closes it.
+  const showClassCard = isAdminTier || howTrain !== 'online' || hasActivePack || hasBookedDropInBefore;
+
+  // ONLINE MEMBER JOURNEY ROUND: THIS WEEK CARD. An online tier (online
+  // monthly, online annual, Founding 50, online trial, or online free)
+  // gets the new THIS WEEK card in place of the class sign-up card.
+  // in_person_unlimited/ten_pack/drop_in and a Boathouse guest with no plan
+  // at all are deliberately excluded -- `tier` is a single enum value, so
+  // this list can never overlap with in_person_unlimited.
+  //
+  // FIX ROUND, owner decision, final: the PLAN alone decides for trial/
+  // online_paid/founding_50 -- these tiers only ever come from a real
+  // Stripe-paid online plan, so an account that holds one gets THIS WEEK
+  // card regardless of `howTrain` (a paying online member who's also
+  // dropped into the Boathouse in person, a stacked-plan scenario, still
+  // sees it -- rule 5's own "admin sees both" extends to any plan that
+  // genuinely stacks). online_free is the one tier this round's own brief
+  // keeps the howTrain distinction for, and for the reason the brief
+  // itself gives: that single enum value is shared by a genuine online
+  // free member AND a Boathouse guest with no plan at all (who came in
+  // through BOOK YOUR CLASS and never chose one) -- `tier` alone can't
+  // tell them apart, so howTrain === 'online' is still the one signal that
+  // does. The one place this can still diverge is Doc's own admin
+  // dev-preview toggle (setDevTier), which flips `tier` alone and never
+  // touches her real howTrain -- previewing online_free while her own
+  // profile's howTrain isn't 'online' shows the class card instead, a
+  // narrow, low-stakes dev-tooling gap reported here rather than papered
+  // over with a second, parallel simulation of howTrain. Admin always sees
+  // both cards regardless (isAdminTier, rule 5) -- that's the real 'admin'
+  // tier itself, never conditioned on howTrain at all.
+  const isOnlineTier =
+    tier === 'trial' ||
+    tier === 'online_paid' ||
+    tier === 'founding_50' ||
+    (tier === 'online_free' && howTrain === 'online');
+  const showThisWeekCard = isAdminTier || isOnlineTier;
+  // Hide the collapsible DOC'S WORKOUT OF THE DAY bar for every member who
+  // sees THIS WEEK card (stacked members and admin included) -- it would
+  // otherwise duplicate exactly what the new card already shows for
+  // today's own day. Members who only ever see the class sign-up card keep
+  // the bar exactly as it was.
+  const hideWodBar = showThisWeekCard;
 
   const days = useMemo(() => getUpcomingDays(BOOKING_DAYS_AHEAD), []);
   const todayIndex = days.findIndex((d) => d.isToday);
@@ -654,17 +701,13 @@ export default function CommunityScreen() {
     ]);
   }, [refetchPosts, refetchStories, refetchClassBooking, refetchScheduledContent]);
 
-  const openComposer = () => {
-    setEditingPost(null);
-    setComposerOpen(true);
-  };
-  const openEditor = (post: Post) => {
-    setEditingPost(post);
-    setComposerOpen(true);
-  };
+  const openComposer = useStable(() => feedScreens.current?.openComposer(null));
+  const openEditor = useStable((post: Post) => feedScreens.current?.openComposer(post));
+  const openPost = useStable((post: Post) => feedScreens.current?.openPost(post));
 
   return (
     <CommunityPullToRefresh onRefresh={handleRefresh}>
+      <OnCommunityFocus />
       <AnnouncementBanner />
       <StatusBanner />
       <DateStrip
@@ -719,22 +762,10 @@ export default function CommunityScreen() {
           <CommunityFeed
             onOpenComposer={openComposer}
             onEditPost={openEditor}
-            onOpenDetail={(post) => setDetailPostId(post.id)}
+            onOpenDetail={openPost}
             communityAccess={communityAccess}
           />
-          <CreatePostModal
-            visible={composerOpen}
-            onClose={() => {
-              setComposerOpen(false);
-              setEditingPost(null);
-            }}
-            editingPost={editingPost}
-          />
-          <PostDetailModal
-            post={detailPost}
-            onClose={() => setDetailPostId(null)}
-            canInteract={communityAccess === 'full'}
-          />
+          <OpenedFromFeed ref={feedScreens} canInteract={communityAccess === 'full'} />
         </>
       )}
     </CommunityPullToRefresh>

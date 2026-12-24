@@ -1,3 +1,5 @@
+import { useStable } from '../lib/afterPaint';
+import { dateFormatter } from '../lib/dateFormat';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -128,13 +130,13 @@ function dayLabel(ms: number): string {
     a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   if (isSameDay(date, today)) return 'TODAY';
   if (isSameDay(date, yesterday)) return 'YESTERDAY';
-  return date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase();
+  return dateFormatter({ weekday: 'short', month: 'short', day: 'numeric' }).format(date).toUpperCase();
 }
 
 function timeLabel(ms: number): string {
   // hour12 explicit, not just relying on the en-US locale's own default --
   // see AGENTS.md's "12 hour clock everywhere" writeup.
-  return new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+  return dateFormatter({ hour: 'numeric', minute: '2-digit', hour12: true }).format(ms);
 }
 
 type ListItem = { kind: 'divider'; key: string; label: string } | { kind: 'message'; key: string; message: GroupChatMessage };
@@ -1012,6 +1014,28 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
     setShowNewMessagesPill(false);
   };
 
+  // SPEED ROUND: the same functions every time, so MessageRow (memoized) is
+  // only drawn again when its own message changes, not on every keystroke,
+  // scroll or presence update.
+  const deleteMessage = useStable(chat.deleteMessage);
+  const togglePicker = useStable((id: string) => setPickerMessageId((prev) => (prev === id ? null : id)));
+  const react = useStable((message: GroupChatMessage, emoji: string) => {
+    chat.toggleReaction(message, emoji);
+    setPickerMessageId(null);
+  });
+  const openViewer = useStable((message: GroupChatMessage) => {
+    if (!message.mediaUrl) return;
+    if (message.mediaType === 'gif') {
+      setViewerMedia({ uri: message.mediaUrl, type: 'gif' });
+    } else {
+      setViewerMedia({
+        uri: message.mediaUrl,
+        type: message.mediaType ?? 'image',
+        posterUri: message.thumbnailUrl ?? undefined,
+      });
+    }
+  });
+
   if (!visible) return null;
   if (!fullContentAccess) return <LockedView onClose={onClose} />;
   // STABILITY ROUND, item 1, test-only hook: this sandbox has no way to
@@ -1037,28 +1061,11 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
         canModerate={canModerate}
         myName={myName}
         pickerOpen={pickerMessageId === item.message.id}
-        onDelete={chat.deleteMessage}
+        onDelete={deleteMessage}
         onStartEdit={setEditingMessage}
-        onTogglePicker={(id) => setPickerMessageId((prev) => (prev === id ? null : id))}
-        onReact={(message, emoji) => {
-          chat.toggleReaction(message, emoji);
-          setPickerMessageId(null);
-        }}
-        onOpenViewer={(message) => {
-          if (!message.mediaUrl) return;
-          // A GIF has no poster frame (and isn't a MediaAttachment at all
-          // — see media.ts) -- branched separately so each object literal
-          // matches its own member of the ViewableMedia union exactly.
-          if (message.mediaType === 'gif') {
-            setViewerMedia({ uri: message.mediaUrl, type: 'gif' });
-          } else {
-            setViewerMedia({
-              uri: message.mediaUrl,
-              type: message.mediaType ?? 'image',
-              posterUri: message.thumbnailUrl ?? undefined,
-            });
-          }
-        }}
+        onTogglePicker={togglePicker}
+        onReact={react}
+        onOpenViewer={openViewer}
       />
     );
 
