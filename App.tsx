@@ -92,6 +92,8 @@ import { useScrollFocusedInputIntoView } from './src/lib/useScrollFocusedInputIn
 import { useTabBarHeight } from './src/lib/tabBarHeight';
 import { useWebDocumentScroll } from './src/lib/webDocumentScroll';
 import { injectWebFocusStyles } from './src/lib/webFocusReset';
+import { injectAlwaysScrolls } from './src/lib/alwaysScrolls';
+import { startAppUpdates } from './src/lib/appUpdate';
 import { navigateToTab, navigationRef } from './src/lib/navigationRef';
 import {
   recordDirectTabPress,
@@ -164,6 +166,8 @@ const LAYOUT_GAP = 32;
 
 SplashScreen.preventAutoHideAsync();
 injectWebFocusStyles();
+injectAlwaysScrolls();
+startAppUpdates();
 
 const Tab = createBottomTabNavigator();
 

@@ -18,6 +18,10 @@ const SIZES = [
   ['375x667', { width: 375, height: 667 }],
   ['430x932', { width: 430, height: 932 }],
 ];
+// ENGINE=webkit runs everything in WebKit as an iPhone instead of Chromium.
+// Needs a WebKit build that matches the playwright package in PLAYWRIGHT_PKG.
+const playwright = () => require(process.env.PLAYWRIGHT_PKG || 'playwright');
+const IPHONE = process.env.ENGINE === 'webkit' ? playwright().devices['iPhone 15 Pro'] : null;
 const HEART = '\u2764\uFE0F';
 const LONG_REPLY = 'This reply is long enough to wrap onto a second line and then a third line of the box.';
 
@@ -73,10 +77,10 @@ function chatMessage(id, sender, body, min) {
 // One in-memory backend shared by every page, so two signed in accounts in
 // two browser contexts genuinely see each other's writes.
 async function openAs(browser, db, userId, base, viewport) {
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext(IPHONE ? { ...IPHONE, viewport, screen: viewport, serviceWorkers: 'block' } : { viewport, hasTouch: true, isMobile: true, serviceWorkers: 'block' });
   const page = await context.newPage();
   const json = (route, body, status = 200, headers) =>
-    route.fulfill({ status, contentType: 'application/json', headers, body: JSON.stringify(body) });
+    route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', ...headers }, body: JSON.stringify(body) });
   const user = { id: userId, email: 'member@example.com', aud: 'authenticated', role: 'authenticated' };
 
   await page.route('**/auth/v1/**', (route) => json(route, user));
@@ -214,6 +218,18 @@ async function openAs(browser, db, userId, base, viewport) {
   });
   await page.route('https://media.giphy.com/**', (route) => route.fulfill({ status: 200, contentType: 'image/gif', body: GIF }));
   await page.routeWebSocket(/realtime/, (ws) => ws.close());
+  if (IPHONE) {
+    // The app as it runs from the home screen icon. WebKit also checks CORS on
+    // mocked replies, so backend calls go to this same origin instead.
+    await page.addInitScript(() => {
+      const realFetch = window.fetch.bind(window);
+      const local = (u) => String(u).replace(/^https:\/\/[^/]+\.supabase\.co/, location.origin);
+      window.fetch = (input, init) => realFetch(typeof input === 'string' || input instanceof URL ? local(input) : input, init);
+      Object.defineProperty(navigator, 'standalone', { value: true });
+      const real = window.matchMedia.bind(window);
+      window.matchMedia = (q) => (q.includes('display-mode: standalone') ? { matches: true, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : real(q));
+    });
+  }
   await page.addInitScript(({ ref, u }) => {
     localStorage.setItem(`sb-${ref}-auth-token`, JSON.stringify({
       access_token: 't', token_type: 'bearer', expires_in: 3600,
@@ -358,13 +374,14 @@ const isFocused = (page, id) => page.evaluate((i) => document.activeElement?.id 
 
 // One tap sends, the keyboard closes, and the box returns to one line.
 async function sendAndReset(page, inputId, sendTestId) {
+  const hint = await page.locator(`#${inputId}`).getAttribute('placeholder');
   await page.getByTestId(sendTestId).click();
   await page.waitForTimeout(500);
   const box = await page.evaluate((i) => {
     const el = document.getElementById(i);
-    return { value: el.value, height: el.getBoundingClientRect().height };
+    return { value: el.value, hint: el.placeholder, height: el.getBoundingClientRect().height };
   }, inputId);
-  return { sentInOneTap: box.value === '', backToOneLine: box.height < 30, keyboardCloses: !(await isFocused(page, inputId)) };
+  return { sentInOneTap: box.value === '', backToOneLine: box.height < 30, placeholderKept: !!hint && box.hint === hint, keyboardCloses: !(await isFocused(page, inputId)) };
 }
 
 // A conversation is full screen when the tabs are gone and the message box
@@ -391,6 +408,12 @@ async function dragList(page, testId) {
   const box = await list.boundingBox();
   const top = () => list.evaluate((el) => el.scrollTop);
   const before = await top();
+  if (IPHONE) {
+    // WebKit takes no scripted drags. What the phone needs is room to scroll.
+    await list.evaluate((el) => (el.scrollTop = el.scrollTop < 0 ? el.scrollTop - 200 : el.scrollTop + 200));
+    const after = await top();
+    return { before, during: after, moved: Math.abs(after - before), room: await list.evaluate((el) => el.scrollHeight - el.clientHeight) };
+  }
   const cdp = await page.context().newCDPSession(page);
   const x = box.x + box.width / 2;
   const y = box.y + box.height * 0.3;
@@ -704,6 +727,105 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
     });
 
+    check(`landing-bell-${size}`, 'a message opened from the bell looks and backs out exactly like one opened from Doc\'s Inbox', async (open) => {
+      const db = createBackend();
+      db.doc_messages = [docMessage('d1', MEMBER, 'Hi Doc', 9)];
+      const note = (user_id, url, body) => ({ user_id, id: `n-${user_id}`, type: 'message', title: 'New Message', body, url, created_at: ago(1), read_at: null });
+      db.notifications = [note(DOC, `message:${MEMBER}`, 'Test Member sent you a message.'), note(MEMBER, 'message', 'Doc sent you a message.')];
+      const doc = await open(db, DOC, viewport);
+      await doc.getByTestId('open-notifications').click();
+      await doc.getByText('Test Member sent you a message.').click();
+      await doc.waitForTimeout(700);
+      const inbox = await fullScreen(doc);
+      await shot(doc, `landing-inbox-${size}`);
+      await doc.getByTestId('docs-inbox-thread-back').click();
+      await doc.waitForTimeout(400);
+      const backToInbox = await doc.getByTestId(`docs-inbox-thread-${MEMBER}`).isVisible();
+      await shot(doc, `landing-inbox-back-${size}`);
+      const member = await open(db, MEMBER, viewport);
+      await member.getByTestId('open-notifications').click();
+      await member.getByText('Doc sent you a message.').click();
+      await member.waitForTimeout(700);
+      const own = await fullScreen(member);
+      await shot(member, `landing-member-${size}`);
+      return { inboxFullScreen: inbox.ok, backToInbox, memberFullScreen: own.ok, _: { inbox, own } };
+    });
+
+    check(`update-${size}`, 'an app that was left open moves onto a new version when it comes back, but never while a message is half typed, and still lands on a tapped push', async (open) => {
+      const db = createBackend();
+      db.doc_messages = [docMessage('d1', MEMBER, 'Hi Doc', 9)];
+      const page = await open(db, DOC, viewport);
+      const bundle = /index-[0-9a-f]+\.js/;
+      let version = null;
+      const root = new URL(`${base}/`).pathname;
+      await page.route((u) => u.pathname === root, async (route) => {
+        const html = await (await route.fetch()).text();
+        await route.fulfill({ contentType: 'text/html', body: version ? html.replace(bundle, `index-${version}.js`) : html });
+      });
+      const real = await page.evaluate(() => [...document.scripts].map((x) => x.src).find((x) => /_expo/.test(x)));
+      await page.route(/index-0+\d\.js/, async (route) => route.fulfill({ contentType: 'text/javascript', body: await (await page.request.get(real)).text() }));
+      const running = () => page.evaluate((re) => [...document.scripts].map((x) => x.src).join().match(new RegExp(re))[0], bundle.source).catch(() => '');
+      const comeBack = async () => {
+        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await page.waitForTimeout(3000);
+      };
+      await comeBack();
+      const sameVersionStays = real.endsWith(await running());
+      await page.getByTestId('open-group-chat').click();
+      await page.locator('#group-chat-input-field').fill('half typed');
+      version = '01';
+      await comeBack();
+      const draftKept = real.endsWith(await running()) && (await page.locator('#group-chat-input-field').inputValue()) === 'half typed';
+      await page.locator('#group-chat-input-field').fill('');
+      await page.locator('#group-chat-input-field').blur();
+      await comeBack();
+      const moved = (await running()) === 'index-01.js';
+      const sameScreen = await page.locator('#group-chat-input-field').waitFor({ timeout: 8000 }).then(() => true, () => false);
+      version = '02';
+      await tapPush(page, base, `notif=message&id=${MEMBER}`);
+      await comeBack();
+      return {
+        sameVersionStays, draftKept, moved, sameScreen,
+        movedOnPush: (await running()) === 'index-02.js',
+        landsOnPush: (await page.getByTestId('docs-inbox-thread-back').waitFor({ timeout: 8000 }).then(() => true, () => false)) && (await page.getByTestId('docs-inbox-thread-back').isVisible()) && (await fullScreen(page)).ok,
+      };
+    });
+
+    // Every scroll area on top of the screen, with how far it can move, and
+    // where the header and tabs sit before and after it does.
+    const SCREENS = ['tab-COMMUNITY', 'tab-YOUR WORKOUTS', "tab-DOC'S COWS", 'tab-THE DECK', 'open-group-chat', 'open-search', 'open-notifications', 'composer-bar', 'open-sidebar',
+      ...['profile', 'memberships', 'workouts', 'friends', 'invite', 'trophy-case', 'movement-vault', 'schedule', 'settings', 'docs-inbox', 'admin-roster', 'member-manager', 'switchover-admin', 'push-setup', 'announcements'].map((k) => `sidebar-${k}`)];
+    [0, 1, 2].forEach((part) => check(`scroll-every-screen-${part + 1}-${size}`, 'every screen has room to move under a finger, and only its content moves', async (open) => {
+      const page = await open(createBackend(), DOC, viewport);
+      page.setDefaultTimeout(6000);
+      const out = {};
+      const seen = {};
+      for (const name of SCREENS.filter((_, i) => i % 3 === part)) {
+        await page.goto(`${base}/`);
+        await page.getByTestId('open-sidebar').waitFor({ timeout: 15000 });
+        await page.waitForTimeout(400);
+        if (name.startsWith('sidebar-')) { await page.getByTestId('open-sidebar').click(); await page.waitForTimeout(300); }
+        await (name.startsWith('tab-') ? page.getByRole('tab', { name: name.slice(4) }) : page.getByTestId(name).first()).click();
+        await page.waitForTimeout(600);
+        const r = await page.evaluate(() => {
+          const area = [...document.querySelectorAll('div')].filter((e) => {
+            const b = e.getBoundingClientRect();
+            return getComputedStyle(e).overflowY === 'auto' && b.height > 100 && b.width > 200 && e.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2));
+          }).pop();
+          if (!area) return { room: 0 };
+          const shell = () => JSON.stringify([document.getElementById('root'), document.querySelector('[role="tablist"]'), area].map((e) => e.getBoundingClientRect()));
+          const before = shell();
+          const start = area.scrollTop;
+          area.scrollBy(0, 40);
+          if (area.scrollTop === start) area.scrollBy(0, -40);
+          return { room: area.scrollHeight - area.clientHeight, moved: area.scrollTop !== start, shellStill: shell() === before && scrollY === 0 };
+        });
+        seen[name] = r.room;
+        out[name] = r.room >= 1 && r.moved && r.shellStill;
+      }
+      return { ...out, _: seen };
+    }));
+
     check(`scroll-always-${size}`, 'every conversation moves under a finger, with one message, none, or many', async (open) => {
       const out = {};
       const seen = {};
@@ -993,8 +1115,9 @@ module.exports = { run, openAs, createBackend, docMessage, chatMessage, MEMBER, 
 
 if (require.main === module) {
   (async () => {
-    const { chromium } = require('playwright');
-    const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
+    const browser = IPHONE
+      ? await playwright().webkit.launch()
+      : await playwright().chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
     let failed = 0;
     await run(browser, (name, pass, detail) => {
       if (!pass) failed++;

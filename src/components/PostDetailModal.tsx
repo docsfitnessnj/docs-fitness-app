@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
@@ -18,6 +18,7 @@ import { MentionPicker } from './MentionPicker';
 import { MentionText } from './MentionText';
 import { useMentionPicker } from '../lib/useMentionPicker';
 import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
+import { closeKeyboard } from '../lib/closeKeyboard';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { useFocusRing } from '../lib/useFocusRing';
 import { colors, fonts } from '../theme';
@@ -176,7 +177,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
     if (!canInteract) return interactionBlockedNudge();
     if (!commentText.trim() && !commentGifUrl) return;
     // The keyboard closes so the comment is seen landing.
-    Keyboard.dismiss();
+    closeKeyboard();
     if (editingComment) {
       updateComment(post.id, editingComment.id, commentText.trim());
       cancelEdit();

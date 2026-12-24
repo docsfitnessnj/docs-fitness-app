@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Keyboard, KeyboardAvoidingView, Linking, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, KeyboardAvoidingView, Linking, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
@@ -19,7 +19,7 @@ import { useMediaPicker } from '../lib/useMediaPicker';
 import { useFocusRing } from '../lib/useFocusRing';
 import { useKeyboardVisible } from '../lib/useKeyboardVisible';
 import { showAlert } from '../lib/alert';
-import { alwaysScrolls } from '../lib/alwaysScrolls';
+import { closeKeyboard } from '../lib/closeKeyboard';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { noTextSelect } from '../lib/noTextSelect';
 import { REACTION_EMOJIS } from '../context/CommunityContext';
@@ -250,7 +250,7 @@ export function DocThreadView({
     if (!draft.trim() && !media) return;
     const text = draft.trim();
     // The keyboard closes so the message is seen landing.
-    Keyboard.dismiss();
+    closeKeyboard();
     if (editingId) {
       const id = editingId;
       setEditingId(null);
@@ -267,7 +267,9 @@ export function DocThreadView({
     // whole real upload -- only cleared on a genuine success, so a
     // failure never has to "restore" anything it never actually lost.
     setSendingMedia(true);
-    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    // Not animated: iPhone drops a smooth scroll when the list changes at the
+    // same moment, which is exactly what sending does.
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
     const ok = await onSend({ text, media: mediaToSend });
     setSendingMedia(false);
     if (ok) {
@@ -521,7 +523,7 @@ export function DocThreadView({
             // case (items.length === 0) that can ever render this empty
             // state at all -- a populated thread's own ordinary layout
             // is never touched.
-            contentContainerStyle={items.length === 0 ? [styles.threadContent, styles.threadContentEmpty, alwaysScrolls] : [styles.threadContent, alwaysScrolls]}
+            contentContainerStyle={items.length === 0 ? [styles.threadContent, styles.threadContentEmpty] : [styles.threadContent]}
             alwaysBounceVertical
             onEndReached={() => {
               if (hasMoreOlder && !loadingOlder) onLoadOlder();

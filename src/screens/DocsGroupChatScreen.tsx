@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
-  Keyboard,
   KeyboardAvoidingView,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -44,7 +43,7 @@ import { useMediaPicker } from '../lib/useMediaPicker';
 import { showAlert } from '../lib/alert';
 import { noTextSelect } from '../lib/noTextSelect';
 import { openMemberships } from '../lib/membershipsModal';
-import { alwaysScrolls } from '../lib/alwaysScrolls';
+import { closeKeyboard } from '../lib/closeKeyboard';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { colors, fonts } from '../theme';
 
@@ -660,7 +659,7 @@ function Composer({
   const handleSendSelectedGif = () => {
     if (!selectedGifUrl) return;
     const url = selectedGifUrl;
-    Keyboard.dismiss();
+    closeKeyboard();
     closeGifFlow();
     void onSend('', { uri: url, type: 'gif' });
   };
@@ -678,7 +677,7 @@ function Composer({
   const handleSend = async () => {
     if (!canSend) return;
     // The keyboard closes so the message is seen landing.
-    Keyboard.dismiss();
+    closeKeyboard();
     // TUNE UP 12, item 3 -- while editing, this button saves the edit in
     // place instead of sending a new message. onEditSave is synchronous
     // (useGroupChat's own editMessage applies the optimistic update and
@@ -1005,8 +1004,10 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
   // anything arriving on its own; see requirement 2's own "no
   // scrollToEnd, no jump, ever" and the pill's own comment further down
   // for why this is the one exception that was always meant to exist.
-  const jumpToNewest = () => {
-    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  // Never animated after sending: iPhone drops a smooth scroll when the list
+  // changes at the same moment, which is exactly what sending does.
+  const jumpToNewest = (animated = true) => {
+    listRef.current?.scrollToOffset({ offset: 0, animated });
     isNearBottomRef.current = true;
     setShowNewMessagesPill(false);
   };
@@ -1147,7 +1148,7 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
               // case (items.length === 0) that can ever render WelcomeCard
               // at all -- a populated chat's own ordinary layout is never
               // touched.
-              contentContainerStyle={items.length === 0 ? [styles.listContent, styles.listContentEmpty, alwaysScrolls] : [styles.listContent, alwaysScrolls]}
+              contentContainerStyle={items.length === 0 ? [styles.listContent, styles.listContentEmpty] : [styles.listContent]}
               alwaysBounceVertical
               onScroll={handleScroll}
               scrollEventThrottle={32}
@@ -1190,7 +1191,7 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
                 on tap (jumpToNewest) -- a deliberate response to a real
                 tap, not an automatic jump. */}
             {showNewMessagesPill && (
-              <AppPressable style={styles.newMessagesPill} onPress={jumpToNewest} testID="group-chat-new-messages-pill">
+              <AppPressable style={styles.newMessagesPill} onPress={() => jumpToNewest()} testID="group-chat-new-messages-pill">
                 <Ionicons name="arrow-down" size={14} color={colors.white} />
                 <Text style={styles.newMessagesPillText}>New messages</Text>
               </AppPressable>
@@ -1210,7 +1211,7 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
             sendError={chat.sendError}
             isDesktop={isDesktop}
             onSend={(...args) => {
-              jumpToNewest();
+              jumpToNewest(false);
               return chat.sendMessage(...args);
             }}
             onDismissSendError={chat.clearSendError}
