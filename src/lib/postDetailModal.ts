@@ -12,6 +12,26 @@ export function openPostDetail(postId: string, commentId?: string) {
   openRef?.(postId, commentId);
 }
 
+// Closes every open post, including the one Community's own feed opened, so
+// a tapped notification's screen is never left hidden behind it.
+const closeRefs = new Set<() => void>();
+
+export function closePostDetails() {
+  closeRefs.forEach((close) => close());
+}
+
+export function useClosePostDetail(close: () => void) {
+  useEffect(() => {
+    closeRefs.add(close);
+    return () => {
+      closeRefs.delete(close);
+    };
+    // Callers only ever pass a state setter reset, so the first one is good
+    // for the component's whole life.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
+
 export function usePostDetailModalState() {
   const [postId, setPostId] = useState<string | null>(null);
   const [scrollToCommentId, setScrollToCommentId] = useState<string | undefined>(undefined);
@@ -35,6 +55,8 @@ export function usePostDetailModalState() {
     setScrollToCommentId(commentId);
     setPostId(id);
   };
+
+  useClosePostDetail(() => setPostId(null));
 
   useEffect(() => {
     return () => {

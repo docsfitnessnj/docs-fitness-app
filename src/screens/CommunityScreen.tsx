@@ -49,6 +49,7 @@ import { consumePilatesBookingIntent, hasPilatesBookingIntent } from '../lib/pil
 import { isCowDayFor, releasedWeekMonday } from '../lib/weekendContent';
 import { closeCommunityDay, openCommunityDay, useCommunityOpenDay } from '../lib/weekDayDetail';
 import { useIsDesktop } from '../lib/responsive';
+import { useClosePostDetail } from '../lib/postDetailModal';
 import { colors, fonts } from '../theme';
 
 const BOOKING_DAYS_AHEAD = 21;
@@ -380,6 +381,7 @@ export default function CommunityScreen() {
   // render — holding the Post object itself would freeze the detail view on
   // a stale snapshot the moment a comment/like/reaction updates it in context.
   const [detailPostId, setDetailPostId] = useState<string | null>(null);
+  useClosePostDetail(() => setDetailPostId(null));
   const { posts, refetch: refetchPosts } = useCommunity();
   const detailPost = detailPostId ? posts.find((p) => p.id === detailPostId) ?? null : null;
   const {

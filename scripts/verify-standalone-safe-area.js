@@ -28516,10 +28516,7 @@ async function run() {
   }
 
   // [checkpoint8-tuneup12/message-doc-member-no-menu-on-docs-message] --
-  // TUNE UP 14, item 1: every message now carries the three dot button, so a
-  // member can open the menu on Doc's own message too, but message.mine and
-  // isAdmin are both false there, so it holds only Copy and Cancel. (The
-  // check keeps its TUNE UP 12 name, from when there was no menu at all.)
+  // a member has nothing to do on Doc's own message, so it has no three dots.
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
@@ -28535,17 +28532,14 @@ async function run() {
     await page.getByTestId('sidebar-message').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
     const bubble = page.getByTestId('message-bubble-dmdoc-1');
-    await bubble.locator('[data-testid^="message-menu-"]').click({ timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(400);
-    const menuLines = (await page.getByTestId('alert-backdrop').innerText().catch(() => '')).split('\n').map((line) => line.trim());
-    const offered = ['Edit', 'Copy', 'Unsend', 'Cancel'].filter((label) => menuLines.includes(label));
-    const messageStillThere = await page.getByTestId('message-bubble-dmdoc-1').isVisible().catch(() => false);
+    const dots = await bubble.locator('[data-testid^="message-menu-"]').count();
+    const messageVisible = await bubble.isVisible().catch(() => false);
 
     await context.close();
     record(
-      '[checkpoint8-tuneup12/message-doc-member-no-menu-on-docs-message] the three dot menu on Doc\'s own message offers a member only Copy and Cancel, never Edit or Unsend',
-      offered.join() === 'Copy,Cancel' && messageStillThere,
-      JSON.stringify({ offered, messageStillThere })
+      '[checkpoint8-tuneup12/message-doc-member-no-menu-on-docs-message] Doc\'s own message shows a member no three dots',
+      dots === 0 && messageVisible,
+      JSON.stringify({ dots, messageVisible })
     );
   }
 
@@ -39108,16 +39102,13 @@ export function planForPriceId(priceId) {
   // file so they can also run alone in about a minute.
   await require('./verify-composer-and-menus.js').run(browser, record, { base: BASE, screenshotDir: SCREENSHOT_DIR });
 
-  // [checkpoint8-tuneup12/group-chat-one-tap-send-keeps-keyboard] -- item 1:
+  // [checkpoint8-tuneup12/group-chat-one-tap-send-closes-keyboard] -- item 1:
   // with the keyboard genuinely forced open (a real focused composer field
   // plus a forced visualViewport shrink, the same combination the existing
   // keyboard shell mechanism already treats as "the keyboard is open"), one
-  // real tap on the send button both sends the message AND leaves the
-  // composer still focused -- never a first tap that only closes the
-  // keyboard, requiring a second tap to actually send. preventBlurOnPress's
-  // own onMouseDown preventDefault is what keeps the field focused through
-  // the click; this check proves that holds end to end, at both required
-  // viewport sizes, with a screenshot of the forced-keyboard state at each.
+  // real tap on the send button sends the message -- never a first tap that
+  // only closes the keyboard, requiring a second tap to actually send. The
+  // send itself then closes the keyboard (TUNE UP 16, item 3).
   for (const [label, viewport] of [
     ['se', { width: 375, height: 667 }],
     ['big', { width: 430, height: 932 }],
@@ -39158,15 +39149,14 @@ export function planForPriceId(priceId) {
     await resetInnerHeight(page);
     await context.close();
     record(
-      `[checkpoint8-tuneup12/group-chat-one-tap-send-keeps-keyboard-${label}] with the keyboard forced open, one tap on send both sends the message and keeps the composer focused`,
-      shellState.attr === 'open' && messageSentAfterOneTap && fieldStillFocusedAfterSend,
+      `[checkpoint8-tuneup12/group-chat-one-tap-send-closes-keyboard-${label}] with the keyboard forced open, one tap on send sends the message and closes the keyboard`,
+      shellState.attr === 'open' && messageSentAfterOneTap && !fieldStillFocusedAfterSend,
       JSON.stringify({ shellAttr: shellState.attr, rowCountBeforeTap, rowCountAfterOneTap, messageSentAfterOneTap, fieldStillFocusedAfterSend })
     );
   }
 
-  // [checkpoint8-tuneup12/message-doc-one-tap-send-keeps-keyboard] -- item
-  // 1: the identical one-tap-send-keeps-keyboard-open requirement in
-  // Message Doc.
+  // [checkpoint8-tuneup12/message-doc-one-tap-send-closes-keyboard] -- item
+  // 1: the identical requirement in Message Doc.
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
     const page = await context.newPage();
@@ -39200,13 +39190,13 @@ export function planForPriceId(priceId) {
     await resetInnerHeight(page);
     await context.close();
     record(
-      '[checkpoint8-tuneup12/message-doc-one-tap-send-keeps-keyboard] with the keyboard forced open, one tap on send both sends the message and keeps the composer focused',
-      messageSentAfterOneTap && fieldStillFocusedAfterSend,
+      '[checkpoint8-tuneup12/message-doc-one-tap-send-closes-keyboard] with the keyboard forced open, one tap on send sends the message and closes the keyboard',
+      messageSentAfterOneTap && !fieldStillFocusedAfterSend,
       JSON.stringify({ rowCountBeforeTap, rowCountAfterOneTap, messageSentAfterOneTap, fieldStillFocusedAfterSend })
     );
   }
 
-  // [checkpoint8-tuneup12/post-screen-one-tap-send-keeps-keyboard] -- item
+  // [checkpoint8-tuneup12/post-screen-one-tap-send-closes-keyboard] -- item
   // 1: the identical requirement on the POST screen's own comment box.
   {
     const context = await browser.newContext({ viewport: VIEWPORT });
@@ -39287,8 +39277,8 @@ export function planForPriceId(priceId) {
     await resetInnerHeight(page);
     await context.close();
     record(
-      '[checkpoint8-tuneup12/post-screen-one-tap-send-keeps-keyboard] with the keyboard forced open, one tap on the POST screen\'s own send button both posts the comment and keeps the composer focused',
-      messageSentAfterOneTap && fieldStillFocusedAfterSend,
+      '[checkpoint8-tuneup12/post-screen-one-tap-send-closes-keyboard] with the keyboard forced open, one tap on the POST screen\'s own send button posts the comment and closes the keyboard',
+      messageSentAfterOneTap && !fieldStillFocusedAfterSend,
       JSON.stringify({ commentCountBeforeTap, commentCountAfter: commentCount, messageSentAfterOneTap, fieldStillFocusedAfterSend })
     );
   }

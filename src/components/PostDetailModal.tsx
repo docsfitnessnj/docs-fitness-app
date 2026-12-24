@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
@@ -112,6 +112,16 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
     return () => observer.disconnect();
   }, [post?.id]);
 
+  // Set to the comment count at the moment of sending, until the comment
+  // just sent shows up and is brought into view.
+  const sentAtCountRef = useRef<number | null>(null);
+  const commentCount = post?.comments.length ?? 0;
+  useEffect(() => {
+    if (sentAtCountRef.current === null || commentCount <= sentAtCountRef.current) return;
+    sentAtCountRef.current = null;
+    repinRef.current();
+  }, [commentCount]);
+
   if (!post) return null;
 
   const interactionBlockedNudge = () => showAlert('Join to Participate', 'Sign up to like, comment, and post in the community.');
@@ -165,11 +175,14 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
   const submitComment = () => {
     if (!canInteract) return interactionBlockedNudge();
     if (!commentText.trim() && !commentGifUrl) return;
+    // The keyboard closes so the comment is seen landing.
+    Keyboard.dismiss();
     if (editingComment) {
       updateComment(post.id, editingComment.id, commentText.trim());
       cancelEdit();
       return;
     }
+    sentAtCountRef.current = post.comments.length;
     addComment(post.id, displayName, commentText.trim(), commentGifUrl ?? undefined, replyTarget?.id, mentions.mentionedIds(commentText));
     mentions.reset();
     setCommentText('');
