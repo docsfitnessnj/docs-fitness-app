@@ -5,7 +5,7 @@ import { ScreenContainer } from '../components/ScreenContainer';
 import { DateStrip } from '../components/DateStrip';
 import { ScheduledReleaseCountdown } from '../components/ScheduledReleaseCountdown';
 import { PastWeeks } from '../components/PastWeeks';
-import { ThisWeekCard, ThisWeekCardHandle } from '../components/ThisWeekCard';
+import { ThisWeekCard } from '../components/ThisWeekCard';
 import { WeekDayDetail } from '../components/WeekDayDetail';
 import { useMembership } from '../context/MembershipContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
@@ -146,17 +146,15 @@ export default function DocsWodsScreen() {
     wasOpen.current = !!openDayKey;
   }, [openDayKey]);
 
-  // Tapping a day opens its workout, or gives the join card when it is
-  // locked: exactly what tapping its row does. With a workout already open it
-  // swaps to the tapped day. Saturday and Sunday have no row, so they only
-  // mark the day and go back to the list.
-  const list = useRef<ThisWeekCardHandle>(null);
+  // On the list, tapping a day only marks its row; the row is what opens the
+  // workout, or gives the join card when it is locked. With a workout already
+  // open there is no list to mark, so it swaps to the tapped day. Saturday
+  // and Sunday have no row, so they mark the day and go back to the list.
   const handleSelectDay = (index: number) => {
     setSelectedIndex(index);
     const key = weekdayKeyForDate(week[index].date, monday);
     if (!key) closeDocsWodsDay();
     else if (openDayKey) openDocsWodsDay(key);
-    else list.current?.pressRow(key);
   };
 
   // Which of the five rows the strip's day is, if any. With none, the card
@@ -203,7 +201,7 @@ export default function DocsWodsScreen() {
         <WeekDayDetail key={openDayKey} day={week[openIndex]} wodUnlocked={isUnlocked(openIndex)} />
       ) : (
         <>
-          <ThisWeekCard ref={list} highlightedKey={highlightedKey} onOpenDay={handleOpenDay} />
+          <ThisWeekCard highlightedKey={highlightedKey} onOpenDay={handleOpenDay} />
           <PastWeeks
             weeks={pastWeeks}
             opened={openedWeeks}

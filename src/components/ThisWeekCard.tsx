@@ -1,4 +1,4 @@
-import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from './AppPressable';
@@ -145,13 +145,7 @@ type Props = {
   onOpenDay: (key: WeekdayKey) => void;
 };
 
-// Lets the calendar above the card do exactly what tapping a row does.
-export type ThisWeekCardHandle = { pressRow: (key: WeekdayKey) => void };
-
-export const ThisWeekCard = React.forwardRef<ThisWeekCardHandle, Props>(function ThisWeekCard(
-  { highlightedKey, onOpenDay },
-  ref
-) {
+export function ThisWeekCard({ highlightedKey, onOpenDay }: Props) {
   const { wodAccessLevel, cowsAccess } = useMembership();
   const { isCompleted } = useWorkoutLog();
   const { currentWeek: scheduledCurrentWeek } = useScheduledContent();
@@ -248,12 +242,6 @@ export const ThisWeekCard = React.forwardRef<ThisWeekCardHandle, Props>(function
     if (row.locked) setLockedPopup({ line: row.lockedLine, body: row.lockedBody });
     else onOpenDay(row.key);
   };
-  useImperativeHandle(ref, () => ({
-    pressRow: (key) => {
-      const row = rows.find((r) => r.key === key);
-      if (row?.name) pressRow(row);
-    },
-  }));
 
   // Today's own key, used whenever the caller hasn't told us to highlight
   // anything more specific yet (the very first render, before the date
@@ -307,7 +295,7 @@ export const ThisWeekCard = React.forwardRef<ThisWeekCardHandle, Props>(function
       />
     </View>
   );
-});
+}
 
 const styles = StyleSheet.create({
   card: {

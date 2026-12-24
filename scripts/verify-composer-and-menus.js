@@ -1764,7 +1764,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
     });
 
-    check(`home-results-${size}`, 'a day on the strip opens its workout with every result posted for it this week under it, newest first, and posting one adds it there', async (open) => {
+    check(`home-results-${size}`, 'a day in the list opens its workout with every result posted for it this week under it, newest first, and posting one adds it there', async (open) => {
       const db = {
         posts: [
           wodPost('new', 10 - 2 * DAY, 'My own title', 'attempt:a@tue:2026-12-28'),
@@ -1781,7 +1781,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const { page, results, cell, wod, back } = await openHome(open, db);
       const heading = (await page.getByTestId('this-week-card').innerText()).startsWith('THIS WEEK OF WORKOUTS');
       await shot(page, `home-list-${size}`);
-      await cell(1).click();
+      await page.getByTestId('this-week-row-tue').click();
       const first = await results();
       const title = await wod.innerText();
       await page.getByTestId('crew-results').scrollIntoViewIfNeeded();
@@ -1807,6 +1807,84 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await back.click();
       await page.getByTestId('this-week-card').waitFor();
       return { heading, title: title === 'Swing Ladder', first: first === 'new,titled,dated', opens, monday: monday === 'mon', empty: empty === 'Be the first to log this one.', posted: posted === 'post8', _: { first, monday, posted } };
+    });
+
+    check(`home-how-to-${size}`, 'HOW TO DO IT starts closed on an open workout, opens and closes on a tap with its arrow, and the format and movements never leave', async (open) => {
+      const weeks = [-1, 0].map(scheduledWeek);
+      for (const week of weeks) for (const w of week.scheduled_wods) w.notes = "Doc's WOD: 12/29\nRest as needed and go up in weight as you move through the workout.";
+      const { page, cell } = await openHome(open, { scheduled_weeks: weeks });
+      const toggle = page.getByTestId('week-day-detail-how-to-toggle');
+      const state = async () => {
+        await toggle.waitFor();
+        const text = page.getByTestId('week-day-detail-how-to-text');
+        return {
+          text: (await text.count()) ? await text.innerText() : null,
+          arrow: (await toggle.innerText()).replace('HOW TO DO IT', '').trim(),
+          always: (await page.getByText('30 Minute AMQRAP', { exact: true }).isVisible()) && (await page.getByTestId('move-line-2').isVisible()),
+        };
+      };
+      const openTuesday = async () => {
+        await cell(1).click();
+        await page.getByTestId('this-week-row-tue').click();
+      };
+      await openTuesday();
+      const first = await state();
+      const tall = (await toggle.boundingBox()).height >= 44;
+      await shot(page, `home-how-to-closed-${size}`);
+      await toggle.click();
+      const opened = await state();
+      await shot(page, `home-how-to-open-${size}`);
+      await toggle.click();
+      const again = await state();
+      await toggle.click();
+      await cell(3).click();
+      await page.getByText('Full Body Basics', { exact: true }).first().waitFor();
+      const nextDay = await state();
+      await page.getByTestId('docs-cows-back').click();
+      await page.getByTestId('past-week-2026-12-21').click();
+      await page.getByTestId('past-week-row-2026-12-21-tue').click();
+      const past = await state();
+      return {
+        closed: first.text === null, tall, words: opened.text === 'As Many Quality Rounds As Possible\n\nRest as needed and go up in weight as you move through the workout.',
+        arrowFlips: opened.arrow !== first.arrow && again.arrow === first.arrow, closesAgain: again.text === null,
+        nextDayClosed: nextDay.text === null, pastClosed: past.text === null, always: [first, opened, again, past].every((x) => x.always), _: { first, opened },
+      };
+    });
+
+    check(`home-highlight-${size}`, 'a day on the strip only marks its row in the list, that row or any other opens in one tap, BACK keeps the mark, and with a workout open the strip swaps days', async (open) => {
+      const { page, results, cell, wod, back } = await openHome(open, { posts: [wodPost('tue', 10 - 2 * DAY, 'SWING LADDER · DEC 29, 2026', 'attempt:a@tue:2026-12-28')] });
+      // The rows wearing the gold edge, and whether they can be seen.
+      const marked = async () => {
+        await page.waitForTimeout(500);
+        return page.evaluate(() => [...document.querySelectorAll('[data-testid^="this-week-row-"]')].filter((n) => getComputedStyle(n).borderLeftWidth === '3px').map((n) => {
+          const r = n.getBoundingClientRect();
+          return n.dataset.testid.slice(14) + (n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) ? '' : ' hidden');
+        }).join());
+      };
+      const onList = async () => (await page.getByTestId('this-week-card').count()) === 1 && (await wod.count()) === 0;
+      const today = await marked();
+      const seen = {};
+      for (const [i, key] of [[1, 'tue'], [2, 'wed'], [4, 'fri'], [1, 'tue']]) {
+        await cell(i).click();
+        seen[key] = `${await marked()} ${await onList()}`;
+      }
+      await shot(page, `home-highlight-${size}`);
+      await page.getByTestId('this-week-row-tue').click();
+      const crew = await results();
+      const title = await wod.innerText();
+      await back.click();
+      const kept = await marked();
+      await page.getByTestId('this-week-row-thu').click();
+      await wod.waitFor();
+      const direct = await wod.innerText();
+      await cell(0).click();
+      await page.getByText('Kettlebell Strength', { exact: true }).first().waitFor();
+      const swapped = await wod.innerText();
+      await cell(5).click();
+      return {
+        today: today === 'wed', marks: ['tue', 'wed', 'fri'].every((k) => seen[k] === `${k} true`), crew: crew === 'tue', title: title === 'Swing Ladder',
+        kept: kept === 'tue', direct: direct === 'Full Body Basics', swapped: swapped === 'Kettlebell Strength', weekend: await onList(), _: { today, seen, crew, kept },
+      };
     });
 
     check(`home-past-weeks-${size}`, 'past weeks run newest first, open to their five workouts, and each opens its workout, results and final COW leaderboard; BACK returns to the same place', async (open) => {
@@ -1843,10 +1921,13 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
     });
 
-    check(`home-locked-${size}`, 'without full access there is this week only, the strip gives the join card, and a past week address lands on the list', async (open) => {
+    check(`home-locked-${size}`, 'without full access there is this week only, the strip marks a locked day and its row gives the join card, and a past week address lands on the list', async (open) => {
       const { page, cell, wod } = await openHome(open, LOCKED);
       const noPast = (await page.getByTestId('past-weeks').count()) === 0;
       await cell(1).click();
+      await page.waitForTimeout(400);
+      const marksOnly = !(await page.locator('body').innerText()).includes('TUESDAY · Swing Ladder');
+      await page.getByTestId('this-week-row-tue').click();
       await page.waitForTimeout(400);
       await shot(page, `home-locked-${size}`);
       const joinCard = (await page.locator('body').innerText()).includes('TUESDAY · Swing Ladder') && (await wod.count()) === 0;
@@ -1854,7 +1935,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.getByTestId('this-week-card').waitFor();
       await page.waitForTimeout(400);
       const list = (await wod.count()) === 0 && (await page.getByTestId('docs-cows-back').count()) === 0;
-      return { noPast, joinCard, list };
+      return { noPast, marksOnly, joinCard, list };
     });
 
     check(`home-old-address-${size}`, 'an address saved when workouts were on Community opens the same workout here', async (open) => {

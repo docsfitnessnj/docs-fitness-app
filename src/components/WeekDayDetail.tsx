@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { CrewResults } from './CrewResults';
+import { HowToDoIt } from './HowToDoIt';
 import { LockedDayCard } from './LockedDayCard';
 import { LogResultsModal } from './LogResultsModal';
 import { WorkoutActions } from './WorkoutActions';
@@ -12,7 +13,6 @@ import { ScheduledWeek } from '../context/ScheduledContentContext';
 import { useWorkoutLog } from '../context/WorkoutLogContext';
 import {
   combineHowToText,
-  filterWodNotesForMembers,
   formatFullDate,
   movementAlreadyNumbered,
   shouldNumberMovements,
@@ -141,17 +141,7 @@ export function WeekDayDetail({ day, wodUnlocked, pastWeek }: Props) {
                   </View>
                 )}
 
-                {(!!wod.formatDescription || !!filterWodNotesForMembers(wod.notes)) && (
-                  <View style={styles.bodySection}>
-                    <Text style={styles.sectionHeading}>HOW TO DO IT</Text>
-                    {!!wod.formatDescription && <Text style={styles.bodyText}>{wod.formatDescription}</Text>}
-                    {!!filterWodNotesForMembers(wod.notes) && (
-                      <Text style={[styles.bodyText, !!wod.formatDescription && styles.bodyTextSpaced]}>
-                        {filterWodNotesForMembers(wod.notes)}
-                      </Text>
-                    )}
-                  </View>
-                )}
+                <HowToDoIt text={combineHowToText(wod.formatDescription, wod.notes)} />
 
                 <WorkoutActions
                   isComplete={isComplete}
@@ -217,17 +207,7 @@ export function WeekDayDetail({ day, wodUnlocked, pastWeek }: Props) {
                   </View>
                 )}
 
-                {(!!saturdayContent.description || !!filterWodNotesForMembers(saturdayContent.notes)) && (
-                  <View style={styles.bodySection}>
-                    <Text style={styles.sectionHeading}>HOW TO DO IT</Text>
-                    {!!saturdayContent.description && <Text style={styles.bodyText}>{saturdayContent.description}</Text>}
-                    {!!filterWodNotesForMembers(saturdayContent.notes) && (
-                      <Text style={[styles.bodyText, !!saturdayContent.description && styles.bodyTextSpaced]}>
-                        {filterWodNotesForMembers(saturdayContent.notes)}
-                      </Text>
-                    )}
-                  </View>
-                )}
+                <HowToDoIt text={combineHowToText(saturdayContent.description, saturdayContent.notes)} />
 
                 <WorkoutActions
                   isComplete={isComplete}
@@ -398,9 +378,6 @@ const styles = StyleSheet.create({
   },
   bodyTextBold: {
     fontFamily: fonts.bodyBold,
-  },
-  bodyTextSpaced: {
-    marginTop: 4,
   },
   moveList: {
     marginTop: 10,
