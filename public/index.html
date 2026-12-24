@@ -1602,6 +1602,12 @@
          #welcome-back-safe-top further down. One rule per distinct
          baseline value; several screens share 60. See AGENTS.md's "Web
          safe-area insets always report zero" writeup. */
+      /* The share card screens: BACK in its own row under the status bar, and
+         the buttons clear of the home indicator. */
+      #share-card-safe-area {
+        padding-top: calc(10px + var(--real-safe-top, 0px)) !important;
+        padding-bottom: calc(16px + var(--real-safe-bottom, 0px)) !important;
+      }
       #story-viewer-safe-top {
         padding-top: calc(50px + var(--real-safe-top, 0px)) !important;
       }

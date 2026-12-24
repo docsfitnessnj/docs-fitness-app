@@ -91,8 +91,11 @@ export function CompletionShareCardOverlay() {
     const host = document.getElementById('completion-share-card-canvas-host');
     if (!host) return;
     const canvas = document.createElement('canvas');
-    canvas.style.width = '100%';
-    canvas.style.height = '100%';
+    // Keeps its own shape and shrinks to the room it is given, so on a short
+    // phone the whole card still sits between BACK and the buttons.
+    canvas.style.maxWidth = '100%';
+    canvas.style.maxHeight = '100%';
+    canvas.style.margin = '0 auto';
     canvas.style.display = 'block';
     host.appendChild(canvas);
     canvasRef.current = canvas;
@@ -198,13 +201,14 @@ export function CompletionShareCardOverlay() {
   const previewHeight = (PREVIEW_MAX_WIDTH * (payload.variant === 'deck' ? DECK_CARD_HEIGHT : CARD_HEIGHT)) / CARD_WIDTH;
 
   return (
-    <View style={styles.root} testID="completion-share-card">
+    <View style={styles.root} nativeID="share-card-safe-area" testID="completion-share-card">
       <Text style={styles.hiddenDebugText} testID="completion-share-card-debug">
         {JSON.stringify(debugInfo)}
       </Text>
       <BackButton onPress={handleClose} testID="completion-share-card-close" color={colors.white} style={styles.back} />
 
-      <View style={[styles.cardWrap, { height: previewHeight }]} testID="completion-share-card-wrap">
+      <View style={styles.body}>
+      <View style={[styles.cardWrap, { flexBasis: previewHeight }]} testID="completion-share-card-wrap">
         <View nativeID="completion-share-card-canvas-host" style={styles.canvasHost} testID="completion-share-card-canvas" />
         {!ready && (
           <View style={styles.loadingOverlay} testID="completion-share-card-loading">
@@ -235,6 +239,7 @@ export function CompletionShareCardOverlay() {
           )}
         </AppPressable>
       </View>
+      </View>
     </View>
   );
 }
@@ -248,9 +253,15 @@ const styles = StyleSheet.create({
     bottom: 0,
     zIndex: 9000,
     backgroundColor: colors.greenDeep,
+    // Top and bottom room come from #share-card-safe-area in index.html.
+    paddingHorizontal: 12,
+  },
+  // BACK has a row of its own above this, so nothing here can cover it.
+  body: {
+    flex: 1,
+    minHeight: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 24,
   },
   hiddenDebugText: {
     position: 'absolute',
@@ -259,10 +270,7 @@ const styles = StyleSheet.create({
     opacity: 0,
   },
   back: {
-    position: 'absolute',
-    top: 54,
-    left: 12,
-    zIndex: 10,
+    alignSelf: 'flex-start',
   },
   cardWrap: {
     // Round 33 "final touch": the card's own border is now a square frame
@@ -272,6 +280,8 @@ const styles = StyleSheet.create({
     // bitmap's own square-cornered rectangle, not a CSS-rounded version
     // of it.
     width: PREVIEW_MAX_WIDTH,
+    flexShrink: 1,
+    minHeight: 0,
     backgroundColor: colors.greenDeep,
   },
   canvasHost: {
@@ -290,7 +300,7 @@ const styles = StyleSheet.create({
   buttonRow: {
     flexDirection: 'row',
     gap: 12,
-    marginTop: 28,
+    marginTop: 20,
     width: PREVIEW_MAX_WIDTH,
   },
   shareButton: {
