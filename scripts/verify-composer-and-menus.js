@@ -545,7 +545,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^dots/.test(name) ? 'uxround1' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^dots/.test(name) ? 'uxround1' : /^(deck-browse|schedule|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -1581,6 +1581,72 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     };
     const DAY = 1440;
 
+    check(`schedule-${size}`, 'the Boathouse Schedule fills the screen with tall day boxes and readable classes, seven across, and a day still opens its sign ups', async (open) => {
+      const page = await open(Object.assign(createBackend(), { classes: classSessions(TEST_MONDAY) }), MEMBER, viewport, startClock('2026-12-22T09:00:00'));
+      await page.getByTestId('see-full-schedule').click();
+      const cells = page.locator('[data-testid^="calendar-cell-"]');
+      await cells.first().waitFor();
+      await page.waitForTimeout(500);
+      const boxes = await cells.evaluateAll((all) => all.map((n) => {
+        const r = n.getBoundingClientRect();
+        const texts = [...n.querySelectorAll('div')].filter((d) => !d.children.length && d.textContent);
+        return { top: Math.round(r.top), h: r.height, font: Math.min(...texts.map((d) => parseFloat(getComputedStyle(d).fontSize))),
+          whole: texts.every((d) => [...d.textContent.matchAll(/\w+/g)].every((m) => { const w = document.createRange(); w.setStart(d.firstChild, m.index); w.setEnd(d.firstChild, m.index + m[0].length); return new Set([...w.getClientRects()].map((q) => Math.round(q.top))).size === 1; })), fits: r.left >= 0 && r.right <= innerWidth && texts.every((d) => d.scrollWidth <= d.clientWidth) };
+      }));
+      await shot(page, `schedule-${size}`);
+      await cells.nth(2).click();
+      await page.getByText('SIGN UP', { exact: true }).last().waitFor();
+      await page.waitForTimeout(300);
+      await shot(page, `schedule-day-${size}`);
+      return { twoWeeksOfSeven: boxes.length === 14 && boxes.filter((b) => b.top === boxes[0].top).length === 7, tall: boxes.every((b) => b.h >= 190), readable: boxes.every((b) => b.font >= 10.5), wholeWords: boxes.every((b) => b.whole), fits: boxes.every((b) => b.fits), _: boxes.slice(0, 3) };
+    });
+
+    check(`share-post-${size}`, 'Share on my own workout posts opens the same share card from the feed and from POST, for old weekly and deck posts, and never on text posts or anyone else\'s', async (open) => {
+      const mine = (id, minutesAgo, over) => makePost(id, minutesAgo, { kind: 'wod', category: 'Workout', author_id: MEMBER, profiles: { display_name: NAMES[MEMBER], avatar_url: null }, body: '', workout_notes: 'Felt strong', ...over });
+      const day = new Date('2026-11-24T00:00:00');
+      const db = Object.assign(createBackend(), {
+        wod_completions: [wodRow('w1', 'tue', day, { workout_title: 'Swing Ladder' })],
+        posts: [
+          mine('saved', 30 * 24 * 60, { title: 'My best one yet', workout_title: 'My best one yet', linked_workout_day_key: 'attempt:w1@tue:2026-11-23' }),
+          mine('oldest', 40 * 24 * 60, { title: 'IRON GRIP · NOV 17, 2026', workout_title: 'IRON GRIP · NOV 17, 2026', linked_workout_day_key: null }),
+          mine('deck', 50 * 24 * 60, { title: 'Jen Loves Counting · NOV 7, 2026', workout_title: 'Jen Loves Counting', linked_workout_day_key: 'deck:A-spade:2026-11-7' }),
+          mine('plain', 60 * 24 * 60, { kind: 'text', title: 'Hello', body: 'Hi all' }),
+          makePost('theirs', 70 * 24 * 60, { kind: 'wod', title: 'Swing Ladder', workout_title: 'Swing Ladder', body: '' }),
+        ],
+      });
+      const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      const card = page.getByTestId('completion-share-card');
+      const info = async () => { await card.waitFor(); await page.getByTestId('completion-share-card-loading').waitFor({ state: 'hidden' }); return JSON.parse(await page.getByTestId('completion-share-card-debug').textContent()); };
+      const menuText = async (id) => { await page.getByTestId(id).click(); return page.getByTestId('alert-backdrop').innerText(); };
+      const got = {};
+      for (const id of ['saved', 'oldest', 'deck']) {
+        const menu = await menuText(`post-menu-${id}`);
+        if (id === 'saved') await shot(page, `share-menu-${size}`);
+        if (!/Share/.test(menu) || !/Edit/.test(menu)) return { menu: false, _: menu };
+        await page.getByTestId('alert-backdrop').getByText('Share', { exact: true }).click();
+        got[id] = await info();
+        await shot(page, `share-card-${id}-${size}`);
+        await page.getByTestId('completion-share-card-close').click();
+      }
+      const plain = await menuText('post-menu-plain');
+      await page.getByTestId('alert-backdrop').getByText('Cancel', { exact: true }).click();
+      const theirs = await page.getByTestId('post-menu-theirs').count();
+      await page.getByTestId('post-card-saved').click();
+      await page.getByTestId('post-detail-menu').waitFor();
+      await shot(page, `share-post-screen-${size}`);
+      await page.getByTestId('post-detail-menu').click();
+      await page.getByTestId('alert-backdrop').getByText('Share', { exact: true }).click();
+      const again = await info();
+      const onTop = await page.getByTestId('share-to-story').evaluate((n) => { const r = n.getBoundingClientRect(); return n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); });
+      await page.getByTestId('completion-share-card-close').click();
+      const backOnPost = await page.getByTestId('post-detail-menu').isVisible();
+      return {
+        saved: got.saved.title === 'Swing Ladder' && got.saved.date === '2026-11-24', oldest: got.oldest.title === 'IRON GRIP' && got.oldest.date === '2026-11-17',
+        deck: got.deck.variant === 'deck' && got.deck.title === 'Jen Loves Counting' && got.deck.date === '2026-11-7' && got.deck.noLineText === 'CARD 1 OF 52',
+        notOnText: !/Share/.test(plain), notOnTheirs: theirs === 0, sameFromPost: JSON.stringify(again) === JSON.stringify(got.saved), onTop, backOnPost, _: got,
+      };
+    });
+
     check(`home-results-${size}`, 'a day on the strip opens its workout with every result posted for it this week under it, newest first, and posting one adds it there', async (open) => {
       const db = {
         posts: [
@@ -1734,7 +1800,8 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const cards = await page.locator('[data-testid^="browse-card-"]').evaluateAll((all) => all.map((n) => {
         const texts = [...n.querySelectorAll('div')].filter((d) => !d.children.length && d.textContent);
         const box = n.getBoundingClientRect();
-        return { id: n.dataset.testid.slice(12), lines: texts.map((d) => d.textContent), fits: n.scrollWidth <= n.clientWidth && texts.every((d) => { const r = d.getBoundingClientRect(); return r.right <= box.right && r.bottom <= box.bottom && d.scrollWidth <= d.clientWidth + 1; }) };
+        const last = texts[texts.length - 1];
+        return { id: n.dataset.testid.slice(12), shape: Math.round((box.height / box.width) * 100) / 100, row: Math.round(box.top), cut: last.scrollHeight > last.clientHeight + 1, hyphens: n.textContent.includes('_'), lines: texts.map((d) => d.textContent.replace(/\u2060/g, '')), fits: n.scrollWidth <= n.clientWidth && texts.every((d) => { const r = d.getBoundingClientRect(); return r.right <= box.right && r.bottom <= box.bottom - 3 && d.scrollWidth <= d.clientWidth + 1; }) };
       }));
       const ranks = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
       const wanted = [...['spade', 'heart', 'club', 'diamond'].flatMap((s) => ranks.map((r) => `${r}-${s}`)), 'joker-black', 'joker-red'];
@@ -1742,14 +1809,19 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.getByTestId('browse-card-joker-red').scrollIntoViewIfNeeded();
       await page.waitForTimeout(300);
       await shot(page, `deck-browse-end-${size}`);
+      await page.getByTestId('browse-card-3-diamond').scrollIntoViewIfNeeded();
+      await shot(page, `deck-browse-diamonds-${size}`);
       await page.getByTestId('browse-card-K-spade').click();
       await page.getByTestId('deck-card-log-results').waitFor();
       return {
         shuffle, order: cards.map((c) => c.id).join() === wanted.join(), fits: cards.every((c) => c.fits),
-        // 3 of diamonds has no format in the deck's own data.
-        faceUp: cards.every((c) => c.lines.length >= (c.id === '3-diamond' ? 2 : 3)),
+        faceUp: cards.every((c) => c.lines.length >= 4 || c.id.startsWith('joker')),
+        cardShape: cards.every((c) => Math.abs(c.shape - 1.4) < 0.02),
+        threeAcross: cards.filter((c) => c.row === cards[0].row).length === 3,
+        ladder: !cards[0].cut && cards[0].lines.includes('For Time or Take Your Time! Rep Ladder 24-20-16-12-8-4') && !cards.some((c) => c.hyphens),
+        needMoreTime: cards.find((c) => c.id === '3-diamond').lines.includes('Rep Ladder for Time'),
         completed: cards.filter((c) => c.lines.includes('COMPLETED')).map((c) => c.id).join() === '2-spade',
-        _: { first: cards.slice(0, 2), misfits: cards.filter((c) => !c.fits || c.lines.length < 3).slice(0, 4) },
+        _: { first: cards.slice(0, 2), misfits: cards.filter((c) => !c.fits).slice(0, 4), cut: cards.filter((c) => c.cut).map((c) => c.lines[c.lines.length - 1]) },
       };
     });
 

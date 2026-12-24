@@ -5,7 +5,7 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 
 // "Monday, December 21" carries no year, so it is the one closest to when it
 // was logged.
-function dateFromLabel(label: string, near: number): Date | null {
+export function dateFromLabel(label: string, near: number): Date | null {
   const match = label.match(/([A-Za-z]{3,})\s+(\d{1,2})(?:,\s*(\d{4}))?/);
   const month = match ? MONTHS.indexOf(match[1].slice(0, 3).toLowerCase()) : -1;
   if (!match || month < 0) return null;
