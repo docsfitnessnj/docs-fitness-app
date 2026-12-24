@@ -4423,3 +4423,20 @@ Six items, built across four sessions on one branch because each session ran sho
 **Known gap, not touched:** a photo or video on a saved log is stored as a page local `blob:` address (only posting uploads it), so the panel has nothing to show for one and skips it. GIFs are not affected.
 
 **Checks.** `scripts/verify-composer-and-menus.js logs-` covers all of this at 375x667 and 430x932. In `verify-standalone-safe-area.js` only the placeholder strings were updated. Its older checks that type into the removed number boxes (`structured-log/*`, `pb/*`, `log-results/*`, `checkpoint8-tuneup13/log-results-kettlebell-free-text` and others) will fail until they are retired or seeded with saved numbers. The full suite was not run.
+
+## Round 131: CHECKPOINT 8 TUNE UP 16, inbox notification landing, scroll feel, keyboard after sending, no Copy
+
+No migration.
+
+**Item 1: a message notification opens the full screen conversation.** Message Doc and Doc's Inbox were only full screen when the hamburger menu was open behind them, so a notification opened them above the tab bar. They are now always `fullBleed` and part of `tabBarHidden` in `App.tsx`, like the group chat. Checking the other links added in Round 129 turned up three older push bugs, all fixed there:
+- **App closed:** `useScreenUrlSync` closes every screen on mount, after `onReady` had already opened the push's own, so a push landed on Community. `openColdStartPush` waits for both the tabs and that restore.
+- **App already open:** the live listener dropped the intent it was handed and read an empty stored one, so the tap did nothing.
+- **Something on top:** the menu, the group chat or an open post could cover the destination. All three now close first (`closePostDetails()`).
+
+**Item 2: conversations always scroll.** Safari will not drag or bounce a list with nothing to scroll. `alwaysScrolls` makes the content one pixel taller than its space. Chromium has no bounce, so the checks prove the list moves; the bounce itself needs a real iPhone.
+
+**Item 3: sending closes the keyboard**, reversing that one part of Round 127. `preventBlurOnPress` still makes it one tap; the send handler then calls `Keyboard.dismiss()`. What was sent is also scrolled into view, since a member may have been reading further up. **Rule: dismiss inside `onPress`, never by letting the tap blur the box.**
+
+**Item 4: no Copy.** The three dots show only where there is something to do: your own message, or any message for Doc. `noTextSelect` is unchanged.
+
+**Checks.** `scripts/verify-composer-and-menus.js` gained `landing-pushes-` and `scroll-always-`, and its other checks were updated; all pass at 375x667 and 430x932. Four older checks in `verify-standalone-safe-area.js` were edited to match but have not been run, and neither was the full suite.

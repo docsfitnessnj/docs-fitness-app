@@ -471,6 +471,17 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     });
   };
 
+  // The keyboard is gone and what was just sent sits in view above the box.
+  const landed = async (page, rowSelector, boxSelector, name) => {
+    await setKeyboard(page, 0);
+    await page.waitForTimeout(1200);
+    await shot(page, name);
+    return page.evaluate(([row, box]) => {
+      const r = document.querySelector(row).getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= document.querySelector(box).getBoundingClientRect().top + 1;
+    }, [rowSelector, boxSelector]);
+  };
+
   for (const [size, viewport] of SIZES) {
     check(`item1-2-5-message-doc-two-accounts-${size}`, 'member and Doc each get the right three dot menu, see times, and see each other\'s reactions', async (open) => {
       const db = createBackend();
@@ -608,6 +619,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         boxAboveKeyboard: after.boxBottom <= after.visible + 1,
         focusKept: await isFocused(page, 'post-detail-comment-input-field'),
         ...(await sendAndReset(page, 'post-detail-comment-input-field', 'post-detail-send-comment')),
+        sentReplyInView: await landed(page, '#post-detail-comment-comment14', '#post-detail-composer-keyboard-rise', `reply-sent-${size}`),
         _: { r, before, after },
       };
     });
@@ -963,6 +975,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
           noJitterAtOldest: oldest.jitter === 0,
           boxGrew: newest.grew >= 1,
           ...(await sendAndReset(page, inputId, screen === 'chat' ? 'group-chat-send' : 'send-message-button')),
+          sentMessageInView: await landed(page, `[data-testid^="${prefix}live-"]`, screen === 'chat' ? '#group-chat-composer-keyboard-rise' : '#doc-thread-composer-keyboard-rise', `${screen}-sent-${size}`),
           _: { newest, oldest },
         };
       });
