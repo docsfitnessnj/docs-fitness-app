@@ -552,6 +552,7 @@ export function DocThreadView({
             // than that and the list drew itself twice before it settled.
             initialNumToRender={14}
             maxToRenderPerBatch={6}
+            updateCellsBatchingPeriod={150}
             renderItem={renderItem}
             keyExtractor={(item) => item.id}
             inverted
