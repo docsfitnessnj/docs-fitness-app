@@ -1,6 +1,6 @@
 import { useRowsToDraw } from '../lib/afterPaint';
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenContainer } from '../components/ScreenContainer';
 import { MembershipGate } from '../components/MembershipGate';
@@ -9,7 +9,7 @@ import { DeckUpsellModal } from '../components/DeckUpsellModal';
 import { CardBack } from '../components/CardBack';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { useDeckProgress } from '../context/DeckProgressContext';
-import { DECK_CARDS, DeckCardData, deckCardLabel, isRedSuit } from '../data/deckCards';
+import { DECK_CARDS, DeckCardData, isRedSuit } from '../data/deckCards';
 import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_STORE_URL } from '../data/deckPricing';
 import { openCompletionShareCard } from '../lib/completionShareCard';
 import { colors, fonts } from '../theme';
@@ -127,13 +127,20 @@ const placeInDeck = (card: DeckCardData) =>
   card.joker ? 1000 : SUIT_ORDER.indexOf(card.suit ?? '') * 100 + RANK_ORDER.indexOf(card.rank);
 const BROWSE_CARDS = [...DECK_CARDS].sort((a, b) => placeInDeck(a) - placeInDeck(b));
 
+// A short rep ladder moves to the next line whole instead of splitting after
+// one of its dashes. \u2060 is an invisible mark that says "no break here".
+const keepLadderTogether = (format: string) =>
+  format.replace(/\d+(?:-\d+){2,}/g, (ladder) => (ladder.length > 16 ? ladder : ladder.replace(/-/g, '\u2060-\u2060')));
+
 const BrowseCard = React.memo(function BrowseCard({
   card,
   completed,
+  big,
   onOpen,
 }: {
   card: DeckCardData;
   completed: boolean;
+  big: boolean;
   onOpen: (card: DeckCardData) => void;
 }) {
   const jokerColor = card.joker === 'red' ? colors.scoreboardRed : colors.green;
@@ -145,23 +152,29 @@ const BrowseCard = React.memo(function BrowseCard({
       onPress={() => onOpen(card)}
       testID={`browse-card-${card.id}`}
     >
-      <View style={styles.faceTop}>
-        <Text style={[styles.faceLabel, { color: suitColor }]}>{deckCardLabel(card)}</Text>
-        {completed && <Text style={styles.completedMark}>COMPLETED</Text>}
+      <View style={styles.faceCorner}>
+        <Text style={[styles.faceRank, { color: suitColor }]}>{card.rank}</Text>
+        {!!card.suit && <Text style={[styles.faceSuit, { color: suitColor }]}>{card.suit}</Text>}
       </View>
-      <Text style={styles.faceTitle}>{card.title}</Text>
-      {!!card.format && <Text style={styles.faceFormat}>{card.format}</Text>}
+      {completed && <Text style={[styles.completedMark, card.joker && styles.completedMarkJoker]}>COMPLETED</Text>}
+      <Text style={[styles.faceTitle, big && styles.faceTitleBig]}>{card.title}</Text>
+      {!!card.format && (
+        <Text style={[styles.faceFormat, big && styles.faceFormatBig]} numberOfLines={3}>
+          {keepLadderTogether(card.format)}
+        </Text>
+      )}
     </Pressable>
   );
 });
 
 const BrowseGrid = React.memo(function BrowseGrid({ onOpen }: { onOpen: (card: DeckCardData) => void }) {
   const { isComplete } = useDeckProgress();
-  const cardsToDraw = useRowsToDraw(BROWSE_CARDS.length, 10, 12);
+  const big = useWindowDimensions().width >= 414;
+  const cardsToDraw = useRowsToDraw(BROWSE_CARDS.length, 15, 12);
   return (
     <View style={styles.grid}>
       {BROWSE_CARDS.slice(0, cardsToDraw).map((card) => (
-        <BrowseCard key={card.id} card={card} completed={isComplete(card.id)} onOpen={onOpen} />
+        <BrowseCard key={card.id} card={card} completed={isComplete(card.id)} big={big} onOpen={onOpen} />
       ))}
     </View>
   );
@@ -347,30 +360,42 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    rowGap: 12,
+    rowGap: 8,
   },
-  // Two to a row, each row as tall as the longer of its two cards.
+  // Three to a row, each the shape of a real playing card (2.5 by 3.5).
   faceCard: {
-    width: '48.3%',
-    minHeight: 150,
+    width: '32.2%',
+    aspectRatio: 2.5 / 3.5,
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.hairline,
-    borderRadius: 12,
-    padding: 12,
+    borderRadius: 10,
+    paddingHorizontal: 5,
+    paddingVertical: 6,
+    overflow: 'hidden',
   },
-  faceTop: {
-    flexDirection: 'row',
+  // The number over its suit, centered on each other, like a real card.
+  faceCorner: {
+    alignSelf: 'flex-start',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
+    height: 40,
+    marginBottom: 5,
   },
-  faceLabel: {
+  faceRank: {
     fontFamily: fonts.bodyBold,
-    fontSize: 18,
-    lineHeight: 24,
+    fontSize: 17,
+    lineHeight: 18,
+  },
+  faceSuit: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 20,
+    lineHeight: 18,
+    marginTop: 3,
   },
   completedMark: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
     color: colors.greenDeep,
     backgroundColor: colors.gold,
     fontFamily: fonts.labelBold,
@@ -381,18 +406,30 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     overflow: 'hidden',
   },
+  // Clear of the word JOKER, which takes the whole top line.
+  completedMarkJoker: {
+    top: 26,
+  },
   faceTitle: {
     color: colors.text,
     fontFamily: fonts.headline,
-    fontSize: 22,
-    lineHeight: 24,
-    letterSpacing: 0.4,
+    fontSize: 17,
+    lineHeight: 17,
+    letterSpacing: 0.2,
   },
   faceFormat: {
     color: colors.textMuted,
-    fontFamily: fonts.body,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 11.5,
+    lineHeight: 13,
+    marginTop: 3,
+  },
+  faceTitleBig: {
+    fontSize: 19,
+    lineHeight: 19,
+  },
+  faceFormatBig: {
     fontSize: 13,
-    lineHeight: 18,
-    marginTop: 6,
+    lineHeight: 15,
   },
 });
