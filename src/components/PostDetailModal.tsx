@@ -196,7 +196,9 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
   useEffect(() => {
     const node = scrollRef.current as unknown as HTMLElement | null;
     if (!node || typeof ResizeObserver === 'undefined' || typeof node.getBoundingClientRect !== 'function') return;
-    let lastHeight = node.clientHeight;
+    // The first call, right after the post is on screen, is the starting
+    // height. Reading it here instead would hold up opening the post.
+    let lastHeight = 0;
     const observer = new ResizeObserver(() => {
       const lost = lastHeight - node.clientHeight;
       lastHeight = node.clientHeight;

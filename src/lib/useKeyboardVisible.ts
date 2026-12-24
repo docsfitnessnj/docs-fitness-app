@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Keyboard, Platform } from 'react-native';
+import { afterPaint } from './afterPaint';
 
 // A generous threshold: a real keyboard opening shrinks the visible area by
 // 250px+ on a phone; Safari's own toolbar collapsing/expanding moves it by
@@ -32,14 +33,19 @@ export function useKeyboardVisible(): boolean {
 
     if (typeof window === 'undefined' || !window.visualViewport) return;
     const vv = window.visualViewport;
-    let maxHeight = vv.height;
+    let maxHeight = 0;
     const update = () => {
       if (vv.height > maxHeight) maxHeight = vv.height;
       setVisible(maxHeight - vv.height > WEB_KEYBOARD_HEIGHT_THRESHOLD);
     };
-    update();
+    // SPEED ROUND: asked for once the screen is showing. Asking any sooner
+    // makes the browser lay the whole new screen out on the spot.
+    const cancel = afterPaint(update);
     vv.addEventListener('resize', update);
-    return () => vv.removeEventListener('resize', update);
+    return () => {
+      cancel();
+      vv.removeEventListener('resize', update);
+    };
   }, []);
 
   return visible;

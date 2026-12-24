@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { BackButton } from './BackButton';
 import { AppModal } from './AppModal';
 import { AppPressable } from './AppPressable';
 import { CompletionCardPreview } from './CompletionCardPreview';
@@ -395,9 +396,7 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
       >
         <View {...panResponder.panHandlers} style={styles.header}>
           <View style={styles.handle} />
-          <AppPressable onPress={onClose} hitSlop={10} style={styles.closeButton} testID="detail-panel-close">
-            <Ionicons name="close" size={22} color={colors.textMuted} />
-          </AppPressable>
+          <BackButton onPress={onClose} testID="detail-panel-close" style={styles.back} />
         </View>
 
         <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
@@ -478,11 +477,10 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     backgroundColor: colors.hairline,
   },
-  closeButton: {
+  back: {
     position: 'absolute',
-    top: 6,
-    right: 10,
-    padding: 6,
+    top: 0,
+    left: 10,
   },
   body: {
     paddingHorizontal: 20,

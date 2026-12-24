@@ -1,6 +1,7 @@
 import React from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { BackButton } from './BackButton';
 import { AppModal } from './AppModal';
 import { AppPressable } from './AppPressable';
 import { showAlert } from '../lib/alert';
@@ -57,14 +58,7 @@ export function CompletionCardFullScreenOverlay({ visible, imageUrl, blob, title
   return (
     <AppModal visible transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.root} testID="completion-card-fullscreen">
-        <AppPressable
-          onPress={onClose}
-          hitSlop={10}
-          style={styles.closeButton}
-          testID="completion-card-fullscreen-close"
-        >
-          <Ionicons name="close" size={26} color={colors.white} />
-        </AppPressable>
+        <BackButton onPress={onClose} testID="completion-card-fullscreen-close" color={colors.white} style={styles.back} />
         <Image source={{ uri: imageUrl }} style={[styles.image, { aspectRatio }]} resizeMode="contain" />
         <AppPressable style={styles.saveButton} onPress={handleSave} testID="completion-card-fullscreen-save">
           {saveStatus === 'completed' ? (
@@ -89,16 +83,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 24,
   },
-  closeButton: {
+  back: {
     position: 'absolute',
     top: 54,
-    right: 20,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.14)',
+    left: 12,
     zIndex: 10,
   },
   image: {

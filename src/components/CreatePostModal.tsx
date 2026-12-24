@@ -4,6 +4,7 @@ import { MentionPicker } from './MentionPicker';
 import { useMentionPicker } from '../lib/useMentionPicker';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
+import { BackButton } from './BackButton';
 import { AppModal } from './AppModal';
 import { Avatar } from './Avatar';
 import { MediaAttachmentPicker } from './MediaAttachmentPicker';
@@ -114,9 +115,7 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
     <AppModal visible={visible} animationType="slide" onRequestClose={handleClose}>
       <View style={styles.composeContainer} nativeID="create-post-safe-top">
         <View style={styles.composeHeader}>
-          <AppPressable onPress={handleClose} hitSlop={8} testID="compose-close" aria-label="Close">
-            <Ionicons name="close" size={26} color={colors.text} />
-          </AppPressable>
+          <BackButton onPress={handleClose} testID="compose-close" style={styles.back} />
           <AppPressable
             onPress={handleSubmit}
             disabled={!canSubmit}
@@ -231,6 +230,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
     paddingTop: 16,
+  },
+  back: {
+    marginLeft: -8,
   },
   composeHeader: {
     flexDirection: 'row',

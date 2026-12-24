@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, PanResponder, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import { BackButton } from './BackButton';
 import { AppModal } from './AppModal';
 import { LoadingImage } from './LoadingImage';
 import { MediaLoadingOverlay } from './MediaLoadingOverlay';
@@ -412,24 +413,22 @@ export function StoryViewer({ stories, startIndex, onClose, isAdmin = false }: P
         </View>
 
         <View style={styles.headerRow}>
-          {/* A same-sized invisible stand-in for the close button, matching
-              AppTopBar's own placeholder pattern -- keeps "DOC" visually
-              centered now that the left side has no back control (the left
-              tap zone already handles "previous", so a dedicated BACK
-              button was redundant -- see AGENTS.md). PART 4: admin gets a
-              real, quiet DELETE control in this same slot instead of the
-              plain spacer -- members never see it. */}
-          {isAdmin ? (
-            <Pressable onPress={handleDeleteCurrent} hitSlop={10} style={styles.closeButtonSlot} testID="story-delete">
-              <Ionicons name="trash-outline" size={20} color={colors.white} />
-            </Pressable>
-          ) : (
-            <View style={styles.closeButtonSlot} />
-          )}
+          {/* Both sides are the same width, so "DOC" stays centered. Doc
+              also gets a quiet DELETE next to the X; members never see it. */}
+          <View style={styles.headerSide}>
+            <BackButton onPress={onClose} testID="story-back" color={colors.white} />
+          </View>
           <Text style={styles.headerText}>DOC</Text>
-          <Pressable onPress={onClose} hitSlop={10} style={styles.closeButtonSlot} testID="story-close">
-            <Ionicons name="close" size={22} color={colors.white} />
-          </Pressable>
+          <View style={[styles.headerSide, styles.headerSideRight]}>
+            {isAdmin && (
+              <Pressable onPress={handleDeleteCurrent} hitSlop={4} style={styles.closeButtonSlot} testID="story-delete">
+                <Ionicons name="trash-outline" size={20} color={colors.white} />
+              </Pressable>
+            )}
+            <Pressable onPress={onClose} hitSlop={10} style={styles.closeButtonSlot} testID="story-close">
+              <Ionicons name="close" size={22} color={colors.white} />
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.mediaArea}>
@@ -544,6 +543,13 @@ const styles = StyleSheet.create({
   // comfortable touch target, not just hitSlop padding around a much
   // smaller icon. Reused unstyled (no Pressable) as the left-side
   // placeholder that keeps "DOC" visually centered.
+  headerSide: {
+    width: 92,
+    flexDirection: 'row',
+  },
+  headerSideRight: {
+    justifyContent: 'flex-end',
+  },
   closeButtonSlot: {
     width: 44,
     height: 44,

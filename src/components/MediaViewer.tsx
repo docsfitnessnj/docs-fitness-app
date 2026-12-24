@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import { BackButton } from './BackButton';
 import { AppModal } from './AppModal';
 import { AppPressable } from './AppPressable';
 import { LoadingImage } from './LoadingImage';
@@ -159,15 +160,7 @@ export function MediaViewer({ media, onClose, filenameHint = 'docs-fitness-media
         testID="media-viewer"
       >
         <View style={styles.topBar} nativeID="media-viewer-safe-top">
-          <AppPressable
-            onPress={handleClose}
-            hitSlop={10}
-            style={styles.iconButton}
-            pressedStyle={styles.iconButtonPressed}
-            testID="media-viewer-close"
-          >
-            <Ionicons name="close" size={24} color={colors.white} />
-          </AppPressable>
+          <BackButton onPress={handleClose} testID="media-viewer-close" color={colors.white} style={styles.back} />
           <SaveButton media={media} filenameHint={filenameHint} />
         </View>
 
@@ -713,6 +706,9 @@ const styles = StyleSheet.create({
   // #media-viewer-safe-top rule adds the real env(safe-area-inset-top) on
   // top of it in standalone mode -- a single additive source, not a
   // separate SafeAreaTopFill stacked before it. See AGENTS.md.
+  back: {
+    marginLeft: -4,
+  },
   topBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',

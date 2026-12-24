@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useMemo, useState } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { BackButton } from './BackButton';
 import { AppPressable } from './AppPressable';
 import { ScreenOverlay } from './ScreenOverlay';
 import { useAuth } from '../context/AuthContext';
@@ -39,6 +40,7 @@ import { colors, fonts } from '../theme';
 type Props = {
   manualOpen: boolean;
   onCloseManual: () => void;
+  onBackManual: () => void;
   // Reopening is itself a request to go OPEN the full guide, not to
   // dismiss anything -- threaded separately from onCloseManual so the
   // banner's own tap target can ask for exactly that (App.tsx wires this
@@ -54,7 +56,7 @@ type Props = {
   onFullVisibleChange?: (visible: boolean) => void;
 };
 
-export function AddToHomeScreenGuideOverlay({ manualOpen, onCloseManual, onRequestOpen, onFullVisibleChange }: Props) {
+export function AddToHomeScreenGuideOverlay({ manualOpen, onCloseManual, onBackManual, onRequestOpen, onFullVisibleChange }: Props) {
   const [autoDismissed, setAutoDismissed] = useState(false);
   // TUNE UP 9, item 3: shown instead of returning to the app once I DID
   // IT is tapped from an ordinary browser tab -- see dismiss()'s own
@@ -147,6 +149,7 @@ export function AddToHomeScreenGuideOverlay({ manualOpen, onCloseManual, onReque
       <ScreenOverlay visible={showFull} fullBleed topFillColor={colors.background} topBasePadding={60}>
         <AddToHomeScreenGuideContent
           platform={platform}
+          onBack={manualOpen ? onBackManual : undefined}
           onDidIt={() => dismiss(false)}
           onRemindLater={() => dismiss(true)}
         />
@@ -187,11 +190,14 @@ function AddToHomeScreenAllSetContent({ onDismiss }: { onDismiss: () => void }) 
 
 type ContentProps = {
   platform: HomeScreenGuidePlatform;
+  // Only when the member opened the guide themselves. The one that opens by
+  // itself on a first visit has nowhere to go back to.
+  onBack?: () => void;
   onDidIt: () => void;
   onRemindLater: () => void;
 };
 
-function AddToHomeScreenGuideContent({ platform, onDidIt, onRemindLater }: ContentProps) {
+function AddToHomeScreenGuideContent({ platform, onBack, onDidIt, onRemindLater }: ContentProps) {
   return (
     <ScrollView
       style={styles.screen}
@@ -199,6 +205,7 @@ function AddToHomeScreenGuideContent({ platform, onDidIt, onRemindLater }: Conte
       showsVerticalScrollIndicator={false}
       testID="add-to-home-screen-guide"
     >
+      {onBack && <BackButton onPress={onBack} style={styles.back} testID="add-to-home-screen-back" />}
       <HomeScreenGuideHero />
       <Text style={styles.title}>ADD DOC'S TO YOUR HOME SCREEN</Text>
       <Text style={styles.why}>Read through each step before starting.</Text>
@@ -708,6 +715,7 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
     alignItems: 'stretch',
   },
+  back: { alignSelf: 'flex-start', marginLeft: -8, marginBottom: 8 },
   heroRow: {
     flexDirection: 'row',
     alignItems: 'center',

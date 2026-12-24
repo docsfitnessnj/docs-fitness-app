@@ -1198,8 +1198,19 @@ function MainApp({
   const openNotifications = useStable(() => setNotificationsOpen(true));
   const openDebugOverlay = useStable(() => setDebugOverlayOpen(true));
   const closeInvite = useStable(() => setInviteOpen(false));
-  const openGuide = useStable(() => setHomeScreenGuideManualOpen(true));
+  const openGuide = useStable(() => {
+    guideFromMenuRef.current = false;
+    setHomeScreenGuideManualOpen(true);
+  });
   const closeGuide = useStable(() => setHomeScreenGuideManualOpen(false));
+  // The guide's menu row closes the menu first, so BACK opens it again. From
+  // Settings or the banner, what the member came from is still underneath.
+  const guideFromMenuRef = useRef(false);
+  const backFromGuide = useStable(() => {
+    setHomeScreenGuideManualOpen(false);
+    if (guideFromMenuRef.current) setSidebarOpen(true);
+    guideFromMenuRef.current = false;
+  });
   const goBackFromTopBar = useStable(() => {
     if (activeTab === 'Community' && communityOpenDay) {
       closeCommunityDay();
@@ -1231,7 +1242,10 @@ function MainApp({
     onOpenContentLibrary: () => setContentLibraryOpen(true),
     onOpenDocsInbox: () => setDocsInboxOpen(true),
     onOpenInvite: () => setInviteOpen(true),
-    onOpenAddToHomeScreen: () => setHomeScreenGuideManualOpen(true),
+    onOpenAddToHomeScreen: () => {
+      guideFromMenuRef.current = true;
+      setHomeScreenGuideManualOpen(true);
+    },
   }).current;
 
   return (
@@ -1452,7 +1466,7 @@ function MainApp({
             setSettingsOpen(false);
             openMemberships('all');
           }}
-          onOpenAddToHomeScreen={() => setHomeScreenGuideManualOpen(true)}
+          onOpenAddToHomeScreen={openGuide}
         />
       </ScreenOverlay>
       <ScreenOverlay visible={memberManagerOpen} fullBleed={sidebarOpen} topBasePadding={60}>
@@ -1515,6 +1529,7 @@ function MainApp({
       <StillHomeScreenGuide
         manualOpen={homeScreenGuideManualOpen}
         onCloseManual={closeGuide}
+        onBackManual={backFromGuide}
         onRequestOpen={openGuide}
         onFullVisibleChange={setHomeScreenGuideFullVisible}
       />
