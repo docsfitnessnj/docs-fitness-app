@@ -152,8 +152,7 @@ function buildFaqs(foundingLive: boolean): FaqItem[] {
   return foundingLive ? FAQS : FAQS.filter((item) => item.key !== 'founding-50');
 }
 
-// Shown under the hero headline and again under WHO'S DOC, in one shared
-// style (heroGoldLine), so the two can never drift apart.
+// Shown under WHO'S DOC only. The hero has its own, smaller gold line.
 // The second sentence uses non breaking spaces, so on a narrow phone the line
 // breaks after "kettlebell." instead of leaving "do." alone.
 const GOLD_LINE = "Grab a kettlebell. I'll\u00A0tell\u00A0you\u00A0what\u00A0to\u00A0do.";
@@ -271,7 +270,7 @@ export function AboutScreen({ variant, onBack, onStartFree, onBookClass, onSignI
             {TAGLINE}
           </Text>
           <Text style={[styles.heroGoldLine, isDesktop && styles.heroGoldLineDesktop]} testID="about-gold-line">
-            {GOLD_LINE}
+            This is fitness made easy.
           </Text>
         </View>
 
@@ -413,7 +412,7 @@ export function AboutScreen({ variant, onBack, onStartFree, onBookClass, onSignI
             <View style={[styles.whosDocTextWrap, isDesktop && styles.whosDocTextWrapDesktop]}>
               <Text style={styles.docBandHeading}>WHO'S DOC</Text>
               <Text
-                style={[styles.heroGoldLine, isDesktop && styles.heroGoldLineDesktop, styles.whosDocGoldLine]}
+                style={[styles.whosDocGoldLine, isDesktop && styles.whosDocGoldLineDesktop]}
                 testID="about-whos-doc-gold-line"
               >
                 {GOLD_LINE}
@@ -574,22 +573,32 @@ const styles = StyleSheet.create({
   },
   heroGoldLine: {
     color: colors.goldBright,
+    fontFamily: fonts.bodySemiBold,
+    fontStyle: 'italic',
+    fontSize: 15,
+    lineHeight: 22,
+    textAlign: 'center',
+    marginTop: 10,
+  },
+  heroGoldLineDesktop: {
+    fontSize: 19,
+    lineHeight: 28,
+    marginTop: 14,
+  },
+  // No top margin: the heading above already leaves its own gap.
+  whosDocGoldLine: {
+    color: colors.goldBright,
     fontFamily: fonts.bodyBold,
     fontStyle: 'italic',
     fontSize: 19,
     lineHeight: 27,
     textAlign: 'center',
-    marginTop: 10,
-  },
-  heroGoldLineDesktop: {
-    fontSize: 24,
-    lineHeight: 34,
-    marginTop: 14,
-  },
-  // Spacing only: the heading above already leaves its own gap.
-  whosDocGoldLine: {
     marginTop: 0,
     marginBottom: 12,
+  },
+  whosDocGoldLineDesktop: {
+    fontSize: 24,
+    lineHeight: 34,
   },
   videoBandWrapDesktop: {
     alignSelf: 'center',

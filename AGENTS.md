@@ -4518,3 +4518,9 @@ No migration.
 **Left as it was, worth knowing:** WORKOUTS in search still lists only the five built in workouts in `WEEKDAY_WODS`, not Doc's own scheduled ones. Notes typed on LOG RESULTS and never saved are kept by weekday, so they still show up in the same weekday's box the week after.
 
 **Checks.** `week-`, `again-` and `search-` in `verify-composer-and-menus.js` pass at both sizes in Chromium and WebKit. The full older suite was not run, and its checks that tap COMPLETED to undo it, or search by a later word, will need updating.
+
+## Round 137: CHECKPOINT 8 TAGLINE PLACEMENT, the welcome line restored
+
+No migration. The gold line in the WELCOME TO DOC'S FITNESS hero is "This is fitness made easy." again, at its size and weight from before Round 135 (15px semibold, 19px on desktop). "Grab a kettlebell. I'll tell you what to do." now shows only under WHO'S DOC, exactly as Round 135 made it, with its own style (`whosDocGoldLine`), so the two lines no longer share one.
+
+The `about-v2/hero` check needed no edit. Its three lookups pass, run from a small standalone script. The full suite was not run.
