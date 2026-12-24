@@ -4524,3 +4524,15 @@ No migration.
 No migration. The gold line in the WELCOME TO DOC'S FITNESS hero is "This is fitness made easy." again, at its size and weight from before Round 135 (15px semibold, 19px on desktop). "Grab a kettlebell. I'll tell you what to do." now shows only under WHO'S DOC, exactly as Round 135 made it, with its own style (`whosDocGoldLine`), so the two lines no longer share one.
 
 The `about-v2/hero` check needed no edit. Its three lookups pass, run from a small standalone script. The full suite was not run.
+
+## Round 138: CHECKPOINT 8 UX ROUND 1, landing, tour and calendar polish
+
+No migration.
+
+**Landing.** The online button reads START TRAINING ONLINE. While the Founding 50 window is on it still reads CLAIM YOUR SPOT, as before. The testimonial dots now read the scroll position (`onMomentumScrollEnd` never fires on web) and have a real tap area (`hitSlop` does nothing on web).
+
+**Tour.** A new stop, `tabs` (YOUR FOUR TABS), rings the same bar as `tab-bar` and sits right before the last stop of both variants. The pictures in `assets/tour` are crops of the real app with the thing to tap ringed in gold. **If one of those screens is redesigned, take its picture again.** `TourOverlay` gives a picture only the room left beside the ring, and leaves it out on a very short screen. A card above its ring now hangs from its bottom edge, so it cannot cover the ring whatever its height.
+
+**Community calendar.** Tapping a day presses that day's THIS WEEK row (`ThisWeekCardHandle.pressRow`), so it opens the same workout, COW or join card. Which days open is decided the way YOUR WORKOUTS decides it: Monday to Friday of the released week. For a member who books classes, any day with classes can still be picked, an opened day keeps its classes on top, and a locked one shows classes with no join card in the way. Every other day is disabled and faded (`isTappableAt` on `DateStrip`). This replaces the highlight only tap from Round 109 on Community; YOUR WORKOUTS is unchanged.
+
+**Checks.** `calendar-`, `tour-` and `dots-` in `verify-composer-and-menus.js`, at both sizes. The full older suite was not run, and its checks that expect a Community date tap to only highlight, or four tour stops, will need updating.

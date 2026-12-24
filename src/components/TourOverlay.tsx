@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { MeasurableNode, TourTargetKey, useTour } from '../context/TourContext';
+import { useMembership } from '../context/MembershipContext';
+import { useProfile } from '../context/ProfileContext';
 import { useIsDesktop } from '../lib/responsive';
 import { colors, fonts } from '../theme';
 
@@ -33,6 +35,28 @@ const measureRealTabRowBand = (): { top: number; bottom: number } | null => {
   return { top, bottom };
 };
 
+// Cropped from the real app at phone size, with the thing to tap ringed in
+// gold like the pictures in the Add To Home Screen guide. If one of these
+// screens is redesigned, its picture has to be taken again.
+type Picture = { source: number; ratio: number; label: string };
+const PICTURES = {
+  weekWorkout: { source: require('../../assets/tour/week-workout.png'), ratio: 900 / 399, label: 'The week on Community with a day picked and its workout under it' },
+  weekClass: { source: require('../../assets/tour/week-class.png'), ratio: 900 / 415, label: 'The week on Community with a day picked and its class to sign up for' },
+  logAndPost: { source: require('../../assets/tour/log-and-post.png'), ratio: 900 / 407, label: 'The Log it Post it bar with a posted workout under it' },
+  yourWorkouts: { source: require('../../assets/tour/your-workouts.png'), ratio: 900 / 459, label: 'The Your Workouts tab with this week locked' },
+};
+const PICTURE_GAP = 14;
+// Smaller than this it stops being readable, so a very short screen goes
+// without rather than covering what the stop points at.
+const MIN_PICTURE_HEIGHT = 80;
+
+const TABS_STOP: Stop = {
+  key: 'tabs',
+  title: 'YOUR FOUR TABS',
+  body: "COMMUNITY is where the crew posts and talks, and YOUR WORKOUTS is this week's plan. DOC'S COWS is the Challenge of the Week and leaderboard, and THE DECK is the Deck of WODs.",
+  radius: 20,
+};
+
 type Stop = {
   key: TourTargetKey;
   title: string;
@@ -62,6 +86,7 @@ const FULL_STOPS: Stop[] = [
     body: 'Every win posted here gets celebrated. PRs, first workouts, all of it. This community board runs on your wins.',
     radius: 18,
   },
+  TABS_STOP,
   {
     key: 'tab-bar',
     title: 'THE FOUR ROOMS',
@@ -102,6 +127,7 @@ const LIMITED_STOPS: Stop[] = [
     body: 'Every workout lives here, locked until you join the crew.',
     radius: 16,
   },
+  TABS_STOP,
   {
     key: 'composer-bar',
     title: 'LOG IT. POST IT.',
@@ -115,6 +141,7 @@ const CARD_GAP = 16;
 const CARD_MARGIN = 16;
 const SCREEN_EDGE_MARGIN = 20;
 const NAV_BUTTON_WIDTH = 88;
+const NAV_BUTTON_HEIGHT = 41;
 // On phone the card naturally fills the screen width minus its margins —
 // on desktop's much wider main column, capping it keeps it sized like a
 // tip card instead of stretching into a banner, and lets it hug the
@@ -135,8 +162,10 @@ export function TourOverlay() {
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const [rect, setRect] = useState<Rect | null>(null);
   const [rootSize, setRootSize] = useState<{ width: number; height: number } | null>(null);
-  const [cardHeight, setCardHeight] = useState(220);
   const [mounted, setMounted] = useState(false);
+  const [textHeight, setTextHeight] = useState(100);
+  const { tier } = useMembership();
+  const { howTrain } = useProfile();
   const overlayOpacity = useRef(new Animated.Value(0)).current;
   const pulse = useRef(new Animated.Value(0)).current;
   const rootRef = useRef<View>(null);
@@ -152,6 +181,20 @@ export function TourOverlay() {
     .map((key) => variantStops.find((s) => s.key === key))
     .filter((s): s is Stop => s !== undefined);
   const stop = STOPS[tour.stepIndex];
+
+  // The week looks different for somebody who books classes, so each member
+  // sees the one they actually have.
+  const booksClasses = tier === 'in_person_unlimited' || (tour.variant === 'limited' && howTrain !== 'online');
+  const picture: Picture | null =
+    stop?.key === 'date-strip'
+      ? booksClasses
+        ? PICTURES.weekClass
+        : PICTURES.weekWorkout
+      : stop?.key === 'composer-bar'
+        ? PICTURES.logAndPost
+        : stop?.key === 'wods-tab'
+          ? PICTURES.yourWorkouts
+          : null;
 
   useEffect(() => {
     if (tour.active) {
@@ -267,7 +310,7 @@ export function TourOverlay() {
           // measureRealTabRowBand's own comment for why the marker's box
           // alone is never trustworthy here.
           let finalRect = rect;
-          if (stop.key === 'tab-bar' || stop.key === 'wods-tab') {
+          if (stop.key === 'tab-bar' || stop.key === 'tabs' || stop.key === 'wods-tab') {
             const band = measureRealTabRowBand();
             if (band) {
               finalRect = { ...rect, y: band.top - ry, height: band.bottom - band.top };
@@ -392,10 +435,26 @@ export function TourOverlay() {
     // its hard edge — without it the card can read as touching or covering
     // the target even though their boxes technically don't overlap.
     const roomBelow = containerHeight - (spotTop + spotHeight + GLOW_BLEED);
-    const placeAbove = stop.key === 'tab-bar' || roomBelow < cardHeight + CARD_GAP + SCREEN_EDGE_MARGIN;
-    const cardTop = placeAbove
-      ? Math.max(SCREEN_EDGE_MARGIN, spotTop - GLOW_BLEED - cardHeight - CARD_GAP)
-      : spotTop + spotHeight + GLOW_BLEED + CARD_GAP;
+    // The card goes where its words fit, below if it can. Its picture takes
+    // the room left there, or moves the card above when only that side has
+    // enough for one.
+    const pad = isDesktop ? 24 : 18;
+    const wordsHeight = pad * 2 + textHeight + NAV_BUTTON_HEIGHT;
+    const pictureHeightIn = (room: number) =>
+      picture
+        ? Math.min(room - CARD_GAP - SCREEN_EDGE_MARGIN - wordsHeight - PICTURE_GAP, (cardWidth - pad * 2) / picture.ratio)
+        : 0;
+    const above = pictureHeightIn(spotTop - GLOW_BLEED);
+    const below = pictureHeightIn(roomBelow);
+    const placeAbove =
+      roomBelow < wordsHeight + CARD_GAP + SCREEN_EDGE_MARGIN ||
+      (below < MIN_PICTURE_HEIGHT && above >= MIN_PICTURE_HEIGHT);
+    const pictureHeight = placeAbove ? above : below;
+    const showPicture = picture !== null && pictureHeight >= MIN_PICTURE_HEIGHT;
+    // Above, the card hangs from its own bottom edge, so it clears the ring
+    // whatever its height is, stopping short of the top of the screen.
+    const cardTop = placeAbove ? spotTop - GLOW_BLEED - CARD_GAP : spotTop + spotHeight + GLOW_BLEED + CARD_GAP;
+    const cardShift = placeAbove ? `translateY(max(-100%, ${SCREEN_EDGE_MARGIN - cardTop}px))` : 'translateY(0%)';
 
     const isLast = tour.stepIndex === STOPS.length - 1;
 
@@ -455,26 +514,38 @@ export function TourOverlay() {
                 top: cardTop,
                 left: cardLeft,
                 width: cardWidth,
-                transitionProperty: 'top, left, width',
+                transform: cardShift,
+                transitionProperty: 'top, left, width, transform',
                 transitionDuration: `${TRANSITION_MS}ms`,
                 transitionTimingFunction: 'ease',
               },
             ] as any
           }
-          onLayout={(e) => setCardHeight(e.nativeEvent.layout.height)}
           testID="tour-card"
         >
-          <View style={styles.topRow}>
-            <Text style={styles.stepLabel}>
-              {tour.stepIndex + 1} OF {STOPS.length}
-            </Text>
-            <Pressable onPress={tour.skip} hitSlop={8} testID="tour-skip">
-              <Text style={styles.skipText}>SKIP</Text>
-            </Pressable>
+          <View onLayout={(e) => setTextHeight(e.nativeEvent.layout.height)}>
+            <View style={styles.topRow}>
+              <Text style={styles.stepLabel}>
+                {tour.stepIndex + 1} OF {STOPS.length}
+              </Text>
+              <Pressable onPress={tour.skip} hitSlop={8} testID="tour-skip">
+                <Text style={styles.skipText}>SKIP</Text>
+              </Pressable>
+            </View>
+
+            <Text style={[styles.title, isDesktop && styles.titleDesktop]}>{stop.title}</Text>
+            <Text style={[styles.body, isDesktop && styles.bodyDesktop]}>{stop.body}</Text>
           </View>
 
-          <Text style={[styles.title, isDesktop && styles.titleDesktop]}>{stop.title}</Text>
-          <Text style={[styles.body, isDesktop && styles.bodyDesktop]}>{stop.body}</Text>
+          {showPicture && (
+            <Image
+              key={picture.label}
+              source={picture.source}
+              style={[styles.picture, { height: pictureHeight, width: pictureHeight * picture.ratio }]}
+              accessibilityLabel={picture.label}
+              testID="tour-picture"
+            />
+          )}
 
           <View style={styles.bottomRow}>
             <View style={styles.backSlot}>
@@ -508,6 +579,12 @@ export function TourOverlay() {
       onLayout={(e) => setRootSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
       testID="tour-overlay"
     >
+      {/* Loads every picture up front, so none pops in late on its stop. */}
+      <View style={styles.preload} pointerEvents="none" aria-hidden>
+        {Object.values(PICTURES).map((p) => (
+          <Image key={p.label} source={p.source} style={styles.preloadImage} />
+        ))}
+      </View>
       {content}
     </Animated.View>
   );
@@ -572,6 +649,20 @@ const styles = StyleSheet.create({
     fontSize: 16,
     lineHeight: 23,
   },
+  preload: {
+    position: 'absolute',
+    opacity: 0,
+  },
+  preloadImage: {
+    width: 1,
+    height: 1,
+  },
+  picture: {
+    alignSelf: 'center',
+    borderRadius: 10,
+    marginBottom: PICTURE_GAP,
+    boxShadow: `0 0 0 1px ${colors.hairline}`,
+  } as any,
   bottomRow: {
     flexDirection: 'row',
     alignItems: 'center',

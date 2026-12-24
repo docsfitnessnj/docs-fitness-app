@@ -1487,6 +1487,43 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       return { joinCard: text.includes('TUESDAY · Swing Ladder'), noWorkout: (await wod.count()) === 0 };
     });
 
+    for (const [kind, over, titles, pictures] of [
+      ['online', ONLINE, ["DOC'S DAILY STORY", 'YOUR WEEK LIVES HERE', 'LOG IT. POST IT.', 'YOUR FOUR TABS', 'THE FOUR ROOMS'], [null, 'week-workout', 'log-and-post', null, null]],
+      ['in-person', { profile: {} }, ["DOC'S DAILY STORY", 'YOUR WEEK LIVES HERE', 'LOG IT. POST IT.', 'YOUR FOUR TABS', 'THE FOUR ROOMS'], [null, 'week-class', 'log-and-post', null, null]],
+      ['locked', LOCKED, ['YOUR WEEK LIVES HERE', "DOC'S WODS", 'YOUR FOUR TABS', 'LOG IT. POST IT.'], ['week-workout', 'your-workouts', null, 'log-and-post']],
+    ]) {
+      check(`tour-${kind}-${size}`, 'every stop shows its own picture, the tab stop rings the whole tab bar, and no card covers its ring or leaves the screen', async (open) => {
+        const db = Object.assign(createBackend(), { scheduled_weeks: [scheduledWeek()], stories_feed: [{ id: 's1', media_url: 'https://x.supabase.co/storage/v1/object/public/a.jpg', media_type: 'photo', created_at: TEST_MONDAY, created_by: DOC }] }, over, { profile: { ...over.profile, tour_completed_at: null } });
+        const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+        const card = page.getByTestId('tour-card');
+        const seen = [];
+        let clear = true;
+        let ringsBar = false;
+        for (let i = 0; i < titles.length; i++) {
+          await card.waitFor();
+          await page.waitForTimeout(900);
+          const [c, ring] = [await card.boundingBox(), await page.getByTestId('tour-spotlight').boundingBox()];
+          const text = await card.innerText();
+          const src = (await page.getByTestId('tour-picture').count()) ? await page.getByTestId('tour-picture').locator('img').getAttribute('src') : null;
+          const drawn = !src || (await page.getByTestId('tour-picture').locator('img').evaluate((n) => n.naturalWidth === 900));
+          seen.push([titles.find((t) => text.includes(t)), text.includes(`${i + 1} OF ${titles.length}`), src && drawn ? src.match(/tour\/([a-z-]+)/)[1] : null]);
+          clear = clear && c.y >= 0 && c.y + c.height <= viewport.height && (c.y >= ring.y + ring.height || c.y + c.height <= ring.y);
+          if (titles[i] === 'YOUR FOUR TABS') {
+            const tabs = await page.getByRole('tab').evaluateAll((all) => all.map((n) => n.getBoundingClientRect()).map((r) => [r.left, r.top, r.right, r.bottom]));
+            ringsBar = tabs.length === 4 && tabs.every(([l, t, r, b]) => l >= ring.x && r <= ring.x + ring.width && t >= ring.y && b <= ring.y + ring.height);
+          }
+          await shot(page, `tour-${kind}-${i + 1}-${size}`);
+          await page.getByTestId('tour-next').click();
+        }
+        await page.waitForTimeout(600);
+        return {
+          order: seen.map((s) => s[0]).join() === titles.join() && seen.every((s) => s[1]),
+          pictures: JSON.stringify(seen.map((s) => s[2])) === JSON.stringify(pictures),
+          clear, ringsBar, ended: (await card.count()) === 0, _: { seen },
+        };
+      });
+    }
+
     check(`dots-${size}`, 'the landing page dot always matches the testimonial on screen, for a swipe and for a tap', async (open) => {
       const page = await open(createBackend(), null, viewport);
       const dots = page.getByTestId('about-testimonial-dots');

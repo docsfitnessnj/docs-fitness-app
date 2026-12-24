@@ -13,6 +13,7 @@ export const TOUR_TARGET_KEYS = [
   'date-strip',
   'composer-bar',
   'tab-bar',
+  'tabs',
   'wods-tab',
   'posts-feed',
 ] as const;
@@ -32,8 +33,11 @@ export type TourTargetKey = (typeof TOUR_TARGET_KEYS)[number];
 // "THE COMMUNITY") by owner decision -- its spirit folded into the
 // composer stop's own copy instead (see TourOverlay.tsx). Down to 3
 // anchors; the full-access variant is untouched.
-const FULL_ACCESS_STOPS: TourTargetKey[] = ['story-ring', 'date-strip', 'composer-bar', 'tab-bar'];
-const LIMITED_ACCESS_STOPS: TourTargetKey[] = ['date-strip', 'wods-tab', 'composer-bar'];
+//
+// 'tabs' rings the same bar as 'tab-bar' and says what each tab is for. It
+// sits right before the last stop of both variants.
+const FULL_ACCESS_STOPS: TourTargetKey[] = ['story-ring', 'date-strip', 'composer-bar', 'tabs', 'tab-bar'];
+const LIMITED_ACCESS_STOPS: TourTargetKey[] = ['date-strip', 'wods-tab', 'tabs', 'composer-bar'];
 
 export type TourVariant = 'full' | 'limited';
 
@@ -115,7 +119,7 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
   const refCallbacks = useRef<Partial<Record<TourTargetKey, (node: MeasurableNode | null) => void>>>({});
 
   const getTargetNode = (key: TourTargetKey): MeasurableNode | null =>
-    testForceMissing.has(key) ? null : targets.current[key] ?? null;
+    testForceMissing.has(key) ? null : targets.current[key === 'tabs' ? 'tab-bar' : key] ?? null;
 
   const finish = () => {
     setActive(false);
