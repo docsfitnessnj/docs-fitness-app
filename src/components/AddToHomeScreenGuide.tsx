@@ -199,37 +199,39 @@ type ContentProps = {
 
 function AddToHomeScreenGuideContent({ platform, onBack, onDidIt, onRemindLater }: ContentProps) {
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={styles.screenContent}
-      showsVerticalScrollIndicator={false}
-      testID="add-to-home-screen-guide"
-    >
+    <View style={styles.screen}>
       {onBack && <BackButton onPress={onBack} style={styles.back} testID="add-to-home-screen-back" />}
-      <HomeScreenGuideHero />
-      <Text style={styles.title}>ADD DOC'S TO YOUR HOME SCREEN</Text>
-      <Text style={styles.why}>Read through each step before starting.</Text>
+      <ScrollView
+        style={styles.screen}
+        contentContainerStyle={styles.screenContent}
+        showsVerticalScrollIndicator={false}
+        testID="add-to-home-screen-guide"
+      >
+        <HomeScreenGuideHero />
+        <Text style={styles.title}>ADD DOC'S TO YOUR HOME SCREEN</Text>
+        <Text style={styles.why}>Read through each step before starting.</Text>
 
-      <PlatformSteps platform={platform} />
+        <PlatformSteps platform={platform} />
 
-      {/* TUNE UP 1: a dedicated nativeID so this exact row gets its own
-          additive real-safe-area-bottom padding, matching the house's
-          own #about-footer precedent (Round 52) -- the generous flat
-          24px base below is the one that actually matters here (this
-          screen never shows once the app is genuinely standalone, so
-          --real-safe-bottom itself is always 0 in the one mode it's
-          reachable in), but wiring the real variable too costs nothing
-          and keeps this consistent with every other trailing-content
-          safe-area rule in this app. */}
-      <View style={styles.buttonColumn} nativeID="add-to-home-screen-guide-footer">
-        <AppPressable style={styles.primaryButton} onPress={onDidIt} testID="add-to-home-screen-did-it">
-          <Text style={styles.primaryButtonText}>I DID IT</Text>
-        </AppPressable>
-        <AppPressable style={styles.laterLink} onPress={onRemindLater} testID="add-to-home-screen-remind-later">
-          <Text style={styles.laterLinkText}>REMIND ME LATER</Text>
-        </AppPressable>
-      </View>
-    </ScrollView>
+        {/* TUNE UP 1: a dedicated nativeID so this exact row gets its own
+            additive real-safe-area-bottom padding, matching the house's
+            own #about-footer precedent (Round 52) -- the generous flat
+            24px base below is the one that actually matters here (this
+            screen never shows once the app is genuinely standalone, so
+            --real-safe-bottom itself is always 0 in the one mode it's
+            reachable in), but wiring the real variable too costs nothing
+            and keeps this consistent with every other trailing-content
+            safe-area rule in this app. */}
+        <View style={styles.buttonColumn} nativeID="add-to-home-screen-guide-footer">
+          <AppPressable style={styles.primaryButton} onPress={onDidIt} testID="add-to-home-screen-did-it">
+            <Text style={styles.primaryButtonText}>I DID IT</Text>
+          </AppPressable>
+          <AppPressable style={styles.laterLink} onPress={onRemindLater} testID="add-to-home-screen-remind-later">
+            <Text style={styles.laterLinkText}>REMIND ME LATER</Text>
+          </AppPressable>
+        </View>
+      </ScrollView>
+    </View>
   );
 }
 
@@ -715,7 +717,7 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
     alignItems: 'stretch',
   },
-  back: { alignSelf: 'flex-start', marginLeft: -8, marginBottom: 8 },
+  back: { alignSelf: 'flex-start', marginLeft: 12, marginBottom: 8 },
   heroRow: {
     flexDirection: 'row',
     alignItems: 'center',
