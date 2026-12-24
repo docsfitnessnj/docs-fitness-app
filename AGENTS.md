@@ -4585,3 +4585,13 @@ No migration.
 **Day popup.** The class list scrolls inside the box. **Share card screens** give BACK its own row, and the card shrinks to the room left.
 
 **Checks.** `menu-order-`, `badge-`, `schedule-` and `share-post-` in `verify-composer-and-menus.js` pass at both sizes in Chromium and WebKit. The full older suite was not run.
+
+## Round 142: CHECKPOINT 8 UX ROUND 5, HOW TO DO IT closed, a day marks before it opens
+
+No migration.
+
+**HOW TO DO IT** on an open workout is `HowToDoIt`: closed every time a workout opens, this week's and past ones, with LOG RESULTS' own arrow. The format line and movements are outside it and always show.
+
+**YOUR WORKOUTS strip.** With the list showing, a day only marks its row; tapping that row, or any other, opens it. This replaces the one tap open from Round 138 and 139, and `pressRow` is gone. A locked day is marked too, and its row gives the join card. With a workout already open there is no list to mark, so the strip still swaps to the tapped day. Links and notifications still open a workout directly.
+
+**Checks.** `home-` in `verify-composer-and-menus.js` (new: `home-how-to-`, `home-highlight-`) passes at both sizes in Chromium and WebKit. The full older suite was not run.
