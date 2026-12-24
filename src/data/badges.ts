@@ -135,7 +135,7 @@ export function sortBadgeIds(ids: BadgeId[]): BadgeId[] {
 export function badgeEarnedLine(id: BadgeId, legacyMilestone = 0): string {
   switch (id) {
     case 'crew':
-      return "You have full access to everything in the Doc's Fitness app.";
+      return 'You have full access to the whole app.';
     case 'founding_50':
       return 'You are one of the first 50 online members.';
     case 'joker':

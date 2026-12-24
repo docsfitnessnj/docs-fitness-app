@@ -4568,3 +4568,20 @@ No migration.
 **Seen, left alone:** on a 667 tall screen the day popup's last button hangs below its box when a day has three classes, and BACK on the share card is hidden behind a Deck card.
 
 **Checks.** `deck-browse-`, `schedule-` and `share-post-` in `verify-composer-and-menus.js`, at both sizes. The full older suite was not run.
+
+## Round 141 (migration_066): CHECKPOINT 8 UX ROUND 4, menu order, Close Friends off, badge celebrations, two small screen fixes
+
+**Menu.** MEMBERSHIPS is the first row.
+
+**Close Friends** is off behind `CLOSE_FRIENDS_ENABLED` in `featureFlags.ts`. It was only ever a menu row and a private list on the member's own device. It was never a choice on posts or stories, and has no table, so nothing shared depends on it.
+
+**Badge celebrations.** `BadgeCelebrationOverlay` celebrates any of `myBadgeIds` that is not in `badge_celebrations`, one at a time, and DONE writes the row (kept on the device too, and sent later if there was no connection). It is one row per badge, not per week or milestone, so ON FIRE or a higher LEGACY number celebrates only the first time.
+- **No answer from that table means no celebrations.** That is what keeps old badges quiet before migration_066 runs. The migration marks everything already held, on its first run only.
+- It takes a turn in `interruptionGate` (`'badge'`), and also waits for dialogs, the workout share card and anything being typed. Anything new that opens by itself must do the same.
+- `drawBadge` in `shareCardRender.ts` is a canvas copy of `BadgeIcon`. Change both together, and add new badges to `badgeEarnedLine`.
+- **Test mocks must answer `badge_celebrations`** with every badge, or a celebration opens over the check. An empty list means none celebrated yet.
+- Badges are now also reread when an installed app comes back after a minute away.
+
+**Day popup.** The class list scrolls inside the box. **Share card screens** give BACK its own row, and the card shrinks to the room left.
+
+**Checks.** `menu-order-`, `badge-`, `schedule-` and `share-post-` in `verify-composer-and-menus.js` pass at both sizes in Chromium and WebKit. The full older suite was not run.
