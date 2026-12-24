@@ -5,8 +5,11 @@ import { BackButton } from './BackButton';
 import { AppPressable } from './AppPressable';
 import { HUNDRED_DOWN_TARGET, useBadges } from '../context/BadgeContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
+import { useWorkoutLog } from '../context/WorkoutLogContext';
+import { formatDateKey } from '../data/content';
 import { DECK_CARDS } from '../data/deckCards';
 import { useCompletionShareCardState } from '../lib/completionShareCard';
+import { shareCardForPost } from '../lib/postShareCard';
 import {
   CARD_HEIGHT,
   CARD_WIDTH,
@@ -33,9 +36,14 @@ const PREVIEW_MAX_WIDTH = 340;
 // Closing it changes nothing about the completion itself, which already
 // happened before this ever opened.
 export function CompletionShareCardOverlay() {
-  const [source, setSource] = useCompletionShareCardState();
-  const { totalWorkoutsLogged } = useBadges();
-  const { isComplete: isDeckCardComplete } = useDeckProgress();
+  const [opened, setSource] = useCompletionShareCardState();
+  const totalWorkoutsLogged = Math.max(1, useBadges().totalWorkoutsLogged);
+  const { isComplete: isDeckCardComplete, attempts: deckAttempts } = useDeckProgress();
+  const { completedWorkouts } = useWorkoutLog();
+  const source = useMemo(
+    () => (opened?.kind === 'post' ? shareCardForPost(opened.post, completedWorkouts, deckAttempts) : opened),
+    [opened, completedWorkouts, deckAttempts]
+  );
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [ready, setReady] = useState(false);
@@ -60,7 +68,8 @@ export function CompletionShareCardOverlay() {
 
   const deckCardNumber = useMemo(() => {
     if (!source || source.kind !== 'deck') return 0;
-    return DECK_CARDS.filter((c) => !c.joker && isDeckCardComplete(c.id)).length;
+    // A post can outlive the saved workout behind it.
+    return Math.max(1, DECK_CARDS.filter((c) => !c.joker && isDeckCardComplete(c.id)).length);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, isDeckCardComplete]);
 
@@ -167,10 +176,12 @@ export function CompletionShareCardOverlay() {
   // is canvas pixels, not DOM text, so this is how the suite's own
   // [share-card/post-100] check confirms the bar actually retired.
   const cleared = payload.workoutNumber >= HUNDRED_DOWN_TARGET;
+  const { date } = payload;
   const debugInfo =
     payload.variant === 'deck'
       ? {
           variant: 'deck',
+          date: formatDateKey(date),
           title: payload.card.title,
           workoutNumber: payload.workoutNumber,
           deckCardNumber: payload.deckCardNumber,
@@ -179,7 +190,7 @@ export function CompletionShareCardOverlay() {
           isJoker: !!payload.card.joker,
           cleared,
         }
-      : { variant: 'standard', title: payload.title, workoutNumber: payload.workoutNumber, colorwayId: payload.colorway.id, cleared };
+      : { variant: 'standard', date: formatDateKey(date), title: payload.title, workoutNumber: payload.workoutNumber, colorwayId: payload.colorway.id, cleared };
 
   // The deck card is a true 5:7 playing-card ratio, taller than the
   // standard card's own ~4:5 -- the preview box has to size itself per

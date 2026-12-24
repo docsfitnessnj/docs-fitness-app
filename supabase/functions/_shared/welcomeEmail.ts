@@ -84,7 +84,7 @@ const CREW = {
   intro:
     "Welcome to the crew. Your training lives in the app now: the workouts, the Challenge of the Week, the leaderboard, and the community board cheering you on.",
   step2Title: "CHECK TODAY'S WORKOUT.",
-  step2Rest: "It's waiting on the Community screen inside the app.",
+  step2Rest: "It's waiting in the YOUR WORKOUTS tab inside the app.",
   step3Title: 'DO IT, THEN POST IT.',
   step3Rest: 'Your first logged workout earns your first badge. Everybody has a Day One.',
 };
@@ -97,7 +97,7 @@ const CREW = {
 const NEUTRAL = {
   intro:
     "Welcome to the crew. Your training lives in the app now: the Challenge of the Week, the leaderboard, and the community board cheering you on.",
-  step2Title: 'OPEN THE COMMUNITY TAB.',
+  step2Title: 'OPEN THE APP.',
   step2Rest: 'Everything that comes with your plan is waiting there.',
   step3Title: 'JUMP IN.',
   step3Rest: 'Say hey in the group chat, or post something on the board. Everybody has a Day One.',
@@ -109,7 +109,7 @@ const IN_PERSON = {
   intro:
     "Welcome to Doc's Fitness. The app is your front door to the gym now: book your classes, see the schedule, and hang with the crew on the community board.",
   step2Title: 'BOOK YOUR CLASS.',
-  step2Rest: 'The schedule is right on the Community screen. Tap a day, tap SIGN UP.',
+  step2Rest: "Today's classes are right at the top of the Community screen. Tap SEE FULL WEEKLY SCHEDULE to book any day.",
   step3Title: 'SHOW UP.',
   step3Rest: "The crew is upstairs at the boathouse. We'll see you there.",
 };

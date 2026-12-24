@@ -12,9 +12,11 @@ import { ModalHeader } from './ModalHeader';
 import { PostAuthorBadges } from './PostAuthorBadges';
 import { renderWeeklyReleaseBody } from './WeeklyReleasePostBody';
 import { Comment, Post, REACTION_EMOJIS, useCommunity } from '../context/CommunityContext';
+import { useAuth } from '../context/AuthContext';
 import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileContext';
 import { splitResultsLine } from '../context/WorkoutLogContext';
 import { showAlert } from '../lib/alert';
+import { openCompletionShareCard } from '../lib/completionShareCard';
 import { MentionPicker } from './MentionPicker';
 import { MentionText } from './MentionText';
 import { useMentionPicker } from '../lib/useMentionPicker';
@@ -153,6 +155,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
   const { addReaction, addComment, updateComment, deleteComment, addCommentReaction } = useCommunity();
   const isAdmin = useCanModerate();
   const displayName = useDisplayName();
+  const { user } = useAuth();
   const { photoUri } = useProfile();
   const { width: windowWidth } = useWindowDimensions();
   const [commentText, setCommentText] = useState('');
@@ -361,6 +364,20 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
                 )}
               </View>
             </View>
+            {post.kind === 'wod' && post.authorId === user?.id && (
+              <AppPressable
+                onPress={() =>
+                  showAlert(post.title, undefined, [
+                    { text: 'Share', onPress: () => openCompletionShareCard({ kind: 'post', post }) },
+                    { text: 'Cancel', style: 'cancel' },
+                  ])
+                }
+                hitSlop={8}
+                testID="post-detail-menu"
+              >
+                <Ionicons name="ellipsis-horizontal" size={18} color={colors.textMuted} />
+              </AppPressable>
+            )}
           </View>
 
           {post.kind === 'wod' && post.meta ? (

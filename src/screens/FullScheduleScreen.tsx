@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { DayClassesPopup } from '../components/DayClassesPopup';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
@@ -23,8 +23,14 @@ function isPast(day: WeekDay): boolean {
   return day.date.getTime() < new Date(new Date().setHours(0, 0, 0, 0)).getTime();
 }
 
+// Everything in the scroll area that is not the two weeks of day boxes.
+const AROUND_THE_WEEKS = 200;
+const MIN_WEEK_HEIGHT = 200;
+
 type DayCellProps = {
   day: WeekDay;
+  height: number;
+  big: boolean;
   onOpenDay: (day: WeekDay, rows: ClassRow[]) => void;
 };
 
@@ -36,7 +42,7 @@ type DayCellProps = {
 // day's real classes with a real SIGN UP button each -- see
 // DayClassesPopup. A day with zero classes (Sunday) or already in the
 // past stays fully inert, same as before.
-function DayCell({ day, onOpenDay }: DayCellProps) {
+function DayCell({ day, height, big, onOpenDay }: DayCellProps) {
   const rows = rowsForDateWithPilates(day.date);
   const hasWorkout = dayHasContent(day);
   const past = isPast(day);
@@ -44,7 +50,7 @@ function DayCell({ day, onOpenDay }: DayCellProps) {
 
   return (
     <Pressable
-      style={styles.cell}
+      style={[styles.cell, { minHeight: height }]}
       onPress={() => !inert && onOpenDay(day, rows)}
       disabled={inert}
       testID={`calendar-cell-${day.date.toISOString().slice(0, 10)}`}
@@ -56,20 +62,22 @@ function DayCell({ day, onOpenDay }: DayCellProps) {
       </View>
 
       <View style={styles.cellBody}>
-        {/* Round 74: no numberOfLines here -- a long class name (e.g.
-            "The Saturday Special") wraps to a second line instead of
-            being truncated with "...". cellBody is already flex/gap-
-            stacked and cell has only a minHeight (not a fixed height),
-            and weekRow's own default cross-axis stretch already
-            equalizes every cell in the same row to the tallest one's
-            height -- so a taller Saturday cell just makes that one week
-            row taller, with every day in it still visually aligned.
-            Plain, non-interactive text now for every tier -- the real
-            tap target is the whole cell, opening the popup above. */}
+        {/* Never cut short: a long class name wraps, and the whole week
+            grows with its tallest day. */}
         {rows.map((row) => (
-          <Text key={row.id} style={[styles.classChip, past && styles.pastText]}>
-            {row.className} {row.time}
-          </Text>
+          <View key={row.id}>
+            <Text
+              style={[
+                styles.classChip,
+                big && styles.classChipBig,
+                past && styles.pastText,
+                /\w{9}/.test(row.className) && (big ? styles.longWordBig : styles.longWord),
+              ]}
+            >
+              {row.className}
+            </Text>
+            <Text style={[styles.classTime, big && styles.classChipBig, past && styles.pastText]}>{row.time}</Text>
+          </View>
         ))}
       </View>
 
@@ -91,7 +99,13 @@ function DayCell({ day, onOpenDay }: DayCellProps) {
 export function FullScheduleScreen({ visible, onClose }: Props) {
   const [openDayState, setOpenDayState] = useState<{ day: WeekDay; rows: ClassRow[] } | null>(null);
 
+  const [scrollHeight, setScrollHeight] = useState(0);
+  const { width } = useWindowDimensions();
+
   if (!visible) return null;
+
+  // The two weeks share whatever height the screen has to give.
+  const cellHeight = Math.max(MIN_WEEK_HEIGHT, Math.floor((scrollHeight - AROUND_THE_WEEKS) / 2));
 
   const days = getTwoWeekCalendar();
   const thisWeek = days.slice(0, 7);
@@ -103,7 +117,7 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
     <View style={styles.container}>
       <ModalHeader title="BOATHOUSE SCHEDULE" onBack={onClose} backTestID="close-full-schedule" />
 
-      <ScrollView contentContainerStyle={styles.body}>
+      <ScrollView contentContainerStyle={styles.body} onLayout={(e) => setScrollHeight(e.nativeEvent.layout.height)}>
         <View style={styles.headerRow}>
           {WEEKDAY_INITIALS.map((initial, i) => (
             <Text key={i} style={styles.headerCell}>
@@ -114,12 +128,12 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
 
         <View style={styles.weekRow}>
           {thisWeek.map((day) => (
-            <DayCell key={day.date.toISOString()} day={day} onOpenDay={openDay} />
+            <DayCell key={day.date.toISOString()} day={day} height={cellHeight} big={width >= 414} onOpenDay={openDay} />
           ))}
         </View>
         <View style={styles.weekRow}>
           {nextWeek.map((day) => (
-            <DayCell key={day.date.toISOString()} day={day} onOpenDay={openDay} />
+            <DayCell key={day.date.toISOString()} day={day} height={cellHeight} big={width >= 414} onOpenDay={openDay} />
           ))}
         </View>
 
@@ -164,7 +178,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   body: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 6,
     paddingBottom: 40,
   },
   headerRow: {
@@ -186,14 +200,13 @@ const styles = StyleSheet.create({
   },
   cell: {
     flex: 1,
-    minHeight: 92,
-    marginHorizontal: 1.5,
+    marginHorizontal: 1,
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.hairline,
     borderRadius: 8,
     paddingVertical: 6,
-    paddingHorizontal: 3,
+    paddingHorizontal: 1,
     alignItems: 'center',
   },
   dateBadge: {
@@ -221,14 +234,33 @@ const styles = StyleSheet.create({
   cellBody: {
     flex: 1,
     width: '100%',
-    gap: 2,
+    gap: 9,
   },
   classChip: {
     color: colors.green,
-    fontFamily: fonts.labelSemiBold,
-    fontSize: 7,
-    letterSpacing: 0.2,
+    fontFamily: fonts.labelBold,
+    fontSize: 11.5,
+    lineHeight: 13,
     textAlign: 'center',
+  },
+  classTime: {
+    color: colors.text,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 11.5,
+    lineHeight: 13,
+    textAlign: 'center',
+    marginTop: 2,
+  },
+  // So "Downbeach" fits a day box on one line.
+  longWord: {
+    fontSize: 10.5,
+  },
+  longWordBig: {
+    fontSize: 12,
+  },
+  classChipBig: {
+    fontSize: 13,
+    lineHeight: 15,
   },
   workoutDot: {
     width: 5,
@@ -245,7 +277,7 @@ const styles = StyleSheet.create({
     gap: 20,
     marginTop: 4,
     marginBottom: 20,
-    paddingHorizontal: 4,
+    paddingHorizontal: 10,
   },
   legendItem: {
     flexDirection: 'row',
@@ -271,6 +303,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 16,
     marginTop: 4,
+    marginHorizontal: 6,
   },
   locationName: {
     color: colors.white,

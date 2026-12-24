@@ -10,10 +10,12 @@ import { PostAuthorBadges } from './PostAuthorBadges';
 import { PostDetailModal } from './PostDetailModal';
 import { renderWeeklyReleaseBody } from './WeeklyReleasePostBody';
 import { Post, REACTION_EMOJIS, useCommunity, useCommunityActions } from '../context/CommunityContext';
+import { useAuth } from '../context/AuthContext';
 import { useCanModerate, useDisplayName } from '../context/ProfileContext';
 import { splitResultsLine } from '../context/WorkoutLogContext';
 import { showAlert } from '../lib/alert';
 import { afterPaint } from '../lib/afterPaint';
+import { openCompletionShareCard } from '../lib/completionShareCard';
 import { useClosePostDetail } from '../lib/postDetailModal';
 import { useIsDesktop } from '../lib/responsive';
 import { colors, fonts } from '../theme';
@@ -44,7 +46,12 @@ export const PostCard = React.memo(function PostCard({
   const displayName = useDisplayName();
   const isDesktop = useIsDesktop();
 
+  const { user } = useAuth();
   const isOwn = post.author === displayName;
+  const share =
+    post.kind === 'wod' && post.authorId === user?.id
+      ? [{ text: 'Share', onPress: () => openCompletionShareCard({ kind: 'post', post }) }]
+      : [];
   // POLISH ROUND 2, item 1 -- measured once the card's own inner content
   // area has actually laid out, from a plain, padding-free wrapper (never
   // the card's own padded box directly, which would include that padding
@@ -70,6 +77,7 @@ export const PostCard = React.memo(function PostCard({
   const openMenu = () => {
     if (isAdmin) {
       showAlert(post.title || post.author, undefined, [
+        ...share,
         {
           text: post.pinned ? 'Unpin' : 'Pin',
           onPress: async () => {
@@ -83,6 +91,7 @@ export const PostCard = React.memo(function PostCard({
       ]);
     } else if (isOwn) {
       showAlert(post.title || post.author, undefined, [
+        ...share,
         { text: 'Edit', onPress: () => onEdit(post) },
         { text: 'Delete', style: 'destructive' as const, onPress: () => deletePost(post.id) },
         { text: 'Cancel', style: 'cancel' as const },

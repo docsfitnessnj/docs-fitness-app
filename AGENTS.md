@@ -4554,3 +4554,17 @@ No migration. This replaces Round 138's Community calendar.
 **The Deck.** Browse is always spades, hearts, clubs, diamonds, Ace through King, then the Jokers, all face up. The saved browse order is no longer read or written; its table is left alone. Deck videos use `WorkoutVideoBreakdown`, the same cover as the weekly workouts.
 
 **Checks.** `community-`, `story-`, `home-`, `tour-` and `deck-` in `verify-composer-and-menus.js`, at both sizes. The full older suite was not run. Its checks that open a day or a class from Community, or look for the old deck video line, will need updating.
+
+## Round 140: CHECKPOINT 8 UX ROUND 3, playing card Deck, bigger schedule, email wording, Share on any workout post
+
+No migration.
+
+**Deck browse.** Three to a row, each card 2.5 by 3.5. The type is sized so every format but one fits its three lines at 375 wide; check the ladders again before making it bigger. Rep ladders in `deckCards.ts` use dashes, the one place dashes are allowed. `keepLadderTogether` only adds invisible marks for display.
+
+**Boathouse Schedule.** The two weeks split the height the screen has (`cellHeight`), and the type steps up from 414 wide. A class name with a word of nine letters or more is set slightly smaller, or it breaks mid word.
+
+**Share.** The three dots on a member's own workout posts open the usual share card with `{ kind: 'post' }`. `shareCardForPost` finds the workout: the saved one behind the post, then the post's key, then the name and date in its title. The card itself is unchanged, so it has no notes or media on it, and its workout number is today's count. POST has its own three dots, only for Share.
+
+**Seen, left alone:** on a 667 tall screen the day popup's last button hangs below its box when a day has three classes, and BACK on the share card is hidden behind a Deck card.
+
+**Checks.** `deck-browse-`, `schedule-` and `share-post-` in `verify-composer-and-menus.js`, at both sizes. The full older suite was not run.
