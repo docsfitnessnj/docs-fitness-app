@@ -1809,6 +1809,48 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       return { heading, title: title === 'Swing Ladder', first: first === 'new,titled,dated', opens, monday: monday === 'mon', empty: empty === 'Be the first to log this one.', posted: posted === 'post8', _: { first, monday, posted } };
     });
 
+    check(`home-how-to-${size}`, 'HOW TO DO IT starts closed on an open workout, opens and closes on a tap with its arrow, and the format and movements never leave', async (open) => {
+      const weeks = [-1, 0].map(scheduledWeek);
+      for (const week of weeks) for (const w of week.scheduled_wods) w.notes = "Doc's WOD: 12/29\nRest as needed and go up in weight as you move through the workout.";
+      const { page, cell } = await openHome(open, { scheduled_weeks: weeks });
+      const toggle = page.getByTestId('week-day-detail-how-to-toggle');
+      const state = async () => {
+        await toggle.waitFor();
+        const text = page.getByTestId('week-day-detail-how-to-text');
+        return {
+          text: (await text.count()) ? await text.innerText() : null,
+          arrow: (await toggle.innerText()).replace('HOW TO DO IT', '').trim(),
+          always: (await page.getByText('30 Minute AMQRAP', { exact: true }).isVisible()) && (await page.getByTestId('move-line-2').isVisible()),
+        };
+      };
+      const openTuesday = async () => {
+        await cell(1).click();
+        if (await page.getByTestId('this-week-row-tue').isVisible()) await page.getByTestId('this-week-row-tue').click();
+      };
+      await openTuesday();
+      const first = await state();
+      const tall = (await toggle.boundingBox()).height >= 44;
+      await shot(page, `home-how-to-closed-${size}`);
+      await toggle.click();
+      const opened = await state();
+      await shot(page, `home-how-to-open-${size}`);
+      await toggle.click();
+      const again = await state();
+      await toggle.click();
+      await cell(3).click();
+      await page.getByText('Full Body Basics', { exact: true }).first().waitFor();
+      const nextDay = await state();
+      await page.getByTestId('docs-cows-back').click();
+      await page.getByTestId('past-week-2026-12-21').click();
+      await page.getByTestId('past-week-row-2026-12-21-tue').click();
+      const past = await state();
+      return {
+        closed: first.text === null, tall, words: opened.text === 'As Many Quality Rounds As Possible\n\nRest as needed and go up in weight as you move through the workout.',
+        arrowFlips: opened.arrow !== first.arrow && again.arrow === first.arrow, closesAgain: again.text === null,
+        nextDayClosed: nextDay.text === null, pastClosed: past.text === null, always: [first, opened, again, past].every((x) => x.always), _: { first, opened },
+      };
+    });
+
     check(`home-past-weeks-${size}`, 'past weeks run newest first, open to their five workouts, and each opens its workout, results and final COW leaderboard; BACK returns to the same place', async (open) => {
       const score = (id, title, at, over) => ({ id, user_id: OTHER, challenge_title: title, kettlebell_kg: '24', rounds: '12', reps: '3', time_taken: '', tag: 'Online', level: 'Rx', team: null, is_pb: false, edited_at: null, created_at: at.toISOString(), profiles: { display_name: NAMES[OTHER] }, ...over });
       const { page, results, wod, back } = await openHome(open, {
