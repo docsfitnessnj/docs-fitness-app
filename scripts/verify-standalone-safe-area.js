@@ -6665,7 +6665,7 @@ async function run() {
         `[founding-50/about-${stateLabel}] the logged-out About page takeover reflects the switch, not just the live date window`,
         enabledFlag
           ? bannerText.includes('FOUNDING 50 RATE') && ctaText.includes('CLAIM YOUR SPOT') && spotsLeftVisible && deadlineVisible
-          : bannerText.includes('2 WEEKS FREE') && ctaText.includes('START FREE') && !spotsLeftVisible && !deadlineVisible,
+          : bannerText.includes('2 WEEKS FREE') && ctaText.includes('START TRAINING ONLINE') && !spotsLeftVisible && !deadlineVisible,
         JSON.stringify({ bannerText, ctaText, spotsLeftVisible, deadlineVisible })
       );
 
@@ -15678,7 +15678,7 @@ async function run() {
           door1Bullet2NoPlus &&
           door1Bullet2OldPlusGone &&
           door1Bullet3 &&
-          door1ButtonText.includes('START FREE ONLINE'),
+          door1ButtonText.includes('START TRAINING ONLINE'),
         JSON.stringify({
           door1Title,
           door1Subtitle,

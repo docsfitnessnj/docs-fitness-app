@@ -340,7 +340,7 @@ export function AboutScreen({ variant, onBack, onStartFree, onBookClass, onSignI
               <GlowPulseWrap borderRadius={10}>
                 <Pressable style={styles.doorButton} onPress={onStartFree} testID="about-start-free">
                   <Text style={styles.doorButtonText}>
-                    {founding50.isLive ? 'CLAIM YOUR SPOT' : 'START FREE ONLINE'}
+                    {founding50.isLive ? 'CLAIM YOUR SPOT' : 'START TRAINING ONLINE'}
                   </Text>
                 </Pressable>
               </GlowPulseWrap>
