@@ -1541,8 +1541,13 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       // A finger drag cannot be scripted in WebKit, so this moves the row the way one does.
       for (const i of [1, 2, 3, 4, 5, 3]) {
         await page.evaluate((n) => { const el = document.querySelector('[data-testid="about-testimonial-0"]'); let p = el.parentElement; while (!/auto|scroll/.test(getComputedStyle(p).overflowX)) p = p.parentElement; p.scrollLeft = n * el.offsetWidth; }, i);
-        await page.waitForTimeout(250);
-        seen.push(await state());
+        let s;
+        for (let n = 0; n < 10; n++) {
+          await page.waitForTimeout(100);
+          s = await state();
+          if (s.shown === String(i) && s.lit === s.shown) break;
+        }
+        seen.push(s);
       }
       await shot(page, `dots-swiped-${size}`);
       const swipe = seen.every((s, k) => s.shown === s.lit && s.lit === String([1, 2, 3, 4, 5, 3][k]));
