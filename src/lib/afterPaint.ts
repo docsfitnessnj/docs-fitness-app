@@ -21,8 +21,14 @@ export function afterPaint(work: () => void): () => void {
 
 // How many rows of a list to draw. A screenful comes with the tap, and the
 // rest arrive a few at a time right after, below what the member can see.
-export function useRowsToDraw(total: number, first: number, step = 10): number {
+// `list` says which list this is, for a screen that shows one after another.
+export function useRowsToDraw(total: number, first: number, step = 10, list?: string): number {
   const [count, setCount] = useState(first);
+  const [drawing, setDrawing] = useState(list);
+  if (drawing !== list) {
+    setDrawing(list);
+    setCount(first);
+  }
   useEffect(() => {
     if (count >= total) return;
     return afterPaint(() => startTransition(() => setCount(count + step)));

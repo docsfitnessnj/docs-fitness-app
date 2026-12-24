@@ -203,5 +203,5 @@ async function main() {
   if (process.env.JSON_OUT) fs.writeFileSync(process.env.JSON_OUT, JSON.stringify(table, null, 1));
 }
 
-module.exports = { busyBackend, fullInbox, watcher, step, MEMBER_STEPS, DOC_STEPS };
+module.exports = { slowDown, busyBackend, fullInbox, watcher, step, MEMBER_STEPS, DOC_STEPS };
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });

@@ -971,7 +971,12 @@ function MainApp({
     const target = event?.target;
     if (target) {
       const dash = target.indexOf('-');
-      if (dash > 0) recordDirectTabPress(target.slice(0, dash));
+      if (dash > 0) {
+        recordDirectTabPress(target.slice(0, dash));
+        // SPEED ROUND: the top bar changes in the same frame as the tab,
+        // instead of a second one after it.
+        setActiveTab(target.slice(0, dash));
+      }
     }
   };
 

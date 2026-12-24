@@ -833,7 +833,9 @@ function Composer({
               mentions.track(v);
             }}
             onKeyPress={handleKeyPress as any}
-            onContentSizeChange={(e) => setInputContentHeight(e.nativeEvent.contentSize.height)}
+            // SPEED ROUND: an empty box is one line. Measuring it anyway held up
+            // opening the screen.
+            onContentSizeChange={!text ? undefined : (e) => setInputContentHeight(e.nativeEvent.contentSize.height)}
             onFocus={focusRing.onFocus}
             onBlur={() => {
               focusRing.onBlur();

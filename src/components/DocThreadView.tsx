@@ -689,7 +689,9 @@ export function DocThreadView({
                 // own default of rows="2" inflates the very first
                 // onContentSizeChange reading before any text is typed.
                 {...({ rows: 1 } as { rows?: number })}
-                onContentSizeChange={(e) => setDraftHeight(e.nativeEvent.contentSize.height)}
+                // SPEED ROUND: an empty box is one line. Measuring it anyway held up
+            // opening the screen.
+            onContentSizeChange={!draft ? undefined : (e) => setDraftHeight(e.nativeEvent.contentSize.height)}
                 nativeID="message-draft-input"
                 aria-label="Message"
               />
