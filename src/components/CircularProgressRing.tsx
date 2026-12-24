@@ -23,7 +23,7 @@ type Props = {
   // POLISH ROUND: this component is now reused by MediaLoadingOverlay
   // (shared media loading/sending spinner) on top of its original
   // Stories-only call site -- defaulting to the original hardcoded value
-  // keeps StoryRow.tsx's own two call sites, and every pre-existing check
+  // keeps StoryRing.tsx's own two call sites, and every pre-existing check
   // that reads this id, byte-for-byte unchanged; a new caller passes its
   // own testID so the two mechanisms never collide on one id.
   testID?: string;

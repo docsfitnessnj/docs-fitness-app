@@ -1,7 +1,8 @@
-import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { PostAuthorBadges } from './PostAuthorBadges';
+import { StoryRing, useHasStoryRing } from './StoryRing';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { useMembership } from '../context/MembershipContext';
 import { useDisplayName, useProfile } from '../context/ProfileContext';
@@ -64,21 +65,30 @@ export function StatusBanner() {
   const { fullContentAccess } = useMembership();
   const displayName = useDisplayName();
   const docksideVariant = useDocksideVariant();
+  // The story ring sits beside the card, outside its border. The card gives
+  // up some padding, and on a small phone a little type size, so it all stays
+  // on one line.
+  const hasRing = useHasStoryRing();
+  const tight = useWindowDimensions().width < 400 && hasRing;
+  const [badgeRoom, setBadgeRoom] = useState(0);
 
   if (fullContentAccess) {
     return (
-      <View testID="crew-card" style={[styles.card, styles.crewCard]}>
-        <Ionicons name="boat-outline" size={20} color={colors.green} />
-        <View style={styles.textCol}>
-          <Text style={styles.crewTitle}>YOU'RE PART OF THE CREW</Text>
-          <Text style={styles.crewSubtitle}>FULL ACCESS</Text>
-        </View>
-        <View style={styles.badgesWrap}>
-          {/* Day One Doug assumes a first workout already logged, which
-              isn't true for someone who just joined — hidden from the
-              banner only; it still earns and shows normally everywhere
-              else (Trophy Case, profile, posts/comments). */}
-          <PostAuthorBadges author={displayName} exclude={['day_one_doug']} />
+      <View style={[styles.ringRow, styles.crewRow]}>
+        <StoryRing />
+        <View testID="crew-card" style={[styles.card, styles.crewCard, hasRing && styles.cardBesideRing]}>
+          <Ionicons name="boat-outline" size={20} color={colors.green} />
+          <View style={styles.textCol}>
+            <Text style={[styles.crewTitle, tight && styles.titleTight]}>YOU'RE PART OF THE CREW</Text>
+            <Text style={styles.crewSubtitle}>FULL ACCESS</Text>
+          </View>
+          <View style={styles.badgesWrap} onLayout={(e) => setBadgeRoom(e.nativeEvent.layout.width)}>
+            {/* Day One Doug assumes a first workout already logged, which
+                isn't true for someone who just joined — hidden from the
+                banner only; it still earns and shows normally everywhere
+                else (Trophy Case, profile, posts/comments). */}
+            {badgeRoom > 0 && <PostAuthorBadges author={displayName} exclude={['day_one_doug']} fitWidth={badgeRoom} />}
+          </View>
         </View>
       </View>
     );
@@ -93,11 +103,14 @@ export function StatusBanner() {
 
   return (
     <View style={styles.docksideWrap}>
-      <View style={[styles.card, styles.docksideCard]}>
-        <Ionicons name="help-buoy-outline" size={20} color={colors.textMuted} />
-        <View style={styles.textCol}>
-          <Text style={styles.docksideTitle}>YOU'RE DOCKSIDE</Text>
-          <Text style={styles.docksideSubtitle}>{subtitle}</Text>
+      <View style={[styles.ringRow, styles.docksideRow]}>
+        <StoryRing />
+        <View testID="dockside-card" style={[styles.card, styles.docksideCard, hasRing && styles.cardBesideRing]}>
+          <Ionicons name="help-buoy-outline" size={20} color={colors.textMuted} />
+          <View style={styles.docksideTextCol}>
+            <Text style={[styles.docksideTitle, tight && styles.titleTight]}>YOU'RE DOCKSIDE</Text>
+            <Text style={[styles.docksideSubtitle, tight && styles.docksideSubtitleTight]}>{subtitle}</Text>
+          </View>
         </View>
       </View>
       {isFirstTime ? (
@@ -117,9 +130,20 @@ const styles = StyleSheet.create({
   docksideWrap: {
     marginBottom: 16,
   },
-  card: {
+  ringRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+  },
+  crewRow: {
+    marginBottom: 16,
+  },
+  docksideRow: {
+    marginBottom: 10,
+  },
+  card: {
+    flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 12,
     borderWidth: 1,
@@ -129,15 +153,27 @@ const styles = StyleSheet.create({
   docksideCard: {
     backgroundColor: colors.card,
     borderColor: colors.hairline,
-    marginBottom: 10,
   },
   crewCard: {
     backgroundColor: colors.card,
     borderColor: colors.green,
-    marginBottom: 16,
+  },
+  cardBesideRing: {
+    paddingHorizontal: 10,
+    gap: 7,
+  },
+  titleTight: {
+    fontSize: 18,
+  },
+  docksideSubtitleTight: {
+    fontSize: 12,
+    letterSpacing: 0.4,
   },
   textCol: {
     flexShrink: 0,
+  },
+  docksideTextCol: {
+    flex: 1,
   },
   docksideTitle: {
     color: colors.text,
@@ -166,7 +202,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   badgesWrap: {
-    marginLeft: 'auto',
+    flex: 1,
+    alignItems: 'flex-end',
   },
   // No fixed/max height and no numberOfLines — the longer "JOIN THE CREW ·
   // GET FULL ACCESS TO THE APP" label wraps to a second line at phone width

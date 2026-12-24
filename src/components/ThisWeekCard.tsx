@@ -13,13 +13,8 @@ import { useIsDesktop } from '../lib/responsive';
 import { useWeekdayWod } from '../lib/weekendContent';
 import { colors, fonts } from '../theme';
 
-// ONLINE MEMBER JOURNEY ROUND: THIS WEEK CARD. Replaces the in-person class
-// sign-up card for every online tier (see CommunityScreen's own
-// showThisWeekCard/showClassCard formulas) with the week's real five
-// rows -- Monday/Tuesday/Thursday/Friday real WODs, Wednesday the one
-// Challenge of the Week -- so an online member opens the app and knows
-// exactly what to do today, without needing to tap into YOUR WORKOUTS or
-// the COW room first.
+// The week's five rows at the top of YOUR WORKOUTS: Monday, Tuesday,
+// Thursday and Friday real WODs, Wednesday the one Challenge of the Week.
 //
 // Deliberately NOT built on getCurrentWeek() (today's literal local
 // calendar week) -- the brief's own WEEKENDS section requires the card to
@@ -70,16 +65,19 @@ type RowDescriptor = {
   lockedBody: string;
 };
 
-function WeekRow({
+// One day of a week, here and under PAST WEEKS.
+export function WeekRow({
   row,
   highlighted,
   rowRef,
   onPress,
+  testID = `this-week-row-${row.key}`,
 }: {
   row: RowDescriptor;
   highlighted: boolean;
-  rowRef: (node: View | null) => void;
+  rowRef?: (node: View | null) => void;
   onPress: () => void;
+  testID?: string;
 }) {
   const isDesktop = useIsDesktop();
   const hasContent = !!row.name;
@@ -89,7 +87,7 @@ function WeekRow({
   // any kind, per the brief's own literal wording.
   if (!hasContent) {
     return (
-      <View ref={rowRef} style={styles.row} testID={`this-week-row-${row.key}`}>
+      <View ref={rowRef} style={styles.row} testID={testID}>
         <Text style={[styles.rowName, { color: colors.textMuted }]} numberOfLines={1}>
           {row.dayLabel}
         </Text>
@@ -112,7 +110,7 @@ function WeekRow({
       ref={rowRef}
       style={[styles.row, highlighted && styles.rowToday]}
       onPress={onPress}
-      testID={`this-week-row-${row.key}`}
+      testID={testID}
     >
       <View style={styles.rowLeft}>
         <Text style={[styles.rowDayLabel, { color: accentColor }]}>{row.isToday ? "TODAY'S WORKOUT" : row.dayLabel}</Text>
@@ -124,13 +122,13 @@ function WeekRow({
         </Text>
       </View>
       {row.locked ? (
-        <Ionicons name="lock-closed" size={18} color={colors.textMuted} testID={`this-week-row-${row.key}-lock`} />
+        <Ionicons name="lock-closed" size={18} color={colors.textMuted} testID={`${testID}-lock`} />
       ) : row.completed ? (
         <Ionicons
           name="checkmark-circle"
           size={20}
           color={colors.green}
-          testID={`this-week-row-${row.key}-check`}
+          testID={`${testID}-check`}
         />
       ) : null}
     </AppPressable>
@@ -143,9 +141,7 @@ type Props = {
   // when nothing else has been explicitly selected yet.
   highlightedKey?: WeekdayKey;
   // Tapping an unlocked row opens that day's workout/COW detail -- the
-  // caller (CommunityScreen or DocsWodsScreen) owns what "opens" means,
-  // since the two screens reach it through the same shared module-ref
-  // (see weekDayDetail.ts) but render their own detail view around it.
+  // screen owns what "opens" means (see weekDayDetail.ts).
   onOpenDay: (key: WeekdayKey) => void;
 };
 
@@ -272,7 +268,14 @@ export const ThisWeekCard = React.forwardRef<ThisWeekCardHandle, Props>(function
   // exist. "block: nearest" is exactly "scroll just enough" -- it's a
   // no-op already if the row is already fully visible.
   const rowRefs = useRef<Partial<Record<WeekdayKey, any>>>({});
+  // Not when the list first draws, or coming back from a workout would pull
+  // the list away from where the member left it.
+  const drawn = useRef(false);
   useEffect(() => {
+    if (!drawn.current) {
+      drawn.current = true;
+      return;
+    }
     if (!effectiveHighlight) return;
     const node = rowRefs.current[effectiveHighlight];
     if (node && typeof node.scrollIntoView === 'function') {
@@ -282,7 +285,7 @@ export const ThisWeekCard = React.forwardRef<ThisWeekCardHandle, Props>(function
 
   return (
     <View style={styles.card} testID="this-week-card">
-      <Text style={[styles.cardHeading, isDesktop && styles.cardHeadingDesktop]}>THIS WEEK</Text>
+      <Text style={[styles.cardHeading, isDesktop && styles.cardHeadingDesktop]}>THIS WEEK OF WORKOUTS</Text>
       {rows.map((row, index) => (
         <React.Fragment key={row.key}>
           <WeekRow

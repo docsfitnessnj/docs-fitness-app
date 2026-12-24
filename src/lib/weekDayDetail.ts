@@ -1,81 +1,56 @@
 import { useEffect, useState } from 'react';
-import { WeekdayKey } from '../data/content';
+import { WeekdayKey, WEEKDAY_KEYS } from '../data/content';
 
-// CHECKPOINT 6 TUNE UP 2: Community and Your Workouts are both rendered as
-// plain Tab.Screen `component`s by react-navigation (see App.tsx's own
-// TABS array) -- there's no way for App.tsx to hand either one a normal
-// React prop directly, the exact same limitation docsCowsBackOrigin.ts /
-// scheduleModal.ts / movementVaultModal.ts / deckCardModal.ts already work
-// around with a module-ref. This is that same pattern, generalized across
-// both tabs: which day (if any) is currently "opened" from that tab's own
-// THIS WEEK list, so App.tsx can show a back arrow for it, the screen
-// itself can render that day's detail, and the URL-sync layer can restore
-// it on a cold load or a real browser/phone back.
+// Which workout YOUR WORKOUTS has open. The tab is a plain Tab.Screen, so
+// App.tsx (the back arrow, the address bar) reads it from here instead of a
+// prop, the same as docsCowsBackOrigin.ts and scheduleModal.ts.
 //
-// Opening a day is ALWAYS an explicit tap on a THIS WEEK list row (never
-// the date strip, which only ever highlights -- see ThisWeekCard.tsx and
-// both screens' own handleSelectDay). Replacing the open day with a
-// DIFFERENT one (tapping the date strip again while already viewing a
-// detail) is also legitimate -- the date strip "stays at the top" of the
-// detail per the brief, flipping which day is shown without leaving detail
-// mode -- which is why `setOpenDay` exists as its own setter rather than
-// only open/close.
+// "mon" is this week's Monday. "2026-12-14-mon" is the Monday of a past week,
+// written as that week's own Monday date and the day. The same text is the
+// last part of the screen's web address.
+export type OpenWorkoutDay = string;
 
-type Listener = () => void;
-
-function createDayDetailStore() {
-  let value: WeekdayKey | null = null;
-  const subscribers = new Set<Listener>();
-  function notify() {
-    subscribers.forEach((fn) => fn());
-  }
-  return {
-    get: () => value,
-    set(next: WeekdayKey | null) {
-      if (value === next) return;
-      value = next;
-      notify();
-    },
-    useValue(): WeekdayKey | null {
-      const [state, setState] = useState<WeekdayKey | null>(value);
-      useEffect(() => {
-        const fn = () => setState(value);
-        subscribers.add(fn);
-        fn();
-        return () => {
-          subscribers.delete(fn);
-        };
-      }, []);
-      return state;
-    },
-  };
+export function pastWorkoutDay(week: number, key: WeekdayKey): OpenWorkoutDay {
+  const d = new Date(week);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${key}`;
 }
 
-const communityStore = createDayDetailStore();
-const docsWodsStore = createDayDetailStore();
-
-export function openCommunityDay(day: WeekdayKey) {
-  communityStore.set(day);
-}
-export function closeCommunityDay() {
-  communityStore.set(null);
-}
-export function getCommunityOpenDay(): WeekdayKey | null {
-  return communityStore.get();
-}
-export function useCommunityOpenDay(): WeekdayKey | null {
-  return communityStore.useValue();
+// Null for anything that is not one of the two shapes above. `week` is the
+// past week's Monday (local midnight, in ms), or null for this week.
+export function parseWorkoutDay(value: string): { week: number | null; key: WeekdayKey } | null {
+  const match = value.match(/^(?:(\d{4})-(\d{2})-(\d{2})-)?([a-z]{3})$/);
+  if (!match || !(WEEKDAY_KEYS as string[]).includes(match[4])) return null;
+  const week = match[1] ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getTime() : null;
+  return { week, key: match[4] as WeekdayKey };
 }
 
-export function openDocsWodsDay(day: WeekdayKey) {
-  docsWodsStore.set(day);
+let openDay: OpenWorkoutDay | null = null;
+const subscribers = new Set<() => void>();
+
+function set(next: OpenWorkoutDay | null) {
+  if (openDay === next) return;
+  openDay = next;
+  subscribers.forEach((fn) => fn());
 }
+
+export function openDocsWodsDay(day: OpenWorkoutDay) {
+  set(day);
+}
+
 export function closeDocsWodsDay() {
-  docsWodsStore.set(null);
+  set(null);
 }
-export function getDocsWodsOpenDay(): WeekdayKey | null {
-  return docsWodsStore.get();
-}
-export function useDocsWodsOpenDay(): WeekdayKey | null {
-  return docsWodsStore.useValue();
+
+export function useDocsWodsOpenDay(): OpenWorkoutDay | null {
+  const [state, setState] = useState(openDay);
+  useEffect(() => {
+    const fn = () => setState(openDay);
+    subscribers.add(fn);
+    fn();
+    return () => {
+      subscribers.delete(fn);
+    };
+  }, []);
+  return state;
 }

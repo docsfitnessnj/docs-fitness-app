@@ -6,6 +6,21 @@ import { useBadges } from '../context/BadgeContext';
 import { colors, fonts } from '../theme';
 
 const INLINE_SIZE = 18;
+const INLINE_GAP = 3;
+const FITTED_GAP = 2;
+const SMALLEST_SIZE = 13;
+const OVERFLOW_WIDTH = 20;
+
+// The biggest badges that fit in `width`, and how many of them. Badges get a
+// little smaller first; only when that is not enough do some move into "+N".
+function fitBadges(count: number, width: number): { size: number; shown: number } {
+  for (let shown = Math.min(count, INLINE_BADGE_CAP); shown > 0; shown--) {
+    const more = count > shown ? OVERFLOW_WIDTH + FITTED_GAP : 0;
+    const size = Math.min(INLINE_SIZE, Math.floor((width - more - FITTED_GAP * (shown - 1)) / shown));
+    if (size >= SMALLEST_SIZE) return { size, shown };
+  }
+  return { size: INLINE_SIZE, shown: 0 };
+}
 
 // Small badge row next to an author's name on a post or comment — earned
 // badges only (never unearned/gray here), THE JOKER first, then currently-
@@ -23,7 +38,20 @@ const INLINE_SIZE = 18;
 // for THIS author specifically, not just for the signed-in member. Safe
 // to omit (an older render that genuinely has no id yet), it just means
 // those two badges can't show for someone else in that one render.
-export function PostAuthorBadges({ author, authorId, exclude }: { author: string; authorId?: string; exclude?: BadgeId[] }) {
+//
+// `fitWidth` is the room there is, in px, for a place that must stay on one
+// line (the status banner). Left out, the row is as wide as it needs to be.
+export function PostAuthorBadges({
+  author,
+  authorId,
+  exclude,
+  fitWidth,
+}: {
+  author: string;
+  authorId?: string;
+  exclude?: BadgeId[];
+  fitWidth?: number;
+}) {
   const { getBadgesForAuthor, getCowChampCount, getLegacyMilestone, ensureAuthorAccessKnown } = useBadges();
 
   useEffect(() => {
@@ -36,23 +64,25 @@ export function PostAuthorBadges({ author, authorId, exclude }: { author: string
 
   if (ids.length === 0) return null;
 
-  const shown = ids.slice(0, INLINE_BADGE_CAP);
+  const fit = fitWidth === undefined ? null : fitBadges(ids.length, fitWidth);
+  const size = fit?.size ?? INLINE_SIZE;
+  const shown = ids.slice(0, fit?.shown ?? INLINE_BADGE_CAP);
   const overflow = ids.length - shown.length;
 
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, fit && styles.rowFitted]}>
       {shown.map((id: BadgeId) => (
         <BadgeIcon
           key={id}
           id={id}
           earned
-          size={INLINE_SIZE}
+          size={size}
           count={id === 'cow_champ' ? getCowChampCount(author) : undefined}
           legacyMilestone={id === 'legacy' ? getLegacyMilestone(author) : undefined}
         />
       ))}
       {overflow > 0 && (
-        <View style={styles.overflow}>
+        <View style={[styles.overflow, fit && styles.overflowFitted]}>
           <Text style={styles.overflowText}>+{overflow}</Text>
         </View>
       )}
@@ -64,8 +94,16 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
+    gap: INLINE_GAP,
     marginLeft: 6,
+  },
+  rowFitted: {
+    gap: FITTED_GAP,
+    marginLeft: 0,
+  },
+  overflowFitted: {
+    width: OVERFLOW_WIDTH,
+    paddingHorizontal: 0,
   },
   overflow: {
     backgroundColor: colors.background,

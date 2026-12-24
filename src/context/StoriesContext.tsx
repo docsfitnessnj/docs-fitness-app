@@ -5,6 +5,7 @@ import { isBackendUnavailableError, supabase, uploadFileWithProgress } from '../
 import { fastRemoveChannel } from '../lib/deferredRealtimeChannel';
 import { getVideoDuration } from '../lib/videoDuration';
 import { showAlert } from '../lib/alert';
+import { loadJSON, saveJSON } from '../lib/storage';
 import { showUndoToast } from '../lib/undoToast';
 
 // Round 66: Doc's Stories go real -- server-backed (migration_036.sql),
@@ -126,13 +127,15 @@ type StoriesContextValue = {
 
 const StoriesContext = createContext<StoriesContextValue | undefined>(undefined);
 
+const VIEWED_KEY = 'watchedStories';
+
 export function StoriesProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const [stories, setStories] = useState<StoryItem[]>([]);
   // Plain in-memory, per-device tracking -- no new table for view tracking,
-  // the exact convention the brief itself names as fine to keep. Resets on
-  // reload, which is already how the gold ring has always behaved here.
-  const [viewed, setViewed] = useState<Record<string, boolean>>({});
+  // the exact convention the brief itself names as fine to keep. Kept on the
+  // device, so a watched story is still gray after the app is closed.
+  const [viewed, setViewed] = useState<Record<string, boolean>>(() => loadJSON(VIEWED_KEY, {}));
   const [posting, setPosting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | 'indeterminate' | null>(null);
   const mountedRef = useRef(true);
@@ -345,7 +348,14 @@ export function StoriesProvider({ children }: { children: React.ReactNode }) {
       activeStories,
       hasUnviewed: activeStories.some((s) => !viewed[s.id]),
       isViewed: (id) => !!viewed[id],
-      markViewed: (id) => setViewed((prev) => (prev[id] ? prev : { ...prev, [id]: true })),
+      markViewed: (id) => {
+        if (viewed[id]) return;
+        // Only stories still showing are worth remembering.
+        const next: Record<string, boolean> = { [id]: true };
+        for (const story of activeStories) if (viewed[story.id]) next[story.id] = true;
+        setViewed(next);
+        saveJSON(VIEWED_KEY, next);
+      },
       posting,
       uploadProgress,
       postStory,

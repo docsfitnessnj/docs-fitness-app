@@ -4536,3 +4536,21 @@ No migration.
 **Community calendar.** Tapping a day presses that day's THIS WEEK row (`ThisWeekCardHandle.pressRow`), so it opens the same workout, COW or join card. Which days open is decided the way YOUR WORKOUTS decides it: Monday to Friday of the released week. For a member who books classes, any day with classes can still be picked, an opened day keeps its classes on top, and a locked one shows classes with no join card in the way. Every other day is disabled and faded (`isTappableAt` on `DateStrip`). This replaces the highlight only tap from Round 109 on Community; YOUR WORKOUTS is unchanged.
 
 **Checks.** `calendar-`, `tour-` and `dots-` in `verify-composer-and-menus.js`, at both sizes. The full older suite was not run, and its checks that expect a Community date tap to only highlight, or four tour stops, will need updating.
+
+## Round 139: CHECKPOINT 8 UX ROUND 2, one job per tab, story ring, Deck browse
+
+No migration. This replaces Round 138's Community calendar.
+
+**Community** is the crew's feed: story ring and banner, then `TodaysClasses` for members who book in person (today's classes, or the next day that has any), then LOG IT. POST IT. and the posts. `DayPanel` and `ScheduleStrip` are gone. No workout shows on Community any more, so an old `/community/<day>` address opens on YOUR WORKOUTS.
+
+**Story ring.** `StoryRing` sits left of `StatusBanner`, gold until the story is watched. Watched stories are now remembered on the device. With no live story a member has no ring and the banner is full width; Doc always has one, to add from.
+
+**YOUR WORKOUTS** is the workout home. An open day is a string: `tue` for this week, `2026-12-14-tue` for a past one (`weekDayDetail.ts`).
+- **Crew's results.** A post belongs to a workout when `isPostForWorkout` says so. New posts carry the slot and week in `linked_workout_day_key` (`attempt:<id>@tue:2026-12-22`); older ones are matched on workout name and date. Wednesday's results are the COW leaderboard, and a past COW shows its own final one.
+- **Past weeks** are every released scheduled week before this one, only for `fullContentAccess`. **Never show a locked row for them.**
+
+**Tour.** Each stop shows on the tab its target lives on (`stopTab` in `TourOverlay`), and the tour ends on Community. A place off to the side of the screen is a hidden tab and is never ringed. The week stop's picture is `assets/tour/week.png`.
+
+**The Deck.** Browse is always spades, hearts, clubs, diamonds, Ace through King, then the Jokers, all face up. The saved browse order is no longer read or written; its table is left alone. Deck videos use `WorkoutVideoBreakdown`, the same cover as the weekly workouts.
+
+**Checks.** `community-`, `story-`, `home-`, `tour-` and `deck-` in `verify-composer-and-menus.js`, at both sizes. The full older suite was not run. Its checks that open a day or a class from Community, or look for the old deck video line, will need updating.

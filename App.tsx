@@ -108,14 +108,11 @@ import {
   goBackFromDocsCows,
 } from './src/lib/docsCowsBackOrigin';
 import {
-  openCommunityDay,
-  closeCommunityDay,
-  useCommunityOpenDay,
+  OpenWorkoutDay,
   openDocsWodsDay,
   closeDocsWodsDay,
   useDocsWodsOpenDay,
 } from './src/lib/weekDayDetail';
-import { WeekdayKey } from './src/data/content';
 import { useScreenUrlSync } from './src/lib/screenUrlSync';
 import {
   consumePushNotificationIntent,
@@ -941,13 +938,12 @@ function MainApp({
     setNotificationsOpen(false);
     setMessagesDraft(undefined);
     onCloseMessages();
-    // CHECKPOINT 6 TUNE UP 2: a day opened from Community's or Your
-    // Workouts' own THIS WEEK list is exactly the same shape of thing every
+    // CHECKPOINT 6 TUNE UP 2: a day opened from Your Workouts'
+    // own list is exactly the same shape of thing every
     // other branch above already resets on a tab press -- including a
     // direct re-tap of the already-active tab, which should return that
     // tab to its own home state (the list), the same way every other app's
     // tab bar already works.
-    closeCommunityDay();
     closeDocsWodsDay();
   };
 
@@ -976,20 +972,15 @@ function MainApp({
 
   const docsCowsBackTarget = useDocsCowsBackTarget();
 
-  // CHECKPOINT 6 TUNE UP 2: which day, if any, Community/Your Workouts
-  // currently has open as a detail view -- read here (Community/DocsWods
-  // are rendered as real Tab.Screen components, so they can never receive
+  // CHECKPOINT 6 TUNE UP 2: which day, if any, Your Workouts currently
+  // has open as a detail view -- read here (it is
+  // rendered as a real Tab.Screen component, so it can never receive
   // a prop directly from MainApp the way an overlay screen can; see
   // weekDayDetail.ts's own top comment for the module-ref pattern this
   // reuses) purely so AppTopBar's back button and screenUrlSync's own URL
   // mirror both have something real to read.
-  const communityOpenDay = useCommunityOpenDay();
   const docsWodsOpenDay = useDocsWodsOpenDay();
-  const setCommunityOpenDayForUrl = (v: WeekdayKey | null) => {
-    if (v) openCommunityDay(v);
-    else closeCommunityDay();
-  };
-  const setDocsWodsOpenDayForUrl = (v: WeekdayKey | null) => {
+  const setDocsWodsOpenDayForUrl = (v: OpenWorkoutDay | null) => {
     if (v) openDocsWodsDay(v);
     else closeDocsWodsDay();
   };
@@ -1028,7 +1019,6 @@ function MainApp({
       docsInboxOpen,
       scheduleOpen,
       movementVaultOpen,
-      communityOpenDay,
       docsWodsOpenDay,
     },
     {
@@ -1057,7 +1047,6 @@ function MainApp({
       setDocsInboxOpen,
       setScheduleOpen,
       setMovementVaultOpen,
-      setCommunityOpenDay: setCommunityOpenDayForUrl,
       setDocsWodsOpenDay: setDocsWodsOpenDayForUrl,
     }
   );
@@ -1206,10 +1195,6 @@ function MainApp({
     guideFromMenuRef.current = false;
   });
   const goBackFromTopBar = useStable(() => {
-    if (activeTab === 'Community' && communityOpenDay) {
-      closeCommunityDay();
-      return;
-    }
     if (activeTab === 'DocsWods' && docsWodsOpenDay) {
       closeDocsWodsDay();
       return;
@@ -1265,14 +1250,13 @@ function MainApp({
           onOpenGroupChat={activeTab === 'Community' ? openGroupChat : undefined}
           onOpenNotifications={openNotifications}
           onOpenDebugOverlay={Platform.OS === 'web' ? openDebugOverlay : undefined}
-          // CHECKPOINT 6 TUNE UP 2, item 1: a day opened from THIS WEEK's
-          // own list, on either Community or Your Workouts, gets the exact
+          // CHECKPOINT 6 TUNE UP 2, item 1: a day opened from the list
+          // on Your Workouts gets the exact
           // same top-left back arrow every other screen reached by tapping
           // into something already shows -- never the hamburger icon while
           // that detail view is open.
           showBackButton={
             (activeTab === 'DocsCows' && !!docsCowsBackTarget) ||
-            (activeTab === 'Community' && !!communityOpenDay) ||
             (activeTab === 'DocsWods' && !!docsWodsOpenDay)
           }
           onBackPress={goBackFromTopBar}

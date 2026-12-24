@@ -63,6 +63,14 @@ export function coveringScheduledWeek(day: WeekDay, currentWeek: ScheduledWeek |
   return currentWeek.weekStartDate === getWeekStart(day.date).getTime() ? currentWeek : null;
 }
 
+// The released week a date falls in, this one or any before it. Doc's own
+// account can also read weeks that are not out yet, so those are left out.
+export function releasedWeekOf(date: Date, weeks: ScheduledWeek[]): ScheduledWeek | null {
+  const monday = getWeekStart(date).getTime();
+  const now = Date.now();
+  return weeks.find((w) => w.weekStartDate === monday && w.releaseAt <= now) ?? null;
+}
+
 // Plain, non-hook version of useIsCowDay — for a caller (DateStrip's own
 // per-cell loop) that already has `currentWeek` in hand and can't call a
 // hook per cell.
@@ -110,10 +118,10 @@ export function useReleasedWeek(): WeekDay[] {
 // completely unaffected, still 5 real WOD days exactly as before.
 export function useWeekdayWod(day: WeekDay): DayWod | undefined {
   const { workouts } = useContentLibrary();
-  const { currentWeek } = useScheduledContent();
+  const { weeks } = useScheduledContent();
   if (!day.wod) return undefined;
 
-  const scheduled = coveringScheduledWeek(day, currentWeek);
+  const scheduled = releasedWeekOf(day.date, weeks);
   if (scheduled) {
     if (day.wod.key === 'wed') return undefined;
     const match = scheduled.wods.find((w) => w.dayOfWeek === (day.wod!.key as ScheduledDayOfWeek));
@@ -149,8 +157,8 @@ export function useWeekdayWod(day: WeekDay): DayWod | undefined {
 // this calendar week — the signal DocsWodsScreen/DayPanel use to render
 // "this is COW day, go post your score" instead of the legacy "Rest day."
 export function useIsCowDay(day: WeekDay): boolean {
-  const { currentWeek } = useScheduledContent();
-  return isCowDayFor(day, currentWeek);
+  const { weeks } = useScheduledContent();
+  return isCowDayFor(day, releasedWeekOf(day.date, weeks));
 }
 
 // Whether Monthly Unlimited's SHOW TOMORROW'S WORKOUT preference is

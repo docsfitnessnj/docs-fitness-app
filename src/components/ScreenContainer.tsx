@@ -4,19 +4,23 @@ import { colors } from '../theme';
 
 type Props = {
   scroll?: boolean;
+  scrollRef?: React.Ref<ScrollView>;
   children: React.ReactNode;
 };
 
 // The screen's title lives in the native header (see App.tsx), so this just
 // provides the shared background and content padding for every tab.
-export function ScreenContainer({ scroll = true, children }: Props) {
-  const Body = scroll ? ScrollView : View;
+export function ScreenContainer({ scroll = true, scrollRef, children }: Props) {
 
   return (
     <View style={styles.container}>
-      <Body style={styles.body} contentContainerStyle={scroll ? styles.scrollContent : styles.body}>
-        {children}
-      </Body>
+      {scroll ? (
+        <ScrollView ref={scrollRef} style={styles.body} contentContainerStyle={styles.scrollContent}>
+          {children}
+        </ScrollView>
+      ) : (
+        <View style={styles.body}>{children}</View>
+      )}
     </View>
   );
 }

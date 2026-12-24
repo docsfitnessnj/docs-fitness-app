@@ -93,6 +93,9 @@ export type Post = {
   isWeeklyRelease: boolean;
   // EDIT EVERYTHING ROUND, item 3 — see Comment.edited above.
   edited?: boolean;
+  // Which workout a logged result is for, see isPostForWorkout in
+  // workoutWeek.ts.
+  workoutKey: string | null;
 };
 
 // Was ['🤙', '🔥', '💪', '❤️'] (and before that ['👍', '🔥', '💪', '❤️']) —
@@ -234,6 +237,7 @@ type PostRow = {
   workout_notes: string | null;
   workout_results_line: string | null;
   is_pb: boolean;
+  linked_workout_day_key?: string | null;
   pinned: boolean;
   is_weekly_release: boolean;
   created_at: string;
@@ -251,7 +255,7 @@ type PostRow = {
 // shared select string every read in this file goes through, so both
 // fixes land everywhere a post or comment renders at once.
 const POST_SELECT =
-  'id, title, body, category, kind, media_url, media_type, workout_title, workout_notes, workout_results_line, is_pb, pinned, is_weekly_release, created_at, edited_at, author_id, profiles(display_name, avatar_url), community_comments(id, body, created_at, author_id, media_url, edited_at, parent_comment_id, profiles(display_name, avatar_url), community_comment_reactions(emoji, author_id)), community_reactions(emoji, author_id)';
+  'id, title, body, category, kind, media_url, media_type, workout_title, workout_notes, workout_results_line, is_pb, pinned, is_weekly_release, linked_workout_day_key, created_at, edited_at, author_id, profiles(display_name, avatar_url), community_comments(id, body, created_at, author_id, media_url, edited_at, parent_comment_id, profiles(display_name, avatar_url), community_comment_reactions(emoji, author_id)), community_reactions(emoji, author_id)';
 
 function relativeTimeLabel(ms: number): string {
   const diffMs = Date.now() - ms;
@@ -305,6 +309,7 @@ function rowToPost(row: PostRow, userId: string | undefined, lastViewedAt: Recor
     comments,
     pinned: row.pinned,
     kind: row.kind,
+    workoutKey: row.linked_workout_day_key ?? null,
     meta:
       row.kind === 'wod'
         ? {

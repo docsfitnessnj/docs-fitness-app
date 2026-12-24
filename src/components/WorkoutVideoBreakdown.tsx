@@ -36,6 +36,7 @@ type Props = {
   // name layer at all rather than crash -- every real call site in this
   // app (DayPanel.tsx, DocsWodsScreen.tsx) threads the real workout title.
   name?: string;
+  testID?: string;
 };
 
 // Round 40: matched against the owner's approved reference-wod-screen.png.
@@ -63,7 +64,7 @@ const GREEN_GRADIENT = {
 // background, so only its SIZE changes (see videoThumbnailShared.ts).
 const BADGE_IMAGE = require('../../assets/brand/badge-black-384.png');
 
-export function WorkoutVideoBreakdown({ videoUrl, name }: Props) {
+export function WorkoutVideoBreakdown({ videoUrl, name, testID = 'watch-video-breakdown' }: Props) {
   const [playing, setPlaying] = useState(false);
   const [coverWidth, setCoverWidth] = useState(0);
   const [tagWidth, setTagWidth] = useState(0);
@@ -122,7 +123,7 @@ export function WorkoutVideoBreakdown({ videoUrl, name }: Props) {
       style={[styles.thumb, GREEN_GRADIENT]}
       onPress={() => setPlaying(true)}
       onLayout={(e) => setCoverWidth(e.nativeEvent.layout.width)}
-      testID="watch-video-breakdown"
+      testID={testID}
       accessibilityLabel="Watch the breakdown"
     >
       {!!name && nameFontSize > 0 && (

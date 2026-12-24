@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { ContentCowScoringType, KettlebellLevels, useContentLibrary } from './ContentLibraryContext';
-import { useScheduledContent } from './ScheduledContentContext';
+import { ScheduledCow, ScheduledWeek, useScheduledContent } from './ScheduledContentContext';
 import { getChallengeCycle } from '../lib/challengeSchedule';
 import { checkPersonalBest } from '../lib/personalBest';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
@@ -411,6 +411,21 @@ export function useChallenge() {
 // ContentLibraryProvider, since that provider sits *below* ChallengeProvider
 // in App.tsx's tree — this only works called from a component under both,
 // which every real caller (DocsCowsScreen, IdentitySidebar) already is.
+export function scheduledCowBody(cow: ScheduledCow) {
+  return {
+    title: cow.name,
+    format: '',
+    formatDescription: '',
+    movements: [] as string[],
+    videoUrl: cow.videoUrl,
+    scoringType: cow.scoringType,
+    theWork: cow.theWork,
+    finishNote: cow.finishNote,
+    kettlebells: cow.kettlebells,
+    catchText: cow.theCatch,
+  };
+}
+
 export function useCurrentChallenge(): CurrentChallenge {
   const { workouts } = useContentLibrary();
   // Round 46: the new server-side scheduled system (migration_030.sql) is a
@@ -453,20 +468,7 @@ export function useCurrentChallenge(): CurrentChallenge {
 
   const scheduledCandidates: Candidate[] = scheduledWeeks
     .filter((w) => !!w.cow && w.releaseAt <= asOf)
-    .map((w) => ({
-      releaseAt: w.releaseAt,
-      id: w.cow!.id,
-      title: w.cow!.name,
-      format: '',
-      formatDescription: '',
-      movements: [],
-      videoUrl: w.cow!.videoUrl,
-      scoringType: w.cow!.scoringType,
-      theWork: w.cow!.theWork,
-      finishNote: w.cow!.finishNote,
-      kettlebells: w.cow!.kettlebells,
-      catchText: w.cow!.theCatch,
-    }));
+    .map((w) => ({ releaseAt: w.releaseAt, id: w.cow!.id, ...scheduledCowBody(w.cow!) }));
 
   const live = [...localCandidates, ...scheduledCandidates].sort((a, b) => b.releaseAt - a.releaseAt)[0];
 
@@ -531,9 +533,22 @@ export function useChallengeLeaderboard(): LeaderboardEntry[] {
   // to exactly two choices (see ContentWorkoutForm) — still handled here as
   // "more work wins," same as 'rounds_reps', so an already-saved Content
   // Library entry with the old value keeps sorting correctly.
-  const isTimeScoring = current.scoringType === 'time' || current.scoringType === null;
+  return rankEntries(entries.filter((e) => e.challengeTitle === current.title), current.scoringType);
+}
 
-  const posted = entries.filter((e) => e.challengeTitle === current.title);
+// A finished week's COW and its final leaderboard. The same name can come
+// back in a later week, so only scores posted in that COW's own week count.
+export function pastCowLeaderboard(entries: ChallengeEntry[], week: ScheduledWeek): LeaderboardEntry[] {
+  // Tuesday, well inside the cycle that opened the Sunday before.
+  const { cycleStart, nextCycleStart } = getChallengeCycle(new Date(week.weekStartDate + 36 * 60 * 60 * 1000));
+  const posted = entries.filter(
+    (e) => e.challengeTitle === week.cow?.name && e.createdAt >= cycleStart.getTime() && e.createdAt < nextCycleStart.getTime()
+  );
+  return rankEntries(posted, week.cow?.scoringType ?? null);
+}
+
+function rankEntries(posted: ChallengeEntry[], scoringType: ContentCowScoringType | null): LeaderboardEntry[] {
+  const isTimeScoring = scoringType === 'time' || scoringType === null;
   const sorted = [...posted].sort((a, b) =>
     isTimeScoring ? parseTimeToSeconds(a.time) - parseTimeToSeconds(b.time) : parseRoundsReps(b.rounds, b.reps) - parseRoundsReps(a.rounds, a.reps)
   );

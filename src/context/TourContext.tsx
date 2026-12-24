@@ -139,7 +139,11 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
   const buildStops = (): { variant: TourVariant; stops: TourTargetKey[] } => {
     const nextVariant: TourVariant = fullContentAccess ? 'full' : 'limited';
     const candidates = nextVariant === 'full' ? FULL_ACCESS_STOPS : LIMITED_ACCESS_STOPS;
-    const present = candidates.filter((key) => getTargetNode(key) !== null);
+    const present = candidates.filter((key) =>
+      // The week is on YOUR WORKOUTS, which may not be built yet. The overlay
+      // opens that tab for its stop and waits for it.
+      key === 'date-strip' ? !testForceMissing.has(key) : getTargetNode(key) !== null
+    );
     return { variant: nextVariant, stops: present };
   };
 
