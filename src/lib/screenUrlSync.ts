@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { OpenWorkoutDay, parseWorkoutDay } from './weekDayDetail';
 import { navigateToTab } from './navigationRef';
+import { CLOSE_FRIENDS_ENABLED } from './featureFlags';
 import { APP_SHARE_URL } from './links';
 import { primeActiveRoute } from './docsCowsBackOrigin';
 
@@ -348,7 +349,8 @@ export function applyScreenPath(path: string, setters: ScreenUrlSetters): void {
         setters.setSettingsOpen(true);
         break;
       case 'closeFriendsOpen':
-        setters.setCloseFriendsOpen(true);
+        // An address saved while it was on just lands on Community.
+        if (CLOSE_FRIENDS_ENABLED) setters.setCloseFriendsOpen(true);
         break;
       case 'myWorkoutsOpen':
         setters.setMyWorkoutsOpen(true);

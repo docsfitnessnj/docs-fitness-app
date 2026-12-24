@@ -545,7 +545,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^dots/.test(name) ? 'uxround1' : /^(deck-browse|schedule|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^dots/.test(name) ? 'uxround1' : /^(deck-browse|schedule|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -940,7 +940,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     // Every scroll area on top of the screen, with how far it can move, and
     // where the header and tabs sit before and after it does.
     const SCREENS = ['tab-COMMUNITY', 'tab-YOUR WORKOUTS', "tab-DOC'S COWS", 'tab-THE DECK', 'open-group-chat', 'open-search', 'open-notifications', 'composer-bar', 'open-sidebar',
-      ...['profile', 'memberships', 'workouts', 'friends', 'invite', 'trophy-case', 'movement-vault', 'schedule', 'settings', 'docs-inbox', 'admin-roster', 'member-manager', 'switchover-admin', 'push-setup', 'announcements'].map((k) => `sidebar-${k}`)];
+      ...['profile', 'memberships', 'workouts', 'invite', 'trophy-case', 'movement-vault', 'schedule', 'settings', 'docs-inbox', 'admin-roster', 'member-manager', 'switchover-admin', 'push-setup', 'announcements'].map((k) => `sidebar-${k}`)];
     [0, 1, 2].forEach((part) => check(`scroll-every-screen-${part + 1}-${size}`, 'every screen has room to move under a finger, and only its content moves', async (open) => {
       const page = await open(createBackend(), DOC, viewport);
       page.setDefaultTimeout(6000);
@@ -977,7 +977,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     // tapped to get there back under the finger. Each row is a way in.
     const MENU = 'open-sidebar';
     const TRAILS = [
-      ...['profile', 'memberships', 'workouts', 'friends', 'invite', 'trophy-case', 'movement-vault', 'schedule', 'settings', 'docs-inbox', 'admin-roster', 'member-manager', 'founding-fifty-admin', 'content-library', 'email-admin', 'switchover-admin', 'push-setup', 'announcements'].map((k) => [DOC, MENU, `sidebar-${k}`]),
+      ...['profile', 'memberships', 'workouts', 'invite', 'trophy-case', 'movement-vault', 'schedule', 'settings', 'docs-inbox', 'admin-roster', 'member-manager', 'founding-fifty-admin', 'content-library', 'email-admin', 'switchover-admin', 'push-setup', 'announcements'].map((k) => [DOC, MENU, `sidebar-${k}`]),
       [MEMBER, MENU, 'sidebar-message'],
       [MEMBER, 'open-group-chat', 'group-chat-message-media-m1'],
       [MEMBER, 'open-notifications'], [MEMBER, 'open-search'], [MEMBER, 'composer-bar'],
@@ -1598,7 +1598,35 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.getByText('SIGN UP', { exact: true }).last().waitFor();
       await page.waitForTimeout(300);
       await shot(page, `schedule-day-${size}`);
-      return { twoWeeksOfSeven: boxes.length === 14 && boxes.filter((b) => b.top === boxes[0].top).length === 7, tall: boxes.every((b) => b.h >= 190), readable: boxes.every((b) => b.font >= 10.5), wholeWords: boxes.every((b) => b.whole), fits: boxes.every((b) => b.fits), _: boxes.slice(0, 3) };
+      // Wednesday the 23rd has three classes: every button is inside the box,
+      // scrolled to where it has to be.
+      const inside = [];
+      for (const b of await page.locator('[data-testid^="day-classes-signup-"], [data-testid^="day-classes-unavailable-"]').all()) {
+        await b.scrollIntoViewIfNeeded();
+        inside.push(await b.evaluate((n) => { const r = n.getBoundingClientRect(); const s = document.querySelector('[data-testid="day-classes-sheet"]').getBoundingClientRect(); return r.top >= s.top && r.bottom <= s.bottom - 8 && s.bottom <= innerHeight && n.contains(document.elementFromPoint(r.x + r.width / 2, r.bottom - 3)); }));
+      }
+      await shot(page, `schedule-day-end-${size}`);
+      return { threeButtonsInside: inside.length === 3 && inside.every(Boolean), twoWeeksOfSeven: boxes.length === 14 && boxes.filter((b) => b.top === boxes[0].top).length === 7, tall: boxes.every((b) => b.h >= 190), readable: boxes.every((b) => b.font >= 10.5), wholeWords: boxes.every((b) => b.whole), fits: boxes.every((b) => b.fits), _: boxes.slice(0, 3) };
+    });
+
+    check(`menu-order-${size}`, 'Memberships is first in the menu, everything else keeps its order, and Close Friends is nowhere, not even at its old address', async (open) => {
+      const read = async (user, name) => {
+        const page = await open(createBackend(), user, viewport);
+        await page.getByTestId('open-sidebar').click();
+        await page.getByTestId('sidebar-memberships').waitFor();
+        await page.waitForTimeout(400);
+        await shot(page, `${name}-${size}`);
+        return [page, (await page.locator('[data-testid^="sidebar-"]').evaluateAll((all) => all.map((n) => n.dataset.testid.slice(8)))).filter((k) => !['location', 'add-to-home-screen'].includes(k)).join()];
+      };
+      const [page, member] = await read(MEMBER, 'menu-order');
+      const [, doc] = await read(DOC, 'menu-order-doc');
+      await page.evaluate((b) => { history.replaceState(null, '', `${b}/menu/close-friends`); dispatchEvent(new PopStateEvent('popstate')); }, new URL(base).pathname);
+      await page.waitForTimeout(800);
+      return {
+        member: member === 'memberships,profile,workouts,invite,trophy-case,movement-vault,schedule,merch,message,settings',
+        doc: doc.startsWith('memberships,profile,workouts,docs-inbox,invite,trophy-case,movement-vault,schedule,merch,admin-roster,member-manager,') && doc.endsWith(',announcements,settings'),
+        oldAddressShowsNothing: !(await page.getByTestId('close-close-friends').count()), _: { member, doc },
+      };
     });
 
     check(`share-post-${size}`, 'Share on my own workout posts opens the same share card from the feed and from POST, for old weekly and deck posts, and never on text posts or anyone else\'s', async (open) => {
@@ -1626,6 +1654,14 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         await page.getByTestId('alert-backdrop').getByText('Share', { exact: true }).click();
         got[id] = await info();
         await shot(page, `share-card-${id}-${size}`);
+        // BACK has the top of the screen to itself, and the whole card still fits.
+        got[id].clear = await page.evaluate(() => {
+          const box = (id) => document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect();
+          const back = box('completion-share-card-close');
+          const card = document.querySelector('#completion-share-card-canvas-host canvas').getBoundingClientRect();
+          const hit = document.elementFromPoint(back.x + back.width / 2, back.y + back.height / 2);
+          return document.querySelector('[data-testid="completion-share-card-close"]').contains(hit) && back.top >= 0 && back.bottom <= card.top && card.bottom <= box('share-to-story').top && box('share-to-story').bottom <= innerHeight;
+        });
         await page.getByTestId('completion-share-card-close').click();
       }
       const plain = await menuText('post-menu-plain');
@@ -1641,9 +1677,10 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.getByTestId('completion-share-card-close').click();
       const backOnPost = await page.getByTestId('post-detail-menu').isVisible();
       return {
+        backClear: ['saved', 'oldest', 'deck'].every((id) => got[id].clear),
         saved: got.saved.title === 'Swing Ladder' && got.saved.date === '2026-11-24', oldest: got.oldest.title === 'IRON GRIP' && got.oldest.date === '2026-11-17',
         deck: got.deck.variant === 'deck' && got.deck.title === 'Jen Loves Counting' && got.deck.date === '2026-11-7' && got.deck.noLineText === 'CARD 1 OF 52',
-        notOnText: !/Share/.test(plain), notOnTheirs: theirs === 0, sameFromPost: JSON.stringify(again) === JSON.stringify(got.saved), onTop, backOnPost, _: got,
+        notOnText: !/Share/.test(plain), notOnTheirs: theirs === 0, sameFromPost: JSON.stringify({ ...again, clear: got.saved.clear }) === JSON.stringify(got.saved), onTop, backOnPost, _: got,
       };
     });
 

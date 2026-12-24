@@ -18,6 +18,7 @@ import {
   isMobileHomeScreenGuidePlatform,
   isStandaloneDisplay,
 } from '../lib/homeScreenGuideGate';
+import { CLOSE_FRIENDS_ENABLED } from '../lib/featureFlags';
 import { MERCH_STORE_URL, LOCATION_MAPS_URL } from '../lib/links';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { openFullSchedule } from '../lib/scheduleModal';
@@ -132,8 +133,8 @@ export function SidebarDrawer({
   };
 
   const rows: Row[] = [
-    { key: 'profile', label: 'PROFILE', icon: 'person-circle-outline', onPress: () => openNested(onOpenProfile) },
     { key: 'memberships', label: 'MEMBERSHIPS', icon: 'card-outline', onPress: () => openNested(onOpenMemberships) },
+    { key: 'profile', label: 'PROFILE', icon: 'person-circle-outline', onPress: () => openNested(onOpenProfile) },
     {
       key: 'workouts',
       label: 'MY COMPLETED WORKOUTS',
@@ -173,7 +174,9 @@ export function SidebarDrawer({
           },
         ]
       : []),
-    { key: 'friends', label: 'CLOSE FRIENDS', icon: 'star-outline', onPress: () => openNested(onOpenCloseFriends) },
+    ...(CLOSE_FRIENDS_ENABLED
+      ? [{ key: 'friends', label: 'CLOSE FRIENDS', icon: 'star-outline' as const, onPress: () => openNested(onOpenCloseFriends) }]
+      : []),
     {
       key: 'invite',
       label: 'INVITE A FRIEND',

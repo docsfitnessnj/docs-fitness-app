@@ -28855,7 +28855,6 @@ async function run() {
       'sidebar-profile',
       'sidebar-memberships',
       'sidebar-workouts',
-      'sidebar-friends',
       'sidebar-invite',
       'sidebar-trophy-case',
       'sidebar-movement-vault',
