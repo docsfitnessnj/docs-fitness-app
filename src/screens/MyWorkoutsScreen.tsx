@@ -14,6 +14,7 @@ import { Attempt, formatLogSummary, hasLoggedResults, useWorkoutLog } from '../c
 import { DECK_CARDS, deckCardLabel } from '../data/deckCards';
 import { hasAnyChallengeResult } from '../lib/challengeResultsLine';
 import { formatHistoryDate } from '../lib/historyDateFormat';
+import { useRowsToDraw } from '../lib/afterPaint';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -127,6 +128,46 @@ function AttemptLine({ row, onPress }: { row: Row; onPress: () => void }) {
   );
 }
 
+// An open section's workouts. A screenful comes with the tap, the rest follow.
+function GroupList({ groups, onOpen }: { groups: Group[]; onOpen: (attemptId: string) => void }) {
+  const count = useRowsToDraw(groups.length, 6);
+  const [allShown, setAllShown] = useState<Record<string, boolean>>({});
+  return (
+    <>
+      {groups.slice(0, count).map((group) =>
+        group.rows.length === 1 ? (
+          <AppPressable
+            key={group.key}
+            style={styles.card}
+            onPress={() => onOpen(group.rows[0].source.id)}
+            testID={`my-workout-${group.rows[0].key}`}
+          >
+            <DateLine row={group.rows[0]} />
+            <Text style={styles.title}>{group.title}</Text>
+          </AppPressable>
+        ) : (
+          <View key={group.key} style={styles.card} testID={`my-workout-group-${group.rows[0].key}`}>
+            <Text style={styles.title}>{group.title}</Text>
+            <Text style={styles.attemptCount}>DONE {group.rows.length} TIMES</Text>
+            {(allShown[group.key] ? group.rows : group.rows.slice(0, FIRST_ATTEMPTS)).map((row) => (
+              <AttemptLine key={row.source.id} row={row} onPress={() => onOpen(row.source.id)} />
+            ))}
+            {group.rows.length > FIRST_ATTEMPTS && !allShown[group.key] && (
+              <AppPressable
+                style={styles.showAll}
+                onPress={() => setAllShown((prev) => ({ ...prev, [group.key]: true }))}
+                testID={`my-workout-show-all-${group.rows[0].key}`}
+              >
+                <Text style={styles.showAllText}>SHOW ALL {group.rows.length}</Text>
+              </AppPressable>
+            )}
+          </View>
+        )
+      )}
+    </>
+  );
+}
+
 export function MyWorkoutsScreen({ visible, onClose }: Props) {
   const { completedWorkouts, deleteAttempt: deleteWod, error: wodError } = useWorkoutLog();
   const { attempts: deckAttempts, deleteAttempt: deleteDeckAttempt, error: deckError } = useDeckProgress();
@@ -137,7 +178,6 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
   const [openSections, setOpenSections] = useState<Record<SectionKind, boolean>>({ WOD: true, COW: false, DECK: false });
   // By id, so the open panel follows its own attempt through an edit.
   const [panelId, setPanelId] = useState<string | null>(null);
-  const [allShown, setAllShown] = useState<Record<string, boolean>>({});
 
   if (!visible) return null;
 
@@ -235,36 +275,7 @@ export function MyWorkoutsScreen({ visible, onClose }: Props) {
                     <Text style={styles.emptyText}>{EMPTY_TEXT[kind]}</Text>
                   </View>
                 ) : (
-                  groups.map((group) =>
-                    group.rows.length === 1 ? (
-                      <AppPressable
-                        key={group.key}
-                        style={styles.card}
-                        onPress={() => setPanelId(group.rows[0].source.id)}
-                        testID={`my-workout-${group.rows[0].key}`}
-                      >
-                        <DateLine row={group.rows[0]} />
-                        <Text style={styles.title}>{group.title}</Text>
-                      </AppPressable>
-                    ) : (
-                      <View key={group.key} style={styles.card} testID={`my-workout-group-${group.rows[0].key}`}>
-                        <Text style={styles.title}>{group.title}</Text>
-                        <Text style={styles.attemptCount}>DONE {group.rows.length} TIMES</Text>
-                        {(allShown[group.key] ? group.rows : group.rows.slice(0, FIRST_ATTEMPTS)).map((row) => (
-                          <AttemptLine key={row.source.id} row={row} onPress={() => setPanelId(row.source.id)} />
-                        ))}
-                        {group.rows.length > FIRST_ATTEMPTS && !allShown[group.key] && (
-                          <AppPressable
-                            style={styles.showAll}
-                            onPress={() => setAllShown((prev) => ({ ...prev, [group.key]: true }))}
-                            testID={`my-workout-show-all-${group.rows[0].key}`}
-                          >
-                            <Text style={styles.showAllText}>SHOW ALL {group.rows.length}</Text>
-                          </AppPressable>
-                        )}
-                      </View>
-                    )
-                  )
+                  <GroupList groups={groups} onOpen={setPanelId} />
                 ))}
             </View>
           );

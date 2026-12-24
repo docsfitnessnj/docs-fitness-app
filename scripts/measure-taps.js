@@ -48,6 +48,14 @@ function busyBackend() {
       db.notifications.push({ user_id: user, id: `n-${user}-${i}`, type: 'comment', title: 'New Comment', body: 'Other Member commented on your post.', url: 'community', created_at: ago(i * 200), read_at: ago(1) });
     }
   }
+  // A few months of history: workouts repeated every week, and Deck cards.
+  const log = { user_id: MEMBER, rounds: '', reps: null, time_taken: '', kettlebell_kg: null, media_url: null, media_type: null, is_pb: false, edited_at: null };
+  for (let i = 0; i < 60; i++) {
+    const at = ago(3000 + i * 2880);
+    const [day, title] = [['mon', 'The Gauntlet'], ['tue', 'Iron Grip'], ['thu', 'Swing Set'], ['fri', 'The Grinder']][i % 4];
+    db.wod_completions.push({ ...log, id: `w${i}`, day_key: day, workout_title: i % 3 ? title : `${title} ${i}`, date_label: `Week ${i}`, workout_timestamp: Date.parse(at), notes: `Used the 24. Attempt ${i}.`, completed_at: at });
+    db.deck_completions.push({ ...log, id: `k${i}`, card_id: `${(i % 9) + 2}-heart`, notes: `Card notes ${i}.`, completed_at: at });
+  }
   return db;
 }
 
@@ -122,6 +130,10 @@ const MEMBER_STEPS = [
   ["BACK from DOC'S GROUP CHAT", id('close-group-chat'), [HOME], [CHAT]],
   ['open the bell', id('open-notifications'), [id('close-notifications')]],
   ['BACK from the bell', id('close-notifications'), [HOME], [id('close-notifications')]],
+  ['menu, for My Completed Workouts', id('open-sidebar'), [id('close-sidebar')]],
+  ['open MY COMPLETED WORKOUTS', id('sidebar-workouts'), ['[data-testid^="my-workout-"]']],
+  ['BACK from MY COMPLETED WORKOUTS', id('close-my-workouts'), [id('close-sidebar')], [id('close-my-workouts')]],
+  ['BACK to COMMUNITY', id('close-sidebar'), [HOME], [id('close-sidebar')]],
 ];
 const DOC_STEPS = [
   ['open the menu', id('open-sidebar'), [id('close-sidebar')]],

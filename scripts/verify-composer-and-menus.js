@@ -359,7 +359,7 @@ async function typeAndTrack(page, { inputId, rowSelector, text }) {
   });
 }
 
-const optionNames = (page) => page.locator('[data-testid^="mention-option-"]').allInnerTexts().then((all) => all.map((t) => t.split('\n').pop()));
+const optionNames = (page) => page.locator('[data-testid^="mention-option-"]').allInnerTexts().then((all) => all.map((t) => t.trim().split('\n').pop()));
 
 // Types a few letters, picks Jordan Smith, finishes the sentence. Reports
 // what the list showed and whether it was fully in view above the keyboard.
@@ -1090,7 +1090,6 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       // Filed the way posts were before attempts had ids.
       const day = new Date(db.wod_completions[0].workout_timestamp);
       db.posts[0].linked_workout_day_key = `wod:${db.wod_completions[0].day_key}:${day.getFullYear()}-${day.getMonth() + 1}-${day.getDate()}`;
-      await page.reload({ waitUntil: 'networkidle' }).catch(() => {});
       await page.goto(`${base}/`, { waitUntil: 'networkidle' });
       await page.waitForTimeout(700);
       await openMyWorkouts(page, 'workout');
