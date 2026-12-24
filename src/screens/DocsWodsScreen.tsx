@@ -156,8 +156,8 @@ export default function DocsWodsScreen() {
         isUnlocked={isUnlocked}
         isCompleted={(index) => {
           const d = week[index];
-          if (d.wod) return isCompleted(d.wod.key);
-          if (d.weekendKind === 'saturday') return isCompleted(STEADY_STATE_SATURDAY_KEY);
+          if (d.wod) return isCompleted(d.wod.key, d.date);
+          if (d.weekendKind === 'saturday') return isCompleted(STEADY_STATE_SATURDAY_KEY, d.date);
           return false;
         }}
         isCowDayAt={(index) => isCowDayFor(week[index], scheduledCurrentWeek)}

@@ -5,6 +5,7 @@ import { AttemptThumbnail } from './AttemptThumbnail';
 import { MentionText } from './MentionText';
 import { Attempt, formatLogSummary } from '../context/WorkoutLogContext';
 import { formatHistoryDate } from '../lib/historyDateFormat';
+import { formatWeek } from '../lib/workoutWeek';
 import { colors, fonts } from '../theme';
 
 const LINES = 3;
@@ -26,11 +27,12 @@ export function LastTimeBox({ attempt, onEdit }: { attempt: Attempt; onEdit?: ()
         <Text style={styles.label}>LAST TIME</Text>
         <Text style={styles.date} testID="last-time-date">{formatHistoryDate(attempt.completedAt)}</Text>
       </View>
+      <Text style={styles.week} testID="last-time-week">{formatWeek(attempt.week)}</Text>
       <View style={styles.row}>
         <View style={styles.text}>
           {!!results && <Text style={styles.results}>{results}</Text>}
           <Text style={[styles.notes, !notes && styles.quiet]} numberOfLines={open ? undefined : LINES} testID="last-time-notes">
-            {notes ? <MentionText text={notes} /> : 'No notes that time.'}
+            {notes ? <MentionText text={notes} /> : 'No notes'}
           </Text>
         </View>
         {attempt.log.media && <AttemptThumbnail media={attempt.log.media} size={64} testID="last-time-media" />}
@@ -61,7 +63,6 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 6,
   },
   label: {
     color: colors.greenDeep,
@@ -74,6 +75,15 @@ const styles = StyleSheet.create({
     fontFamily: fonts.labelSemiBold,
     fontSize: 12,
     letterSpacing: 0.8,
+  },
+  week: {
+    alignSelf: 'flex-end',
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 11,
+    letterSpacing: 0.8,
+    marginTop: 2,
+    marginBottom: 6,
   },
   row: {
     flexDirection: 'row',

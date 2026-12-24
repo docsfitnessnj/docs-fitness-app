@@ -186,7 +186,7 @@ const BrowseGrid = React.memo(function BrowseGrid({ onOpen }: { onOpen: (card: D
 function DeckOfWods() {
   const {
     isComplete,
-    toggleComplete,
+    markComplete,
     completedCount,
     totalCount,
     shouldOfferUpsell,
@@ -232,13 +232,10 @@ function DeckOfWods() {
         card={selectedCard}
         onClose={() => setSelectedCard(null)}
         isComplete={selectedCard ? isComplete(selectedCard.id) : false}
-        onToggleComplete={() => {
-          if (!selectedCard) return;
-          // Round 33: THE COMPLETION SHARE CARD opens only on the
-          // incomplete -> complete transition, never on un-completing.
-          const wasComplete = isComplete(selectedCard.id);
-          toggleComplete(selectedCard.id);
-          if (!wasComplete) openCompletionShareCard({ kind: 'deck', card: selectedCard, date: new Date() });
+        onMarkComplete={() => {
+          if (selectedCard && markComplete(selectedCard.id)) {
+            openCompletionShareCard({ kind: 'deck', card: selectedCard, date: new Date() });
+          }
         }}
       />
 

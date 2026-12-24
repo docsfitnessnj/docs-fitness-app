@@ -69,6 +69,9 @@ type Props = {
   // Set to change one saved attempt (from My Completed Workouts). Without it,
   // this screen always starts a new one.
   editing?: Attempt;
+  // DO THIS ONE AGAIN: always a new attempt, even right after a bare MARK
+  // COMPLETE, which then shows as LAST TIME.
+  again?: boolean;
 };
 
 // The form itself only exists while it is open, so every open starts fresh.
@@ -87,6 +90,7 @@ function LogResultsForm({
   howToText,
   logSource = 'wod',
   editing: editingAtOpen,
+  again = false,
 }: Props) {
   const [howToOpen, setHowToOpen] = useState(false);
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
@@ -111,9 +115,10 @@ function LogResultsForm({
   // on that checkmark.
   const [current, setCurrent] = useState<Attempt | undefined>(() => {
     if (editingAtOpen) return editingAtOpen;
+    if (again) return undefined;
     const bare = isDeck
       ? attempts.find((a) => isSameDay(new Date(a.completedAt), new Date()))
-      : wodSource.completedWorkouts.find((w) => w.dayKey === dayKey && isSameOccurrence(w, workoutTitle, dateLabel, date.getTime()));
+      : wodSource.completedWorkouts.find((w) => isSameOccurrence(w, dayKey, date));
     return bare && !hasLoggedResults(bare.log) ? bare : undefined;
   });
 

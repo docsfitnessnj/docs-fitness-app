@@ -93,7 +93,7 @@ export function SidebarDrawer({
   onOpenInvite,
   onOpenAddToHomeScreen,
 }: Props) {
-  const { completedDayCount } = useWorkoutLog();
+  const { weeklyWorkoutCount } = useWorkoutLog();
   const { completedCount: deckCompletedCount } = useDeckProgress();
   const { entries: challengeEntries } = useChallenge();
   const displayName = useDisplayName();
@@ -107,7 +107,7 @@ export function SidebarDrawer({
   const tour = useTour();
 
   const myWorkoutsCount =
-    completedDayCount +
+    weeklyWorkoutCount +
     deckCompletedCount +
     challengeEntries.filter((e) => e.author === displayName).length;
 

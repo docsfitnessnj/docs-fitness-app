@@ -19,6 +19,7 @@ import { formatChallengeResultsLine } from '../lib/challengeResultsLine';
 import { findHistoricalCow, findHistoricalWod } from '../lib/historicalWorkoutLookup';
 import { formatHistoryDate } from '../lib/historyDateFormat';
 import { ViewableMedia } from '../lib/media';
+import { formatWeek } from '../lib/workoutWeek';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { FirstLineBoldText, FirstSentenceBoldText, KettlebellLine, splitKettlebellsText } from '../screens/DocsCowsScreen';
 import { colors, fonts } from '../theme';
@@ -213,7 +214,7 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
     notes = source.attempt.log.notes?.trim() || undefined;
     media = source.attempt.log.media;
     showResults = !!resultsLine || !hasLoggedResults(source.attempt.log);
-    const historical = findHistoricalWod(source.attempt.key, source.timestamp, source.title, scheduledWeeks, contentWorkouts);
+    const historical = findHistoricalWod(source.attempt.key, source.attempt.week, source.title, scheduledWeeks, contentWorkouts);
     setup = {
       title: source.title,
       movements: historical?.moves ?? [],
@@ -422,6 +423,11 @@ export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
             </Text>
             <PbEditedTags isPb={source.isPb} edited={source.edited} />
           </View>
+          {source.kind !== 'cow' && (
+            <Text style={styles.weekText} testID="detail-panel-week">
+              {formatWeek(source.attempt.week)}
+            </Text>
+          )}
 
           {cardPreview && <View style={styles.cardPreviewWrap}>{cardPreview}</View>}
 
@@ -531,6 +537,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     marginTop: 4,
+  },
+  weekText: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 12,
+    letterSpacing: 0.8,
+    marginTop: 2,
   },
   dateText: {
     color: colors.text,

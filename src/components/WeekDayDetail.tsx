@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LockedDayCard } from './LockedDayCard';
 import { LogResultsModal } from './LogResultsModal';
+import { WorkoutActions } from './WorkoutActions';
 import { WorkoutVideoBreakdown } from './WorkoutVideoBreakdown';
 import { MovementLookupList } from './movement/MovementLookupList';
 import { useWorkoutLog } from '../context/WorkoutLogContext';
@@ -50,8 +51,8 @@ type Props = {
 // renders this exact component for its own "opened" state instead of
 // duplicating this logic a third time.
 export function WeekDayDetail({ day, wodUnlocked }: Props) {
-  const { isCompleted, toggleCompleted } = useWorkoutLog();
-  const [logOpen, setLogOpen] = useState(false);
+  const { isCompleted, markCompleted } = useWorkoutLog();
+  const [logOpen, setLogOpen] = useState<false | 'log' | 'again'>(false);
 
   const wod = useWeekdayWod(day);
   const isCowDay = useIsCowDay(day);
@@ -61,17 +62,17 @@ export function WeekDayDetail({ day, wodUnlocked }: Props) {
   const isSaturday = day.weekendKind === 'saturday';
   const isSunday = day.weekendKind === 'sunday';
   const dayKey = wod?.key ?? (isSaturday ? STEADY_STATE_SATURDAY_KEY : `rest-${day.label}`);
-  const isComplete = wod ? isCompleted(dayKey) : isSaturday ? isCompleted(STEADY_STATE_SATURDAY_KEY) : false;
+  const isComplete = wod ? isCompleted(dayKey, day.date) : isSaturday ? isCompleted(STEADY_STATE_SATURDAY_KEY, day.date) : false;
 
   const lockedDayLabelFull = dateFormatter({ weekday: 'long' }).format(day.date).toUpperCase();
   const lockedDayName = wod?.title ?? (isSaturday ? STEADY_STATE_SATURDAY_NAME : isSunday ? SUNDAY_SETUP_NAME : '');
 
-  const toggleComplete = () => {
+  const markComplete = () => {
     // The share card opens only when this recorded a new completion.
     if (wod) {
-      if (toggleCompleted(dayKey, wod.title, formatFullDate(day.date), day.date.getTime())) openCompletionShareCard({ kind: 'wod', title: wod.title, date: day.date, dayKey });
+      if (markCompleted(dayKey, wod.title, formatFullDate(day.date), day.date)) openCompletionShareCard({ kind: 'wod', title: wod.title, date: day.date, dayKey });
     } else if (isSaturday) {
-      if (toggleCompleted(dayKey, STEADY_STATE_SATURDAY_NAME, formatFullDate(day.date), day.date.getTime())) openCompletionShareCard({ kind: 'wod', title: STEADY_STATE_SATURDAY_NAME, date: day.date, dayKey });
+      if (markCompleted(dayKey, STEADY_STATE_SATURDAY_NAME, formatFullDate(day.date), day.date)) openCompletionShareCard({ kind: 'wod', title: STEADY_STATE_SATURDAY_NAME, date: day.date, dayKey });
     }
   };
 
@@ -148,20 +149,14 @@ export function WeekDayDetail({ day, wodUnlocked }: Props) {
                   </View>
                 )}
 
-                <View style={styles.buttonRow}>
-                  <Pressable
-                    style={[styles.completeButton, isComplete && styles.completeButtonDone]}
-                    onPress={toggleComplete}
-                    testID="complete-circle"
-                  >
-                    <Text style={[styles.completeButtonText, isComplete && styles.completeButtonTextDone]}>
-                      {isComplete ? 'COMPLETED ✓' : 'MARK COMPLETE'}
-                    </Text>
-                  </Pressable>
-                  <Pressable style={styles.logButton} onPress={() => setLogOpen(true)}>
-                    <Text style={styles.logButtonText}>LOG RESULTS</Text>
-                  </Pressable>
-                </View>
+                <WorkoutActions
+                  isComplete={isComplete}
+                  onComplete={markComplete}
+                  onLog={() => setLogOpen('log')}
+                  onAgain={() => setLogOpen('again')}
+                  completeTestID="complete-circle"
+                  logTestID="week-day-detail-log"
+                />
 
                 <MovementLookupList movements={wod.moves} returnLabel="WORKOUT" testIDPrefix="week-day-detail-lookup" />
 
@@ -230,20 +225,14 @@ export function WeekDayDetail({ day, wodUnlocked }: Props) {
                   </View>
                 )}
 
-                <View style={styles.buttonRow}>
-                  <Pressable
-                    style={[styles.completeButton, isComplete && styles.completeButtonDone]}
-                    onPress={toggleComplete}
-                    testID="complete-circle"
-                  >
-                    <Text style={[styles.completeButtonText, isComplete && styles.completeButtonTextDone]}>
-                      {isComplete ? 'COMPLETED ✓' : 'MARK COMPLETE'}
-                    </Text>
-                  </Pressable>
-                  <Pressable style={styles.logButton} onPress={() => setLogOpen(true)}>
-                    <Text style={styles.logButtonText}>LOG RESULTS</Text>
-                  </Pressable>
-                </View>
+                <WorkoutActions
+                  isComplete={isComplete}
+                  onComplete={markComplete}
+                  onLog={() => setLogOpen('log')}
+                  onAgain={() => setLogOpen('again')}
+                  completeTestID="complete-circle"
+                  logTestID="week-day-detail-log"
+                />
 
                 <MovementLookupList
                   movements={saturdayContent.movements}
@@ -284,7 +273,8 @@ export function WeekDayDetail({ day, wodUnlocked }: Props) {
 
       {(wod || (isSaturday && saturdayContent)) && (
         <LogResultsModal
-          visible={logOpen}
+          visible={!!logOpen}
+          again={logOpen === 'again'}
           onClose={() => setLogOpen(false)}
           dayKey={dayKey}
           workoutTitle={wod ? wod.title : STEADY_STATE_SATURDAY_NAME}
@@ -435,44 +425,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodyMedium,
     fontSize: 16,
     lineHeight: 22,
-  },
-  buttonRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 18,
-  },
-  completeButton: {
-    flex: 1,
-    backgroundColor: colors.green,
-    borderRadius: 10,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  completeButtonDone: {
-    backgroundColor: colors.greenDeep,
-  },
-  completeButtonText: {
-    color: colors.goldBright,
-    fontFamily: fonts.labelBold,
-    fontSize: 13,
-    letterSpacing: 1,
-  },
-  completeButtonTextDone: {
-    color: colors.goldBright,
-  },
-  logButton: {
-    flex: 1,
-    borderWidth: 1.5,
-    borderColor: colors.green,
-    borderRadius: 10,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  logButtonText: {
-    color: colors.green,
-    fontFamily: fonts.labelBold,
-    fontSize: 13,
-    letterSpacing: 1,
   },
   lookupButton: {
     flexDirection: 'row',
