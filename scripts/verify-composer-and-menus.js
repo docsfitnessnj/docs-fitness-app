@@ -1993,6 +1993,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await openWorkoutLog(page);
       seen.logNotes = await pickMidText(page, 'log-results-notes-input');
       await page.getByTestId('close-log-results').click();
+      await page.getByRole('tab', { name: /COMMUNITY/ }).click();
       await page.waitForTimeout(300);
       await openScreen(page, 'chat');
       seen.chat = await pickMidText(page, 'group-chat-input-field');

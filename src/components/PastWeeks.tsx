@@ -67,7 +67,8 @@ type Props = {
 
 // Every week before the one on screen, newest first.
 export function PastWeeks({ weeks, opened, onToggle, onOpenDay }: Props) {
-  const shown = useRowsToDraw(weeks.length, 8, 20);
+  // Enough to fill the screen at once: BACK scrolls straight to where it was.
+  const shown = useRowsToDraw(weeks.length, 12, 20);
   if (weeks.length === 0) return null;
   return (
     <View testID="past-weeks">

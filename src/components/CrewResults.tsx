@@ -24,7 +24,8 @@ export function CrewResults({ dayKey, date, name }: Props) {
         .sort((a, b) => b.createdAt - a.createdAt),
     [posts, dayKey, day, name]
   );
-  const shown = useRowsToDraw(results.length, 2, 6, `${dayKey}${day}`);
+  // The workout is what was tapped for, so it shows first.
+  const shown = useRowsToDraw(results.length, 0, 3, `${dayKey}${day}`);
   const openEditor = useStable((post: Post) => screens.current?.openComposer(post));
   const openPost = useStable((post: Post) => screens.current?.openPost(post));
 
