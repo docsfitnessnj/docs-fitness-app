@@ -1456,6 +1456,80 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       return { inOrder: order.every((y, i) => y !== undefined && (i === 0 || y > order[i - 1])), signUps: (await community.getByText('SIGN UP', { exact: true }).count()) === 2, today, noDays, schedule, _: order };
     });
 
+    const STORY = [{ id: 's1', media_url: 'https://x.supabase.co/storage/v1/object/public/a.jpg', media_type: 'photo', created_at: TEST_MONDAY, created_by: DOC }];
+    const GOLD = 'rgb(229, 184, 11)';
+    // The ring stands clear of the card on its left, and everything in the
+    // card is on one line and inside it.
+    const besideCard = (page, cardId, ringId = 'story-ring-doc') => page.evaluate(([cardId, ringId]) => {
+      const box = (el) => el.getBoundingClientRect();
+      const card = document.querySelector(`[data-testid="${cardId}"]`);
+      const [c, r] = [box(card), box(document.querySelector(`[data-testid="${ringId}"]`))];
+      const leaves = [...card.querySelectorAll('*')].filter((n) => !n.children.length && n.textContent.trim());
+      const lines = leaves.map((n) => { const range = document.createRange(); range.selectNodeContents(n); return new Set([...range.getClientRects()].map((q) => Math.round(q.top))).size; });
+      const parts = [...card.children].map(box);
+      return {
+        ringLeft: r.right < c.left, round: Math.abs(r.width - r.height) < 1, middle: Math.abs((r.top + r.bottom) / 2 - (c.top + c.bottom) / 2) < 2,
+        oneLine: lines.every((n) => n === 1), inside: parts.concat(leaves.map(box)).every((p) => p.left >= c.left && p.right <= c.right + 0.5),
+        apart: parts.every((p, i) => !i || p.left >= parts[i - 1].right - 0.5),
+      };
+    }, [cardId, ringId]);
+    const ringColor = (page) => page.getByTestId('story-ring-doc').evaluate((n) => getComputedStyle(n).borderTopColor);
+
+    check(`story-crew-${size}`, 'the ring sits beside the CREW banner with every badge on its one line, is gold until watched, gray after, and still gray when the app is opened again', async (open) => {
+      const db = Object.assign(createBackend(), { stories_feed: STORY });
+      db.badge_grants = [['joker', ''], ['hundred_down', ''], ['cow_champ', 'a'], ['cow_champ', 'b'], ['legacy', '50']].map(([badge_id, period_key]) => ({ user_id: MEMBER, badge_id, period_key, granted_at: ago(9), profiles: { display_name: 'Test Member' } }));
+      const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      const layout = await besideCard(page, 'crew-card');
+      const before = await ringColor(page);
+      await shot(page, `story-crew-${size}`);
+      await page.getByTestId('story-ring-doc').click();
+      await page.getByTestId('story-photo').waitFor();
+      const noDelete = (await page.getByTestId('story-delete').count()) === 0;
+      await page.getByTestId('story-close').click();
+      await page.waitForTimeout(300);
+      const after = await ringColor(page);
+      await shot(page, `story-crew-watched-${size}`);
+      await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+      await page.getByTestId('story-ring-doc').waitFor();
+      return { ...layout, gold: before === GOLD, gray: after === 'rgb(196, 200, 198)', stays: (await ringColor(page)) === after, noDelete, _: { before, after } };
+    });
+
+    check(`story-dockside-${size}`, 'the ring sits beside the DOCKSIDE banner, every subtitle on one line, and gives the join card', async (open) => {
+      const result = {};
+      for (const [kind, over] of [['online', LOCKED], ['booking', { subscription: LOCKED.subscription }], ['first', { profile: {}, subscription: { plan: null, status: null } }]]) {
+        const page = await open(Object.assign(createBackend(), { stories_feed: STORY }, over), MEMBER, viewport, startClock(TEST_MONDAY));
+        const layout = await besideCard(page, 'dockside-card');
+        result[kind] = Object.values(layout).every(Boolean);
+        result._ = { ...result._, [kind]: [layout, await page.getByTestId('dockside-card').innerText()] };
+        await shot(page, `story-dockside-${kind}-${size}`);
+        if (kind !== 'online') continue;
+        await page.getByTestId('story-ring-doc').click();
+        await page.waitForTimeout(400);
+        result.locked = (await page.getByTestId('story-photo').count()) === 0 && (await page.locator('body').innerText()).includes('Daily Story');
+      }
+      return result;
+    });
+
+    check(`story-doc-${size}`, 'Doc taps the ring to add a story when there is none and to watch and delete it when there is, and the plus always adds', async (open) => {
+      const picker = async (page, id) => {
+        const chosen = page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null);
+        await page.getByTestId(id).click();
+        await page.waitForTimeout(300);
+        const sheet = await page.getByTestId('alert-backdrop').count();
+        return sheet > 0 || !!(await chosen);
+      };
+      const empty = await open(createBackend(), DOC, viewport, startClock(TEST_MONDAY));
+      const besideEmpty = await besideCard(empty, 'crew-card', 'story-add-empty');
+      await shot(empty, `story-doc-empty-${size}`);
+      const adds = await picker(empty, 'story-add-empty');
+      const page = await open(Object.assign(createBackend(), { stories_feed: STORY }), DOC, viewport, startClock(TEST_MONDAY));
+      const plus = await picker(page, 'story-add-badge');
+      await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+      await page.getByTestId('story-ring-doc').click({ position: { x: 15, y: 15 } });
+      await page.getByTestId('story-photo').waitFor();
+      return { ...besideEmpty, adds, plus, canDelete: await page.getByTestId('story-delete').isVisible() };
+    });
+
     check(`community-next-classes-${size}`, 'on a day with no classes the card is the next day that has some, a closed Monday skipped too', async (open) => {
       const dates = [];
       for (const closed of [[], ['2026-12-28']]) {
