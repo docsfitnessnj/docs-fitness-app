@@ -4495,3 +4495,9 @@ No migration. Nothing looks different apart from the BACK buttons below.
 **Left as it was, worth knowing:** a weekday stays COMPLETED on the next week's workout, and since WOD totals count weekday slots, HUNDRED DOWN is out of reach.
 
 **Checks.** `attempts-`, `post-media-small-` and `mention-caret-` in `verify-composer-and-menus.js` pass at both sizes, in Chromium and WebKit. This container's WebKit crashes on any video, so video runs in Chromium only. `measure-taps.js` now has a real history and times My Completed Workouts; every tap matches main or beats it. The full older suite was not run, and its checks that assume one log per workout are not updated.
+
+## Round 135: CHECKPOINT 8 TAGLINE, new line on Welcome and About
+
+No migration. The gold line under WELCOME TO DOC'S FITNESS is now "Grab a kettlebell. I'll tell you what to do.", 19px (was 15) and bold (was semibold), 24px on desktop. The same line sits under Doc's photo and the WHO'S DOC heading. Both are in `AboutScreen.tsx`, from one `GOLD_LINE` constant and one style. Its second sentence uses non breaking spaces so a narrow phone breaks after "kettlebell."; a check that matches the text exactly should use the testIDs `about-gold-line` and `about-whos-doc-gold-line`.
+
+`verify-standalone-safe-area.js` still looks for the old line in its `about-v2/hero` check, which will fail until that one string is updated. The full suite was not run.

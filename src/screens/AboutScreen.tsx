@@ -152,6 +152,12 @@ function buildFaqs(foundingLive: boolean): FaqItem[] {
   return foundingLive ? FAQS : FAQS.filter((item) => item.key !== 'founding-50');
 }
 
+// Shown under the hero headline and again under WHO'S DOC, in one shared
+// style (heroGoldLine), so the two can never drift apart.
+// The second sentence uses non breaking spaces, so on a narrow phone the line
+// breaks after "kettlebell." instead of leaving "do." alone.
+const GOLD_LINE = "Grab a kettlebell. I'll\u00A0tell\u00A0you\u00A0what\u00A0to\u00A0do.";
+
 // Round 57: 5, not 4 -- the COW now counts as the 5th weekly workout,
 // which is also why "Plus" comes out of the second bullet (it's no longer
 // an extra on top of the 4 WODs, it's one of the 5). Scoped to these two
@@ -264,7 +270,9 @@ export function AboutScreen({ variant, onBack, onStartFree, onBookClass, onSignI
           <Text style={[styles.heroTagline, isDesktop && styles.heroTaglineDesktop, isLargeDesktop && styles.heroTaglineLargeDesktop]}>
             {TAGLINE}
           </Text>
-          <Text style={[styles.heroGoldLine, isDesktop && styles.heroGoldLineDesktop]}>This is fitness made easy.</Text>
+          <Text style={[styles.heroGoldLine, isDesktop && styles.heroGoldLineDesktop]} testID="about-gold-line">
+            {GOLD_LINE}
+          </Text>
         </View>
 
         {/* Round 52: a designed frame on the band's own CONTAINER, not the
@@ -404,6 +412,12 @@ export function AboutScreen({ variant, onBack, onStartFree, onBookClass, onSignI
             />
             <View style={[styles.whosDocTextWrap, isDesktop && styles.whosDocTextWrapDesktop]}>
               <Text style={styles.docBandHeading}>WHO'S DOC</Text>
+              <Text
+                style={[styles.heroGoldLine, isDesktop && styles.heroGoldLineDesktop, styles.whosDocGoldLine]}
+                testID="about-whos-doc-gold-line"
+              >
+                {GOLD_LINE}
+              </Text>
               <Text style={[styles.docBandText, isDesktop && styles.docBandTextDesktop]}>
                 AJ Holland. The original Doc was his grandfather, and the name stuck. A former professional athlete
                 with over 20 years of kettlebell experience and part of the StrongFirst family, he built Doc's Fitness
@@ -560,17 +574,22 @@ const styles = StyleSheet.create({
   },
   heroGoldLine: {
     color: colors.goldBright,
-    fontFamily: fonts.bodySemiBold,
+    fontFamily: fonts.bodyBold,
     fontStyle: 'italic',
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 19,
+    lineHeight: 27,
     textAlign: 'center',
     marginTop: 10,
   },
   heroGoldLineDesktop: {
-    fontSize: 19,
-    lineHeight: 28,
+    fontSize: 24,
+    lineHeight: 34,
     marginTop: 14,
+  },
+  // Spacing only: the heading above already leaves its own gap.
+  whosDocGoldLine: {
+    marginTop: 0,
+    marginBottom: 12,
   },
   videoBandWrapDesktop: {
     alignSelf: 'center',
