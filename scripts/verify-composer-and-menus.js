@@ -457,9 +457,11 @@ async function isPlaying(page, testId) {
   await box.scrollIntoViewIfNeeded();
   await page.waitForTimeout(500);
   const looks = new Set();
-  for (let i = 0; i < 6; i++) {
+  // Uneven gaps: an even one can fall into step with the GIF's own loop and
+  // catch the same frame every time.
+  for (let i = 0; i < 12 && looks.size < 2; i++) {
     looks.add((await box.screenshot()).toString('base64'));
-    await page.waitForTimeout(130);
+    await page.waitForTimeout(60 + (i % 4) * 70);
   }
   return looks.size > 1;
 }

@@ -112,7 +112,7 @@ function MediaReactionRowDoc({
 // two turned out to double-count padding on web; see the PR description).
 // One line settles at 20px; the cap below (~4 lines) lets a longer message
 // grow the input without ever pushing the conversation off screen.
-const MIN_INPUT_HEIGHT = 20;
+const MIN_INPUT_HEIGHT = 21;
 const MAX_INPUT_HEIGHT = 80;
 
 // Below this, a recording is almost certainly an accidental tap-and-release
