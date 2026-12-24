@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
-  Keyboard,
   KeyboardAvoidingView,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -44,7 +43,7 @@ import { useMediaPicker } from '../lib/useMediaPicker';
 import { showAlert } from '../lib/alert';
 import { noTextSelect } from '../lib/noTextSelect';
 import { openMemberships } from '../lib/membershipsModal';
-import { alwaysScrolls } from '../lib/alwaysScrolls';
+import { closeKeyboard } from '../lib/closeKeyboard';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { colors, fonts } from '../theme';
 
@@ -660,7 +659,7 @@ function Composer({
   const handleSendSelectedGif = () => {
     if (!selectedGifUrl) return;
     const url = selectedGifUrl;
-    Keyboard.dismiss();
+    closeKeyboard();
     closeGifFlow();
     void onSend('', { uri: url, type: 'gif' });
   };
@@ -678,7 +677,7 @@ function Composer({
   const handleSend = async () => {
     if (!canSend) return;
     // The keyboard closes so the message is seen landing.
-    Keyboard.dismiss();
+    closeKeyboard();
     // TUNE UP 12, item 3 -- while editing, this button saves the edit in
     // place instead of sending a new message. onEditSave is synchronous
     // (useGroupChat's own editMessage applies the optimistic update and
@@ -1147,7 +1146,7 @@ export function DocsGroupChatScreen({ visible, onClose }: Props) {
               // case (items.length === 0) that can ever render WelcomeCard
               // at all -- a populated chat's own ordinary layout is never
               // touched.
-              contentContainerStyle={items.length === 0 ? [styles.listContent, styles.listContentEmpty, alwaysScrolls] : [styles.listContent, alwaysScrolls]}
+              contentContainerStyle={items.length === 0 ? [styles.listContent, styles.listContentEmpty] : [styles.listContent]}
               alwaysBounceVertical
               onScroll={handleScroll}
               scrollEventThrottle={32}
