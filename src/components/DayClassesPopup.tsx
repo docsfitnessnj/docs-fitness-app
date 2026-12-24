@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
 import { ClassSession, useClassBookingData } from '../context/ClassBookingContext';
@@ -45,6 +45,9 @@ export function DayClassesPopup({ day, rows, onClose }: Props) {
             {weekdayName.toUpperCase()}, {monthDay.toUpperCase()}
           </Text>
 
+          {/* Three classes can be taller than a small phone: the list scrolls
+              inside the box, under the day's name and the X. */}
+          <ScrollView style={styles.list} contentContainerStyle={styles.listContent} testID="day-classes-list">
           {rows.map((row) => {
             const session: ClassSession | undefined = getSession(row.id, dateKey);
             const alreadyBooked = session ? !!getMyBooking(session.id) : false;
@@ -84,6 +87,7 @@ export function DayClassesPopup({ day, rows, onClose }: Props) {
               </View>
             );
           })}
+          </ScrollView>
         </Pressable>
       </Pressable>
     </AppModal>
@@ -101,7 +105,7 @@ const styles = StyleSheet.create({
   sheet: {
     width: '100%',
     maxWidth: 360,
-    maxHeight: '80%',
+    maxHeight: '92%',
     backgroundColor: colors.card,
     borderRadius: 16,
     borderWidth: 1,
@@ -121,6 +125,13 @@ const styles = StyleSheet.create({
     fontFamily: fonts.headline,
     fontSize: 20,
     letterSpacing: 0.5,
+  },
+  list: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  listContent: {
+    gap: 16,
   },
   classRow: {
     borderTopWidth: 1,
