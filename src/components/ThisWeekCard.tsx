@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from './AppPressable';
@@ -74,14 +74,12 @@ function WeekRow({
   row,
   highlighted,
   rowRef,
-  onOpenDay,
-  onOpenLockedPopup,
+  onPress,
 }: {
   row: RowDescriptor;
   highlighted: boolean;
   rowRef: (node: View | null) => void;
-  onOpenDay: (key: WeekdayKey) => void;
-  onOpenLockedPopup: (line: string, body: string) => void;
+  onPress: () => void;
 }) {
   const isDesktop = useIsDesktop();
   const hasContent = !!row.name;
@@ -113,7 +111,7 @@ function WeekRow({
     <AppPressable
       ref={rowRef}
       style={[styles.row, highlighted && styles.rowToday]}
-      onPress={() => (row.locked ? onOpenLockedPopup(row.lockedLine, row.lockedBody) : onOpenDay(row.key))}
+      onPress={onPress}
       testID={`this-week-row-${row.key}`}
     >
       <View style={styles.rowLeft}>
@@ -151,7 +149,13 @@ type Props = {
   onOpenDay: (key: WeekdayKey) => void;
 };
 
-export function ThisWeekCard({ highlightedKey, onOpenDay }: Props) {
+// Lets the calendar above the card do exactly what tapping a row does.
+export type ThisWeekCardHandle = { pressRow: (key: WeekdayKey) => void };
+
+export const ThisWeekCard = React.forwardRef<ThisWeekCardHandle, Props>(function ThisWeekCard(
+  { highlightedKey, onOpenDay },
+  ref
+) {
   const { wodAccessLevel, cowsAccess } = useMembership();
   const { isCompleted } = useWorkoutLog();
   const { currentWeek: scheduledCurrentWeek } = useScheduledContent();
@@ -244,6 +248,17 @@ export function ThisWeekCard({ highlightedKey, onOpenDay }: Props) {
     },
   ];
 
+  const pressRow = (row: RowDescriptor) => {
+    if (row.locked) setLockedPopup({ line: row.lockedLine, body: row.lockedBody });
+    else onOpenDay(row.key);
+  };
+  useImperativeHandle(ref, () => ({
+    pressRow: (key) => {
+      const row = rows.find((r) => r.key === key);
+      if (row?.name) pressRow(row);
+    },
+  }));
+
   // Today's own key, used whenever the caller hasn't told us to highlight
   // anything more specific yet (the very first render, before the date
   // strip above has ever been touched).
@@ -276,8 +291,7 @@ export function ThisWeekCard({ highlightedKey, onOpenDay }: Props) {
             rowRef={(node) => {
               rowRefs.current[row.key] = node;
             }}
-            onOpenDay={onOpenDay}
-            onOpenLockedPopup={(line, body) => setLockedPopup({ line, body })}
+            onPress={() => pressRow(row)}
           />
           {index < rows.length - 1 && <View style={styles.rowDivider} />}
         </React.Fragment>
@@ -290,7 +304,7 @@ export function ThisWeekCard({ highlightedKey, onOpenDay }: Props) {
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

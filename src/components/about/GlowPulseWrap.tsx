@@ -48,7 +48,7 @@ const GLOW_STYLE =
         shadowRadius: 12,
       } as object);
 
-// Round 49: the one glowing element on the whole About page (START FREE
+// Round 49: the one glowing element on the whole About page (START TRAINING
 // ONLINE). Wraps the real button rather than animating the button's own
 // style directly, so the button keeps its own press-state styling
 // completely untouched.

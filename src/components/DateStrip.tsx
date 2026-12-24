@@ -23,6 +23,9 @@ type Props = {
   // caller that isn't a Mon-Sun week (the booking strip), where it's
   // simply never true.
   isCowDayAt?: (index: number) => boolean;
+  // Days this returns false for do nothing on a tap and are drawn faded,
+  // with no lock or COW on them. Omitted means every day can be tapped.
+  isTappableAt?: (index: number) => boolean;
   // Fixed-width, horizontally scrollable cells for a rolling multi-week range
   // (the booking strip) instead of the default 7-cell Mon-Sun row that fills
   // the screen width edge to edge.
@@ -39,6 +42,7 @@ export function DateStrip({
   isUnlocked,
   isCompleted,
   isCowDayAt,
+  isTappableAt,
   scrollable = false,
   leading,
 }: Props) {
@@ -57,8 +61,9 @@ export function DateStrip({
 
   const cells = week.map((day, index) => {
     const selected = index === selectedIndex;
-    const cowDay = isCowDayAt?.(index) ?? false;
-    const hasContent = dayHasContent(day) || cowDay;
+    const tappable = isTappableAt?.(index) ?? true;
+    const cowDay = tappable && (isCowDayAt?.(index) ?? false);
+    const hasContent = tappable && (dayHasContent(day) || cowDay);
     const locked = hasContent && !cowDay && !isUnlocked(index);
     const completed = hasContent && !cowDay && isCompleted(index);
 
@@ -66,6 +71,7 @@ export function DateStrip({
       <Pressable
         key={index}
         onPress={() => onSelect(index)}
+        disabled={!tappable}
         testID={`date-strip-cell-${index}`}
         style={[
           styles.cell,
@@ -73,6 +79,7 @@ export function DateStrip({
           day.isToday && !selected && styles.cellToday,
           selected && styles.cellSelected,
           !hasContent && styles.cellRest,
+          !tappable && !selected && styles.cellInert,
         ]}
       >
         <Text style={[styles.dayLabel, selected && styles.textSelected, !hasContent && !selected && styles.textDim]}>
@@ -97,7 +104,7 @@ export function DateStrip({
           // every chip in the row, Wednesday's COW chip included, the
           // identical height with no gap left where the counter used to be.
           <Text style={[styles.fractionLabel, selected && styles.textSelected, !hasContent && !selected && styles.textDim]}>
-            {!hasContent ? 'REST' : ''}
+            {!hasContent && tappable ? 'REST' : ''}
           </Text>
         )}
       </Pressable>
@@ -185,6 +192,9 @@ const styles = StyleSheet.create({
   },
   cellRest: {
     opacity: 0.7,
+  },
+  cellInert: {
+    opacity: 0.4,
   },
   dayLabel: {
     color: colors.textMuted,

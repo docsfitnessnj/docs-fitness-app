@@ -17,12 +17,13 @@ import { StatusBanner } from '../components/StatusBanner';
 import { StoryRow } from '../components/StoryRow';
 import { DateStrip } from '../components/DateStrip';
 import { DayPanel } from '../components/DayPanel';
-import { ThisWeekCard } from '../components/ThisWeekCard';
+import { ThisWeekCard, ThisWeekCardHandle } from '../components/ThisWeekCard';
 import { WeekDayDetail } from '../components/WeekDayDetail';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { Post, REACTION_EMOJIS, useCommunity, useCommunityActions } from '../context/CommunityContext';
 import { afterPaint, useRowsToDraw, useStable } from '../lib/afterPaint';
 import { useAuth } from '../context/AuthContext';
+import { useCurrentChallenge } from '../context/ChallengeContext';
 import { useMembership } from '../context/MembershipContext';
 import { prefetchGroupChat } from '../lib/groupChatCache';
 import { useHomeScreenGuideBlockingTour } from '../lib/homeScreenGuideGate';
@@ -41,6 +42,7 @@ import {
   WeekdayKey,
   WEEKDAY_KEYS,
 } from '../data/content';
+import { rowsForDateWithPilates } from '../data/schedule';
 import { showAlert } from '../lib/alert';
 import { useClassBooking } from '../lib/useClassBooking';
 import { openMemberships } from '../lib/membershipsModal';
@@ -616,44 +618,6 @@ export default function CommunityScreen() {
   const isUnlocked = (index: number) => isDayWodUnlocked(days[index], wodAccessLevel);
   const { currentWeek: scheduledCurrentWeek, refetch: refetchScheduledContent } = useScheduledContent();
 
-  // CHECKPOINT 6 TUNE UP 2, item 2: the date strip only ever moves which
-  // day is highlighted in THIS WEEK list below it -- it never opens
-  // anything by itself, Wednesday/COW included (replacing CHECKPOINT 6
-  // item 4's own navigate-away-to-DocsCows behavior entirely). Opening a
-  // day is exclusively a THIS WEEK list row tap, handled below.
-  //
-  // CHECKPOINT 6 TUNE UP 3, item 1: that's still true while NOTHING is
-  // open -- but once a workout or the COW IS open (communityOpenDay
-  // non-null), the date strip instead swaps the open detail to match,
-  // staying on the workout screen rather than getting stuck on whichever
-  // day was opened first. `communityOpenDay`/`monday`/`closeCommunityDay`
-  // are all declared further down this component, but that's fine here:
-  // this closure is only ever invoked later, in response to a real tap,
-  // by which point this render's full body (and every one of those
-  // bindings) has already run.
-  //
-  // weekdayKeyForDate returns null for Saturday, Sunday, or any date
-  // outside THIS WEEK's own Mon-Fri span (e.g. a booking-strip date from
-  // a different week) -- none of those have a THIS WEEK row to swap to,
-  // so item 4 applies: close back to the list, which (via the existing,
-  // untouched highlightedKey computation below, now driven by the
-  // setSelectedIndex call right above) highlights exactly the same way a
-  // tap on the list view already would.
-  //
-  // Swapping to a REAL weekday key never skips the access check (item 5)
-  // -- WeekDayDetail's own wodUnlocked prop (recomputed fresh for
-  // whichever index is now open) and DocsCowsContent's own internal
-  // cowsAccess gate are exactly "the existing gate," reused unmodified;
-  // a locked day simply renders its own LockedDayCard in place instead of
-  // the real workout, never a bypass.
-  const handleSelectDay = (index: number) => {
-    setSelectedIndex(index);
-    if (!communityOpenDay) return;
-    const key = weekdayKeyForDate(days[index]?.date ?? new Date(0), monday);
-    if (key) openCommunityDay(key);
-    else closeCommunityDay();
-  };
-
   // THIS WEEK's own list always shows the current released week's real
   // Monday-through-Friday (plus Wednesday/COW), never the rolling 21-day
   // booking strip `days` itself is built from -- so a dedicated Mon-Fri
@@ -676,6 +640,33 @@ export default function CommunityScreen() {
   // when this is undefined.
   const highlightedKey = weekdayKeyForDate(days[selectedIndex]?.date ?? new Date(0), monday) ?? undefined;
 
+  // The days the calendar can do something for: a day of the released week
+  // with a workout (or the COW) on it, the same days YOUR WORKOUTS lists,
+  // and for a member who books in person, any day with classes on it.
+  const currentChallenge = useCurrentChallenge();
+  const workoutKeyAt = (index: number): WeekdayKey | null => {
+    const key = weekdayKeyForDate(days[index].date, monday);
+    return key === 'wed' && !currentChallenge.sourceId ? null : key;
+  };
+  const isTappable = (index: number) =>
+    !!workoutKeyAt(index) || (showClassCard && rowsForDateWithPilates(days[index].date).length > 0);
+
+  // Tapping a day opens its workout, exactly as tapping its row does. A
+  // locked member who books classes gets that day's classes and no popup,
+  // since the calendar is how they pick a day to sign up for.
+  const weekCard = useRef<ThisWeekCardHandle>(null);
+  const handleSelectDay = (index: number) => {
+    const key = workoutKeyAt(index);
+    const locked = !isUnlocked(index);
+    if (key && !(locked && showClassCard)) {
+      if (weekCard.current) weekCard.current.pressRow(key);
+      else handleOpenDay(key);
+      return;
+    }
+    setSelectedIndex(index);
+    closeCommunityDay();
+  };
+
   const communityOpenDay = useCommunityOpenDay();
   const openIndex = communityOpenDay ? WEEKDAY_KEYS.indexOf(communityOpenDay) : -1;
   const openWeekDay = openIndex >= 0 ? thisWeek[openIndex] : null;
@@ -686,6 +677,25 @@ export default function CommunityScreen() {
     if (index >= 0) setSelectedIndex(index);
     openCommunityDay(key);
   };
+
+  const weekSection = (
+    <React.Fragment key="week">
+      {openWeekDay ? (
+        <WeekDayDetail day={openWeekDay} wodUnlocked={isDayWodUnlocked(openWeekDay, wodAccessLevel)} />
+      ) : (
+        showThisWeekCard && <ThisWeekCard ref={weekCard} highlightedKey={highlightedKey} onOpenDay={handleOpenDay} />
+      )}
+    </React.Fragment>
+  );
+  const dayPanel = (
+    <DayPanel
+      key="day"
+      day={days[selectedIndex]}
+      wodUnlocked={isUnlocked(selectedIndex)}
+      showClassCard={showClassCard}
+      hideWodBar={hideWodBar || !!openWeekDay}
+    />
+  );
 
   // Round 69: THE WAVE FILLS THE BELL -- "a real refetch of what the
   // Community screen already shows, through the contexts' existing
@@ -718,6 +728,7 @@ export default function CommunityScreen() {
         isUnlocked={isUnlocked}
         isCompleted={() => false}
         isCowDayAt={(index) => isCowDayFor(days[index], scheduledCurrentWeek)}
+        isTappableAt={isTappable}
         scrollable
         leading={activeStories.length > 0 || isAdmin ? <StoryRow compact isAdmin={isAdmin} /> : undefined}
       />
@@ -729,31 +740,9 @@ export default function CommunityScreen() {
         // to show that might have to be swapped out a moment later.
         <View testID="community-day-panel-loading" />
       ) : (
-        <>
-          {/*
-            CHECKPOINT 6 TUNE UP 2: THIS WEEK's own list only ever
-            highlights a row -- opening one (a WOD day or
-            Wednesday/COW alike) swaps the list for the real content
-            right here, in place, via WeekDayDetail (see
-            WeekDayDetail.tsx) -- never a tab jump. DayPanel itself is
-            completely untouched below -- it still renders
-            unconditionally for the in-person booking area's own sake
-            (item 2a: "the booking area moves to that day, as it does
-            now"), independent of whatever THIS WEEK is doing.
-          */}
-          {showThisWeekCard &&
-            (openWeekDay ? (
-              <WeekDayDetail day={openWeekDay} wodUnlocked={isDayWodUnlocked(openWeekDay, wodAccessLevel)} />
-            ) : (
-              <ThisWeekCard highlightedKey={highlightedKey} onOpenDay={handleOpenDay} />
-            ))}
-          <DayPanel
-            day={days[selectedIndex]}
-            wodUnlocked={isUnlocked(selectedIndex)}
-            showClassCard={showClassCard}
-            hideWodBar={hideWodBar}
-          />
-        </>
+        // An opened day keeps its classes on top, so booking is never
+        // left underneath a long workout.
+        openWeekDay && showClassCard ? [dayPanel, weekSection] : [weekSection, dayPanel]
       )}
 
       {communityAccess === 'none' ? (

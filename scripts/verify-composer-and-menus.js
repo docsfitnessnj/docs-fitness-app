@@ -102,7 +102,7 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
       return json(route, [{
         id, display_name: NAMES[id] || 'Test Member', instagram_handle: '', favorite_quote: '', avatar_url: null,
         how_train: 'boathouse', is_admin: id === DOC, show_tomorrows_workout: true,
-        tour_completed_at: ago(43200), group_chat_muted: false,
+        tour_completed_at: ago(43200), group_chat_muted: false, ...db.profile,
       }]);
     }
     if (table === 'badge_grants') {
@@ -111,8 +111,9 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
     }
     if (table === 'stories_feed') return json(route, db.stories_feed || []);
     if (table === 'subscriptions') {
-      return json(route, [{ user_id: userId, plan: 'in_person_monthly', status: 'active', current_period_end: ago(-30000), trial_end: null, cancel_at_period_end: false }]);
+      return json(route, [{ user_id: userId, plan: 'in_person_monthly', status: 'active', current_period_end: ago(-30000), trial_end: null, cancel_at_period_end: false, ...db.subscription }]);
     }
+    if (table === 'scheduled_weeks') return json(route, db.scheduled_weeks || []);
     if (table === 'doc_thread_summaries') {
       const last = db.doc_messages[db.doc_messages.length - 1];
       return json(route, last ? [{
@@ -259,7 +260,7 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
       window.matchMedia = (q) => (q.includes('display-mode: standalone') ? { matches: true, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : real(q));
     });
   }
-  await page.addInitScript(({ ref, u }) => {
+  if (userId) await page.addInitScript(({ ref, u }) => {
     localStorage.setItem(`sb-${ref}-auth-token`, JSON.stringify({
       access_token: 't', token_type: 'bearer', expires_in: 3600,
       // Long, so a check can move the clock forward and stay signed in.
@@ -268,7 +269,7 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
   }, { ref: PROJECT_REF, u: user });
   if (beforeLoad) await beforeLoad(page, json);
   await page.goto(`${base}/`, { waitUntil: 'networkidle' });
-  await page.getByTestId('open-sidebar').waitFor({ timeout: 15000 });
+  await page.getByTestId(userId ? 'open-sidebar' : 'about-start-free').waitFor({ timeout: 15000 });
   await page.waitForTimeout(700);
   const alert = page.getByTestId('alert-backdrop');
   if (await alert.isVisible()) await alert.click({ position: { x: 5, y: 5 } });
@@ -538,7 +539,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(week|again|search)/.test(name) ? 'tuneup18' : 'tuneup14');
+const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^(calendar|tour|dots)/.test(name) ? 'uxround1' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -558,6 +559,17 @@ const deckRow = (id, card_id, day, over = {}) => {
   const { day_key, workout_title, date_label, workout_timestamp, ...row } = wodRow(id, '', day, over);
   return { ...row, card_id };
 };
+// A released week with four workouts and a COW, as Doc loads them.
+const scheduledWeek = () => ({
+  id: 'w1', week_start_date: '2026-12-28', release_at: weekday(0, -1).toISOString(), released_at: weekday(0, -1).toISOString(),
+  scheduled_wods: [['mon', 'Kettlebell Strength'], ['tue', 'Swing Ladder'], ['thu', 'Full Body Basics'], ['fri', 'Friday Finisher']].map(([day_of_week, name]) => ({
+    id: day_of_week, day_of_week, name, format: '30 Minute AMQRAP', format_description: 'As Many Quality Rounds As Possible',
+    movements: ['5 Goblet Squats', '15 Swings', '10 Push-Ups'], video_url: '', notes: '', numbered_list: null,
+  })),
+  scheduled_cows: { id: 'c1', name: 'Opening Bell', video_url: '', scoring_type: 'rounds_reps', kettlebells: '24kg', the_work: '20 Swings', the_catch: 'Count every round.', finish_note: '' },
+});
+const ONLINE = { profile: { how_train: 'online' }, subscription: { plan: 'monthly' } };
+const LOCKED = { profile: { how_train: 'online' }, subscription: { plan: 'monthly', status: 'canceled' } };
 const startClock = (at) => (page) => page.clock.install({ time: new Date(at) });
 const menuNumber = async (page) => {
   await page.getByTestId('open-sidebar').click();
@@ -1406,6 +1418,150 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         fullEarns: /5 of 5/.test(c) && full.badge_grants.some((g) => g.badge_id === 'on_fire'),
         _: { a, b, c },
       };
+    });
+
+    // The clock starts on Monday, so cell 1 is Tuesday, 2 the COW, 5 and 6
+    // the weekend, 7 next Monday.
+    const openCalendar = async (open, over) => {
+      const page = await open(Object.assign(createBackend(), { scheduled_weeks: [scheduledWeek()] }, over), MEMBER, viewport, startClock(TEST_MONDAY));
+      const cell = (i) => page.getByTestId(`date-strip-cell-${i}`).filter({ visible: true }).first();
+      const wod = page.getByTestId('week-day-detail-wod-title');
+      const back = page.getByTestId('docs-cows-back');
+      const inert = async (i) => {
+        await cell(i).scrollIntoViewIfNeeded();
+        const before = await page.locator('#root').innerText();
+        const looks = await cell(i).evaluate((n) => n.getAttribute('aria-disabled') === 'true' && getComputedStyle(n).opacity === '0.4');
+        await cell(i).click({ force: true });
+        await page.waitForTimeout(300);
+        return looks && (await page.locator('#root').innerText()) === before;
+      };
+      return { page, cell, wod, back, inert };
+    };
+
+    check(`calendar-online-${size}`, 'on Community a day with a workout opens it, the COW day opens the COW, BACK returns, and other days do nothing and look faded', async (open) => {
+      const { page, cell, wod, back, inert } = await openCalendar(open, ONLINE);
+      const quiet = (await inert(5)) && (await inert(6)) && (await inert(7));
+      await cell(0).scrollIntoViewIfNeeded();
+      await shot(page, `calendar-online-${size}`);
+      await cell(1).click();
+      await wod.waitFor();
+      await page.waitForTimeout(400);
+      await shot(page, `calendar-online-workout-${size}`);
+      const opened = (await wod.innerText()) === 'Swing Ladder' && (await page.getByTestId('complete-circle').isVisible());
+      await cell(2).click();
+      const hero = page.getByTestId('community-scroll').getByTestId('cow-hero');
+      await hero.waitFor();
+      await page.waitForTimeout(400);
+      await shot(page, `calendar-online-cow-${size}`);
+      const cow = (await hero.innerText()).toUpperCase().includes('OPENING BELL') && (await wod.count()) === 0;
+      await back.click();
+      await page.getByTestId('community-scroll').getByTestId('this-week-card').waitFor();
+      const returned = (await back.count()) === 0 && (await page.getByTestId('community-scroll').getByTestId('composer-bar').count()) === 1;
+      return { quiet, opened, cow, returned };
+    });
+
+    check(`calendar-in-person-${size}`, 'a member who books classes sees that day\'s classes and its workout, can still pick a Saturday or next week, and Sunday does nothing', async (open) => {
+      const { page, cell, wod, back, inert } = await openCalendar(open, {});
+      const sunday = await inert(6);
+      await cell(0).scrollIntoViewIfNeeded();
+      await cell(1).click();
+      await wod.waitFor();
+      await page.waitForTimeout(400);
+      await shot(page, `calendar-in-person-workout-${size}`);
+      const opened = (await wod.innerText()) === 'Swing Ladder';
+      await back.click();
+      await page.waitForTimeout(300);
+      const returned = (await wod.count()) === 0 && (await page.getByTestId('wod-bar-toggle').isVisible());
+      await cell(5).click();
+      await page.waitForTimeout(300);
+      const saturday = await cell(5).evaluate((n) => getComputedStyle(n).backgroundColor === 'rgb(7, 102, 82)') && (await back.count()) === 0;
+      return { sunday, opened, returned, saturday };
+    });
+
+    check(`calendar-locked-${size}`, 'a member without the workouts gets the same join card a tap on the row gives, never the workout', async (open) => {
+      const { page, cell, wod } = await openCalendar(open, LOCKED);
+      await cell(1).click();
+      await page.waitForTimeout(400);
+      await shot(page, `calendar-locked-${size}`);
+      const text = await page.locator('body').innerText();
+      return { joinCard: text.includes('TUESDAY · Swing Ladder'), noWorkout: (await wod.count()) === 0 };
+    });
+
+    for (const [kind, over, titles, pictures] of [
+      ['online', ONLINE, ["DOC'S DAILY STORY", 'YOUR WEEK LIVES HERE', 'LOG IT. POST IT.', 'YOUR FOUR TABS', 'THE FOUR ROOMS'], [null, 'week-workout', 'log-and-post', null, null]],
+      ['in-person', { profile: {} }, ["DOC'S DAILY STORY", 'YOUR WEEK LIVES HERE', 'LOG IT. POST IT.', 'YOUR FOUR TABS', 'THE FOUR ROOMS'], [null, 'week-class', 'log-and-post', null, null]],
+      ['locked', LOCKED, ['YOUR WEEK LIVES HERE', "DOC'S WODS", 'YOUR FOUR TABS', 'LOG IT. POST IT.'], ['week-workout', 'your-workouts', null, 'log-and-post']],
+    ]) {
+      check(`tour-${kind}-${size}`, 'every stop shows its own picture, the tab stop rings the whole tab bar, and no card covers its ring or leaves the screen', async (open) => {
+        const db = Object.assign(createBackend(), { scheduled_weeks: [scheduledWeek()], stories_feed: [{ id: 's1', media_url: 'https://x.supabase.co/storage/v1/object/public/a.jpg', media_type: 'photo', created_at: TEST_MONDAY, created_by: DOC }] }, over, { profile: { ...over.profile, tour_completed_at: null } });
+        const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+        const card = page.getByTestId('tour-card');
+        const seen = [];
+        let clear = true;
+        let ringsBar = false;
+        for (let i = 0; i < titles.length; i++) {
+          await card.waitFor();
+          await page.waitForTimeout(900);
+          const [c, ring] = [await card.boundingBox(), await page.getByTestId('tour-spotlight').boundingBox()];
+          const text = await card.innerText();
+          const src = (await page.getByTestId('tour-picture').count()) ? await page.getByTestId('tour-picture').locator('img').getAttribute('src') : null;
+          const drawn = !src || (await page.getByTestId('tour-picture').locator('img').evaluate((n) => n.naturalWidth === 900));
+          seen.push([titles.find((t) => text.includes(t)), text.includes(`${i + 1} OF ${titles.length}`), src && drawn ? src.match(/tour\/([a-z-]+)/)[1] : null]);
+          clear = clear && c.y >= 0 && c.y + c.height <= viewport.height && (c.y >= ring.y + ring.height || c.y + c.height <= ring.y);
+          if (titles[i] === 'YOUR FOUR TABS') {
+            const tabs = await page.getByRole('tab').evaluateAll((all) => all.map((n) => n.getBoundingClientRect()).map((r) => [r.left, r.top, r.right, r.bottom]));
+            ringsBar = tabs.length === 4 && tabs.every(([l, t, r, b]) => l >= ring.x && r <= ring.x + ring.width && t >= ring.y && b <= ring.y + ring.height);
+          }
+          await shot(page, `tour-${kind}-${i + 1}-${size}`);
+          await page.getByTestId('tour-next').click();
+        }
+        await page.waitForTimeout(600);
+        return {
+          order: seen.map((s) => s[0]).join() === titles.join() && seen.every((s) => s[1]),
+          pictures: JSON.stringify(seen.map((s) => s[2])) === JSON.stringify(pictures),
+          clear, ringsBar, ended: (await card.count()) === 0, _: { seen },
+        };
+      });
+    }
+
+    check(`dots-${size}`, 'the landing page dot always matches the testimonial on screen, for a swipe and for a tap', async (open) => {
+      const page = await open(createBackend(), null, viewport);
+      const dots = page.getByTestId('about-testimonial-dots');
+      await dots.scrollIntoViewIfNeeded();
+      const state = () => page.evaluate(() => {
+        const mid = innerWidth / 2;
+        const all = [0, 1, 2, 3, 4, 5];
+        const on = (id) => document.querySelector(`[data-testid="about-testimonial-${id}"]`);
+        const shown = all.filter((i) => { const r = on(i).getBoundingClientRect(); return r.left < mid && r.right > mid; });
+        const lit = all.filter((i) => getComputedStyle(on(`dot-${i}`)).backgroundColor === 'rgb(255, 213, 32)');
+        return { shown: shown.join(), lit: lit.join() };
+      });
+      const first = await state();
+      const seen = [];
+      // A finger drag cannot be scripted in WebKit, so this moves the row the way one does.
+      for (const i of [1, 2, 3, 4, 5, 3]) {
+        await page.evaluate((n) => { const el = document.querySelector('[data-testid="about-testimonial-0"]'); let p = el.parentElement; while (!/auto|scroll/.test(getComputedStyle(p).overflowX)) p = p.parentElement; p.scrollLeft = n * el.offsetWidth; }, i);
+        let s;
+        for (let n = 0; n < 10; n++) {
+          await page.waitForTimeout(100);
+          s = await state();
+          if (s.shown === String(i) && s.lit === s.shown) break;
+        }
+        seen.push(s);
+      }
+      await shot(page, `dots-swiped-${size}`);
+      const swipe = seen.every((s, k) => s.shown === s.lit && s.lit === String([1, 2, 3, 4, 5, 3][k]));
+      const taps = [];
+      for (const i of [5, 0, 2]) {
+        await page.getByTestId(`about-testimonial-dot-${i}`).click();
+        await page.waitForTimeout(1200);
+        const s = await state();
+        taps.push(s.shown === s.lit && s.lit === String(i));
+      }
+      const button = await page.getByTestId('about-start-free').innerText();
+      await page.getByTestId('about-start-free').scrollIntoViewIfNeeded();
+      await shot(page, `dots-buttons-${size}`);
+      return { startsRight: first.shown === '0' && first.lit === '0', swipe, taps: taps.every(Boolean), button: button === 'START TRAINING ONLINE', _: { seen, taps } };
     });
 
     check(`again-deck-${size}`, 'a done card says COMPLETED, tapping it deletes nothing, and DO THIS ONE AGAIN adds a second attempt', async (open) => {

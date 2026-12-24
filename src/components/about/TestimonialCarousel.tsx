@@ -47,29 +47,20 @@ type Props = {
   isDesktop?: boolean;
 };
 
-// FROM THE CREW -- a real horizontal-paging ScrollView (RN's own
-// `pagingEnabled`, the standard cross-platform carousel technique, works on
-// web exactly the same as native: the browser's own touch/trackpad/mouse
-// horizontal scroll drives it directly, no PanResponder of its own). The
-// dots are ALSO independently tappable, jumping straight to that slide --
-// a second, equally real way to reach the same state a swipe reaches, not
-// a bypass of it: both paths funnel through the identical `goTo`/index
-// state, so whichever one a person (or a test) uses, the dot row and the
-// currently-visible quote always agree.
+// FROM THE CREW: one horizontal paging ScrollView. The dots only ever read
+// where it has scrolled to, so they agree with the quote on screen for a
+// swipe and for a tap on a dot alike. onMomentumScrollEnd never fires on
+// web, which is why a swipe used to leave the dots behind.
 export function TestimonialCarousel({ testimonials, width, isDesktop }: Props) {
   const scrollRef = useRef<ScrollView>(null);
   const [index, setIndex] = useState(0);
 
-  const goTo = (i: number) => {
-    const clamped = Math.max(0, Math.min(testimonials.length - 1, i));
-    setIndex(clamped);
-    scrollRef.current?.scrollTo({ x: clamped * width, animated: true });
-  };
+  const goTo = (i: number) => scrollRef.current?.scrollTo({ x: i * width, animated: true });
 
-  const onMomentumEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (width <= 0) return;
     const i = Math.round(e.nativeEvent.contentOffset.x / width);
-    goTo(i);
+    setIndex(Math.max(0, Math.min(testimonials.length - 1, i)));
   };
 
   if (width <= 0) return null;
@@ -81,7 +72,7 @@ export function TestimonialCarousel({ testimonials, width, isDesktop }: Props) {
         horizontal
         pagingEnabled
         showsHorizontalScrollIndicator={false}
-        onMomentumScrollEnd={onMomentumEnd}
+        onScroll={onScroll}
         scrollEventThrottle={16}
         style={[{ width }, webOverscrollFix]}
       >
@@ -97,12 +88,13 @@ export function TestimonialCarousel({ testimonials, width, isDesktop }: Props) {
         {testimonials.map((t, i) => (
           <Pressable
             key={t.name}
-            hitSlop={8}
             onPress={() => goTo(i)}
-            style={[styles.dot, i === index && styles.dotActive]}
-            testID={`about-testimonial-dot-${i}`}
+            style={styles.dotTarget}
+            accessibilityRole="button"
             accessibilityLabel={`Show testimonial from ${t.name}`}
-          />
+          >
+            <View style={[styles.dot, i === index && styles.dotActive]} testID={`about-testimonial-dot-${i}`} />
+          </Pressable>
         ))}
       </View>
     </View>
@@ -164,8 +156,13 @@ const styles = StyleSheet.create({
   dots: {
     flexDirection: 'row',
     justifyContent: 'center',
-    gap: 8,
-    marginTop: 18,
+    marginTop: 2,
+    marginBottom: -16,
+  },
+  // hitSlop does nothing on web, so a bare 7px dot was very hard to tap.
+  dotTarget: {
+    paddingHorizontal: 9,
+    paddingVertical: 16,
   },
   dot: {
     width: 7,
