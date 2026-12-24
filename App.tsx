@@ -1061,6 +1061,22 @@ function MainApp({
     openPushIntentDestination(intent);
   };
 
+  // The app was closed when the push was tapped. Its screen can only open
+  // once the tabs are ready AND useScreenUrlSync's own first effect above has
+  // run: that one closes every screen before restoring the address bar's, so
+  // anything opened earlier was closed again on the spot.
+  const navigationReadyRef = useRef(false);
+  const screenRestoredRef = useRef(false);
+  const openColdStartPush = () => {
+    if (!navigationReadyRef.current || !screenRestoredRef.current) return;
+    if (hasPushNotificationIntent()) handlePushNotificationIntent();
+  };
+  useEffect(() => {
+    screenRestoredRef.current = true;
+    openColdStartPush();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // The app was already open when the push was tapped. The listener is
   // handed the intent itself, and reads the latest render through a ref.
   const openPushIntentRef = useRef(openPushIntentDestination);
@@ -1091,7 +1107,8 @@ function MainApp({
     <NavigationContainer
       ref={navigationRef}
       onReady={() => {
-        if (hasPushNotificationIntent()) handlePushNotificationIntent();
+        navigationReadyRef.current = true;
+        openColdStartPush();
       }}
       onStateChange={(state) => {
         const route = state?.routes[state.index ?? 0];

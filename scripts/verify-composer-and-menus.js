@@ -356,7 +356,7 @@ async function pickJordanSmith(page, inputId, onOpen) {
 
 const isFocused = (page, id) => page.evaluate((i) => document.activeElement?.id === i, id);
 
-// One tap sends, the keyboard stays up, and the box returns to one line.
+// One tap sends, the keyboard closes, and the box returns to one line.
 async function sendAndReset(page, inputId, sendTestId) {
   await page.getByTestId(sendTestId).click();
   await page.waitForTimeout(500);
@@ -364,7 +364,43 @@ async function sendAndReset(page, inputId, sendTestId) {
     const el = document.getElementById(i);
     return { value: el.value, height: el.getBoundingClientRect().height };
   }, inputId);
-  return { sentInOneTap: box.value === '', backToOneLine: box.height < 30, keyboardStaysUp: await isFocused(page, inputId) };
+  return { sentInOneTap: box.value === '', backToOneLine: box.height < 30, keyboardCloses: !(await isFocused(page, inputId)) };
+}
+
+// A conversation is full screen when the tabs are gone and the message box
+// sits on the bottom edge with nothing under it.
+const fullScreen = (page) => page.evaluate(() => {
+  const box = document.getElementById('doc-thread-composer-keyboard-rise') || document.getElementById('group-chat-composer-keyboard-rise');
+  const tabs = document.querySelector('[role="tablist"]').getBoundingClientRect();
+  const { bottom, left, right } = box.getBoundingClientRect();
+  const onTop = box.contains(document.elementFromPoint((left + right) / 2, bottom - 4));
+  return { tabs: tabs.height, bottom: Math.round(bottom), window: window.innerHeight, onTop, ok: tabs.height === 0 && Math.abs(bottom - window.innerHeight) <= 1 && onTop };
+});
+
+// What public/sw.js posts to an app that is already open when a push is tapped.
+async function tapPush(page, base, query) {
+  await page.evaluate((url) => {
+    navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'docsfitness-notification-click', url } }));
+  }, `${base}/?${query}`);
+  await page.waitForTimeout(700);
+}
+
+// A real finger drag down the list, reporting how far it moved.
+async function dragList(page, testId) {
+  const list = page.getByTestId(testId);
+  const box = await list.boundingBox();
+  const top = () => list.evaluate((el) => el.scrollTop);
+  const before = await top();
+  const cdp = await page.context().newCDPSession(page);
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height * 0.3;
+  const touch = (type, dy) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + dy }] });
+  await touch('touchStart', 0);
+  for (let i = 1; i <= 10; i++) await touch('touchMove', i * 20);
+  await page.waitForTimeout(150);
+  const during = await top();
+  await touch('touchEnd');
+  return { before, during, moved: Math.abs(during - before), room: await list.evaluate((el) => el.scrollHeight - el.clientHeight) };
 }
 
 // Opens LOG RESULTS on a plain weekday workout.
@@ -444,9 +480,8 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const own = await menuLabels(member, 'message-menu-d1');
       await shot(member, `message-doc-menu-own-${size}`);
       await tapMenu(member, 'Cancel');
-      const docs = await menuLabels(member, 'message-menu-d2');
-      await shot(member, `message-doc-menu-docs-message-${size}`);
-      await tapMenu(member, 'Cancel');
+      const docsDots = await member.getByTestId('message-menu-d2').count();
+      await shot(member, `message-doc-no-dots-on-docs-message-${size}`);
       const holdOpens = await longPressOpensMenu(member, member.getByTestId('message-bubble-d1'));
       await member.waitForTimeout(200);
       const time = /^\S.*\d.*(AM|PM)$/;
@@ -475,16 +510,16 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await memberAgain.getByTestId(`message-reaction-d2-${HEART}`).click();
       await memberAgain.waitForTimeout(400);
       return {
-        ownMenu: own.join() === 'Edit,Copy,Unsend,Cancel',
-        docsMessageMenu: docs.join() === 'Copy,Cancel',
-        docOnMembersMenu: docOnMembers.join() === 'Copy,Unsend,Cancel',
+        ownMenu: own.join() === 'Edit,Unsend,Cancel',
+        noDotsOnDocsMessage: docsDots === 0,
+        docOnMembersMenu: docOnMembers.join() === 'Unsend,Cancel',
         holdDoesNothing: !holdOpens,
         timesShown: memberTimes.every((t) => time.test(t)) && time.test(docTimes),
         memberSeesOwnReaction: memberSeesOwn.includes('1'),
         docSeesMembersReaction: docSees.includes('1'),
         memberSeesDocsReaction: memberSeesDocs.includes('1'),
         secondTapRemoves: !db.doc_message_cheers.some((c) => c.message_id === 'd2'),
-        _: { own, docs, docOnMembers, memberTimes, cheers: db.doc_message_cheers },
+        _: { own, docOnMembers, memberTimes, cheers: db.doc_message_cheers },
       };
     });
 
@@ -496,8 +531,8 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const own = await menuLabels(member, 'group-chat-message-menu-g1');
       await shot(member, `group-chat-menu-own-${size}`);
       await tapMenu(member, 'Cancel');
-      const theirs = await menuLabels(member, 'group-chat-message-menu-g2');
-      await tapMenu(member, 'Cancel');
+      const theirDots = await member.getByTestId('group-chat-message-menu-g2').count();
+      await shot(member, `group-chat-no-dots-on-theirs-${size}`);
       const holdOpens = await longPressOpensMenu(member, member.getByTestId('group-chat-message-g1'));
       const doc = await open(db, DOC, viewport);
       await openScreen(doc, 'chat');
@@ -506,12 +541,12 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await tapMenu(doc, 'Unsend');
       await doc.waitForTimeout(400);
       return {
-        ownMenu: own.join() === 'Edit,Copy,Unsend,Cancel',
-        theirsMenu: theirs.join() === 'Copy,Cancel',
-        docMenu: docOnMembers.join() === 'Copy,Unsend,Cancel',
+        ownMenu: own.join() === 'Edit,Unsend,Cancel',
+        noDotsOnTheirs: theirDots === 0,
+        docMenu: docOnMembers.join() === 'Unsend,Cancel',
         docUnsends: db.group_chat_messages[0].deleted === true,
         holdDoesNothing: !holdOpens,
-        _: { own, theirs, docOnMembers },
+        _: { own, docOnMembers },
       };
     });
 
@@ -599,16 +634,82 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const doc = await open(db, DOC, viewport);
       const docGot = await tapNotification(doc);
       const docThread = await doc.getByText('Hi Doc', { exact: true }).last().isVisible() && await doc.getByTestId('docs-inbox-thread-back').isVisible();
+      const docScreen = await fullScreen(doc);
+      await shot(doc, `notification-docs-inbox-conversation-${size}`);
       await send(doc, 'Hi back');
+      await doc.getByTestId('docs-inbox-thread-back').click();
+      const backToInbox = await doc.getByTestId('close-docs-inbox').isVisible() && await doc.getByTestId(`docs-inbox-thread-${MEMBER}`).isVisible();
       const memberAgain = await open(db, MEMBER, viewport);
       const memberGot = await tapNotification(memberAgain);
       return {
         docNotified: docGot.count === 1 && docGot.texts.includes('Test Member sent you a message.'),
         docLandsInThread: docThread,
+        docFullScreen: docScreen.ok,
+        backGoesToInbox: backToInbox,
         memberNotified: memberGot.count === 1 && memberGot.texts.includes('New Message from Doc'),
         memberLandsInThread: await memberAgain.getByText('Hi back', { exact: true }).last().isVisible(),
-        _: { docGot, memberGot },
+        memberFullScreen: (await fullScreen(memberAgain)).ok,
+        _: { docGot, memberGot, docScreen, shot: await shot(memberAgain, `notification-message-doc-${size}`) && true },
       };
+    });
+
+    check(`landing-pushes-${size}`, 'a tapped push opens the same full screen conversation, whether the app was closed or already open on something else', async (open) => {
+      const db = createBackend();
+      db.doc_messages = [docMessage('d1', MEMBER, 'Hi Doc', 9)];
+      db.group_chat_messages = [chatMessage('g1', OTHER, 'Hello all', 9)];
+      const doc = await open(db, DOC, viewport);
+      const inThread = async () => (await doc.getByTestId('docs-inbox-thread-back').isVisible()) && (await fullScreen(doc)).ok;
+      const query = `notif=message&id=${MEMBER}`;
+      await openScreen(doc, 'inbox');
+      const fromMenu = await fullScreen(doc);
+      await doc.goto(`${base}/?${query}`, { waitUntil: 'networkidle' });
+      await doc.getByTestId('docs-inbox-thread-back').waitFor({ timeout: 8000 });
+      await doc.waitForTimeout(500);
+      const cold = await inThread();
+      const fromPush = await fullScreen(doc);
+      await doc.getByTestId('docs-inbox-thread-back').click();
+      await tapPush(doc, base, query);
+      const againFromList = await inThread();
+      await tapPush(doc, base, 'notif=groupchat');
+      const groupChat = await fullScreen(doc);
+      await tapPush(doc, base, query);
+      const overGroupChat = await inThread();
+      await doc.getByTestId('docs-inbox-thread-back').click();
+      await doc.getByTestId('close-docs-inbox').click();
+      const tabsReturn = await doc.getByRole('tab', { name: /COMMUNITY/ }).isVisible();
+      const member = await open(db, MEMBER, viewport);
+      await member.getByTestId('open-sidebar').click();
+      await tapPush(member, base, 'notif=message');
+      const memberScreen = await fullScreen(member);
+      await member.getByTestId('close-messages').click();
+      return {
+        cold, againFromList, overGroupChat, tabsReturn,
+        sameAsFromMenu: fromMenu.ok && fromMenu.bottom === fromPush.bottom,
+        groupChat: groupChat.ok,
+        memberFullScreen: memberScreen.ok,
+        memberBackToCommunity: await member.getByTestId('composer-bar').first().isVisible(),
+        _: { fromMenu, fromPush, groupChat, memberScreen },
+      };
+    });
+
+    check(`scroll-always-${size}`, 'every conversation moves under a finger, with one message, none, or many', async (open) => {
+      const out = {};
+      const seen = {};
+      for (const count of [0, 2, 40]) {
+        const db = createBackend();
+        const ids = Array.from({ length: count }, (_, i) => i);
+        db.doc_messages = ids.map((i) => docMessage(`d${i}`, i % 2 ? DOC : MEMBER, `Message ${i}`, 60 - i));
+        db.group_chat_messages = ids.map((i) => chatMessage(`g${i}`, i % 2 ? OTHER : MEMBER, `Message ${i}`, 60 - i));
+        for (const [screen, user] of [['chat', MEMBER], ['message-doc', MEMBER], ['inbox', DOC]]) {
+          if (count === 0 && screen === 'inbox') continue; // no thread to list yet
+          const page = await open(db, user, viewport);
+          await openScreen(page, screen);
+          const d = await dragList(page, screen === 'chat' ? 'group-chat-list' : 'doc-thread-list');
+          seen[`${screen}-${count}`] = d;
+          out[`${screen}-${count}`] = count === 40 ? d.moved > 100 : d.moved > 0 && d.room <= 2;
+        }
+      }
+      return { ...out, _: seen };
     });
 
     for (const [kind, openLog, table] of [['workout', openWorkoutLog, 'wod_completions'], ['deck', openDeckLog, 'deck_completions']]) {

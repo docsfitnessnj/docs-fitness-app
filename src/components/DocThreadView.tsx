@@ -33,16 +33,6 @@ function timeLabel(ms: number) {
   return new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
 }
 
-// TUNE UP 14, item 1 -- the exact same clipboard helper
-// DocsGroupChatScreen.tsx's own copyMessageText already uses. A browser
-// with no clipboard support, or a user who never granted the permission,
-// just does nothing rather than throwing.
-function copyMessageText(text: string) {
-  if (typeof navigator !== 'undefined' && navigator.clipboard) {
-    navigator.clipboard.writeText(text ?? '').catch(() => {});
-  }
-}
-
 // TUNE UP 14, item 2 -- the exact same "only what's active" reaction pill
 // row DocsGroupChatScreen.tsx's own ActiveReactionRow already uses for a
 // text-only message: tap-revealed, small counts only for reactions that
@@ -302,17 +292,8 @@ export function DocThreadView({
   // their own messages" exactly (admin's own unsend-anyone reach is
   // untouched below).
   //
-  // TUNE UP 14, item 1 -- every message now gets the three-dot button (not
-  // just a message this menu already allowed unsending), so this menu is
-  // reachable on ANY message, mine or someone else's. Copy is
-  // unconditional either way. Unsend used to push unconditionally for
-  // every message here -- a real bug, now fixed: it's gated inside the
-  // menu itself (message.mine, or isAdmin -- doc_messages' own DELETE
-  // policy already lets admin unsend any member's message in this thread,
-  // not scoped to group chat the way the brief's own new rule is, so this
-  // preserves that existing, broader admin reach unchanged) rather than by
-  // whether the button rendered at all. On someone else's message for an
-  // ordinary member (isAdmin false) this menu is just Copy/Cancel.
+  // Only messages with something to do in it get the three dots (see
+  // canOpenMenu in renderItem): your own, or any message for Doc.
   const openMessageMenu = (message: DocMessage) => {
     const options: { text: string; style?: 'default' | 'cancel' | 'destructive'; onPress?: () => void }[] = [];
     if (message.mine) {
@@ -324,19 +305,16 @@ export function DocThreadView({
         },
       });
     }
-    options.push({ text: 'Copy', onPress: () => copyMessageText(message.text) });
-    if (message.mine || isAdmin) {
-      options.push({
-        text: 'Unsend',
-        style: 'destructive',
-        onPress: () => {
-          showAlert('Unsend message?', undefined, [
-            { text: 'Unsend', style: 'destructive', onPress: () => onUnsend(message.id) },
-            { text: 'Cancel', style: 'cancel' },
-          ]);
-        },
-      });
-    }
+    options.push({
+      text: 'Unsend',
+      style: 'destructive',
+      onPress: () => {
+        showAlert('Unsend message?', undefined, [
+          { text: 'Unsend', style: 'destructive', onPress: () => onUnsend(message.id) },
+          { text: 'Cancel', style: 'cancel' },
+        ]);
+      },
+    });
     options.push({ text: 'Cancel', style: 'cancel' });
     showAlert('Message', undefined, options);
   };
@@ -408,6 +386,7 @@ export function DocThreadView({
   const renderItem = ({ item: message }: { item: DocMessage }) => {
     const hasMediaOrVoice = !!message.media || !!message.voice;
     const pickerOpen = pickerMessageId === message.id;
+    const canOpenMenu = !message.pending && (message.mine || isAdmin);
     return (
       <View style={[styles.bubble, message.mine ? styles.bubbleMe : styles.bubbleDoc]} testID={`message-bubble-${message.id}`}>
         <View style={styles.bubbleHeaderRow}>
@@ -416,7 +395,7 @@ export function DocThreadView({
               {timeLabel(message.createdAt)}
             </Text>
           )}
-          {!message.pending && (
+          {canOpenMenu && (
             <AppPressable
               {...preventBlurOnPress}
               onPress={() => openMessageMenu(message)}

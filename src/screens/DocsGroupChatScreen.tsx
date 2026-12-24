@@ -138,18 +138,6 @@ function timeLabel(ms: number): string {
   return new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
 }
 
-// TUNE UP 14, item 1 -- the shared Copy action every message's own menu now
-// carries, web-only (this app's one real deployment target), the same
-// navigator.clipboard.writeText pattern already established elsewhere in
-// this app (PushSetupScreen.tsx's own copyToClipboard). Best-effort: no
-// clipboard support, or a user who never granted the permission, just does
-// nothing rather than throwing.
-function copyMessageText(text: string) {
-  if (typeof navigator !== 'undefined' && navigator.clipboard) {
-    navigator.clipboard.writeText(text ?? '').catch(() => {});
-  }
-}
-
 type ListItem = { kind: 'divider'; key: string; label: string } | { kind: 'message'; key: string; message: GroupChatMessage };
 
 function buildListItems(messages: GroupChatMessage[]): ListItem[] {
@@ -343,31 +331,23 @@ const MessageRow = React.memo(function MessageRow({
   // admin on someone else's, matching "Members can only edit or unsend
   // their own messages" exactly.
   //
-  // TUNE UP 14, item 1 -- every message now gets the three-dot button
-  // (not just a message canShowMenu already governed), so this menu is
-  // reachable on ANY message, mine or someone else's. Copy is
-  // unconditional either way. Unsend is gated inside the menu itself now
-  // (isMine, or canModerate -- Doc, in the group chat only) rather than
-  // by whether the button rendered at all; on someone else's message for
-  // an ordinary member this menu is just Copy/Cancel.
+  // Only messages with something to do in it get the three dots
+  // (canShowMenu): your own, or any message for Doc.
   const openMenu = () => {
     const buttons: { text: string; style?: 'default' | 'cancel' | 'destructive'; onPress?: () => void }[] = [];
     if (isMine) {
       buttons.push({ text: 'Edit', onPress: () => onStartEdit(message) });
     }
-    buttons.push({ text: 'Copy', onPress: () => copyMessageText(message.text) });
-    if (canShowMenu) {
-      buttons.push({
-        text: 'Unsend',
-        style: 'destructive',
-        onPress: () => {
-          showAlert('Unsend message?', undefined, [
-            { text: 'Unsend', style: 'destructive', onPress: () => onDelete(message.id) },
-            { text: 'Cancel', style: 'cancel' },
-          ]);
-        },
-      });
-    }
+    buttons.push({
+      text: 'Unsend',
+      style: 'destructive',
+      onPress: () => {
+        showAlert('Unsend message?', undefined, [
+          { text: 'Unsend', style: 'destructive', onPress: () => onDelete(message.id) },
+          { text: 'Cancel', style: 'cancel' },
+        ]);
+      },
+    });
     buttons.push({ text: 'Cancel', style: 'cancel' });
     showAlert(message.senderName, undefined, buttons);
   };
@@ -386,11 +366,7 @@ const MessageRow = React.memo(function MessageRow({
           ) : (
             <Text style={styles.timeText}>{timeLabel(message.createdAt)}</Text>
           )}
-          {/* TUNE UP 14, item 1 -- every message gets the dots now, not
-              just one canShowMenu already governed; Copy alone is always
-              reachable, with Edit/Unsend layered in by openMenu itself
-              based on ownership/admin. */}
-          {!message.pending && (
+          {canShowMenu && !message.pending && (
             <AppPressable onPress={openMenu} hitSlop={8} testID={`group-chat-message-menu-${message.id}`}>
               <Ionicons name="ellipsis-horizontal" size={16} color={colors.textMuted} />
             </AppPressable>
@@ -478,7 +454,7 @@ const MessageRow = React.memo(function MessageRow({
             {/* TUNE UP 14, item 1 -- holding a message does nothing at all
                 now; tapping it still toggles the reaction picker exactly
                 as before, and the three-dot button above is the one way
-                to reach Edit/Copy/Unsend. */}
+                to reach Edit/Unsend. */}
             <AppPressable onPress={() => onTogglePicker(message.id)} testID={`group-chat-message-body-${message.id}`}>
               {!!message.text && <Text style={[styles.messageText, noTextSelect]}><MentionText text={message.text} /></Text>}
               {message.editedAt != null && (
