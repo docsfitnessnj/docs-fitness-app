@@ -2,11 +2,13 @@ import { dateFormatter } from '../lib/dateFormat';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { CrewResults } from './CrewResults';
 import { LockedDayCard } from './LockedDayCard';
 import { LogResultsModal } from './LogResultsModal';
 import { WorkoutActions } from './WorkoutActions';
 import { WorkoutVideoBreakdown } from './WorkoutVideoBreakdown';
 import { MovementLookupList } from './movement/MovementLookupList';
+import { ScheduledWeek } from '../context/ScheduledContentContext';
 import { useWorkoutLog } from '../context/WorkoutLogContext';
 import {
   combineHowToText,
@@ -22,7 +24,7 @@ import {
 import { openCompletionShareCard } from '../lib/completionShareCard';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { revealLabelFor, useIsCowDay, useSteadyStateSaturday, useSundaySetup, useTomorrowsWorkoutHidden, useWeekdayWod } from '../lib/weekendContent';
-import { DocsCowsContent } from '../screens/DocsCowsScreen';
+import { DocsCowsContent, PastCowContent } from '../screens/DocsCowsScreen';
 import { colors, fonts } from '../theme';
 
 function RestDay() {
@@ -37,10 +39,12 @@ function RestDay() {
 type Props = {
   day: WeekDay;
   wodUnlocked: boolean;
+  // Set when the day belongs to a week before the one on screen.
+  pastWeek?: ScheduledWeek;
 };
 
 // CHECKPOINT 6 TUNE UP 2, item 2d / item 3: the real "opened" workout or
-// COW view, reached by tapping a THIS WEEK list row (on Community or Your
+// COW view, reached by tapping a THIS WEEK list row (on Your
 // Workouts) -- the content itself is a straight copy of what
 // DocsWodsScreen.tsx already rendered inline for a selected day before
 // this round, with exactly one change: Wednesday/COW no longer navigates
@@ -50,7 +54,7 @@ type Props = {
 // score entry, and leaderboard on its own. DocsWodsScreen itself now
 // renders this exact component for its own "opened" state instead of
 // duplicating this logic a third time.
-export function WeekDayDetail({ day, wodUnlocked }: Props) {
+export function WeekDayDetail({ day, wodUnlocked, pastWeek }: Props) {
   const { isCompleted, markCompleted } = useWorkoutLog();
   const [logOpen, setLogOpen] = useState<false | 'log' | 'again'>(false);
 
@@ -77,7 +81,7 @@ export function WeekDayDetail({ day, wodUnlocked }: Props) {
   };
 
   if (isCowDay) {
-    return <DocsCowsContent />;
+    return pastWeek ? <PastCowContent week={pastWeek} /> : <DocsCowsContent />;
   }
 
   return (
@@ -270,6 +274,8 @@ export function WeekDayDetail({ day, wodUnlocked }: Props) {
           </View>
         </View>
       )}
+
+      {wod && wodUnlocked && !revealedTomorrow && <CrewResults dayKey={wod.key} date={day.date} name={wod.title} />}
 
       {(wod || (isSaturday && saturdayContent)) && (
         <LogResultsModal

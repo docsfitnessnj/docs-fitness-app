@@ -16,11 +16,14 @@ import {
   CurrentChallenge,
   EditableChallengeFields,
   LeaderboardEntry,
+  pastCowLeaderboard,
+  scheduledCowBody,
   useChallenge,
   useChallengeLeaderboard,
   useCurrentChallenge,
   useMostRecentTeamPick,
 } from '../context/ChallengeContext';
+import { ScheduledWeek } from '../context/ScheduledContentContext';
 import { useMembership } from '../context/MembershipContext';
 import { useCanModerate, useDisplayName } from '../context/ProfileContext';
 import { formatChallengePrimaryScore } from '../lib/challengeResultsLine';
@@ -146,7 +149,7 @@ export function FirstSentenceBoldText({ text, style, boldStyle }: { text: string
   );
 }
 
-function ChallengeHero({ current }: { current: CurrentChallenge }) {
+function ChallengeHero({ current, past = false }: { current: CurrentChallenge; past?: boolean }) {
   // A Challenge authored with the new structured body (any one of these
   // set) gets the full DOC'S PRESCRIBED KETTLEBELLS / THE WORK / THE CATCH
   // / finish note treatment; an older or simpler Challenge (none of this
@@ -178,7 +181,7 @@ function ChallengeHero({ current }: { current: CurrentChallenge }) {
           with the video cover BELOW both -- Round 39 shipped the cover
           directly under the title instead, from written prose alone. */}
       {!!current.format && <Text style={styles.heroFormat}>{current.format.toUpperCase()}</Text>}
-      <Text style={styles.scoresCloseLine}>{scoresCloseLine(current.closeAt)}</Text>
+      {!past && <Text style={styles.scoresCloseLine}>{scoresCloseLine(current.closeAt)}</Text>}
       <ChallengeVideoCover videoUrl={current.videoUrl} title={current.title} />
 
       {hasRichBody ? (
@@ -317,7 +320,7 @@ function ChallengeHero({ current }: { current: CurrentChallenge }) {
           exists) and the plain/fallback body (which has no top line at
           all here, since scoresCloseLine is about the live countdown, not
           the closed state). */}
-      {(current.isClosed || !hasRichBody) && (
+      {!past && (current.isClosed || !hasRichBody) && (
         <>
           <View style={styles.heroDivider} />
           {current.isClosed ? (
@@ -905,7 +908,7 @@ function ClosedNoChallengeNotice({ current }: { current: CurrentChallenge }) {
 }
 
 // CHECKPOINT 6 TUNE UP 2, item 3: exported so a WOD/COW detail reached from
-// elsewhere (Community or Your Workouts' own THIS WEEK list) can render the
+// elsewhere (Your Workouts' own THIS WEEK list) can render the
 // exact same COW content -- kettlebells, how to score, score entry, the
 // leaderboard, and the real cowsAccess lock -- that DocsCowsScreen's own
 // bottom-tab home screen already shows below, with nothing duplicated. This
@@ -1014,6 +1017,33 @@ export default function DocsCowsScreen() {
     <ScreenContainer>
       <DocsCowsContent />
     </ScreenContainer>
+  );
+}
+
+// A past week's COW, opened from PAST WEEKS on YOUR WORKOUTS: the challenge
+// as it was and how the crew finished. Its scores closed that Saturday.
+export function PastCowContent({ week }: { week: ScheduledWeek }) {
+  const { entries, updateEntry, deleteEntry, error } = useChallenge();
+  const { user } = useAuth();
+  const isAdmin = useCanModerate();
+  if (!week.cow) return null;
+  return (
+    <View testID="past-cow">
+      <ChallengeHero past current={{ ...scheduledCowBody(week.cow), sourceId: week.cow.id, closeAt: 0, nextRevealAt: 0, isClosed: true }} />
+      {error ? (
+        <BackendErrorNotice message={error} />
+      ) : (
+        <Leaderboard
+          entries={pastCowLeaderboard(entries, week)}
+          closed
+          myUserId={user?.id}
+          scoringType={week.cow.scoringType}
+          isAdmin={isAdmin}
+          onUpdateEntry={updateEntry}
+          onDeleteEntry={deleteEntry}
+        />
+      )}
+    </View>
   );
 }
 

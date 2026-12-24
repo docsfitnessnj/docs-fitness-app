@@ -1,3 +1,4 @@
+import { workoutSlotKey } from '../lib/workoutWeek';
 import React, { useEffect, useRef, useState } from 'react';
 import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -215,13 +216,17 @@ function LogResultsForm({
   // updates that post. Posts made before attempts had ids were filed under
   // the workout and its date, so the first attempt of a day looks there too.
   const postKeys = (row: Attempt) => {
-    const key = `attempt:${row.id}`;
+    const plainKey = `attempt:${row.id}`;
     const day = new Date(row.completedAt);
-    const firstThatDay = !attempts.some((a) => a.completedAt < row.completedAt && isSameDay(new Date(a.completedAt), day));
-    if (row.completedAt >= openedAt || !firstThatDay) return { occurrenceKey: key };
     const workoutDay = wodSource.completedWorkouts.find((w) => w.id === row.id)?.timestamp;
+    // A weekly workout's post also says which workout it is for, so it can be
+    // shown under that workout on YOUR WORKOUTS.
+    const key = isDeck ? plainKey : `${plainKey}@${workoutSlotKey(dayKey, workoutDay ? new Date(workoutDay) : date)}`;
+    const plain = isDeck ? [] : [plainKey];
+    const firstThatDay = !attempts.some((a) => a.completedAt < row.completedAt && isSameDay(new Date(a.completedAt), day));
+    if (row.completedAt >= openedAt || !firstThatDay) return { occurrenceKey: key, olderKeys: plain };
     const days = isDeck ? [day] : [date, day, ...(workoutDay ? [new Date(workoutDay)] : [])];
-    return { occurrenceKey: key, olderKeys: [...new Set(days.map((d) => `${logSource}:${dayKey}:${formatDateKey(d)}`))] };
+    return { occurrenceKey: key, olderKeys: [...plain, ...new Set(days.map((d) => `${logSource}:${dayKey}:${formatDateKey(d)}`))] };
   };
 
   // Sized from the text itself after every change, so a saved note, a picked

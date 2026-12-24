@@ -1,16 +1,18 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { ScreenContainer } from '../components/ScreenContainer';
 import { DateStrip } from '../components/DateStrip';
 import { ScheduledReleaseCountdown } from '../components/ScheduledReleaseCountdown';
-import { ThisWeekCard } from '../components/ThisWeekCard';
+import { PastWeeks } from '../components/PastWeeks';
+import { ThisWeekCard, ThisWeekCardHandle } from '../components/ThisWeekCard';
 import { WeekDayDetail } from '../components/WeekDayDetail';
 import { useMembership } from '../context/MembershipContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
 import { useWorkoutLog } from '../context/WorkoutLogContext';
 import {
   getWeekFromMonday,
+  getWeekStart,
   isDayWodUnlocked,
   isSameDay,
   STEADY_STATE_SATURDAY_KEY,
@@ -18,12 +20,19 @@ import {
   WeekdayKey,
   WEEKDAY_KEYS,
 } from '../data/content';
-import { closeDocsWodsDay, openDocsWodsDay, parseWorkoutDay, useDocsWodsOpenDay } from '../lib/weekDayDetail';
+import {
+  closeDocsWodsDay,
+  openDocsWodsDay,
+  OpenWorkoutDay,
+  parseWorkoutDay,
+  pastWorkoutDay,
+  useDocsWodsOpenDay,
+} from '../lib/weekDayDetail';
 import { isCowDayFor, releasedWeekMonday } from '../lib/weekendContent';
 import { colors, fonts } from '../theme';
 
 export default function DocsWodsScreen() {
-  const { wodAccessLevel } = useMembership();
+  const { wodAccessLevel, fullContentAccess } = useMembership();
   const { writeError, clearWriteError, isCompleted } = useWorkoutLog();
   const openDayKey = useDocsWodsOpenDay();
 
@@ -34,10 +43,22 @@ export default function DocsWodsScreen() {
   // ScheduledContentContext's own hasLoadedOnceRef) -- used below to hold
   // off consuming a jumpToDate param until the real released week (not
   // whatever fallback Monday rendered before it loaded) is actually known.
-  const { currentWeek: scheduledCurrentWeek, loading: scheduledLoading } = useScheduledContent();
+  const { currentWeek: scheduledCurrentWeek, weeks: scheduledWeeks, loading: scheduledLoading } = useScheduledContent();
   const monday = releasedWeekMonday(scheduledCurrentWeek);
   const mondayTime = monday.getTime();
   const week = useMemo(() => getWeekFromMonday(monday), [mondayTime]);
+  // Every released week before the one on screen, newest first. Only a member
+  // with full access has them; for anyone else there is nothing to show.
+  const pastWeeks = useMemo(
+    () =>
+      fullContentAccess
+        ? scheduledWeeks
+            .filter((w) => w.weekStartDate < mondayTime && w.releaseAt <= Date.now())
+            .sort((a, b) => b.weekStartDate - a.weekStartDate)
+        : [],
+    [fullContentAccess, scheduledWeeks, mondayTime]
+  );
+  const [openedWeeks, setOpenedWeeks] = useState<number[]>([]);
   const todayIndex = week.findIndex((d) => d.isToday);
   const defaultIndex = todayIndex >= 0 && isDayWodUnlocked(week[todayIndex], wodAccessLevel) ? todayIndex : 0;
 
@@ -88,6 +109,11 @@ export default function DocsWodsScreen() {
       setSelectedIndex(index);
       const key = weekdayKeyForDate(week[index].date, monday);
       if (key) openDocsWodsDay(key);
+    } else {
+      // A link from an older week's post opens that week's workout.
+      const from = getWeekStart(target).getTime();
+      const key = weekdayKeyForDate(target, new Date(from));
+      if (key && pastWeeks.some((w) => w.weekStartDate === from)) openDocsWodsDay(pastWorkoutDay(from, key));
     }
     navigation.setParams({ jumpToDate: undefined });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -95,55 +121,56 @@ export default function DocsWodsScreen() {
 
   const isUnlocked = (index: number) => isDayWodUnlocked(week[index], wodAccessLevel);
 
-  const selectedDay = week[selectedIndex];
+  // The day that is open, if any: one of this week's, or one of a past
+  // week's (`openPast`), which has no place on the strip above.
+  const open = openDayKey ? parseWorkoutDay(openDayKey) : null;
+  const openPast = open?.week ? pastWeeks.find((w) => w.weekStartDate === open.week) ?? null : null;
+  const openIndex = open && !open.week ? WEEKDAY_KEYS.indexOf(open.key) : -1;
+  // An address for a past week this member cannot see, or one that does not
+  // exist, is the list.
+  const nowhere = !!open?.week && !openPast && !scheduledLoading;
+  useEffect(() => {
+    if (nowhere) closeDocsWodsDay();
+  }, [nowhere]);
 
-  // CHECKPOINT 6 TUNE UP 2, item 2: the date strip only ever moves which
-  // day is highlighted in THIS WEEK list below it -- it never opens
-  // anything by itself, Wednesday/COW included (replacing CHECKPOINT 6
-  // item 4's own navigate-away-to-DocsCows behavior entirely). Opening a
-  // day is exclusively a THIS WEEK list row tap, handled by onOpenDay
-  // below.
-  //
-  // CHECKPOINT 6 TUNE UP 3, item 1: that's still true while NOTHING is
-  // open -- but once a workout or the COW IS open (openDayKey non-null),
-  // the date strip instead swaps the open detail to match, staying on the
-  // workout screen rather than getting stuck on whichever day was opened
-  // first. weekdayKeyForDate returns null for Saturday/Sunday (THIS WEEK
-  // only ever has Mon-Fri rows) -- item 4: close back to the list, which
-  // (via the existing, untouched highlightedKey computation below, now
-  // driven by the setSelectedIndex call right above) highlights exactly
-  // the same way a tap on the list view already would. Swapping to a REAL
-  // weekday key never skips the access check (item 5) -- WeekDayDetail's
-  // own wodUnlocked prop (recomputed fresh for whichever index is now
-  // open) and DocsCowsContent's own internal cowsAccess gate are exactly
-  // "the existing gate," reused unmodified.
+  // A workout opens at its top, and BACK returns the list to where it was.
+  const scroller = useRef<ScrollView>(null);
+  const listPosition = useRef(0);
+  const wasOpen = useRef(!!openDayKey);
+  const openWorkout = (day: OpenWorkoutDay) => {
+    if (!openDayKey) listPosition.current = (scroller.current as unknown as HTMLElement | null)?.scrollTop ?? 0;
+    openDocsWodsDay(day);
+  };
+  useLayoutEffect(() => {
+    if (openDayKey || wasOpen.current) scroller.current?.scrollTo({ y: openDayKey ? 0 : listPosition.current, animated: false });
+    wasOpen.current = !!openDayKey;
+  }, [openDayKey]);
+
+  // Tapping a day opens its workout, or gives the join card when it is
+  // locked: exactly what tapping its row does. With a workout already open it
+  // swaps to the tapped day. Saturday and Sunday have no row, so they only
+  // mark the day and go back to the list.
+  const list = useRef<ThisWeekCardHandle>(null);
   const handleSelectDay = (index: number) => {
     setSelectedIndex(index);
-    if (!openDayKey) return;
-    const key = weekdayKeyForDate(week[index]?.date ?? new Date(0), monday);
-    if (key) openDocsWodsDay(key);
-    else closeDocsWodsDay();
+    const key = weekdayKeyForDate(week[index].date, monday);
+    if (!key) closeDocsWodsDay();
+    else if (openDayKey) openDocsWodsDay(key);
+    else list.current?.pressRow(key);
   };
 
-  // Which of THIS WEEK's five rows the current date-strip selection maps
-  // to, if any (Saturday/Sunday selections map to nothing, since THIS
-  // WEEK only ever shows Monday through Friday) -- ThisWeekCard falls
-  // back to highlighting today's own row on its own when this is
-  // undefined.
-  const highlightedKey = weekdayKeyForDate(selectedDay.date, monday) ?? undefined;
-
-  const openDay: WeekdayKey | null = openDayKey ? parseWorkoutDay(openDayKey)?.key ?? null : null;
-  const openIndex = openDay ? WEEKDAY_KEYS.indexOf(openDay) : -1;
-  const openWeekDay = openIndex >= 0 ? week[openIndex] : null;
+  // Which of the five rows the strip's day is, if any. With none, the card
+  // marks today's own row.
+  const highlightedKey = weekdayKeyForDate(week[selectedIndex].date, monday) ?? undefined;
 
   const handleOpenDay = (key: WeekdayKey) => {
     const index = week.findIndex((d) => weekdayKeyForDate(d.date, monday) === key);
     if (index >= 0) setSelectedIndex(index);
-    openDocsWodsDay(key);
+    openWorkout(key);
   };
 
   return (
-    <ScreenContainer>
+    <ScreenContainer scrollRef={scroller}>
       {writeError && (
         <Pressable onPress={clearWriteError} testID="wod-write-error">
           <Text style={styles.writeErrorText}>{writeError}</Text>
@@ -151,7 +178,7 @@ export default function DocsWodsScreen() {
       )}
       <DateStrip
         week={week}
-        selectedIndex={selectedIndex}
+        selectedIndex={open?.week ? -1 : selectedIndex}
         onSelect={handleSelectDay}
         isUnlocked={isUnlocked}
         isCompleted={(index) => {
@@ -165,23 +192,25 @@ export default function DocsWodsScreen() {
 
       <ScheduledReleaseCountdown />
 
-      {/*
-        CHECKPOINT 6 TUNE UP 2: the date strip only ever highlights a row
-        below -- it never opens anything on its own. THIS WEEK's own list
-        is the one place a day (WOD or Wednesday/COW alike) actually
-        opens, via onOpenDay -> openDocsWodsDay. Once a day is open,
-        WeekDayDetail replaces the list entirely (never stacks under it)
-        and renders the real content -- a WOD/Saturday/Sunday day's own
-        card, or, for Wednesday, the exact same DocsCowsContent the DOC'S
-        COWS tab itself renders (see WeekDayDetail.tsx) -- with the date
-        strip above staying put either way, so the back arrow (wired in
-        App.tsx via closeDocsWodsDay) returns to the list with the same
-        day still highlighted.
-      */}
-      {openWeekDay ? (
-        <WeekDayDetail day={openWeekDay} wodUnlocked={isUnlocked(openIndex)} />
+      {openPast && open ? (
+        <WeekDayDetail
+          key={openDayKey}
+          day={getWeekFromMonday(new Date(openPast.weekStartDate))[WEEKDAY_KEYS.indexOf(open.key)]}
+          wodUnlocked
+          pastWeek={openPast}
+        />
+      ) : openIndex >= 0 ? (
+        <WeekDayDetail key={openDayKey} day={week[openIndex]} wodUnlocked={isUnlocked(openIndex)} />
       ) : (
-        <ThisWeekCard highlightedKey={highlightedKey} onOpenDay={handleOpenDay} />
+        <>
+          <ThisWeekCard ref={list} highlightedKey={highlightedKey} onOpenDay={handleOpenDay} />
+          <PastWeeks
+            weeks={pastWeeks}
+            opened={openedWeeks}
+            onToggle={(w) => setOpenedWeeks((now) => (now.includes(w) ? now.filter((x) => x !== w) : [...now, w]))}
+            onOpenDay={openWorkout}
+          />
+        </>
       )}
     </ScreenContainer>
   );
