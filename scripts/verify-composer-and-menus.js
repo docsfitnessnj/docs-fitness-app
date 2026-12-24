@@ -22,6 +22,7 @@ const SIZES = [
 // Needs a WebKit build that matches the playwright package in PLAYWRIGHT_PKG.
 const playwright = () => require(process.env.PLAYWRIGHT_PKG || 'playwright');
 const IPHONE = process.env.ENGINE === 'webkit' ? playwright().devices['iPhone 15 Pro'] : null;
+const ALL_BADGES = ['crew', 'founding_50', 'joker', 'cow_champ', 'on_fire', 'cow_killer', 'the_regular', 'day_one_doug', 'hundred_down', 'legacy', 'upstairs'];
 const HEART = '\u2764\uFE0F';
 const LONG_REPLY = 'This reply is long enough to wrap onto a second line and then a third line of the box.';
 
@@ -104,6 +105,13 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
         how_train: 'boathouse', is_admin: id === DOC, show_tomorrows_workout: true,
         tour_completed_at: ago(43200), group_chat_muted: false, ...db.profile,
       }]);
+    }
+    // Unless a check says otherwise every badge is already celebrated, or one
+    // would open over whatever is being checked.
+    if (table === 'badge_celebrations') {
+      if (db.badge_celebrations === 'missing') return json(route, { code: 'PGRST205', message: 'no such table' }, 404);
+      if (method === 'POST') db.badge_celebrations?.push(...[].concat(body).filter((r) => r.user_id === userId).map((r) => r.badge_id));
+      return json(route, method === 'GET' ? (db.badge_celebrations || ALL_BADGES).map((badge_id) => ({ badge_id })) : []);
     }
     if (table === 'badge_grants') {
       if (method === 'POST') db.badge_grants.push(...[].concat(body).map((g) => ({ granted_at: ago(0), profiles: { display_name: NAMES[userId] }, ...g })));
@@ -545,7 +553,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^dots/.test(name) ? 'uxround1' : /^(deck-browse|schedule|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^dots/.test(name) ? 'uxround1' : /^(deck-browse|schedule|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -940,7 +948,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     // Every scroll area on top of the screen, with how far it can move, and
     // where the header and tabs sit before and after it does.
     const SCREENS = ['tab-COMMUNITY', 'tab-YOUR WORKOUTS', "tab-DOC'S COWS", 'tab-THE DECK', 'open-group-chat', 'open-search', 'open-notifications', 'composer-bar', 'open-sidebar',
-      ...['profile', 'memberships', 'workouts', 'friends', 'invite', 'trophy-case', 'movement-vault', 'schedule', 'settings', 'docs-inbox', 'admin-roster', 'member-manager', 'switchover-admin', 'push-setup', 'announcements'].map((k) => `sidebar-${k}`)];
+      ...['profile', 'memberships', 'workouts', 'invite', 'trophy-case', 'movement-vault', 'schedule', 'settings', 'docs-inbox', 'admin-roster', 'member-manager', 'switchover-admin', 'push-setup', 'announcements'].map((k) => `sidebar-${k}`)];
     [0, 1, 2].forEach((part) => check(`scroll-every-screen-${part + 1}-${size}`, 'every screen has room to move under a finger, and only its content moves', async (open) => {
       const page = await open(createBackend(), DOC, viewport);
       page.setDefaultTimeout(6000);
@@ -977,7 +985,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     // tapped to get there back under the finger. Each row is a way in.
     const MENU = 'open-sidebar';
     const TRAILS = [
-      ...['profile', 'memberships', 'workouts', 'friends', 'invite', 'trophy-case', 'movement-vault', 'schedule', 'settings', 'docs-inbox', 'admin-roster', 'member-manager', 'founding-fifty-admin', 'content-library', 'email-admin', 'switchover-admin', 'push-setup', 'announcements'].map((k) => [DOC, MENU, `sidebar-${k}`]),
+      ...['profile', 'memberships', 'workouts', 'invite', 'trophy-case', 'movement-vault', 'schedule', 'settings', 'docs-inbox', 'admin-roster', 'member-manager', 'founding-fifty-admin', 'content-library', 'email-admin', 'switchover-admin', 'push-setup', 'announcements'].map((k) => [DOC, MENU, `sidebar-${k}`]),
       [MEMBER, MENU, 'sidebar-message'],
       [MEMBER, 'open-group-chat', 'group-chat-message-media-m1'],
       [MEMBER, 'open-notifications'], [MEMBER, 'open-search'], [MEMBER, 'composer-bar'],
@@ -1598,7 +1606,107 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.getByText('SIGN UP', { exact: true }).last().waitFor();
       await page.waitForTimeout(300);
       await shot(page, `schedule-day-${size}`);
-      return { twoWeeksOfSeven: boxes.length === 14 && boxes.filter((b) => b.top === boxes[0].top).length === 7, tall: boxes.every((b) => b.h >= 190), readable: boxes.every((b) => b.font >= 10.5), wholeWords: boxes.every((b) => b.whole), fits: boxes.every((b) => b.fits), _: boxes.slice(0, 3) };
+      // Wednesday the 23rd has three classes: every button is inside the box,
+      // scrolled to where it has to be.
+      const inside = [];
+      for (const b of await page.locator('[data-testid^="day-classes-signup-"], [data-testid^="day-classes-unavailable-"]').all()) {
+        await b.scrollIntoViewIfNeeded();
+        inside.push(await b.evaluate((n) => { const r = n.getBoundingClientRect(); const s = document.querySelector('[data-testid="day-classes-sheet"]').getBoundingClientRect(); return r.top >= s.top && r.bottom <= s.bottom - 8 && s.bottom <= innerHeight && n.contains(document.elementFromPoint(r.x + r.width / 2, r.bottom - 3)); }));
+      }
+      await shot(page, `schedule-day-end-${size}`);
+      return { threeButtonsInside: inside.length === 3 && inside.every(Boolean), twoWeeksOfSeven: boxes.length === 14 && boxes.filter((b) => b.top === boxes[0].top).length === 7, tall: boxes.every((b) => b.h >= 190), readable: boxes.every((b) => b.font >= 10.5), wholeWords: boxes.every((b) => b.whole), fits: boxes.every((b) => b.fits), _: boxes.slice(0, 3) };
+    });
+
+    check(`badge-celebrates-${size}`, 'two badges earned at once celebrate one after the other once nothing else is up, SHARE opens the badge card, and DONE means never again on any device', async (open) => {
+      const db = Object.assign(createBackend(), { badge_celebrations: ['crew'] });
+      const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      const party = page.getByTestId('badge-celebration');
+      await page.waitForTimeout(2500);
+      const quietAtFirst = (await party.count()) === 0;
+      await page.getByRole('tab', { name: /YOUR WORKOUTS/ }).click();
+      await page.getByTestId('this-week-row-mon').filter({ visible: true }).click();
+      const complete = page.getByTestId('complete-circle').filter({ visible: true });
+      await complete.scrollIntoViewIfNeeded();
+      await complete.click();
+      await page.getByTestId('completion-share-card').waitFor();
+      await page.waitForTimeout(2500);
+      const waitsForShareCard = (await party.count()) === 0;
+      await page.getByTestId('completion-share-card-close').click();
+      await party.waitFor();
+      await page.waitForTimeout(900);
+      await shot(page, `badge-celebration-${size}`);
+      const first = await page.getByTestId('badge-celebration-name').innerText();
+      const line = await page.getByTestId('badge-celebration-line').innerText();
+      const confetti = await page.getByTestId('confetti-burst').count();
+      await page.getByTestId('badge-celebration-share').click();
+      await page.getByTestId('completion-share-card-loading').waitFor({ state: 'hidden' });
+      const card = JSON.parse(await page.getByTestId('completion-share-card-debug').textContent());
+      await page.waitForTimeout(300);
+      await shot(page, `badge-share-card-${size}`);
+      await page.getByTestId('completion-share-card-close').click();
+      const backToParty = await party.isVisible();
+      const notYetSaved = db.badge_celebrations.length === 1;
+      // The second one is earned while the first is still up.
+      db.badge_grants.push({ user_id: MEMBER, badge_id: 'joker', period_key: '', granted_at: ago(0), profiles: { display_name: NAMES[MEMBER] } });
+      await page.clock.fastForward(61000);
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.waitForTimeout(1500);
+      const oneAtATime = (await party.count()) === 1 && (await page.getByTestId('badge-celebration-name').innerText()) === first;
+      await page.getByTestId('badge-celebration-done').click();
+      await page.getByText('THE JOKER', { exact: true }).filter({ visible: true }).waitFor();
+      await page.waitForTimeout(700);
+      await shot(page, `badge-celebration-second-${size}`);
+      // Celebrated on another device while it is up here: it goes away here.
+      const other = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      await other.getByTestId('badge-celebration').waitFor();
+      await other.getByTestId('badge-celebration-done').click();
+      await other.waitForTimeout(2500);
+      const goneThere = (await other.getByTestId('badge-celebration').count()) === 0;
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.waitForTimeout(1500);
+      const goneHere = (await party.count()) === 0;
+      await page.reload();
+      await page.goto(`${base}/`);
+      await page.getByTestId('open-sidebar').waitFor();
+      await page.waitForTimeout(3000);
+      return {
+        quietAtFirst, waitsForShareCard, first: first === 'DAY ONE DOUG', line: line === 'You logged your first workout.', confetti: confetti === 1,
+        card: card.variant === 'badge' && card.title === 'DAY ONE DOUG' && card.memberName === NAMES[MEMBER], backToParty, notYetSaved, oneAtATime, goneThere, goneHere,
+        neverAgain: (await party.count()) === 0, saved: [...new Set(db.badge_celebrations)].join() === 'crew,day_one_doug,joker', _: { first, line, card, saved: db.badge_celebrations },
+      };
+    });
+
+    check(`badge-old-stay-quiet-${size}`, 'badges held before the update never celebrate, and neither does anything while the migration has not run', async (open) => {
+      const grant = (badge_id, period_key = '') => ({ user_id: MEMBER, badge_id, period_key, granted_at: ago(9999), profiles: { display_name: NAMES[MEMBER] } });
+      const old = [grant('day_one_doug'), grant('joker'), grant('cow_champ', 'w1')];
+      const seen = [];
+      for (const badge_celebrations of [['crew', 'day_one_doug', 'joker', 'cow_champ'], 'missing']) {
+        const page = await open(Object.assign(createBackend(), { badge_celebrations, badge_grants: [...old] }), MEMBER, viewport, startClock(TEST_MONDAY));
+        await page.getByTestId('open-sidebar').waitFor();
+        await page.waitForTimeout(3500);
+        seen.push(await page.getByTestId('badge-celebration').count());
+      }
+      return { seeded: seen[0] === 0, notRunYet: seen[1] === 0 };
+    });
+
+    check(`menu-order-${size}`, 'Memberships is first in the menu, everything else keeps its order, and Close Friends is nowhere, not even at its old address', async (open) => {
+      const read = async (user, name) => {
+        const page = await open(createBackend(), user, viewport);
+        await page.getByTestId('open-sidebar').click();
+        await page.getByTestId('sidebar-memberships').waitFor();
+        await page.waitForTimeout(400);
+        await shot(page, `${name}-${size}`);
+        return [page, (await page.locator('[data-testid^="sidebar-"]').evaluateAll((all) => all.map((n) => n.dataset.testid.slice(8)))).filter((k) => !['location', 'add-to-home-screen'].includes(k)).join()];
+      };
+      const [page, member] = await read(MEMBER, 'menu-order');
+      const [, doc] = await read(DOC, 'menu-order-doc');
+      await page.evaluate((b) => { history.replaceState(null, '', `${b}/menu/close-friends`); dispatchEvent(new PopStateEvent('popstate')); }, new URL(base).pathname);
+      await page.waitForTimeout(800);
+      return {
+        member: member === 'memberships,profile,workouts,invite,trophy-case,movement-vault,schedule,merch,message,settings',
+        doc: doc.startsWith('memberships,profile,workouts,docs-inbox,invite,trophy-case,movement-vault,schedule,merch,admin-roster,member-manager,') && doc.endsWith(',announcements,settings'),
+        oldAddressShowsNothing: !(await page.getByTestId('close-close-friends').count()), _: { member, doc },
+      };
     });
 
     check(`share-post-${size}`, 'Share on my own workout posts opens the same share card from the feed and from POST, for old weekly and deck posts, and never on text posts or anyone else\'s', async (open) => {
@@ -1626,6 +1734,14 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         await page.getByTestId('alert-backdrop').getByText('Share', { exact: true }).click();
         got[id] = await info();
         await shot(page, `share-card-${id}-${size}`);
+        // BACK has the top of the screen to itself, and the whole card still fits.
+        got[id].clear = await page.evaluate(() => {
+          const box = (id) => document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect();
+          const back = box('completion-share-card-close');
+          const card = document.querySelector('#completion-share-card-canvas-host canvas').getBoundingClientRect();
+          const hit = document.elementFromPoint(back.x + back.width / 2, back.y + back.height / 2);
+          return document.querySelector('[data-testid="completion-share-card-close"]').contains(hit) && back.top >= 0 && back.bottom <= card.top && card.bottom <= box('share-to-story').top && box('share-to-story').bottom <= innerHeight;
+        });
         await page.getByTestId('completion-share-card-close').click();
       }
       const plain = await menuText('post-menu-plain');
@@ -1641,9 +1757,10 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.getByTestId('completion-share-card-close').click();
       const backOnPost = await page.getByTestId('post-detail-menu').isVisible();
       return {
+        backClear: ['saved', 'oldest', 'deck'].every((id) => got[id].clear),
         saved: got.saved.title === 'Swing Ladder' && got.saved.date === '2026-11-24', oldest: got.oldest.title === 'IRON GRIP' && got.oldest.date === '2026-11-17',
         deck: got.deck.variant === 'deck' && got.deck.title === 'Jen Loves Counting' && got.deck.date === '2026-11-7' && got.deck.noLineText === 'CARD 1 OF 52',
-        notOnText: !/Share/.test(plain), notOnTheirs: theirs === 0, sameFromPost: JSON.stringify(again) === JSON.stringify(got.saved), onTop, backOnPost, _: got,
+        notOnText: !/Share/.test(plain), notOnTheirs: theirs === 0, sameFromPost: JSON.stringify({ ...again, clear: got.saved.clear }) === JSON.stringify(got.saved), onTop, backOnPost, _: got,
       };
     });
 

@@ -1,4 +1,6 @@
 import { Image as RNImage } from 'react-native';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { BADGE_MAP, BadgeId } from '../data/badges';
 import { DeckCardData, isRedSuit } from '../data/deckCards';
 import { colors, fonts } from '../theme';
 import { HUNDRED_DOWN_TARGET } from '../context/BadgeContext';
@@ -384,7 +386,16 @@ export type DeckCardPayload = {
   deckCardNumber: number;
 } & LifetimeProgress;
 
-export type ShareCardPayload = StandardCardPayload | DeckCardPayload;
+export type BadgeCardPayload = {
+  variant: 'badge';
+  badgeId: BadgeId;
+  memberName: string;
+  line: string;
+  legacyMilestone: number;
+  date: Date;
+};
+
+export type ShareCardPayload = StandardCardPayload | DeckCardPayload | BadgeCardPayload;
 
 const FOOTER_LINE_1 = "DOC'S FITNESS APP";
 const FOOTER_LINE_2 = '@docsfitness_nj';
@@ -890,6 +901,114 @@ async function drawDeckCard(ctx: CanvasRenderingContext2D, payload: DeckCardPayl
   drawFooter(ctx, y + GAP_ROAD_BRAND, centerX, colors.text, colors.textMuted);
 }
 
+// One icon font glyph, centered on its real ink rather than its line box.
+function drawIcon(ctx: CanvasRenderingContext2D, font: string, glyph: number | string, cx: number, cy: number, size: number, color: string) {
+  const ch = typeof glyph === 'number' ? String.fromCodePoint(glyph) : glyph;
+  ctx.font = `${size}px "${font}"`;
+  ctx.fillStyle = color;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  const m = ctx.measureText(ch);
+  ctx.fillText(ch, cx + (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2, cy + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
+}
+
+function drawMiddle(ctx: CanvasRenderingContext2D, text: string, cx: number, cy: number, font: string, color: string) {
+  ctx.font = font;
+  drawCenteredInkTop(ctx, text, cx, cy - measureAscent(ctx, text) / 2, font, color);
+}
+
+// BadgeIcon.tsx's earned badge, drawn large on the card's canvas. A change to
+// a glyph there needs the same change here.
+function drawBadge(ctx: CanvasRenderingContext2D, id: BadgeId, legacyMilestone: number, cx: number, cy: number, diameter: number) {
+  ctx.fillStyle = colors.gold;
+  ctx.beginPath();
+  ctx.arc(cx, cy, diameter / 2, 0, Math.PI * 2);
+  ctx.fill();
+  const size = diameter * 0.72;
+  const ink = colors.greenDeep;
+  const ion = (name: keyof typeof Ionicons.glyphMap, x = cx, y = cy, s = size) => drawIcon(ctx, 'ionicons', Ionicons.glyphMap[name], x, y, s, ink);
+  const mci = (name: keyof typeof MaterialCommunityIcons.glyphMap, x = cx, y = cy, s = size) =>
+    drawIcon(ctx, 'material-community', MaterialCommunityIcons.glyphMap[name], x, y, s, ink);
+  switch (id) {
+    case 'crew':
+      return ion('boat-outline');
+    case 'founding_50':
+      mci('crown-outline', cx, cy - size * 0.32, size * 0.4);
+      return drawMiddle(ctx, '50', cx, cy + size * 0.12, `${size * 0.5}px ${fonts.headline}`, ink);
+    case 'joker':
+      return mci('cards-playing-outline');
+    case 'cow_champ':
+      return mci('crown');
+    case 'on_fire':
+      return ion('flame-outline');
+    case 'cow_killer':
+      return mci('cow');
+    case 'the_regular': {
+      const w = size * 0.12;
+      const h = size * 0.62;
+      const step = w + size * 0.13;
+      const half = (step * 3 + w) / 2;
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = w;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < 4; i++) {
+        const x = cx - half + w / 2 + i * step;
+        ctx.moveTo(x, cy - h / 2 + w / 2);
+        ctx.lineTo(x, cy + h / 2 - w / 2);
+      }
+      ctx.moveTo(cx - half, cy - h / 2);
+      ctx.lineTo(cx + half, cy + h / 2);
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+      return;
+    }
+    case 'day_one_doug':
+      return drawMiddle(ctx, 'D1D', cx, cy, `${size * 0.58}px ${fonts.headline}`, ink);
+    case 'upstairs':
+      return mci('stairs');
+    case 'legacy':
+      if (legacyMilestone < 250) return mci('anchor');
+      return drawMiddle(ctx, String(legacyMilestone), cx, cy, `${size * (legacyMilestone >= 1000 ? 0.46 : 0.58)}px ${fonts.headline}`, ink);
+    case 'hundred_down':
+      mci('kettlebell');
+      return drawMiddle(ctx, '100', cx, cy + size * 0.18, `${size * 0.24}px ${fonts.labelBold}`, colors.gold);
+  }
+}
+
+// A badge on the workout card's own green and gold: same border, eyebrow,
+// title, date, rule and footer, with the badge where the kettlewave goes.
+function drawBadgeCard(ctx: CanvasRenderingContext2D, payload: BadgeCardPayload) {
+  const c = STANDARD_COLORWAYS[0];
+  const centerX = CARD_WIDTH / 2;
+  ctx.fillStyle = c.background;
+  ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
+  strokeBorder(ctx, c.border, CARD_HEIGHT);
+
+  let y = drawCenteredInkTop(ctx, 'BADGE EARNED', centerX, EYEBROW_INK_TOP, `${EYEBROW_FONT}px ${fonts.labelSemiBold}`, c.eyebrow, EYEBROW_LETTER_SPACING);
+  const diameter = 400;
+  drawBadge(ctx, payload.badgeId, payload.legacyMilestone, centerX, y + 64 + diameter / 2, diameter);
+  y += 64 + diameter;
+
+  const name = BADGE_MAP[payload.badgeId].name;
+  const nameFont = fitFontSize(ctx, name, fonts.headline, TITLE_FONT_SIZE, 72, CONTENT_WIDTH - 40);
+  y = drawCenteredInkTop(ctx, name, centerX, y + GAP_WAVE_TITLE, `${nameFont}px ${fonts.headline}`, c.name);
+
+  const lineFont = fitFontSize(ctx, payload.line, fonts.body, 40, 26, CONTENT_WIDTH);
+  y = drawCenteredInkTop(ctx, payload.line, centerX, y + 44, `${lineFont}px ${fonts.body}`, c.date);
+
+  ctx.fillStyle = c.barFill;
+  roundRect(ctx, centerX - 60, y + 58, 120, 8, 4);
+  ctx.fill();
+
+  const member = payload.memberName.toUpperCase();
+  const memberFont = fitFontSize(ctx, member, fonts.headline, NO_FONT, 48, CONTENT_WIDTH);
+  y = drawCenteredInkTop(ctx, member, centerX, y + 116, `${memberFont}px ${fonts.headline}`, c.no);
+  drawCenteredInkTop(ctx, formatShareCardDate(payload.date), centerX, y + 40, `${DATE_FONT}px ${fonts.labelSemiBold}`, c.date, DATE_LETTER_SPACING);
+
+  drawFooter(ctx, 1190, centerX, c.brand, c.handle);
+}
+
 export async function drawShareCard(canvas: HTMLCanvasElement, payload: ShareCardPayload): Promise<void> {
   const height = payload.variant === 'deck' ? DECK_CARD_HEIGHT : CARD_HEIGHT;
   canvas.width = CARD_WIDTH;
@@ -906,7 +1025,9 @@ export async function drawShareCard(canvas: HTMLCanvasElement, payload: ShareCar
   }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  if (payload.variant === 'deck') {
+  if (payload.variant === 'badge') {
+    drawBadgeCard(ctx, payload);
+  } else if (payload.variant === 'deck') {
     await drawDeckCard(ctx, payload);
   } else {
     await drawStandardCard(ctx, payload);

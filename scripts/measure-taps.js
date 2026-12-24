@@ -62,6 +62,8 @@ function busyBackend() {
 // Doc's Inbox with 40 conversations, not one, and badges that stay earned.
 const fullInbox = (db, who) => async (page, json) => {
   const grants = [{ badge_id: 'day_one_doug', user_id: who, period_key: '', profiles: { display_name: 'Test Member' } }];
+  // Nothing new to celebrate, or a celebration would sit over every tap.
+  await page.route('**/rest/v1/badge_celebrations*', (route) => json(route, ['crew', 'founding_50', 'joker', 'cow_champ', 'on_fire', 'cow_killer', 'the_regular', 'day_one_doug', 'hundred_down', 'legacy', 'upstairs'].map((badge_id) => ({ badge_id }))));
   await page.route('**/rest/v1/badge_grants*', (route) => {
     if (route.request().method() === 'POST') grants.push(...[].concat(route.request().postDataJSON()).map((g) => ({ profiles: { display_name: 'Test Member' }, ...g })));
     return json(route, grants);

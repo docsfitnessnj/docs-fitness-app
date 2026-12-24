@@ -131,6 +131,34 @@ export function sortBadgeIds(ids: BadgeId[]): BadgeId[] {
   return [...ids].sort((a, b) => BADGE_MAP[a].order - BADGE_MAP[b].order);
 }
 
+// What the celebration and its share card say the badge was for.
+export function badgeEarnedLine(id: BadgeId, legacyMilestone = 0): string {
+  switch (id) {
+    case 'crew':
+      return 'You have full access to the whole app.';
+    case 'founding_50':
+      return 'You are one of the first 50 online members.';
+    case 'joker':
+      return 'Doc verified your physical Deck of WODs.';
+    case 'cow_champ':
+      return 'You finished first on the Challenge of the Week.';
+    case 'on_fire':
+      return 'You finished every WOD in one week.';
+    case 'cow_killer':
+      return 'You posted a score on the Challenge of the Week.';
+    case 'the_regular':
+      return 'You posted 3 results to the community in one week.';
+    case 'day_one_doug':
+      return 'You logged your first workout.';
+    case 'hundred_down':
+      return 'You logged 100 workouts.';
+    case 'upstairs':
+      return "You booked 3 Doc's Fitness classes in one week.";
+    case 'legacy':
+      return `You reached ${legacyMilestone} classes at Doc's Fitness.`;
+  }
+}
+
 export const INLINE_BADGE_CAP = 4;
 
 // Display order for the Trophy Case screen and profile badge grid — Founding

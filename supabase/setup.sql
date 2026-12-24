@@ -6069,6 +6069,32 @@ create trigger one_attempt_per_delete
   referencing old table as changed_rows
   for each statement execute function public.one_attempt_at_a_time();
 
+-- ============================================================================
+-- Which badges a member has already celebrated (migration_066). One row per
+-- member per badge, written when they tap DONE. A fresh install has no badges
+-- yet, so there is nothing to mark as already celebrated.
+-- ============================================================================
+create table if not exists public.badge_celebrations (
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  badge_id text not null,
+  celebrated_at timestamptz not null default now(),
+  primary key (user_id, badge_id)
+);
+
+alter table public.badge_celebrations enable row level security;
+
+drop policy if exists "members read their own badge celebrations" on public.badge_celebrations;
+create policy "members read their own badge celebrations"
+  on public.badge_celebrations for select to authenticated
+  using (user_id = auth.uid());
+
+drop policy if exists "members add their own badge celebrations" on public.badge_celebrations;
+create policy "members add their own badge celebrations"
+  on public.badge_celebrations for insert to authenticated
+  with check (user_id = auth.uid());
+
+grant select, insert on public.badge_celebrations to authenticated;
+
 
 -- ============================================================================
 -- Everything above this line is the full backend. Run it once, in full.

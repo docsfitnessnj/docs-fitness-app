@@ -57,8 +57,9 @@ export function CompletionCardFullScreenOverlay({ visible, imageUrl, blob, title
 
   return (
     <AppModal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.root} testID="completion-card-fullscreen">
+      <View style={styles.root} nativeID="share-card-safe-area" testID="completion-card-fullscreen">
         <BackButton onPress={onClose} testID="completion-card-fullscreen-close" color={colors.white} style={styles.back} />
+        <View style={styles.body}>
         <Image source={{ uri: imageUrl }} style={[styles.image, { aspectRatio }]} resizeMode="contain" />
         <AppPressable style={styles.saveButton} onPress={handleSave} testID="completion-card-fullscreen-save">
           {saveStatus === 'completed' ? (
@@ -70,6 +71,7 @@ export function CompletionCardFullScreenOverlay({ visible, imageUrl, blob, title
             <Text style={styles.saveButtonText}>SAVE</Text>
           )}
         </AppPressable>
+        </View>
       </View>
     </AppModal>
   );
@@ -79,19 +81,25 @@ const styles = StyleSheet.create({
   root: {
     ...(StyleSheet.absoluteFill as object),
     backgroundColor: colors.greenDeep,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 24,
+    // Top and bottom room come from #share-card-safe-area in index.html.
+    paddingHorizontal: 12,
   },
   back: {
-    position: 'absolute',
-    top: 54,
-    left: 12,
-    zIndex: 10,
+    alignSelf: 'flex-start',
+  },
+  // BACK has a row of its own above this, so nothing here can cover it.
+  body: {
+    flex: 1,
+    minHeight: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
   },
   image: {
     width: '100%',
     maxWidth: 420,
+    flexShrink: 1,
+    minHeight: 0,
   },
   saveButton: {
     marginTop: 24,

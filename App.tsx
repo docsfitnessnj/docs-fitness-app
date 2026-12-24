@@ -73,6 +73,7 @@ import { TourOverlay } from './src/components/TourOverlay';
 import { PurchaseCelebrationOverlay } from './src/components/PurchaseCelebrationOverlay';
 import { CheckoutRedirectLoadingScreen } from './src/components/CheckoutRedirectLoadingScreen';
 import { MemberStateErrorScreen } from './src/components/MemberStateErrorScreen';
+import { BadgeCelebrationOverlay } from './src/components/BadgeCelebrationOverlay';
 import { CompletionShareCardOverlay } from './src/components/CompletionShareCardOverlay';
 import { DeckCardDetailModal } from './src/components/DeckCardDetailModal';
 import { PostDetailModal } from './src/components/PostDetailModal';
@@ -676,6 +677,7 @@ const GlobalPostDetail = React.memo(function GlobalPostDetail() {
 // Always on the page but almost never showing: only drawn again when
 // something they are handed really changes.
 const StillInvite = React.memo(InviteFriendModal);
+const StillBadgeCelebration = React.memo(BadgeCelebrationOverlay);
 const StillShareCard = React.memo(CompletionShareCardOverlay);
 const StillHomeScreenGuide = React.memo(AddToHomeScreenGuideOverlay);
 const StillTrialExpiry = React.memo(TrialExpiryModal);
@@ -1315,6 +1317,7 @@ function MainApp({
           BOATHOUSE" lock treatment the Deck tab itself already shows,
           never the real card content or its own MARK COMPLETE button. */}
       <GlobalDeckCard />
+      <StillBadgeCelebration />
       <StillShareCard />
       <GlobalPostDetail />
       {/* Reuses the exact same ProfileScreen the signed-in member edits

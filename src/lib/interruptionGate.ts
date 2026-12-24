@@ -26,7 +26,7 @@ import { useSyncExternalStore } from 'react';
 // the way every other kind can be, but it doesn't need to be: the guide
 // independently blocks the tour from even attempting to start for as long
 // as it holds this slot, so the two never actually contest it.
-export type InterruptionKind = 'tour' | 'upgradeNudge' | 'trialExpiry' | 'addToHomeScreen';
+export type InterruptionKind = 'tour' | 'upgradeNudge' | 'trialExpiry' | 'addToHomeScreen' | 'badge';
 
 let owner: InterruptionKind | null = null;
 const listeners = new Set<() => void>();
