@@ -516,8 +516,6 @@ async function openDeckLog(page) {
   await page.getByRole('tab', { name: /THE DECK/ }).click();
   await page.getByText('BROWSE DECK', { exact: true }).click();
   await page.getByTestId('browse-card-A-spade').click();
-  await page.waitForTimeout(700);
-  if (!(await page.getByTestId('deck-card-log-results').isVisible())) await page.getByTestId('browse-card-A-spade').click();
   await page.getByTestId('deck-card-log-results').click();
   await page.locator('#log-results-notes-input').waitFor();
   await page.waitForTimeout(500);
@@ -1716,6 +1714,35 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         };
       });
     }
+
+    check(`deck-browse-${size}`, 'browse mode shows all 54 cards face up with name and format, spades then hearts then clubs then diamonds then the Jokers, and one tap opens a card', async (open) => {
+      const db = Object.assign(createBackend(), ONLINE, { deck_completions: [{ id: 'd1', user_id: MEMBER, card_id: '2-spade', completed_at: TEST_MONDAY, notes: '', movement_weights: {} }] });
+      const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      await page.getByRole('tab', { name: /THE DECK/ }).click();
+      const shuffle = await page.getByTestId('shuffle-deck-button').isVisible();
+      await page.getByText('BROWSE DECK', { exact: true }).click();
+      await page.getByTestId('browse-card-joker-red').waitFor();
+      const cards = await page.locator('[data-testid^="browse-card-"]').evaluateAll((all) => all.map((n) => {
+        const texts = [...n.querySelectorAll('div')].filter((d) => !d.children.length && d.textContent);
+        const box = n.getBoundingClientRect();
+        return { id: n.dataset.testid.slice(12), lines: texts.map((d) => d.textContent), fits: n.scrollWidth <= n.clientWidth && texts.every((d) => { const r = d.getBoundingClientRect(); return r.right <= box.right && r.bottom <= box.bottom && d.scrollWidth <= d.clientWidth + 1; }) };
+      }));
+      const ranks = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+      const wanted = [...['spade', 'heart', 'club', 'diamond'].flatMap((s) => ranks.map((r) => `${r}-${s}`)), 'joker-black', 'joker-red'];
+      await shot(page, `deck-browse-${size}`);
+      await page.getByTestId('browse-card-joker-red').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+      await shot(page, `deck-browse-end-${size}`);
+      await page.getByTestId('browse-card-K-spade').click();
+      await page.getByTestId('deck-card-log-results').waitFor();
+      return {
+        shuffle, order: cards.map((c) => c.id).join() === wanted.join(), fits: cards.every((c) => c.fits),
+        // 3 of diamonds has no format in the deck's own data.
+        faceUp: cards.every((c) => c.lines.length >= (c.id === '3-diamond' ? 2 : 3)),
+        completed: cards.filter((c) => c.lines.includes('COMPLETED')).map((c) => c.id).join() === '2-spade',
+        _: { first: cards.slice(0, 2), misfits: cards.filter((c) => !c.fits || c.lines.length < 3).slice(0, 4) },
+      };
+    });
 
     check(`dots-${size}`, 'the landing page dot always matches the testimonial on screen, for a swipe and for a tap', async (open) => {
       const page = await open(createBackend(), null, viewport);

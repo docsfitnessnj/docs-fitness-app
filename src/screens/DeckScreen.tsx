@@ -44,7 +44,7 @@ function ProgressLine({ completed, total }: { completed: number; total: number }
 }
 
 function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
-  const { pickRandomUncompleted, completedCount, totalCount, reshuffleBrowseOrder } = useDeckProgress();
+  const { pickRandomUncompleted, completedCount, totalCount } = useDeckProgress();
   const [shuffling, setShuffling] = useState(false);
   const wiggle = useRef(new Animated.Value(0)).current;
 
@@ -53,9 +53,6 @@ function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
   const handleShuffle = () => {
     if (shuffling || deckExhausted) return;
     setShuffling(true);
-    // Rearranges the browse-mode layout behind the scenes too, so it never
-    // shows the same face-down order twice even if the user hasn't looked.
-    reshuffleBrowseOrder();
     Animated.sequence([
       Animated.timing(wiggle, { toValue: 1, duration: 90, useNativeDriver: true }),
       Animated.timing(wiggle, { toValue: -1, duration: 90, useNativeDriver: true }),
@@ -123,6 +120,13 @@ function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
   );
 }
 
+// The order a new deck comes in: each suit Ace through King, Jokers last.
+const SUIT_ORDER = ['♠', '♥', '♣', '♦'];
+const RANK_ORDER = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+const placeInDeck = (card: DeckCardData) =>
+  card.joker ? 1000 : SUIT_ORDER.indexOf(card.suit ?? '') * 100 + RANK_ORDER.indexOf(card.rank);
+const BROWSE_CARDS = [...DECK_CARDS].sort((a, b) => placeInDeck(a) - placeInDeck(b));
+
 const BrowseCard = React.memo(function BrowseCard({
   card,
   completed,
@@ -132,51 +136,31 @@ const BrowseCard = React.memo(function BrowseCard({
   completed: boolean;
   onOpen: (card: DeckCardData) => void;
 }) {
-  const flip = useRef(new Animated.Value(1)).current;
-
-  const handlePress = () => {
-    if (completed) {
-      onOpen(card);
-      return;
-    }
-    Animated.sequence([
-      Animated.timing(flip, { toValue: 0, duration: 130, useNativeDriver: true }),
-      Animated.timing(flip, { toValue: 1, duration: 130, useNativeDriver: true }),
-    ]).start();
-    onOpen(card);
-  };
-
   const jokerColor = card.joker === 'red' ? colors.scoreboardRed : colors.green;
   const suitColor = card.joker ? jokerColor : isRedSuit(card.suit) ? colors.scoreboardRed : colors.green;
-  const label = deckCardLabel(card);
 
   return (
-    <Animated.View style={[styles.gridCell, { transform: [{ scaleX: flip }] }]}>
-      <Pressable style={styles.gridCellPressable} onPress={handlePress} testID={`browse-card-${card.id}`}>
-        {completed ? (
-          <View style={[styles.faceCard, card.joker && { borderColor: jokerColor, borderWidth: 1.5 }]}>
-            <Text style={[styles.faceLabel, { color: suitColor }, card.joker && styles.jokerLabel]}>{label}</Text>
-            <View style={styles.stampWrap}>
-              <Text style={styles.stampText}>COMPLETED</Text>
-            </View>
-          </View>
-        ) : (
-          <CardBack size="small" />
-        )}
-      </Pressable>
-    </Animated.View>
+    <Pressable
+      style={[styles.faceCard, card.joker && { borderColor: jokerColor }]}
+      onPress={() => onOpen(card)}
+      testID={`browse-card-${card.id}`}
+    >
+      <View style={styles.faceTop}>
+        <Text style={[styles.faceLabel, { color: suitColor }]}>{deckCardLabel(card)}</Text>
+        {completed && <Text style={styles.completedMark}>COMPLETED</Text>}
+      </View>
+      <Text style={styles.faceTitle}>{card.title}</Text>
+      {!!card.format && <Text style={styles.faceFormat}>{card.format}</Text>}
+    </Pressable>
   );
 });
 
 const BrowseGrid = React.memo(function BrowseGrid({ onOpen }: { onOpen: (card: DeckCardData) => void }) {
-  const { isComplete, browseOrder } = useDeckProgress();
-  const orderedCards = browseOrder
-    .map((id) => DECK_CARDS.find((c) => c.id === id))
-    .filter((c): c is DeckCardData => !!c);
-  const cardsToDraw = useRowsToDraw(orderedCards.length, 20, 12);
+  const { isComplete } = useDeckProgress();
+  const cardsToDraw = useRowsToDraw(BROWSE_CARDS.length, 10, 12);
   return (
     <View style={styles.grid}>
-      {orderedCards.slice(0, cardsToDraw).map((card) => (
+      {BROWSE_CARDS.slice(0, cardsToDraw).map((card) => (
         <BrowseCard key={card.id} card={card} completed={isComplete(card.id)} onOpen={onOpen} />
       ))}
     </View>
@@ -191,7 +175,6 @@ function DeckOfWods() {
     totalCount,
     shouldOfferUpsell,
     recordUpsellShown,
-    reshuffleBrowseOrder,
     writeError,
     clearWriteError,
   } = useDeckProgress();
@@ -208,13 +191,6 @@ function DeckOfWods() {
     prevCompletedCount.current = completedCount;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [completedCount]);
-
-  // Uncompleted cards reshuffle into new grid positions every time Browse
-  // mode is entered — completed cards are untouched (see reshuffleBrowseOrder).
-  useEffect(() => {
-    if (mode === 'browse') reshuffleBrowseOrder();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode]);
 
   return (
     <View>
@@ -253,9 +229,6 @@ export default function DeckScreen() {
     </ScreenContainer>
   );
 }
-
-const CARD_MARGIN = 6;
-const CARD_WIDTH = `${100 / 4 - 4}%`;
 
 const styles = StyleSheet.create({
   writeErrorText: {
@@ -374,47 +347,52 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
+    rowGap: 12,
   },
-  gridCell: {
-    width: CARD_WIDTH,
-    aspectRatio: 0.7,
-    marginBottom: CARD_MARGIN * 2,
-  },
-  gridCellPressable: {
-    flex: 1,
-  },
+  // Two to a row, each row as tall as the longer of its two cards.
   faceCard: {
-    flex: 1,
+    width: '48.3%',
+    minHeight: 150,
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.hairline,
-    borderRadius: 8,
+    borderRadius: 12,
+    padding: 12,
+  },
+  faceTop: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
+    justifyContent: 'space-between',
+    marginBottom: 10,
   },
   faceLabel: {
     fontFamily: fonts.bodyBold,
-    fontSize: 16,
+    fontSize: 18,
+    lineHeight: 24,
   },
-  jokerLabel: {
-    fontSize: 11,
-    letterSpacing: 0.5,
-  },
-  stampWrap: {
-    position: 'absolute',
-    top: '42%',
-    left: -14,
-    right: -14,
-    backgroundColor: colors.gold,
-    paddingVertical: 3,
-    transform: [{ rotate: '-18deg' }],
-  },
-  stampText: {
+  completedMark: {
     color: colors.greenDeep,
+    backgroundColor: colors.gold,
     fontFamily: fonts.labelBold,
     fontSize: 10,
-    letterSpacing: 1,
-    textAlign: 'center',
+    letterSpacing: 0.8,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  faceTitle: {
+    color: colors.text,
+    fontFamily: fonts.headline,
+    fontSize: 22,
+    lineHeight: 24,
+    letterSpacing: 0.4,
+  },
+  faceFormat: {
+    color: colors.textMuted,
+    fontFamily: fonts.body,
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 6,
   },
 });

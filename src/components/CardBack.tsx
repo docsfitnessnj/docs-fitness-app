@@ -10,7 +10,7 @@ const CARD_BACK_IMAGE = require('../../assets/brand/deck-card-back.jpg');
 
 // The real card back art: black background, white line-art badge baked in.
 // Thin gold border around the edge — this is the back of all 54 Deck of
-// WODs cards, in both shuffle mode and browse mode.
+// WODs cards, shown in shuffle mode.
 export function CardBack({ size = 'small' }: Props) {
   const isLarge = size === 'large';
 
