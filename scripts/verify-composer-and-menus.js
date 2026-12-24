@@ -28,6 +28,8 @@ const LONG_REPLY = 'This reply is long enough to wrap onto a second line and the
 // Two solid frames, gold then green, so a playing GIF can be told from a still.
 const GIF = Buffer.from('R0lGODlhlgBkAPAAAOW4CwAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACH/C0ltYWdlTWFnaWNrDmdhbW1hPTAuNDU0NTQ1ACwAAAAAlgBkAAACk4SPqcvtD6OctNqLs968+w+G4kiW5omm6sq27gvH8kzX9o3n+s73/g8MCofEovGITCqXzKbzCY1Kp9Sq9YrNarfcrvcLDovH5LL5jE6r1+y2+w2Py+f0uv2Oz+v3/L7/DxgoOEhYaHiImKi4yNjo+AgZKTlJWWl5iZmpucnZ6fkJGio6SlpqeoqaqrrK2ur6CutXAAAh+QQAFAAAACH/C0ltYWdlTWFnaWNrDmdhbW1hPTAuNDU0NTQ1ACwAAAAAlgBkAIAHZlIAAAACk4SPqcvtD6OctNqLs968+w+G4kiW5omm6sq27gvH8kzX9o3n+s73/g8MCofEovGITCqXzKbzCY1Kp9Sq9YrNarfcrvcLDovH5LL5jE6r1+y2+w2Py+f0uv2Oz+v3/L7/DxgoOEhYaHiImKi4yNjo+AgZKTlJWWl5iZmpucnZ6fkJGio6SlpqeoqaqrrK2ur6CutXAAA7', 'base64');
 const GIF_URL = 'https://media.giphy.com/media/test/giphy.gif';
+const PHOTO = path.join(__dirname, '..', 'assets', 'brand', 'crew-photo.jpg');
+const VIDEO = path.join(__dirname, 'fixtures', 'story-h264.mp4');
 const LOG_TABLES = { wod_completions: 'day_key', deck_completions: 'card_id' };
 const NOTES_LINES = [
   'What kettlebells did you use, and for what moves? Did you go up or down in weight?',
@@ -40,7 +42,7 @@ const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
 const eq = (url, key) => (url.searchParams.get(key) || '').replace(/^eq\./, '') || null;
 
 function createBackend() {
-  return { doc_messages: [], doc_message_cheers: [], group_chat_messages: [], group_chat_cheers: [], posts: [], notifications: [], inserts: [], wod_completions: [], deck_completions: [], challenge_entries: [] };
+  return { doc_messages: [], doc_message_cheers: [], group_chat_messages: [], group_chat_cheers: [], posts: [], notifications: [], inserts: [], wod_completions: [], deck_completions: [], challenge_entries: [], uploads: [], logWrites: [], oneLogPerWorkout: false };
 }
 
 // The same rule migration_062 applies on insert: picked ids are the whole
@@ -136,12 +138,23 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
     }
     if (LOG_TABLES[table]) {
       const key = LOG_TABLES[table];
+      const [id, slot] = [eq(url, 'id'), eq(url, key)];
+      const hit = (r) => (!id || r.id === id) && (!slot || r[key] === slot);
+      if (method !== 'GET') db.logWrites.push({ method, id, slot });
       if (method === 'POST') {
-        db[table] = [...db[table].filter((r) => r[key] !== body[key]), { edited_at: null, ...body }];
+        // How the database behaves until migration_064 has run.
+        if (db.oneLogPerWorkout && db[table].some((r) => r[key] === body[key])) {
+          return json(route, { code: '23505', message: 'duplicate key value violates unique constraint' }, 409);
+        }
+        db[table] = [...db[table], { edited_at: null, ...body }];
         return json(route, [], 201);
       }
       if (method === 'PATCH') {
-        db[table].filter((r) => r[key] === eq(url, key)).forEach((r) => Object.assign(r, body));
+        db[table].filter(hit).forEach((r) => Object.assign(r, body));
+        return json(route, []);
+      }
+      if (method === 'DELETE') {
+        db[table] = db[table].filter((r) => !hit(r));
         return json(route, []);
       }
       return json(route, db[table]);
@@ -212,6 +225,17 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
       return json(route, rows.map(live));
     }
     return json(route, []);
+  });
+  await page.route('**/storage/v1/object/**', (route) => {
+    const req = route.request();
+    const file = new URL(req.url()).pathname;
+    if (req.method() === 'POST') {
+      db.uploads.push(file);
+      return json(route, { Key: file });
+    }
+    return route.fulfill(file.endsWith('.mp4')
+      ? { status: 200, contentType: 'video/mp4', path: VIDEO }
+      : { status: 200, contentType: 'image/jpeg', path: PHOTO });
   });
   await page.route('https://api.giphy.com/**', (route) => {
     const image = { url: GIF_URL, width: '150', height: '100' };
@@ -357,9 +381,9 @@ async function pickJordanSmith(page, inputId, onOpen) {
   if (onOpen) await onOpen();
   await page.keyboard.type('ordan sm', { delay: 20 });
   const narrowed = await optionNames(page);
+  // No pause: the first letter used to land in the wrong place in Safari.
   await page.getByTestId(`mention-option-${JORDAN_SMITH}`).click();
-  await page.waitForTimeout(150);
-  await page.keyboard.type('nice work', { delay: 20 });
+  await page.keyboard.type('nice work');
   const value = await page.locator(`#${inputId}`).inputValue();
   return {
     closedOnBareAt,
@@ -370,6 +394,42 @@ async function pickJordanSmith(page, inputId, onOpen) {
     listCloses: !(await page.getByTestId('mention-picker').isVisible()),
     keepsFocus: await isFocused(page, inputId),
   };
+}
+
+// Picks a name with words already typed after it, reads where the caret is the
+// moment the tap is over, then types straight away.
+async function pickMidText(page, inputId) {
+  const box = page.locator(`#${inputId}`);
+  await box.click();
+  await box.fill('Hey  and thanks');
+  await box.evaluate((el) => el.setSelectionRange(4, 4));
+  await page.keyboard.type('@jordan sm');
+  await page.getByTestId(`mention-option-${JORDAN_SMITH}`).waitFor({ timeout: 4000 });
+  const atTap = await page.evaluate(([i, id]) => {
+    document.querySelector(`[data-testid="mention-option-${id}"]`).click();
+    const el = document.getElementById(i);
+    return `${el.value.slice(0, el.selectionStart)}|${el.value.slice(el.selectionEnd)}`;
+  }, [inputId, JORDAN_SMITH]);
+  await page.keyboard.type('great');
+  await page.waitForTimeout(200);
+  const value = await box.inputValue();
+  return { caretAfterName: atTap === 'Hey @Jordan Smith |and thanks', typedThere: value === 'Hey @Jordan Smith greatand thanks', _: { atTap, value } };
+}
+
+async function pickFile(page, file) {
+  await page.getByTestId('media-add').click();
+  const chooser = page.waitForEvent('filechooser', { timeout: 5000 });
+  await page.getByText('Photo Library', { exact: true }).click();
+  await (await chooser).setFiles(file);
+  await page.getByTestId('media-preview').waitFor();
+}
+
+async function openMyWorkouts(page, kind) {
+  await page.getByTestId('open-sidebar').click();
+  await page.getByTestId('sidebar-workouts').click();
+  await page.getByTestId('my-workouts-screen').waitFor();
+  if (kind === 'deck') await page.getByTestId('my-workouts-section-deck').click();
+  await page.waitForTimeout(500);
 }
 
 const isFocused = (page, id) => page.evaluate((i) => document.activeElement?.id === i, id);
@@ -473,8 +533,10 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
+const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : 'tuneup14');
+
 async function run(browser, record, { base, screenshotDir = null, filter = '' }) {
-  const shot = (page, name) => screenshotDir && page.screenshot({ path: path.join(screenshotDir, `${name.startsWith('logs-') ? 'tuneup15' : 'tuneup14'}-${name}.png`) });
+  const shot = (page, name) => screenshotDir && page.screenshot({ path: path.join(screenshotDir, `${roundOf(name)}-${name}.png`) });
   const jobs = [];
   const check = (name, label, fn) => {
     if (!name.includes(filter)) return;
@@ -482,8 +544,8 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       let detail;
       let pass = false;
       const contexts = [];
-      const open = async (db, user, viewport) => {
-        const opened = await openAs(browser, db, user, base, viewport);
+      const open = async (db, user, viewport, beforeLoad) => {
+        const opened = await openAs(browser, db, user, base, viewport, beforeLoad);
         contexts.push(opened.context);
         return opened.page;
       };
@@ -494,7 +556,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         detail = { threw: String(e).slice(0, 400) };
       }
       await Promise.all(contexts.map((c) => c.close()));
-      record(`[checkpoint8-${name.startsWith('logs-') ? 'tuneup15' : 'tuneup14'}/${name}] ${label}`, pass, JSON.stringify(detail));
+      record(`[checkpoint8-${roundOf(name)}/${name}] ${label}`, pass, JSON.stringify(detail));
     });
   };
 
@@ -1025,23 +1087,269 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await postIt(page);
       Object.assign(db.wod_completions[0], { rounds: '14', reps: '3', time_taken: '9:42', kettlebell_kg: '24kg', is_pb: true });
       Object.assign(db.posts[0], { workout_results_line: 'RESULTS: 24kg · 14 rounds + 3 · 9:42', is_pb: true });
+      // Filed the way posts were before attempts had ids.
+      const day = new Date(db.wod_completions[0].workout_timestamp);
+      db.posts[0].linked_workout_day_key = `wod:${db.wod_completions[0].day_key}:${day.getFullYear()}-${day.getMonth() + 1}-${day.getDate()}`;
       await page.reload({ waitUntil: 'networkidle' }).catch(() => {});
       await page.goto(`${base}/`, { waitUntil: 'networkidle' });
       await page.waitForTimeout(700);
-      await openWorkoutLog(page);
+      await openMyWorkouts(page, 'workout');
+      await page.locator('[data-testid^="my-workout-wod-"]').first().click();
+      await page.getByTestId('detail-panel-edit').click();
       await page.locator('#log-results-notes-input').fill('First try, edited');
       await postIt(page);
       const row = db.wod_completions[0];
       const post = db.posts[0];
-      await page.getByTestId('close-log-results').click();
-      await page.waitForTimeout(500);
-      const cardText = await page.getByTestId(`post-card-${post.id}`).innerText();
+      const cardText = await page.getByTestId(`post-card-${post.id}`).textContent();
       return {
         logKept: [row.rounds, row.reps, row.time_taken, row.kettlebell_kg].join() === '14,3,9:42,24kg' && row.is_pb === true,
         onePost: db.posts.length === 1 && post.workout_notes === 'First try, edited',
         postKept: post.workout_results_line === 'RESULTS: 24kg · 14 rounds + 3 · 9:42' && post.is_pb === true,
         cardShowsThem: cardText.includes('24kg · 14 rounds + 3 · 9:42'),
         _: { row, post },
+      };
+    });
+
+    for (const [kind, openLog, table, slot] of [['workout', openWorkoutLog, 'wod_completions', 'day_key'], ['deck', openDeckLog, 'deck_completions', 'card_id']]) {
+      for (const oldLimit of [false, true]) {
+        const name = `attempts-${kind}-twice${oldLimit ? '-before-migration' : ''}-${size}`;
+        check(name, 'a second log is its own row, LAST TIME shows the first, both sit in My Completed Workouts, and editing or deleting one leaves the other alone', async (open) => {
+          const db = createBackend();
+          db.oneLogPerWorkout = oldLimit;
+          const page = await open(db, MEMBER, viewport);
+          await openLog(page);
+          const nothingFirstTime = (await page.getByTestId('log-results-last-time').count()) === 0;
+          await page.locator('#log-results-notes-input').fill('placeholder');
+          await page.getByTestId('save-results').click();
+          await page.waitForTimeout(700);
+          // Make that one last week's, with a long note and a GIF.
+          const week = 7 * 86400000;
+          const longNotes = 'Two 16kg bells for the swings and one 20kg for the squats. Form got shaky in the last three rounds, so I broke the push ups into sets of five and rested before the run. Next time start slower and finish with the 24.';
+          Object.assign(db[table][0], {
+            notes: longNotes, media_url: GIF_URL, media_type: 'gif', completed_at: new Date(Date.now() - week).toISOString(),
+            ...(kind === 'workout' ? { workout_timestamp: db[table][0].workout_timestamp - week, date_label: 'LAST WEEK' } : {}),
+          });
+          const first = JSON.stringify(db[table][0]);
+          await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+          await page.waitForTimeout(700);
+          const menuCount = async () => {
+            await page.getByTestId('open-sidebar').click();
+            const text = await page.getByTestId('sidebar-workouts').innerText();
+            await page.getByTestId('close-sidebar').click();
+            await page.waitForTimeout(300);
+            return text.replace(/\s+/g, ' ');
+          };
+          const countBefore = await menuCount();
+
+          await openLog(page);
+          await page.waitForTimeout(700);
+          const last = page.getByTestId('log-results-last-time');
+          const lastText = await last.innerText();
+          const belowHowTo = await page.evaluate(() => {
+            const how = [...document.querySelectorAll('*')].filter((e) => e.children.length === 0 && e.textContent === 'HOW TO DO IT').pop();
+            const box = document.querySelector('[data-testid="log-results-last-time"]').getBoundingClientRect();
+            return !how || box.top > how.getBoundingClientRect().bottom - 1;
+          });
+          const thumb = await page.getByTestId('last-time-media').boundingBox();
+          await shot(page, `${name}-last-time`);
+          const height = (await page.getByTestId('last-time-notes').boundingBox()).height;
+          await page.getByTestId('last-time-toggle').click();
+          const expanded = (await page.getByTestId('last-time-notes').boundingBox()).height > height + 20;
+          await page.getByTestId('last-time-toggle').click();
+          const startsEmpty = (await page.locator('#log-results-notes-input').inputValue()) === '';
+          await page.locator('#log-results-notes-input').fill('Beat it. Used the 24 all the way.');
+          await page.getByTestId('save-results').click();
+          await page.waitForTimeout(700);
+          // Saving again on the same visit is still the same attempt.
+          await page.locator('#log-results-notes-input').fill('Beat it. Used the 24 the whole way.');
+          await page.getByTestId('save-results').click();
+          await page.waitForTimeout(700);
+          const afterSecond = db[table].map((r) => ({ ...r }));
+          await page.getByTestId('close-log-results').click();
+          if (kind === 'deck') {
+            await page.getByTestId('deck-card-close').last().click();
+            await page.waitForTimeout(400);
+          }
+          const countAfter = await menuCount();
+
+          await openMyWorkouts(page, kind);
+          await page.waitForTimeout(700);
+          const lines = page.locator('[data-testid^="my-workout-attempt-"]');
+          const attemptText = await lines.allInnerTexts();
+          const groups = await page.locator('[data-testid^="my-workout-group-"]').count();
+          await shot(page, `${name}-history`);
+          // Edit the older one.
+          await lines.nth(1).click();
+          await page.waitForTimeout(500);
+          await shot(page, `${name}-panel`);
+          await page.getByTestId('detail-panel-edit').click();
+          const editShowsOwn = (await page.locator('#log-results-notes-input').inputValue()) === longNotes;
+          await page.locator('#log-results-notes-input').fill('Older one, edited');
+          await page.getByTestId('save-results').click();
+          await page.waitForTimeout(700);
+          await page.getByTestId('close-log-results').click();
+          await page.waitForTimeout(400);
+          const panelFollows = (await page.getByTestId('detail-panel-notes').innerText()).includes('Older one, edited');
+          const edited = db[table].map((r) => ({ ...r }));
+          await page.getByTestId('detail-panel-close').click();
+          await page.waitForTimeout(500);
+          // Delete the newer one.
+          await lines.nth(0).click();
+          await page.waitForTimeout(400);
+          await page.getByTestId('detail-panel-remove').click();
+          await page.waitForTimeout(300);
+          await page.getByTestId('alert-backdrop').getByText('REMOVE', { exact: true }).click();
+          await page.waitForTimeout(7200);
+          const left = db[table];
+          await page.getByTestId('close-my-workouts').click().catch(() => {});
+          return {
+            nothingFirstTime,
+            lastTimeShown: /LAST TIME/.test(lastText) && lastText.includes('Two 16kg bells') && /\b20\d\d\b/.test(lastText),
+            belowHowTo,
+            thumbnail: thumb.width === 64 && thumb.height === 64,
+            expanded,
+            startsEmpty,
+            twoRows: afterSecond.length === 2 && afterSecond[1].notes === 'Beat it. Used the 24 the whole way.',
+            firstUntouched: JSON.stringify(afterSecond[0]) === first,
+            newNameOnlyWhenNeeded: oldLimit ? afterSecond[1][slot] === `${afterSecond[0][slot]}#${afterSecond[1].id}` : afterSecond[1][slot] === afterSecond[0][slot],
+            menuCountSame: countBefore === countAfter && /1/.test(countBefore),
+            oneGroupTwoAttempts: groups === 1 && attemptText.length === 2 && attemptText[0].includes('Beat it') && attemptText[1].includes('Two 16kg'),
+            editShowsOwn,
+            panelFollows,
+            onlyThatOneEdited: edited[0].notes === 'Older one, edited' && edited[0].media_url === GIF_URL && edited[1].notes === 'Beat it. Used the 24 the whole way.' && !edited[1].edited_at,
+            onlyThatOneDeleted: left.length === 1 && left[0].id === JSON.parse(first).id,
+            alwaysById: db.logWrites.filter((w) => w.method !== 'POST').every((w) => w.id && !w.slot),
+            _: { lastText, attemptText, countBefore, countAfter, writes: db.logWrites },
+          };
+        });
+      }
+
+      const isVideo = kind === 'deck';
+      check(`attempts-${kind}-${isVideo ? 'video' : 'photo'}-saved-${size}`, 'a saved log uploads its photo or video once, shows it in My Completed Workouts, and a later post reuses that same file', async (open) => {
+        const db = createBackend();
+        const page = await open(db, MEMBER, viewport);
+        await openLog(page);
+        await page.locator('#log-results-notes-input').fill('With proof');
+        await pickFile(page, isVideo ? VIDEO : PHOTO);
+        await page.getByTestId('save-results').click();
+        await page.waitForTimeout(1200);
+        const row = { ...db[table][0] };
+        const uploadsOnSave = db.uploads.length;
+        if (kind === 'deck') await page.getByTestId('deck-upsell-close').click();
+        await postIt(page);
+        const post = db.posts[0] || {};
+        const postReuses = db.uploads.length === 1 && post.media_url === row.media_url;
+        db.posts = [];
+        await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+        await page.waitForTimeout(700);
+        await openMyWorkouts(page, kind);
+        await page.locator('[data-testid^="my-workout-"]').first().click();
+        await page.waitForTimeout(1500);
+        const media = page.getByTestId('detail-panel-media').first();
+        await media.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(500);
+        const real = isVideo || await media.evaluate((el) => [el, ...el.querySelectorAll('*')].some((n) => (getComputedStyle(n).backgroundImage || '').includes('/storage/v1/object/public/') || (n.tagName === 'IMG' && n.naturalWidth > 100)));
+        await shot(page, `attempts-${kind}-saved-media-${size}`);
+        // Posting it from here later still uses the same file.
+        await page.getByTestId('detail-panel-edit').click();
+        await page.waitForTimeout(500);
+        await postIt(page);
+        return {
+          uploadedOnSave: uploadsOnSave === 1,
+          realAddress: /^https:.*\/storage\/v1\/object\/public\/community-media\//.test(row.media_url || '') && row.media_type === (isVideo ? 'video' : 'image'),
+          postReuses,
+          showsInHistory: real,
+          laterPostReuses: db.uploads.length === 1 && db.posts[0]?.media_url === row.media_url,
+          _: { row, uploads: db.uploads },
+        };
+      });
+    }
+
+    check(`attempts-old-local-import-${size}`, 'logs still on the phone from before accounts are added as rows, never over one already saved, and never twice', async (open) => {
+      const db = createBackend();
+      const when = Date.now() - 40 * 86400000;
+      const saved = { id: 'server-tue', user_id: MEMBER, day_key: 'tue', workout_title: 'Kept', date_label: 'X', workout_timestamp: when, rounds: '', time_taken: '', notes: 'On the server', media_url: null, media_type: null, is_pb: false, edited_at: null, completed_at: new Date(when).toISOString() };
+      db.wod_completions = [{ ...saved }];
+      const done = (n) => ({ dayKey: n, workoutTitle: `Old ${n}`, dateLabel: 'X', timestamp: when, completedAt: when });
+      const page = await open(db, MEMBER, viewport, (p) => p.addInitScript(([mon, tue, at]) => {
+        localStorage.setItem('docsfitness.workoutCompleted.v1', JSON.stringify({ mon, tue }));
+        localStorage.setItem('docsfitness.deckProgress.v1', JSON.stringify({ 'A-spade': true, '2-spade': true }));
+        localStorage.setItem('docsfitness.deckProgressCompletedAt.v1', JSON.stringify({ 'A-spade': at }));
+        localStorage.removeItem('docsfitness.localImportDone.v1');
+      }, [done('mon'), done('tue'), when]));
+      await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(1000);
+      return {
+        savedKept: JSON.stringify(db.wod_completions[0]) === JSON.stringify(saved),
+        onlyMissingAdded: db.wod_completions.map((r) => r.day_key).join() === 'tue,mon',
+        cardsOnce: db.deck_completions.map((r) => r.card_id).sort().join() === '2-spade,A-spade',
+        _: db,
+      };
+    });
+
+    check(`post-media-small-${size}`, 'a photo, GIF and video show on the opened post at the same size as on the feed card, and a tap still opens the full size viewer', async (open) => {
+      const db = createBackend();
+      const made = { photo: ['image', `https://${PROJECT_REF}.supabase.co/storage/v1/object/public/community-media/a.jpg`], gif: ['gif', GIF_URL], video: ['video', `https://${PROJECT_REF}.supabase.co/storage/v1/object/public/community-media/a.mp4`] };
+      // The WebKit build used for these checks crashes on any video element.
+      if (IPHONE) delete made.video;
+      db.posts = Object.entries(made).map(([id, [media_type, media_url]], i) => ({
+        id, author_id: OTHER, kind: i ? 'text' : 'wod', category: 'general', title: `A ${id} post`, body: 'Look at this', workout_title: 'THE GAUNTLET', workout_notes: 'Strong finish',
+        workout_results_line: null, is_pb: false, pinned: false, is_weekly_release: false, media_type, media_url, created_at: ago(i + 1), edited_at: null,
+        community_comments: [], community_reactions: [], profiles: { display_name: NAMES[OTHER], avatar_url: null },
+      }));
+      const page = await open(db, MEMBER, viewport);
+      const out = {};
+      const seen = {};
+      for (const id of Object.keys(made)) {
+        const thumb = page.getByTestId(`post-media-${id}`).first();
+        await thumb.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(700);
+        const card = await thumb.boundingBox();
+        await page.getByTestId(`post-card-${id}`).click({ position: { x: 100, y: 60 } });
+        const box = page.getByTestId('post-detail-media').locator('[data-testid^="post-detail-media-"]').first();
+        await box.waitFor();
+        const first = await box.boundingBox();
+        await page.waitForTimeout(700);
+        const opened = await box.boundingBox();
+        if (id !== 'video') await shot(page, `post-media-${id}-${size}`);
+        await page.getByTestId('post-detail-media').click();
+        await page.waitForTimeout(500);
+        const viewer = await page.getByTestId('media-viewer-close').isVisible();
+        await page.getByTestId('media-viewer-close').click();
+        await page.waitForTimeout(300);
+        await page.getByTestId('close-post-detail').click();
+        await page.waitForTimeout(400);
+        out[`${id}SameSize`] = Math.abs(card.width - opened.width) <= 1 && Math.abs(card.height - opened.height) <= 1;
+        out[`${id}WidthSteady`] = Math.abs(first.width - opened.width) <= 1;
+        out[`${id}TapOpensViewer`] = viewer;
+        seen[id] = { card, opened };
+      }
+      return { ...out, _: seen };
+    });
+
+    check(`mention-caret-${size}`, 'after picking a name the caret sits right after it, even with text following, and the next letter lands there in every box', async (open) => {
+      const db = createBackend();
+      const page = await open(db, MEMBER, viewport);
+      const seen = {};
+      await page.getByTestId('composer-bar').click();
+      await page.locator('#compose-post-title-input').fill('Monday');
+      seen.post = await pickMidText(page, 'compose-post-body-input');
+      await page.getByTestId('compose-submit').click();
+      await page.getByTestId('compose-submit').waitFor({ state: 'hidden' });
+      await page.getByTestId('post-card-post0').click();
+      seen.comment = await pickMidText(page, 'post-detail-comment-input-field');
+      await page.getByTestId('close-post-detail').click();
+      await page.waitForTimeout(300);
+      await openWorkoutLog(page);
+      seen.logNotes = await pickMidText(page, 'log-results-notes-input');
+      await page.getByTestId('close-log-results').click();
+      await page.waitForTimeout(300);
+      await openScreen(page, 'chat');
+      seen.chat = await pickMidText(page, 'group-chat-input-field');
+      return {
+        ...Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, v.caretAfterName && v.typedThere])),
+        sentTextRight: db.inserts[0]?.body === 'Hey @Jordan Smith greatand thanks' && db.inserts[0]?.mentioned_user_ids?.join() === JORDAN_SMITH,
+        _: seen,
       };
     });
 

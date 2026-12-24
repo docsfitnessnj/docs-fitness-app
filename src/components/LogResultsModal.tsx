@@ -12,7 +12,7 @@ import { useCommunity } from '../context/CommunityContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { useDisplayName } from '../context/ProfileContext';
 import { Attempt, formatResultsLine, hasLoggedResults, isSameOccurrence, isSameWorkout, useWorkoutLog } from '../context/WorkoutLogContext';
-import { dateForWeekdayKey, formatDateKey, formatShortDate, getWeekStart, isSameDay, parseMoveRow, WeekdayKey, WEEKDAY_KEYS } from '../data/content';
+import { formatDateKey, formatShortDate, isSameDay, parseMoveRow } from '../data/content';
 import { showAlert } from '../lib/alert';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { MentionPicker } from './MentionPicker';
@@ -214,8 +214,8 @@ function LogResultsForm({
     const day = new Date(row.completedAt);
     const firstThatDay = !attempts.some((a) => a.completedAt < row.completedAt && isSameDay(new Date(a.completedAt), day));
     if (row.completedAt >= openedAt || !firstThatDay) return { occurrenceKey: key };
-    const days = isDeck ? [day] : [date, day];
-    if (!isDeck && WEEKDAY_KEYS.includes(dayKey as WeekdayKey)) days.push(dateForWeekdayKey(getWeekStart(day), dayKey as WeekdayKey));
+    const workoutDay = wodSource.completedWorkouts.find((w) => w.id === row.id)?.timestamp;
+    const days = isDeck ? [day] : [date, day, ...(workoutDay ? [new Date(workoutDay)] : [])];
     return { occurrenceKey: key, olderKeys: [...new Set(days.map((d) => `${logSource}:${dayKey}:${formatDateKey(d)}`))] };
   };
 

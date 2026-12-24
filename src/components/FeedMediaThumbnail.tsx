@@ -28,6 +28,15 @@ const FEED_MEDIA_WIDTH_FRACTION = 0.5;
 const FEED_MEDIA_DEFAULT_RATIO = 4 / 3;
 const FEED_MEDIA_MAX_HEIGHT = 240;
 
+// The feed card's own inner width, for showing a post's media at the same
+// size on the POST screen: as last measured in the feed, or worked out from
+// the page and card padding when no card with media has been drawn yet.
+let lastCardWidth = 0;
+export const feedCardWidth = (windowWidth: number) => lastCardWidth || Math.min(windowWidth, 640) - 74;
+export const rememberFeedCardWidth = (width: number) => {
+  lastCardWidth = width;
+};
+
 export function FeedMediaThumbnail({
   media,
   containerWidth,

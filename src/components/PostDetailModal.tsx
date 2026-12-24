@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
 import { Avatar } from './Avatar';
+import { FeedMediaThumbnail, feedCardWidth } from './FeedMediaThumbnail';
 import { GifPicker } from './GifPicker';
 import { LoadingImage } from './LoadingImage';
 import { MediaViewer } from './MediaViewer';
@@ -23,7 +24,6 @@ import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { useRowsToDraw, useStable } from '../lib/afterPaint';
 import { useFocusRing } from '../lib/useFocusRing';
 import { colors, fonts } from '../theme';
-import { VideoThumbnailBox } from './VideoThumbnailBox';
 
 type Props = {
   post: Post | null;
@@ -154,6 +154,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
   const isAdmin = useCanModerate();
   const displayName = useDisplayName();
   const { photoUri } = useProfile();
+  const { width: windowWidth } = useWindowDimensions();
   const [commentText, setCommentText] = useState('');
   const [editingComment, setEditingComment] = useState<Comment | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -390,19 +391,13 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
           )}
 
           {post.media && (
-            <AppPressable onPress={() => setViewerOpen(true)} testID="post-detail-media">
-              {post.media.type !== 'video' ? (
-                <LoadingImage uri={post.media.uri} style={styles.media} resizeMode="cover" />
-              ) : (
-                <VideoThumbnailBox
-                  uri={post.media.uri}
-                  width="100%"
-                  borderRadius={12}
-                  playIconSize={48}
-                  testID="post-detail-media-video"
-                  style={styles.mediaVideoMargin}
-                />
-              )}
+            <AppPressable onPress={() => setViewerOpen(true)} style={styles.media} testID="post-detail-media">
+              {/* The same size it has on the feed card. */}
+              <FeedMediaThumbnail
+                media={post.media}
+                containerWidth={feedCardWidth(windowWidth)}
+                testID={post.media.type === 'video' ? 'post-detail-media-video' : 'post-detail-media-image'}
+              />
             </AppPressable>
           )}
 
@@ -712,19 +707,10 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 20,
   },
+  // Only as wide as the thumbnail, so the empty space beside it is not a tap.
   media: {
-    width: '100%',
-    aspectRatio: 1,
-    borderRadius: 12,
-    marginTop: 14,
-    backgroundColor: colors.card,
-  },
-  // CHECKPOINT 8 TUNE UP 10 item 2: VideoThumbnailBox already computes its
-  // own width/aspectRatio/colors from the real video's own shape -- this
-  // style only ever adds the matching marginTop a photo's own `media`
-  // style already carries, never a fixed box size that would clobber it.
-  mediaVideoMargin: {
-    marginTop: 14,
+    alignSelf: 'flex-start',
+    marginTop: 4,
   },
   reactionRow: {
     flexDirection: 'row',

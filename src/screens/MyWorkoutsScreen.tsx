@@ -121,7 +121,7 @@ function AttemptLine({ row, onPress }: { row: Row; onPress: () => void }) {
             </Text>
           )}
         </View>
-        {row.log?.media && <AttemptThumbnail media={row.log.media} size={56} testID="my-workout-attempt-media" />}
+        {row.log?.media && <AttemptThumbnail media={row.log.media} size={56} testID="attempt-media" />}
       </View>
     </AppPressable>
   );

@@ -25,19 +25,21 @@ export function useMentionPicker(inputId: string, text: string, setText: (text: 
 
   const select = (member: DirectoryMember) => {
     if (!active) return;
-    const before = `${text.slice(0, active.start)}@${member.name} `;
-    const after = text.slice(active.start + 1 + active.query.length).replace(/^ /, '');
     picked.current.push(member);
-    setActive(null);
-    setText(before + after);
-    // Once React has painted the new text, put the caret right after it.
-    if (typeof requestAnimationFrame !== 'undefined') {
-      requestAnimationFrame(() => {
-        const el = field();
-        el?.focus();
-        el?.setSelectionRange?.(before.length, before.length);
-      });
+    const el = field();
+    if (el?.setRangeText) {
+      // Written straight into the box, caret and all, during the tap itself.
+      // Setting the text first and moving the caret a frame later let Safari
+      // put a letter typed in between at the end of the text instead.
+      const end = active.start + 1 + active.query.length;
+      el.focus();
+      el.setRangeText(`@${member.name} `, active.start, el.value[end] === ' ' ? end + 1 : end, 'end');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      const after = text.slice(active.start + 1 + active.query.length).replace(/^ /, '');
+      setText(`${text.slice(0, active.start)}@${member.name} ${after}`);
     }
+    setActive(null);
   };
 
   // Only people whose name is still in the text; a pick that was deleted

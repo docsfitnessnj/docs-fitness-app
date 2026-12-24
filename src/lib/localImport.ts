@@ -22,16 +22,18 @@ type LegacyCompletedMeta = { workoutTitle: string; dateLabel: string; timestamp:
 // Adds each old local completion as its own row, and never touches one that
 // is already in the account. A retry after a dropped connection skips
 // whatever made it across the first time.
-async function importAttempts(source: 'wod' | 'deck', userId: string, rows: (Record<string, unknown> & { key: string; completed_at: string })[]) {
+async function importAttempts(source: 'wod' | 'deck', userId: string, rows: (Record<string, unknown> & { key: string; completed_at?: string })[]) {
   if (rows.length === 0) return;
   const [table, column] = source === 'wod' ? ['wod_completions', 'day_key'] : ['deck_completions', 'card_id'];
   const { data, error } = await supabase.from(table).select(`${column}, completed_at`).eq('user_id', userId);
   if (error) throw error;
   const saved = (data ?? []) as unknown as Record<string, string>[];
   for (const row of rows) {
-    const time = new Date(row.completed_at).getTime();
-    if (saved.some((r) => r[column].split('#')[0] === row.key && new Date(r.completed_at).getTime() === time)) continue;
-    const insertError = await insertAttempt(source, { ...row, id: newAttemptId(), user_id: userId });
+    const { completed_at: at = new Date().toISOString() } = row;
+    // With no saved time to go by, one row for the card is enough.
+    const same = (time: string) => !row.completed_at || new Date(time).getTime() === new Date(at).getTime();
+    if (saved.some((r) => r[column].split('#')[0] === row.key && same(r.completed_at))) continue;
+    const insertError = await insertAttempt(source, { ...row, completed_at: at, id: newAttemptId(), user_id: userId });
     if (insertError) throw insertError;
   }
 }
@@ -63,8 +65,7 @@ async function importLocalDataForUser(userId: string): Promise<void> {
     .filter((cardId) => deckCompleted[cardId])
     .map((cardId) => ({
       key: cardId,
-      // No saved time means a very old mark: a fixed one, so a retry matches.
-      completed_at: new Date(deckCompletedAt[cardId] ?? 0).toISOString(),
+      completed_at: deckCompletedAt[cardId] ? new Date(deckCompletedAt[cardId]).toISOString() : undefined,
     }));
 
   // No local posts to import — the previous local-only version never
