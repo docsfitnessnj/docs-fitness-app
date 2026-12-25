@@ -141,7 +141,7 @@ const BOOKING_STOPS: Stop[] = [
   {
     key: 'todays-classes',
     title: 'YOUR CLASSES',
-    body: "Tap SIGN UP to grab a spot in today's class.",
+    body: 'Tap SIGN UP to grab a spot in class.',
     radius: 20,
   },
   {
