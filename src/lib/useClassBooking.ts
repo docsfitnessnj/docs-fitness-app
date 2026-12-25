@@ -1,5 +1,5 @@
 import { useAuth } from '../context/AuthContext';
-import { ClassSession, useClassBookingData } from '../context/ClassBookingContext';
+import { ClassSession, MyBooking, useClassBookingData } from '../context/ClassBookingContext';
 import { useClassPack } from '../context/ClassPackContext';
 import { planLabel, useMembership } from '../context/MembershipContext';
 import { showAlert } from './alert';
@@ -16,6 +16,14 @@ const INSTANT_BOOK_TIERS = ['admin', 'in_person_unlimited'];
 // in-person plan.
 const ONLINE_ONLY_TIERS = ['trial', 'online_paid', 'online_free'];
 const DROP_IN_PRICE = 25;
+// What cancelling does, by how this booking was paid for.
+const CANCEL_LINES: Record<MyBooking['paymentMethod'], string> = {
+  pack_credit: 'Your class credit goes back on your pack.',
+  drop_in_paid: "You'll get a full refund to your card.",
+  pilates_paid: "You'll get a full refund to your card.",
+  first_class_free: 'Your free first class goes back on your account.',
+  unlimited: 'Your spot opens up for someone else.',
+};
 
 // The single class sign-up flow, shared by DayPanel (the Community date
 // strip) and the desktop identity sidebar's NEXT CLASS module, so both
@@ -32,10 +40,6 @@ export function useClassBooking() {
   const membership = useMembership();
   const classPack = useClassPack();
   const { user } = useAuth();
-
-  const hasUsedFirstClass = booking.sessions.some(
-    (s) => booking.getMyBooking(s.id)?.paymentMethod === 'first_class_free'
-  );
 
   const isSignedUp = (classKey: string, dateKey: string): boolean => {
     const session = booking.getSession(classKey, dateKey);
@@ -158,12 +162,14 @@ export function useClassBooking() {
       return;
     }
 
-    // Everyone left over here is about to hit the $25 drop-in gate — ask,
-    // casually, whether they've trained at Doc's before so first-timers can
-    // book free instead. Only offered once per account — hasUsedFirstClass
-    // is now derived from the real class_bookings table (any booking ever
-    // made with payment_method 'first_class_free'), not a local device flag.
-    if (!hasUsedFirstClass) {
+    // Everyone left over here is about to hit the $25 drop-in gate. A true
+    // first timer is asked first, so they can book free instead. Tapping I'VE
+    // BEEN BEFORE is not remembered; only a real booking ends the question.
+    const offerFirstClassOrDropIn = (firstClassUsed: boolean) => {
+      if (firstClassUsed) {
+        startPaidBooking(session, label, 'drop_in');
+        return;
+      }
       showAlert("Have You Trained at Doc's Fitness Before?", undefined, [
         {
           text: 'FIRST TIME HERE · FIRST CLASS FREE',
@@ -175,6 +181,9 @@ export function useClassBooking() {
               ]);
             } else if (result.code === 'CLASS_FULL') {
               showAlert('Class Full', `${label} filled up just now. Try a different class, your free first class is still waiting.`);
+            } else if (result.code === 'ALREADY_USED') {
+              // Booked from another device since this screen loaded.
+              startPaidBooking(session, label, 'drop_in');
             } else {
               showAlert("Couldn't Book That Class", result.message);
             }
@@ -185,25 +194,35 @@ export function useClassBooking() {
           onPress: () => startPaidBooking(session, label, 'drop_in'),
         },
       ]);
+    };
+
+    if (booking.firstClassUsed !== null) {
+      offerFirstClassOrDropIn(booking.firstClassUsed);
       return;
     }
-
-    startPaidBooking(session, label, 'drop_in');
+    booking.checkFirstClassUsed().then((used) => {
+      if (used === null) showAlert("Couldn't Book That Class", "Couldn't reach the server. Check your connection and try again.");
+      else offerFirstClassOrDropIn(used);
+    });
   };
 
-  const handleCancel = (session: ClassSession, label: string) => {
+  const canCancel = (session: ClassSession) => session.startAt > Date.now();
+
+  // `onCancelling` runs on YES, CANCEL, before the cancel itself.
+  const handleCancel = (session: ClassSession, onCancelling?: () => void) => {
     const myBooking = booking.getMyBooking(session.id);
     if (!myBooking) return;
-    showAlert('Cancel This Class?', label, [
-      { text: 'Keep My Spot', style: 'cancel' },
+    showAlert('Cancel This Class?', CANCEL_LINES[myBooking.paymentMethod], [
+      { text: 'KEEP MY SPOT', style: 'cancel' },
       {
-        text: 'Cancel Class',
+        text: 'YES, CANCEL',
         style: 'destructive',
         onPress: async () => {
+          onCancelling?.();
           const wasPackCredit = myBooking.paymentMethod === 'pack_credit';
           const result = await booking.cancel(myBooking.id);
           if (!result.ok) {
-            showAlert("Couldn't Cancel", result.message);
+            showAlert("Couldn't Cancel", result.code === 'CLASS_STARTED' ? 'This class has already started.' : result.message);
           } else if (wasPackCredit) {
             // cancel_class_booking refunds the credit server-side — same
             // staleness concern as the pack_credit booking path above.
@@ -219,6 +238,7 @@ export function useClassBooking() {
     isFull,
     handleSignUp,
     handleCancel,
+    canCancel,
     planLabelFor: () => planLabel(membership.tier),
   };
 }

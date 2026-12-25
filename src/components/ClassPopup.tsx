@@ -25,7 +25,7 @@ type Props = {
 export function ClassPopup({ day, row, onClose, onTop }: Props) {
   const sheet = useRef<View>(null);
   const { getSession, getMyBooking } = useClassBookingData();
-  const { handleSignUp, handleCancel, isFull } = useClassBooking();
+  const { handleSignUp, handleCancel, canCancel, isFull } = useClassBooking();
 
   const weekdayName = day.date.toLocaleDateString('en-US', { weekday: 'long' });
   const monthDay = day.date.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
@@ -80,13 +80,15 @@ export function ClassPopup({ day, row, onClose, onTop }: Props) {
                 <Ionicons name="checkmark-circle" size={20} color={colors.green} />
                 <Text style={styles.bookedText}>YOU'RE BOOKED</Text>
               </View>
-              <AppPressable
-                style={styles.cancelButton}
-                onPress={() => handleCancel(session, label)}
-                testID="class-popup-cancel"
-              >
-                <Text style={styles.cancelButtonText}>CANCEL CLASS</Text>
-              </AppPressable>
+              {canCancel(session) && (
+                <AppPressable
+                  style={styles.cancelButton}
+                  onPress={() => handleCancel(session, onClose)}
+                  testID="class-popup-cancel"
+                >
+                  <Text style={styles.cancelButtonText}>CANCEL MY SPOT</Text>
+                </AppPressable>
+              )}
             </View>
           ) : session && !inertLabel ? (
             <AppPressable
@@ -187,12 +189,9 @@ const styles = StyleSheet.create({
     lineHeight: 21,
   },
   bookedRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+    gap: 12,
   },
   bookedTag: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -208,13 +207,13 @@ const styles = StyleSheet.create({
     borderColor: colors.scoreboardRed,
     borderRadius: 8,
     paddingVertical: 13,
-    paddingHorizontal: 16,
+    alignItems: 'center',
   },
   cancelButtonText: {
     color: colors.scoreboardRed,
     fontFamily: fonts.labelBold,
-    fontSize: 14,
-    letterSpacing: 0.8,
+    fontSize: 15,
+    letterSpacing: 1,
   },
   signUpButton: {
     backgroundColor: colors.green,
