@@ -43,6 +43,8 @@ function iconForType(type: string): keyof typeof Ionicons.glyphMap {
       return 'checkmark-circle-outline';
     case 'class_canceled':
       return 'close-circle-outline';
+    case 'class_restored':
+      return 'calendar-outline';
     case 'class_changed':
       return 'swap-horizontal-outline';
     case 'reply':

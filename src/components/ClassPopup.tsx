@@ -32,10 +32,12 @@ export function ClassPopup({ day, row, onClose, onTop }: Props) {
   const session = getSession(row.id, formatDateKey(day.date));
   const inertLabel = !session
     ? 'NOT YET AVAILABLE'
+    : session.canceled
+      ? 'CLASS CANCELED'
     : isFull(session)
       ? 'CLASS FULL'
       : null;
-  const booked = !!session && !!getMyBooking(session.id);
+  const booked = !!session && !session.canceled && !!getMyBooking(session.id);
   const label = `${row.className} · ${weekdayName} · ${row.time}`;
 
   return (

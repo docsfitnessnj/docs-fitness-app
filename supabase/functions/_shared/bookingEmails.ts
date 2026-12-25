@@ -9,6 +9,7 @@
 // it's handed, it never queries anything itself.
 import {
   BODY_FONT_STACK,
+  HEADER_IMAGE_URL_BACK_ON,
   HEADER_IMAGE_URL_BOOKED,
   HEADER_IMAGE_URL_SPOT_CANCELED,
   HEADLINE_FONT_STACK,
@@ -212,10 +213,10 @@ ${renderOpenAppButtonHtml()}`;
 // not commission one; this is the deliberate, honest alternative rather
 // than reusing OPEN THE APP's own image under a different, inaccurate
 // label.
-function renderBookAnotherClassButtonHtml(): string {
+function renderBookAnotherClassButtonHtml(label = 'BOOK ANOTHER CLASS'): string {
   return `<table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:26px auto 8px auto;">
 <tr><td align="center" style="border:2px solid ${LIGHT.green};border-radius:8px;">
-<a href="https://docsfitnessnj.github.io/docs-fitness-app" style="display:inline-block;padding:13px 28px;text-decoration:none;color:${LIGHT.green};font-size:14px;font-weight:700;letter-spacing:1px;font-family:${LABEL_FONT_STACK};">BOOK ANOTHER CLASS</a>
+<a href="https://docsfitnessnj.github.io/docs-fitness-app" style="display:inline-block;padding:13px 28px;text-decoration:none;color:${LIGHT.green};font-size:14px;font-weight:700;letter-spacing:1px;font-family:${LABEL_FONT_STACK};">${label}</a>
 </td></tr>
 </table>`;
 }
@@ -279,4 +280,62 @@ export function buildOwnerCancellationAlert(facts: CancellationFacts): RenderedA
     lines.unshift('LATE CANCEL (inside 6 hours)');
   }
   return { subject, text: lines.join('\n') };
+}
+
+// 5 and 6. A CLASS THE GYM CANCELED, AND ONE THAT IS BACK ON. Sent to everyone
+// the cancellation took off the list, by send-class-change-email.
+
+// The same words as CANCEL_LINES in useClassBooking.ts and class_cancel_line()
+// in the database.
+export function classCancelLineFor(paymentMethod: BookingPaymentMethod): string {
+  switch (paymentMethod) {
+    case 'pack_credit':
+      return 'Your class credit goes back on your pack.';
+    case 'drop_in_paid':
+    case 'pilates_paid':
+      return "You'll get a full refund to your card.";
+    case 'first_class_free':
+      return 'Your free first class goes back on your account.';
+    case 'unlimited':
+      return 'Your spot opens up for someone else.';
+  }
+}
+
+function classChangeBodyHtml(className: string, startAtIso: string, lines: string[], buttonLabel: string): string {
+  const { day, month, date, time } = formatClassDateParts(startAtIso);
+  return `<div class="text-strong" style="color:${LIGHT.text};font-size:21px;letter-spacing:0.3px;font-family:${HEADLINE_FONT_STACK};margin-top:4px;margin-bottom:4px;">${escapeHtml(className)}</div>
+<div class="text-muted" style="color:${LIGHT.textMuted};font-size:13px;letter-spacing:0.5px;font-weight:700;font-family:${LABEL_FONT_STACK};margin-bottom:6px;">${escapeHtml(day)}, ${escapeHtml(month)} ${escapeHtml(date)} · ${escapeHtml(time)}</div>
+${lines
+  .map(
+    (line) =>
+      `<div class="text-strong" style="color:${LIGHT.text};font-size:15px;line-height:22px;margin-top:10px;font-family:${BODY_FONT_STACK};">${escapeHtml(line)}</div>`
+  )
+  .join('\n')}
+${renderBookAnotherClassButtonHtml(buttonLabel)}`;
+}
+
+export function buildClassCanceledEmail(className: string, startAtIso: string, paymentMethod: BookingPaymentMethod): RenderedEmail {
+  const { day, month, date } = formatClassDateParts(startAtIso);
+  return {
+    subject: `CLASS CANCELED · ${className} · ${day} ${month} ${date}`,
+    html: renderEmailDocument({
+      bodyHtml: classChangeBodyHtml(className, startAtIso, ['This class was canceled.', classCancelLineFor(paymentMethod)], 'BOOK ANOTHER CLASS'),
+      footerHtml: renderFooterHtml({ includeOptOut: false }),
+      headerImageUrl: HEADER_IMAGE_URL_SPOT_CANCELED,
+      headerAlt: "DOC'S FITNESS. YOUR SPOT IS CANCELED.",
+    }),
+  };
+}
+
+export function buildClassRestoredEmail(className: string, startAtIso: string): RenderedEmail {
+  const { day, month, date } = formatClassDateParts(startAtIso);
+  return {
+    subject: `CLASS IS BACK ON · ${className} · ${day} ${month} ${date}`,
+    html: renderEmailDocument({
+      bodyHtml: classChangeBodyHtml(className, startAtIso, ['This class is back on. Book again if you can make it.'], 'BOOK AGAIN'),
+      footerHtml: renderFooterHtml({ includeOptOut: false }),
+      headerImageUrl: HEADER_IMAGE_URL_BACK_ON,
+      headerAlt: "DOC'S FITNESS. CLASS IS BACK ON.",
+    }),
+  };
 }

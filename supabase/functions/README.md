@@ -76,6 +76,9 @@ in the browser.
   Booking Alert via a direct `sendEmail()` call (does not — same
   exemption as the New Member Alert/Payment Alert). `verify_jwt` is
   `false`; `DB_WEBHOOK_SECRET` is the real gate.
+- `send-class-change-email` (migration_069) — called by the database when an
+  admin cancels or restores a class. One email to everyone that cancellation
+  took off the list. Same shared secret as the two booking emails.
 - `send-cancellation-email` (migration_040, Round 76) — the same shape as
   `send-booking-email`, called by `class_bookings_notify_cancelled`'s own
   trigger whenever a booking's status flips from `booked` to `cancelled`

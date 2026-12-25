@@ -4660,3 +4660,20 @@ No migration.
 - Once a drag is sideways the screen takes the touch (`onMoveShouldSetResponderCapture`), or the day under the finger stays lit.
 
 **Checks.** `swipe-` (new: `swipe-follow-`) and `schedule-` in `verify-composer-and-menus.js`, at both sizes in Chromium and WebKit; `booked-` and `cancel-spot-` in Chromium. **After tapping an arrow a check must wait for the slide, about 450 ms.** WebKit cannot be given a real finger, so the feel itself needs a real iPhone. The full older suite was not run.
+
+## Round 149 (migration_069): CHECKPOINT 8 UX ROUND 12, canceled classes, member side
+
+**Run migration_069 after merging**, once the Edge Functions deploy is green: it calls functions this round adds.
+
+**A canceled class** stays where it was, crossed out, with CLASS CANCELED. `canceled` comes with each session from `class_sessions_with_availability`. `book_class` and `create-checkout` both refuse it, and a payment that lands after the cancel is refunded by `stripe-webhook`.
+
+**Canceling** is one transaction in `admin_cancel_class_session`: bookings canceled, credits back, reminders dropped, pushes queued. Refunds and email follow from Edge Functions.
+- **`cancel_count` on the session and `class_cancel_number` on the booking say who each cancel affected.** Restoring tells exactly those people, so nobody hears twice. A booking a member canceled themselves has no number.
+- `refund_due_at` marks money owed and `refunded_at` marks it returned. `request_class_refunds` runs every 10 minutes and retries for 7 days.
+- `refund-booking` is now called by the database too, so it is `verify_jwt = false` and checks the caller itself.
+- `class_cancel_line` (SQL), `classCancelLineFor` (email) and `CANCEL_LINES` (app) say the same thing. **Change all three together.**
+- The usual cancel emails are skipped for these bookings; `send-class-change-email` sends the one email instead.
+
+**Left as it was:** classes canceled before this migration keep their old bookings. Restoring one and canceling it again makes those members whole.
+
+**Checks.** `gym-cancel-` in `verify-composer-and-menus.js` passes at both sizes in Chromium and WebKit. The migration was run twice over an older database, and fresh, on a local Postgres. Stripe, Resend and real pushes were not reached from here. The full older suite was not run.

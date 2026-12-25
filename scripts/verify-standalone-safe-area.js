@@ -34879,18 +34879,15 @@ async function run() {
     );
   }
 
-  // [checkpoint5/refund-booking-config-toml-entry]: refund-booking was
-  // already correctly defaulting to verify_jwt = true (Supabase's own
-  // platform default for any function with no entry in config.toml at
-  // all) and separately does its own explicit auth + ownership check --
-  // this is a pure documentation/consistency fix, never a behavior
-  // change, confirming the entry now exists alongside every other
-  // member-called function's own explicit entry.
+  // [checkpoint5/refund-booking-config-toml-entry]: since Round 149 the
+  // database also calls refund-booking when Doc cancels a class, with no
+  // member signed in, so the function does the whole check itself: the
+  // shared secret, or a signed in member who owns the booking.
   {
     const configTomlSrcC5 = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'config.toml'), 'utf8');
-    const hasRefundBookingEntry = /\[functions\.refund-booking\]\s*\nverify_jwt = true/.test(configTomlSrcC5);
+    const hasRefundBookingEntry = /\[functions\.refund-booking\]\s*\nverify_jwt = false/.test(configTomlSrcC5);
     record(
-      '[checkpoint5/refund-booking-config-toml-entry] config.toml now carries an explicit [functions.refund-booking] verify_jwt = true entry, for consistency with every other member-called function in this file -- refund-booking was already behaving this way by Supabase\'s own platform default, so this changes documentation only, never behavior',
+      '[checkpoint5/refund-booking-config-toml-entry] config.toml carries an explicit [functions.refund-booking] verify_jwt = false entry, because the database calls it too',
       hasRefundBookingEntry,
       JSON.stringify({ hasRefundBookingEntry })
     );

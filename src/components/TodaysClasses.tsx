@@ -53,7 +53,8 @@ export function TodaysClasses() {
   const weekdayName = dateFormatter({ weekday: 'long' }).format(date);
   const scheduleRows = rowsForDate(date);
   const pilatesSession = sessions.find((s) => s.isGuestClass && s.dateKey === dateKey);
-  const pilatesBooked = !!pilatesSession && !!getMyBooking(pilatesSession.id);
+  const pilatesCanceled = !!pilatesSession?.canceled;
+  const pilatesBooked = !!pilatesSession && !pilatesCanceled && !!getMyBooking(pilatesSession.id);
 
   return (
     <View testID="todays-classes">
@@ -74,20 +75,25 @@ export function TodaysClasses() {
           const session = getSession(row.id, dateKey);
           if (!session) return null;
           const label = `${row.className} · ${weekdayName} · ${row.time}`;
-          const myBooking = getMyBooking(session.id);
+          const canceled = session.canceled;
+          const myBooking = canceled ? undefined : getMyBooking(session.id);
           const full = isFull(session);
           return (
-            <View key={row.id} style={[styles.classRow, !!myBooking && styles.bookedBox]} testID={`class-row-${row.id}`}>
+            <View
+              key={row.id}
+              style={[styles.classRow, !!myBooking && styles.bookedBox, canceled && styles.canceledBox]}
+              testID={`class-row-${row.id}`}>
               <View style={{ flex: 1 }}>
-                <Text style={[styles.classTime, !!myBooking && styles.bookedWhite]}>
-                  {row.time} · {row.className}
+                <Text style={[styles.classTime, !!myBooking && styles.bookedWhite, canceled && styles.canceledGray]}>
+                  {row.time} · <Text style={canceled && styles.crossedOut}>{row.className}</Text>
                 </Text>
+                {canceled && <Text style={styles.canceledText}>CLASS CANCELED</Text>}
                 <Text style={[styles.classMeta, !!myBooking && styles.bookedWhite]}>{row.classType}</Text>
                 <ExternalLinkPressable href={LOCATION_MAPS_URL} hitSlop={4}>
                   <Text style={[styles.classLocation, !!myBooking && styles.bookedWhite]}>{LOCATION_NAME}</Text>
                 </ExternalLinkPressable>
               </View>
-              {myBooking ? (
+              {canceled ? null : myBooking ? (
                 <View style={styles.signedUpWrap}>
                   <View style={styles.signedUpBadge}>
                     <Ionicons name="checkmark-circle" size={16} color={colors.white} />
@@ -138,24 +144,25 @@ export function TodaysClasses() {
           // discipline the class reminder push notification's own
           // to_char(... at time zone 'America/New_York' ...) already uses
           // server side.
-          <View style={[styles.pilatesCard, pilatesBooked && styles.bookedBox]} testID="pilates-class-row">
+          <View style={[styles.pilatesCard, pilatesBooked && styles.bookedBox, pilatesCanceled && styles.canceledBox]} testID="pilates-class-row">
             <View style={{ flex: 1 }}>
-              <Text style={[styles.pilatesTag, pilatesBooked && styles.bookedWhite]}>SEPARATE CLASS · NOT INCLUDED IN ANY DOC'S MEMBERSHIP</Text>
-              <Text style={[styles.classTime, pilatesBooked && styles.bookedWhite]}>
+              <Text style={[styles.pilatesTag, pilatesBooked && styles.bookedWhite, pilatesCanceled && styles.canceledGray]}>SEPARATE CLASS · NOT INCLUDED IN ANY DOC'S MEMBERSHIP</Text>
+              <Text style={[styles.classTime, pilatesBooked && styles.bookedWhite, pilatesCanceled && styles.canceledGray]}>
                 {new Date(pilatesSession.startAt).toLocaleTimeString('en-US', {
                   timeZone: 'America/New_York',
                   hour: 'numeric',
                   minute: '2-digit',
                   hour12: true,
                 })}{' '}
-                · {pilatesSession.className}
+                · <Text style={pilatesCanceled && styles.crossedOut}>{pilatesSession.className}</Text>
               </Text>
+              {pilatesCanceled && <Text style={styles.canceledText}>CLASS CANCELED</Text>}
               <Text style={[styles.classMeta, pilatesBooked && styles.bookedWhite]}>{pilatesSession.classType}</Text>
               <ExternalLinkPressable href={LOCATION_MAPS_URL} hitSlop={4}>
                 <Text style={[styles.classLocation, pilatesBooked && styles.bookedWhite]}>{LOCATION_NAME}</Text>
               </ExternalLinkPressable>
             </View>
-            {pilatesBooked ? (
+            {pilatesCanceled ? null : pilatesBooked ? (
               <View style={styles.signedUpWrap}>
                 <View style={styles.signedUpBadge}>
                   <Ionicons name="checkmark-circle" size={16} color={colors.white} />
@@ -260,6 +267,28 @@ const styles = StyleSheet.create({
   },
   bookedWhite: {
     color: colors.white,
+  },
+  // A class the gym canceled: still here, and nothing to tap.
+  canceledBox: {
+    backgroundColor: colors.hairline,
+    borderColor: colors.hairline,
+    borderBottomWidth: 0,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    marginVertical: 6,
+  },
+  canceledGray: {
+    color: colors.textMuted,
+  },
+  crossedOut: {
+    textDecorationLine: 'line-through',
+  },
+  canceledText: {
+    color: colors.playingCardRed,
+    fontFamily: fonts.labelBold,
+    fontSize: 14,
+    letterSpacing: 0.8,
+    marginTop: 2,
   },
   classTime: {
     color: colors.text,

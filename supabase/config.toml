@@ -10,14 +10,11 @@ verify_jwt = true
 [functions.customer-portal]
 verify_jwt = true
 
-# CHECKPOINT 5: refund-booking was already correctly defaulting to this same
-# verify_jwt = true (Supabase's own platform default for any function with
-# no entry here at all) and separately does its own explicit auth check plus
-# an explicit booking.user_id === caller check inside the function body —
-# this entry is added purely for consistency with every other member-called
-# function in this file, not a behavior change.
+# Called by a signed in member, and since migration_069 by the database for a
+# class the gym canceled, which has no member session. The function checks for
+# one or the other itself before doing anything.
 [functions.refund-booking]
-verify_jwt = true
+verify_jwt = false
 
 # The Stripe webhook is called by Stripe itself, never by a signed-in member
 # — it has no Supabase JWT to check. It verifies who it's really talking to
@@ -59,6 +56,9 @@ verify_jwt = true
 verify_jwt = false
 
 [functions.send-cancellation-email]
+verify_jwt = false
+
+[functions.send-class-change-email]
 verify_jwt = false
 
 # Round 76: the EMAIL admin screen's SEND TEST BOOKING EMAILS button —

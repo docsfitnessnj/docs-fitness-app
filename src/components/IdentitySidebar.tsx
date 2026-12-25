@@ -81,6 +81,7 @@ function NextClassModule() {
   const dayLabel = isSameDay(date, new Date()) ? 'TODAY' : isSameDay(date, tomorrow) ? 'TOMORROW' : weekdayName.toUpperCase();
   const session = getSession(row.id, dateKey);
   const signedUp = !!(session && getMyBooking(session.id));
+  const canceled = !!session?.canceled;
   const full = !!session && isFull(session);
 
   return (
@@ -89,9 +90,11 @@ function NextClassModule() {
       <Text style={styles.nextClassWhen}>
         {dayLabel} · {row.time}
       </Text>
-      <Text style={styles.nextClassName}>{row.className}</Text>
+      <Text style={[styles.nextClassName, canceled && styles.nextClassNameCanceled]}>{row.className}</Text>
 
-      {signedUp ? (
+      {canceled ? (
+        <Text style={styles.canceledText}>CLASS CANCELED</Text>
+      ) : signedUp ? (
         <View style={styles.signedUpBadge}>
           <Ionicons name="checkmark-circle" size={14} color={colors.green} />
           <Text style={styles.signedUpText}>YOU'RE IN</Text>
@@ -303,6 +306,16 @@ const styles = StyleSheet.create({
     fontSize: 12,
     letterSpacing: 0.5,
     marginTop: 6,
+  },
+  nextClassNameCanceled: {
+    color: colors.textMuted,
+    textDecorationLine: 'line-through',
+  },
+  canceledText: {
+    color: colors.playingCardRed,
+    fontFamily: fonts.labelBold,
+    fontSize: 14,
+    letterSpacing: 0.8,
   },
   nextClassName: {
     color: colors.text,

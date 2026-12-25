@@ -134,6 +134,22 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
       booking.status = 'cancelled';
       return json(route, [{ payment_method: booking.payment_method, needs_stripe_refund: /_paid$/.test(booking.payment_method), stripe_checkout_session_id: null }]);
     }
+    if (table === 'class_sessions') {
+      const one = (db.classes || []).find((c) => c.id === eq(url, 'id'));
+      return json(route, one ? [{ canceled: !!one.canceled }] : []);
+    }
+    if (table === 'admin_class_roster') {
+      return json(route, (db.class_bookings || []).filter((b) => b.session_id === body.p_session_id && b.status !== 'cancelled').map((b, i) => ({
+        booking_id: b.id, user_id: b.id, display_name: Object.values(NAMES)[i], payment_method: b.payment_method, booked_at: ago(60), is_first_class: false,
+      })));
+    }
+    if (table === 'admin_cancel_class_session' || table === 'admin_restore_class_session') {
+      const cancel = table === 'admin_cancel_class_session';
+      db.classChanges = [...(db.classChanges || []), table];
+      Object.assign(db.classes.find((c) => c.id === body.p_session_id), { canceled: cancel, ...(cancel && { booked_count: 0 }) });
+      if (cancel) for (const b of db.class_bookings || []) if (b.session_id === body.p_session_id) b.status = 'cancelled';
+      return json(route, null);
+    }
     if (table === 'class_sessions_with_availability') return json(route, db.classes || []);
     if (table === 'class_packs') return json(route, db.class_packs || []);
     if (table === 'stories_feed') return json(route, db.stories_feed || []);
@@ -573,7 +589,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -1874,6 +1890,104 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         backAtOnce: says.every((s) => !s.booked) && cancelled && refunds === 2,
         started: card2(lateCard) && card2(latePopup),
         _: { card, says, refunds, lateCard, latePopup },
+      };
+    });
+
+    check(`gym-cancel-member-${size}`, 'a class the gym canceled stays on the schedule and Community, crossed out with CLASS CANCELED in red, cannot be tapped, and a day with nothing left says CLASSES CANCELED', async (open) => {
+      const db = Object.assign(createBackend(), { classes: classSessions('2026-12-21T09:00:00'), subscription: { plan: 'in_person_monthly', status: 'active' } });
+      db.classes.push({ ...db.classes.find((c) => c.session_date === '2026-12-23'), id: 'pilates', class_key: 'pilates-wed-830a', class_name: 'Downbeach Pilates with Marina', is_guest_class: true, capacity: null, price_cents: 2000 });
+      const at = (key, day) => db.classes.find((c) => c.class_key === key && c.session_date === day);
+      for (const c of [at('mwf-930a', '2026-12-23'), at('pilates-wed-830a', '2026-12-23'), at('mwf-530a', '2026-12-25'), at('mwf-930a', '2026-12-25')]) c.canceled = true;
+      db.class_bookings = [{ id: 'b1', session_id: at('mwf-530a', '2026-12-23').id, payment_method: 'unlimited', status: 'booked' }];
+      const page = await open(db, MEMBER, viewport, startClock('2026-12-23T09:00:00'));
+      const look = (locator) => locator.evaluate((el) => {
+        const texts = [...el.querySelectorAll('*')].filter((n) => n.childNodes.length && [...n.childNodes].every((c) => c.nodeType === 3));
+        const red = texts.find((n) => n.textContent === 'CLASS CANCELED');
+        const crossed = texts.filter((n) => getComputedStyle(n).textDecorationLine === 'line-through').map((n) => n.textContent);
+        return { red: red && getComputedStyle(red).color, crossed: crossed.join(), text: el.innerText };
+      });
+      const good = (l, name) => l.red === 'rgb(200, 16, 46)' && l.crossed === name && !/SIGN UP|BOOK ·|BOOKED/.test(l.text);
+      const row = page.getByTestId('class-row-mwf-930a');
+      await row.scrollIntoViewIfNeeded();
+      const community = await look(row);
+      const pilates = await look(page.getByTestId('pilates-class-row'));
+      const buttons = await page.getByTestId('sign-up-mwf-930a').count() + await page.getByTestId('sign-up-pilates').count();
+      await page.getByTestId('todays-classes-card').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await shot(page, `gym-cancel-community-${size}`);
+
+      await page.getByTestId('see-full-schedule').click();
+      const cards = page.locator('[data-testid^="calendar-cell-"]');
+      const box = (day, key) => cards.nth(day).getByTestId(`calendar-class-${key}`);
+      await box(2, 'mwf-930a').waitFor();
+      await page.waitForTimeout(500);
+      await shot(page, `gym-cancel-schedule-${size}`);
+      const boxes = [await look(box(2, 'mwf-930a')), await look(box(4, 'mwf-530a')), await look(box(4, 'mwf-930a'))];
+      const wednesday = await cards.nth(2).innerText();
+      const friday = await cards.nth(4).innerText();
+      await box(2, 'mwf-930a').click({ force: true });
+      await page.waitForTimeout(400);
+      const opened = await page.getByTestId('class-popup').count();
+      await box(2, 'mwf-530a').click();
+      await page.getByTestId('class-popup-booked').waitFor();
+      return {
+        community: good(community, 'Yawn Patrol') && good(pilates, 'Downbeach Pilates with Marina') && buttons === 0,
+        schedule: good(boxes[0], 'Yawn Patrol') && good(boxes[1], 'Dawn Patrol') && good(boxes[2], 'Yawn Patrol'),
+        wholeDay: /CLASSES CANCELED/.test(friday) && !/CLASSES CANCELED/.test(wednesday),
+        noPopup: opened === 0,
+        _: { community, pilates, boxes, friday },
+      };
+    });
+
+    check(`gym-cancel-admin-${size}`, 'CLASS ROSTER says how many are booked before canceling, and a canceled class can be restored until it starts', async (open) => {
+      const db = Object.assign(createBackend(), { classes: classSessions('2026-12-21T09:00:00') });
+      const id = 'mwf-930a-2026-12-23';
+      db.class_bookings = ['pack_credit', 'drop_in_paid', 'first_class_free'].map((payment_method, i) => ({ id: `b${i}`, session_id: id, payment_method, status: 'booked' }));
+      Object.assign(db.classes.find((c) => c.id === 'tth-930a-2026-12-22'), { canceled: true, start_at: '2026-12-22T14:30:00Z' });
+      const page = await open(db, DOC, viewport, startClock('2026-12-22T15:00:00Z'));
+      const alert = page.getByTestId('alert-backdrop');
+      await page.getByTestId('open-sidebar').click();
+      await page.getByTestId('sidebar-admin-roster').click();
+      const card = page.getByTestId(`roster-class-${id}`);
+      await card.scrollIntoViewIfNeeded();
+      await card.click();
+      const cancel = page.getByTestId(`cancel-class-${id}`);
+      await cancel.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+      await cancel.click();
+      await alert.waitFor();
+      await page.waitForTimeout(300);
+      const asks = await alert.innerText();
+      await shot(page, `gym-cancel-confirm-${size}`);
+      await alert.getByText('CANCEL CLASS', { exact: true }).click();
+      const restore = page.getByTestId(`restore-class-${id}`);
+      await restore.waitFor();
+      await restore.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(400);
+      const after = await card.innerText();
+      await shot(page, `gym-cancel-restore-button-${size}`);
+      await restore.click();
+      await alert.waitFor();
+      await page.waitForTimeout(300);
+      const restoreAsks = await alert.innerText();
+      await shot(page, `gym-cancel-restore-confirm-${size}`);
+      await alert.getByText('RESTORE CLASS', { exact: true }).click();
+      await cancel.waitFor();
+      const restored = await card.innerText();
+      await cancel.click();
+      const empty = await alert.innerText();
+      await alert.getByText('KEEP IT', { exact: true }).click();
+      // Started half an hour ago.
+      const started = page.getByTestId('roster-class-tth-930a-2026-12-22');
+      await started.click();
+      await page.getByTestId('roster-canceled-tth-930a-2026-12-22').waitFor();
+      return {
+        count: asks.includes('3 members are booked. They will be notified and refunded right away.'),
+        canceled: /CLASS CANCELED/.test(after) && /0\/50/.test(after) && !/CHANGE TIME/.test(after),
+        restoreAsks: /Restore This Class\?/i.test(restoreAsks) && restoreAsks.includes('Nobody is booked or charged.'),
+        restored: !/CANCELED/.test(restored) && empty.includes('Nobody is booked on this class.'),
+        notOnceStarted: await page.getByTestId('restore-class-tth-930a-2026-12-22').count() === 0,
+        once: db.classChanges.join() === 'admin_cancel_class_session,admin_restore_class_session',
+        _: { asks, after, restoreAsks, restored, empty },
       };
     });
 
