@@ -3096,14 +3096,12 @@ create policy "anyone signed in reads class sessions"
 -- did the latter, which could wrongly refund a pack credit for a booking
 -- that was never paid with one — class_bookings.payment_method is the
 -- single source of truth that makes this correct by construction).
--- The partial unique index on `payment_method = 'first_class_free'` is a
--- hard database-level guarantee of "at most one free first class per
--- account, ever" — no separate profiles flag needed, and no race window:
--- a second concurrent attempt to insert a first_class_free row for the
--- same user simply fails the constraint. A cancelled first-class-free
--- booking still counts as having used the offer (the row isn't deleted,
--- only its status flips) — a deliberate choice against a
--- book-free-then-cancel-then-book-free-again loop.
+-- The partial unique index on `payment_method = 'first_class_free'` means
+-- nobody can hold two free first classes at once, even from two devices at
+-- the same moment. A cancelled one does not count (migration_068), so a first
+-- timer who cancels before class gets it back. cancel_class_booking() refuses
+-- a class that has started, or somebody could take the free class, cancel it
+-- afterwards and take another.
 -- ----------------------------------------------------------------------------
 create table if not exists public.class_bookings (
   id uuid primary key default gen_random_uuid(),
@@ -3121,9 +3119,10 @@ create unique index if not exists class_bookings_one_active_per_session_idx
   on public.class_bookings (session_id, user_id)
   where status = 'booked';
 
-create unique index if not exists class_bookings_one_first_class_free_ever_idx
+create unique index if not exists class_bookings_one_first_class_free_held_idx
   on public.class_bookings (user_id)
-  where payment_method = 'first_class_free';
+  where payment_method = 'first_class_free' and status = 'booked';
+drop index if exists public.class_bookings_one_first_class_free_ever_idx;
 
 create index if not exists class_bookings_session_id_idx on public.class_bookings (session_id) where status = 'booked';
 
@@ -3450,13 +3449,21 @@ begin
     if session_row.is_guest_class then
       raise exception 'NOT_ELIGIBLE: first class free does not apply to Pilates.';
     end if;
-    if exists (select 1 from public.class_bookings where user_id = effective_user_id and payment_method = 'first_class_free') then
-      raise exception 'ALREADY_USED: first class free has already been redeemed on this account.';
+    -- For true first timers only: any booking ever made counts, past or
+    -- upcoming, cancelled or not, however it was paid. The one exception is
+    -- a free first class that was cancelled. ClassBookingContext asks the
+    -- same question before it offers the free class.
+    if exists (
+      select 1 from public.class_bookings
+      where user_id = effective_user_id
+        and not (payment_method = 'first_class_free' and status = 'cancelled')
+    ) then
+      raise exception 'ALREADY_USED: the first class free offer is for a first booking only.';
     end if;
   end if;
   -- drop_in_paid / pilates_paid: no further eligibility check needed here
   -- — Stripe has already been paid, and the service-role gate above is the
-  -- real guard; the partial unique index on class_bookings_one_first_class_free_ever_idx
+  -- real guard; the partial unique index class_bookings_one_first_class_free_held_idx
   -- is the final backstop against a race on the first_class_free branch
   -- regardless of the exists() check above.
 
@@ -3505,6 +3512,10 @@ begin
   end if;
 
   select * into session_row from public.class_sessions where id = booking_row.session_id for update;
+
+  if now() >= session_row.start_at then
+    raise exception 'CLASS_STARTED';
+  end if;
 
   select * into settings_row from public.class_booking_settings where id = 1;
   if settings_row.enforce_cutoff and session_row.start_at is not null
