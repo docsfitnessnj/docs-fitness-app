@@ -4649,3 +4649,14 @@ No migration. This replaces Round 144's day panel.
 **Seen, left alone:** when Doc cancels a whole class its bookings stay booked, so a first timer's free class counts as used, and a drop in is not refunded by the app.
 
 **Checks.** `cancel-spot-` and `first-class-` in `verify-composer-and-menus.js`, and `booked-` updated, pass at both sizes in Chromium and WebKit. The migration was run twice over the older database, and fresh, on a local Postgres. The full older suite was not run.
+
+## Round 148: CHECKPOINT 8 UX ROUND 11, the schedule swipe follows the thumb
+
+No migration.
+
+**Boathouse Schedule.** `useWeekSlide.ts` keeps both weeks side by side on one track and only ever changes its `translateX`; the arrows use the same slide. `weekIndex`, the title and the gold outline change when a slide lands, never before.
+- The other week is drawn right after the first is on the glass (`bothWeeks`), and `WeekPage` is memoized, so a slide draws nothing again. The week off to the side is `live={false}`: not tappable, no testIDs, hidden from screen readers.
+- The touch listeners are attached once and are not passive, because a sideways drag has to hold the page still. The first 6 pixels decide sideways or scroll, for the whole drag.
+- Once a drag is sideways the screen takes the touch (`onMoveShouldSetResponderCapture`), or the day under the finger stays lit.
+
+**Checks.** `swipe-` (new: `swipe-follow-`) and `schedule-` in `verify-composer-and-menus.js`, at both sizes in Chromium and WebKit; `booked-` and `cancel-spot-` in Chromium. **After tapping an arrow a check must wait for the slide, about 450 ms.** WebKit cannot be given a real finger, so the feel itself needs a real iPhone. The full older suite was not run.
