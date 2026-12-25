@@ -117,6 +117,19 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
       if (method === 'POST') db.badge_grants.push(...[].concat(body).map((g) => ({ granted_at: ago(0), profiles: { display_name: NAMES[userId] }, ...g })));
       return json(route, method === 'GET' ? db.badge_grants : []);
     }
+    if (table === 'class_bookings') {
+      const mine = db.class_bookings || [];
+      if (method === 'HEAD') return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-range', 'content-range': `*/${mine.length}` }, body: '' });
+      return json(route, mine.map((b) => ({ ...b, class_sessions: { start_at: db.classes.find((c) => c.id === b.session_id)?.start_at } })));
+    }
+    if (table === 'book_class') {
+      db.class_bookings = [...(db.class_bookings || []), { id: `b-${body.p_session_id}`, session_id: body.p_session_id, payment_method: body.p_payment_method }];
+      return json(route, []);
+    }
+    if (table === 'cancel_class_booking') {
+      db.class_bookings = db.class_bookings.filter((b) => b.id !== body.p_booking_id);
+      return json(route, [{ payment_method: 'unlimited', needs_stripe_refund: false, stripe_checkout_session_id: null }]);
+    }
     if (table === 'class_sessions_with_availability') return json(route, db.classes || []);
     if (table === 'class_packs') return json(route, db.class_packs || []);
     if (table === 'stories_feed') return json(route, db.stories_feed || []);
@@ -556,7 +569,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(booked|swipe|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -1715,6 +1728,122 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         signUp: /YOU'RE IN|Have You Trained|TRAINED|Drop In|DROP IN/i.test(booked.replace(text, '')),
         _: { friday, box, text, booked: booked.slice(-300) },
       };
+    });
+
+    check(`booked-${size}`, 'a tapped class is gold only while its popup is open, and a booked one is green and says BOOKED on the schedule and Community as soon as it is booked, until it is cancelled', async (open) => {
+      const { page } = await openSchedule(open, '2026-12-22T09:00:00');
+      const cards = page.locator('[data-testid^="calendar-cell-"]');
+      const box = (day, id) => cards.nth(day).getByTestId(`calendar-class-${id}`);
+      const look = (l) => l.evaluate((n) => `${getComputedStyle(n).backgroundColor} ${getComputedStyle([...n.querySelectorAll('div')].find((d) => !d.children.length && d.textContent)).color} ${/BOOKED/.test(n.textContent)}`);
+      const [plain, gold, green] = ['rgba(7, 102, 82, 0.09) rgb(7, 102, 82) false', 'rgb(229, 184, 11) rgb(18, 33, 28)', 'rgb(7, 102, 82) rgb(255, 255, 255) true'];
+      const popup = page.getByTestId('class-popup');
+      const open1 = async (l) => { await l.click(); await popup.waitFor(); await page.waitForTimeout(300); };
+      const close = async () => { await page.getByTestId('class-popup-close').click(); await popup.waitFor({ state: 'detached' }); };
+      // Nothing covers the tapped box, wherever on the screen it is.
+      const seen = (l) => l.evaluate((n) => n.getBoundingClientRect().bottom <= document.querySelector('[data-testid="class-popup"]').getBoundingClientRect().top + 1);
+
+      const before = await look(box(2, 'mwf-930a'));
+      await open1(box(2, 'mwf-930a'));
+      const tapped = await look(box(2, 'mwf-930a'));
+      const others = await look(box(2, 'mwf-530a'));
+      const topSeen = await seen(box(2, 'mwf-930a'));
+      await shot(page, `booked-tapped-gold-${size}`);
+      await close();
+      const after = await look(box(2, 'mwf-930a'));
+      await open1(box(4, 'mwf-930a'));
+      const lowSeen = await seen(box(4, 'mwf-930a'));
+      await shot(page, `booked-tapped-low-${size}`);
+      await close();
+
+      await open1(box(1, 'tth-930a'));
+      await page.getByTestId('class-popup-signup').click();
+      await page.getByTestId('class-popup-booked').waitFor();
+      await page.getByText('OK', { exact: true }).click();
+      await page.waitForTimeout(400);
+      // A first booking asks about notifications, where the browser has them.
+      const ask = page.getByTestId('alert-backdrop');
+      if (await ask.isVisible()) await ask.click({ position: { x: 5, y: 5 } });
+      await page.waitForTimeout(300);
+      const words = await popup.innerText();
+      const openBooked = await look(box(1, 'tth-930a'));
+      await shot(page, `booked-popup-${size}`);
+      await close();
+      const booked = await look(box(1, 'tth-930a'));
+      const fits = (await dayCards(page))[1].good || !!IPHONE;
+      await shot(page, `booked-schedule-${size}`);
+
+      await page.getByTestId('close-full-schedule').click();
+      await page.waitForTimeout(400);
+      const row = page.getByTestId('class-row-tth-930a');
+      const community = { bg: await row.evaluate((n) => getComputedStyle(n).backgroundColor), text: await row.innerText() };
+      await shot(page, `booked-community-${size}`);
+
+      await page.getByTestId('see-full-schedule').click();
+      await open1(box(1, 'tth-930a'));
+      await page.getByTestId('class-popup-cancel').click();
+      await page.getByText('Cancel Class', { exact: true }).click();
+      await page.getByTestId('class-popup-signup').waitFor();
+      await close();
+      const cancelled = await look(box(1, 'tth-930a'));
+      return {
+        gold: before === plain && tapped === `${gold} false` && others === plain && after === plain,
+        tappedInView: topSeen && lowSeen,
+        popup: words.includes("YOU'RE BOOKED") && words.includes('CANCEL CLASS') && !words.includes('SIGN UP') && openBooked === `${gold} true`,
+        booked: booked === green && fits,
+        community: community.bg === 'rgb(7, 102, 82)' && community.text.includes('BOOKED') && community.text.includes('CANCEL CLASS'),
+        cancelled: cancelled === plain,
+        _: { before, tapped, others, after, topSeen, lowSeen, words, openBooked, booked, community, cancelled },
+      };
+    });
+
+    check(`swipe-weeks-${size}`, 'a swipe left goes to next week and right comes back, nothing past either end, and neither scrolling nor a tap changes the week', async (open) => {
+      const { page, head } = await openSchedule(open, '2026-12-22T09:00:00');
+      const cdp = IPHONE ? null : await page.context().newCDPSession(page);
+      const [x, y] = [viewport.width / 2, viewport.height * 0.6];
+      // Chromium gets a real finger. WebKit cannot be given one, so it gets
+      // the events a finger makes.
+      const swipe = async (dx, dy) => {
+        const at = (i) => ({ x: x - dx / 2 + (dx * i) / 8, y: y - dy / 2 + (dy * i) / 8 });
+        if (cdp) {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at(0)] });
+          for (let i = 1; i <= 8; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at(i)] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } else {
+          await page.evaluate(([a, b]) => {
+            const node = document.elementFromPoint(a.x, a.y);
+            const fire = (type, p, down) => {
+              const t = { identifier: 1, target: node, pageX: p.x, pageY: p.y, clientX: p.x, clientY: p.y };
+              const e = new Event(type, { bubbles: true, cancelable: true });
+              node.dispatchEvent(Object.assign(e, { touches: down ? [t] : [], targetTouches: down ? [t] : [], changedTouches: [t] }));
+            };
+            fire('touchstart', a, true); fire('touchmove', b, true); fire('touchend', b, false);
+          }, [at(0), at(8)]);
+        }
+        await page.waitForTimeout(300);
+        return `${/NEXT/.test(await head()) ? 'next' : 'this'} ${await page.getByTestId('class-popup').count()}`;
+      };
+      const steps = [await swipe(180, 0), await swipe(0, -200), await swipe(90, 80), await swipe(-25, 0), await swipe(-180, 10)];
+      await shot(page, `swipe-next-week-${size}`);
+      steps.push(await swipe(-180, 0), await swipe(0, 200), await swipe(180, 10));
+      await page.locator('[data-testid^="calendar-cell-"]').nth(4).getByTestId('calendar-class-mwf-930a').click();
+      await page.waitForTimeout(300);
+      const tap = await page.getByTestId('class-popup').count();
+      return { steps: steps.join() === 'this 0,this 0,this 0,this 0,next 0,next 0,next 0,this 0', tap: tap === 1, _: steps };
+    });
+
+    check(`confirming-${size}`, 'after paying for one class the wait says CONFIRMING YOUR CLASS, and for a membership or a pack CONFIRMING YOUR MEMBERSHIP', async (open) => {
+      const page = await open(Object.assign(createBackend(), { subscription: { status: 'canceled' } }), MEMBER, viewport);
+      const wait = async (query) => {
+        await page.goto(`${page.url().split('/docs-fitness-app')[0]}/docs-fitness-app/?checkout=success&session_id=cs_1${query}`);
+        const text = page.getByText(/^CONFIRMING YOUR/);
+        await text.waitFor();
+        return text.innerText();
+      };
+      const dropIn = await wait('&plan=drop_in');
+      await page.waitForTimeout(700);
+      await shot(page, `confirming-class-${size}`);
+      const [pilates, plan] = [await wait('&plan=pilates_guest'), await wait('')];
+      return { dropIn: dropIn === 'CONFIRMING YOUR CLASS', pilates: pilates === 'CONFIRMING YOUR CLASS', plan: plan === 'CONFIRMING YOUR MEMBERSHIP', _: { dropIn, pilates, plan } };
     });
 
     check(`badge-celebrates-${size}`, 'two badges earned at once celebrate one after the other once nothing else is up, SHARE opens the badge card, and DONE means never again on any device', async (open) => {

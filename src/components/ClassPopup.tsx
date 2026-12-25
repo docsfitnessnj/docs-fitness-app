@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
@@ -14,13 +14,16 @@ type Props = {
   day: WeekDay;
   row: ClassRow;
   onClose: () => void;
+  // Where the popup's top edge is on the screen, once it is drawn.
+  onTop?: (y: number) => void;
 };
 
 // One class from the Boathouse Schedule, at the bottom of the screen with the
 // schedule still showing behind it. SIGN UP is the same useClassBooking() flow
 // every other screen uses. The X and a tap on the dimmed schedule both only
 // close it.
-export function ClassPopup({ day, row, onClose }: Props) {
+export function ClassPopup({ day, row, onClose, onTop }: Props) {
+  const sheet = useRef<View>(null);
   const { getSession, getMyBooking } = useClassBookingData();
   const { handleSignUp, handleCancel, isFull } = useClassBooking();
 
@@ -38,7 +41,13 @@ export function ClassPopup({ day, row, onClose }: Props) {
   return (
     <AppModal visible transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose} testID="class-popup-backdrop">
-        <Pressable style={styles.sheet} onPress={() => {}} testID="class-popup">
+        <Pressable
+          ref={sheet}
+          style={styles.sheet}
+          onPress={() => {}}
+          onLayout={() => sheet.current?.measureInWindow((_x, y) => onTop?.(y))}
+          testID="class-popup"
+        >
           <View style={styles.header}>
             <Text style={styles.heading} testID="class-popup-title">
               {weekdayName.toUpperCase()}, {monthDay.toUpperCase()}

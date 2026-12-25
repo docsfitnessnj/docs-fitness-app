@@ -19,6 +19,9 @@ type Props = {
 // How far a finger has to travel sideways to change the week.
 const SWIPE_DISTANCE = 50;
 
+// Room for the BOOKED line the class gains when it is booked from its popup.
+const LIFT_GAP = 28;
+
 const DAY_NAMES = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
 const monthName = (date: Date, month: 'long' | 'short') =>
@@ -35,13 +38,14 @@ type DayCardProps = {
   selected: boolean;
   // The class whose popup is open, if it is one of this day's.
   openRowId: string | null;
+  openBoxRef: React.RefObject<View | null>;
   onSelect: () => void;
   onOpenClass: (row: ClassRow) => void;
 };
 
 // The card itself only selects its day; a class box inside it opens that class.
 // Nothing on a past day can be tapped.
-function DayCard({ day, name, big, selected, openRowId, onSelect, onOpenClass }: DayCardProps) {
+function DayCard({ day, name, big, selected, openRowId, openBoxRef, onSelect, onOpenClass }: DayCardProps) {
   const rows = rowsForDateWithPilates(day.date);
   const past = isPast(day);
   const { getSession, getMyBooking } = useClassBookingData();
@@ -76,6 +80,7 @@ function DayCard({ day, name, big, selected, openRowId, onSelect, onOpenClass }:
         return (
           <AppPressable
             key={row.id}
+            ref={open ? openBoxRef : undefined}
             style={[styles.classBox, booked && styles.classBoxBooked, open && styles.classBoxOpen]}
             onPress={() => onOpenClass(row)}
             disabled={past}
@@ -108,6 +113,9 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
   const [selected, setSelected] = useState(() => getTwoWeekCalendar().findIndex((day) => day.isToday));
   const [openClass, setOpenClass] = useState<{ day: WeekDay; row: ClassRow } | null>(null);
   const { width } = useWindowDimensions();
+  // How far the schedule moves up so the popup never covers the tapped class.
+  const [lift, setLift] = useState<number | null>(null);
+  const openBoxRef = useRef<View>(null);
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
 
   if (!visible) return null;
@@ -128,6 +136,14 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
   const showWeek = (to: number) => {
     setWeekIndex(to);
     setSelected(days.findIndex((day, i) => i >= to * 7 && !isPast(day)));
+  };
+  const liftAbove = (popupTop: number) => {
+    if (lift !== null) return;
+    openBoxRef.current?.measureInWindow((_x, y, _w, h) => setLift(Math.max(0, y + h + LIFT_GAP - popupTop)));
+  };
+  const closeClass = () => {
+    setOpenClass(null);
+    setLift(null);
   };
   // Left for next week, right for this one, the same as the arrows. Only a
   // clearly sideways move counts, so scrolling never changes the week, and the
@@ -160,6 +176,7 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
             big={big}
             selected={index === selected}
             openRowId={openClass && openClass.day.date.getTime() === day.date.getTime() ? openClass.row.id : null}
+            openBoxRef={openBoxRef}
             onSelect={() => setSelected(index)}
             onOpenClass={(row) => {
               setSelected(index);
@@ -190,7 +207,7 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
 
       <ScrollView contentContainerStyle={styles.scroll}>
         <View
-          style={styles.body}
+          style={[styles.body, !!lift && { transform: [{ translateY: -lift }] }]}
           onTouchStart={onTouchStart}
           onTouchEnd={onTouchEnd}
           onTouchCancel={() => {
@@ -224,7 +241,7 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
         </View>
       </ScrollView>
 
-      {openClass && <ClassPopup day={openClass.day} row={openClass.row} onClose={() => setOpenClass(null)} />}
+      {openClass && <ClassPopup day={openClass.day} row={openClass.row} onClose={closeClass} onTop={liftAbove} />}
     </View>
   );
 }
