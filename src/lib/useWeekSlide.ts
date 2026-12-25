@@ -8,7 +8,7 @@ const LOCK_DISTANCE = 6;
 // How much of the screen a slow drag has to cross to change the week.
 const FAR_ENOUGH = 1 / 3;
 // Pixels per millisecond at the moment of letting go.
-const FLICK_SPEED = 0.4;
+const FLICK_SPEED = 0.3;
 const FLICK_DISTANCE = 20;
 // Past either end the week only follows this much of the finger.
 const WALL = 1 / 3;

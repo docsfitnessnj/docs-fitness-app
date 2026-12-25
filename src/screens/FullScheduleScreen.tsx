@@ -257,7 +257,7 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
             {arrow(1, 'chevron-forward', 'Next week')}
           </View>
 
-          <View style={styles.weeks}>
+          <View style={styles.weeks} testID="schedule-weeks">
             <Animated.View
               style={[
                 styles.track,

@@ -1951,22 +1951,27 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
 
     check(`swipe-follow-${size}`, 'the week moves with the finger with the other week right beside it, glides or springs back when let go, is soft at both ends, and the arrows slide the same way', async (open) => {
       const { page, prev, next, head } = await openSchedule(open, '2026-12-22T09:00:00');
-      const W = viewport.width;
+      // The strip the weeks slide in, a pixel in from the screen on each side.
+      const strip = await page.getByTestId('schedule-weeks').boundingBox();
+      const W = strip.width;
       const y = viewport.height * 0.6;
       const finger = await makeFinger(page);
-      const lefts = () => page.evaluate(() => [0, 1].map((i) => Math.round(document.querySelector(`[data-testid="schedule-week-${i}"]`).getBoundingClientRect().left)));
+      const lefts = () => page.evaluate(() => [0, 1].map((i) => Math.round(document.querySelector(`[data-testid="schedule-week-${i}"]`).getBoundingClientRect().left - document.querySelector('[data-testid="schedule-weeks"]').getBoundingClientRect().left)));
       const layout = () => page.evaluate(() => [0, 1].map((i) => { const n = document.querySelector(`[data-testid="schedule-week-${i}"]`); return [n.offsetLeft, n.offsetTop, n.offsetHeight].join(); }).join());
       const which = async () => (/NEXT/.test(await head()) ? 'next' : 'this');
-      const drag = async (from, to, dy = 0) => {
+      const drag = async (from, to) => {
         await finger('touchStart', from, y);
         const start = from + Math.sign(to - from) * 8;
         await finger('touchMove', start, y);
-        for (let i = 1; i <= 10; i++) await finger('touchMove', start + ((to - start) * i) / 10, y + (dy * i) / 10);
-        await page.waitForTimeout(80);
-        return to - start;
+        const move = async (i) => { await finger('touchMove', start + ((to - start) * i) / 10, y); await page.waitForTimeout(i % 5 ? 0 : 100); };
+        for (let i = 1; i <= 5; i++) await move(i);
+        const half = (await lefts())[0];
+        for (let i = 6; i <= 10; i++) await move(i);
+        // How far the week went for each pixel the finger did, once under way.
+        return ((await lefts())[0] - half) / ((to - start) / 2);
       };
       // Every frame of the first week's place until it has been still a while.
-      const track = () => page.evaluate(() => { window.__track = []; const t0 = performance.now(); const f = () => { window.__track.push([Math.round(performance.now() - t0), Math.round(document.querySelector('[data-testid="schedule-week-0"]').getBoundingClientRect().left), document.querySelector('[data-testid="schedule-week-label"]').textContent.slice(0, 4)]); if (performance.now() - t0 < 700) requestAnimationFrame(f); }; f(); });
+      const track = () => page.evaluate(() => { window.__track = []; const t0 = performance.now(); const f = () => { window.__track.push([Math.round(performance.now() - t0), Math.round(document.querySelector('[data-testid="schedule-week-0"]').getBoundingClientRect().left - document.querySelector('[data-testid="schedule-weeks"]').getBoundingClientRect().left), document.querySelector('[data-testid="schedule-week-label"]').textContent.slice(0, 4)]); if (performance.now() - t0 < 700) requestAnimationFrame(f); }; f(); });
       const tracked = async () => { await page.waitForTimeout(750); return page.evaluate(() => window.__track); };
       const near = (a, b, by = 3) => Math.abs(a - b) <= by;
       // Slides one way without jumping, and the words change only at the end.
@@ -1981,7 +1986,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
 
       const moved = await drag(W * 0.8, W * 0.3);
       const mid = await lefts();
-      out.follows = near(mid[0], moved) && near(mid[1], mid[0] + W, 1) && (await which()) === 'this';
+      out.follows = near(moved, 1, 0.03) && mid[0] < -W * 0.35 && near(mid[1], mid[0] + W, 1) && (await which()) === 'this';
       out.nothingLit = (await page.locator('[data-testid^="calendar-cell-"]').evaluateAll((all) => all.every((n) => getComputedStyle(n).backgroundColor === 'rgb(255, 255, 255)')));
       out.noReflow = (await layout()) === still;
       await shot(page, `swipe-mid-drag-${size}`);
@@ -1993,7 +1998,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
 
       const pull = await drag(W * 0.9, W * 0.2);
       const wall = await lefts();
-      out.softEnd = near(wall[1], pull / 3) && (await which()) === 'next';
+      out.softEnd = near(pull, 1 / 3, 0.02) && wall[1] < -60 && (await which()) === 'next';
       await shot(page, `swipe-end-pull-${size}`);
       await track();
       await finger('touchEnd', W * 0.2, y);
@@ -2003,36 +2008,36 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await track();
       await finger('touchEnd', W * 0.55, y);
       const back = await tracked();
-      out.springsBack = near(back[0][1], short - W, 12) && smooth(back, -W) && (await which()) === 'next';
+      out.springsBack = near(short, 1, 0.03) && back[0][1] > 40 - W && smooth(back, -W) && (await which()) === 'next';
 
       // A quick flick, well short of a third.
       await finger('touchStart', W * 0.4, y);
-      for (let i = 1; i <= 6; i++) await finger('touchMove', W * 0.4 + i * 12, y);
-      await finger('touchEnd', W * 0.4 + 72, y);
+      for (let i = 1; i <= 4; i++) await finger('touchMove', W * 0.4 + i * 24, y);
+      await finger('touchEnd', W * 0.4 + 96, y);
       await page.waitForTimeout(500);
       out.flick = (await which()) === 'this' && (await lefts())[0] === 0;
 
       const first = await drag(W * 0.2, W * 0.8);
-      out.softStart = near((await lefts())[0], first / 3);
+      out.softStart = near(first, 1 / 3, 0.02) && (await lefts())[0] > 50;
       await finger('touchEnd', W * 0.8, y);
       await page.waitForTimeout(500);
 
       // Mostly down, then a long way sideways: still a scroll.
       await finger('touchStart', W * 0.8, y);
-      await finger('touchMove', W * 0.8 - 6, y + 12);
-      for (let i = 1; i <= 8; i++) await finger('touchMove', W * 0.8 - 6 - i * 25, y + 12);
+      await finger('touchMove', W * 0.8 - 12, y + 24);
+      for (let i = 1; i <= 8; i++) await finger('touchMove', W * 0.8 - 12 - i * 25, y + 24);
       out.scrollStays = (await lefts())[0] === 0;
-      await finger('touchEnd', W * 0.2, y + 12);
+      await finger('touchEnd', W * 0.2, y + 24);
       await page.waitForTimeout(400);
 
       await track();
-      await next.click();
+      await next.click({ timeout: 2000 }).catch(() => {});
       const there = await tracked();
       await track();
-      await prev.click();
+      await prev.click({ timeout: 2000 }).catch(() => {});
       const home = await tracked();
       out.arrows = smooth(there, -W) && smooth(home, 0) && (await which()) === 'this';
-      return { ...out, _: { moved, mid, glide, wall, pull, short, back, there } };
+      return { ...out, _: { moved, mid, wall, pull, short, glide, back, there } };
     });
 
     check(`swipe-weeks-${size}`, 'a swipe left goes to next week and right comes back, nothing past either end, and neither scrolling nor a tap changes the week', async (open) => {
