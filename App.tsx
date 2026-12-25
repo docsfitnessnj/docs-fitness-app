@@ -89,6 +89,7 @@ import { useCheckoutRedirect } from './src/lib/checkoutRedirect';
 import {
   clearCheckoutRedirectPending,
   markCheckoutRedirecting,
+  confirmingMessage,
   useCheckoutGatePhase,
 } from './src/lib/checkoutRedirectGate';
 import { startInPersonCheckout, startOnlineCheckout } from './src/lib/stripeCheckout';
@@ -1892,7 +1893,7 @@ function ResponsiveShell({ onLayoutRootView }: ResponsiveShellProps) {
           {showCheckoutGateLoading && (
             <View style={styles.checkoutGateOverlay}>
               <CheckoutRedirectLoadingScreen
-                message={checkoutGatePhase === 'confirming' ? 'CONFIRMING YOUR MEMBERSHIP' : 'TAKING YOU TO CHECKOUT'}
+                message={checkoutGatePhase === 'confirming' ? confirmingMessage : 'TAKING YOU TO CHECKOUT'}
                 // Second backstop (see checkoutRedirectGate.ts's own first
                 // one) — if this is somehow still showing ~10s later, the
                 // member can always get back in, no app close required.
