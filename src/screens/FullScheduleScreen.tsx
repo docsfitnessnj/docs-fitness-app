@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { GestureResponderEvent, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from '../components/AppPressable';
 import { ClassPopup } from '../components/ClassPopup';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { ModalHeader } from '../components/ModalHeader';
-import { getTwoWeekCalendar, WeekDay } from '../data/content';
+import { useClassBookingData } from '../context/ClassBookingContext';
+import { formatDateKey, getTwoWeekCalendar, WeekDay } from '../data/content';
 import { ClassRow, LOCATION_CITY, LOCATION_NAME, rowsForDateWithPilates } from '../data/schedule';
 import { LOCATION_MAPS_URL } from '../lib/links';
 import { colors, fonts } from '../theme';
@@ -14,6 +15,12 @@ type Props = {
   visible: boolean;
   onClose: () => void;
 };
+
+// How far a finger has to travel sideways to change the week.
+const SWIPE_DISTANCE = 50;
+
+// Room for the BOOKED line the class gains when it is booked from its popup.
+const LIFT_GAP = 28;
 
 const DAY_NAMES = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
@@ -29,15 +36,19 @@ type DayCardProps = {
   name: string;
   big: boolean;
   selected: boolean;
+  // The class whose popup is open, if it is one of this day's.
+  openRowId: string | null;
+  openBoxRef: React.RefObject<View | null>;
   onSelect: () => void;
   onOpenClass: (row: ClassRow) => void;
 };
 
 // The card itself only selects its day; a class box inside it opens that class.
 // Nothing on a past day can be tapped.
-function DayCard({ day, name, big, selected, onSelect, onOpenClass }: DayCardProps) {
+function DayCard({ day, name, big, selected, openRowId, openBoxRef, onSelect, onOpenClass }: DayCardProps) {
   const rows = rowsForDateWithPilates(day.date);
   const past = isPast(day);
+  const { getSession, getMyBooking } = useClassBookingData();
 
   return (
     <AppPressable
@@ -60,19 +71,33 @@ function DayCard({ day, name, big, selected, onSelect, onOpenClass }: DayCardPro
         </View>
       </View>
 
-      {rows.map((row) => (
-        <AppPressable
-          key={row.id}
-          style={styles.classBox}
-          onPress={() => onOpenClass(row)}
-          disabled={past}
-          accessibilityRole="button"
-          testID={`calendar-class-${row.id}`}
-        >
-          <Text style={[styles.className, big && styles.classNameBig]}>{row.className}</Text>
-          <Text style={[styles.classTime, big && styles.classTimeBig]}>{row.time}</Text>
-        </AppPressable>
-      ))}
+      {rows.map((row) => {
+        const session = getSession(row.id, formatDateKey(day.date));
+        const booked = !!session && !!getMyBooking(session.id);
+        const open = row.id === openRowId;
+        const color = open ? colors.text : booked ? colors.white : null;
+        const textColor = color && { color };
+        return (
+          <AppPressable
+            key={row.id}
+            ref={open ? openBoxRef : undefined}
+            style={[styles.classBox, booked && styles.classBoxBooked, open && styles.classBoxOpen]}
+            onPress={() => onOpenClass(row)}
+            disabled={past}
+            accessibilityRole="button"
+            testID={`calendar-class-${row.id}`}
+          >
+            <Text style={[styles.className, big && styles.classNameBig, textColor]}>{row.className}</Text>
+            <Text style={[styles.classTime, big && styles.classTimeBig, textColor]}>{row.time}</Text>
+            {booked && (
+              <View style={styles.bookedRow}>
+                <Ionicons name="checkmark-circle" size={big ? 15 : 13} color={color!} />
+                <Text style={[styles.bookedText, big && styles.classTimeBig, textColor]}>BOOKED</Text>
+              </View>
+            )}
+          </AppPressable>
+        );
+      })}
       {rows.length === 0 && <Text style={[styles.noClasses, big && styles.classTimeBig]}>No classes</Text>}
     </AppPressable>
   );
@@ -88,6 +113,10 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
   const [selected, setSelected] = useState(() => getTwoWeekCalendar().findIndex((day) => day.isToday));
   const [openClass, setOpenClass] = useState<{ day: WeekDay; row: ClassRow } | null>(null);
   const { width } = useWindowDimensions();
+  // How far the schedule moves up so the popup never covers the tapped class.
+  const [lift, setLift] = useState<number | null>(null);
+  const openBoxRef = useRef<View>(null);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
 
   if (!visible) return null;
 
@@ -108,6 +137,32 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
     setWeekIndex(to);
     setSelected(days.findIndex((day, i) => i >= to * 7 && !isPast(day)));
   };
+  const liftAbove = (popupTop: number) => {
+    if (lift !== null) return;
+    openBoxRef.current?.measureInWindow((_x, y, _w, h) => setLift(Math.max(0, y + h + LIFT_GAP - popupTop)));
+  };
+  const closeClass = () => {
+    setOpenClass(null);
+    setLift(null);
+  };
+  // Left for next week, right for this one, the same as the arrows. Only a
+  // clearly sideways move counts, so scrolling never changes the week, and the
+  // browser itself never turns a move this long into a tap.
+  const onTouchStart = (e: GestureResponderEvent) => {
+    const { touches } = e.nativeEvent;
+    swipeStart.current = touches.length === 1 ? { x: touches[0].pageX, y: touches[0].pageY } : null;
+  };
+  const onTouchEnd = (e: GestureResponderEvent) => {
+    const from = swipeStart.current;
+    swipeStart.current = null;
+    const end = e.nativeEvent.changedTouches[0];
+    if (!from || !end) return;
+    const dx = end.pageX - from.x;
+    const dy = end.pageY - from.y;
+    if (Math.abs(dx) < SWIPE_DISTANCE || Math.abs(dx) < Math.abs(dy) * 2) return;
+    const to = dx < 0 ? 1 : 0;
+    if (to !== weekIndex) showWeek(to);
+  };
   const cards = (from: number, to: number) =>
     week
       .slice(from, to)
@@ -120,6 +175,8 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
             name={DAY_NAMES[from + i]}
             big={big}
             selected={index === selected}
+            openRowId={openClass && openClass.day.date.getTime() === day.date.getTime() ? openClass.row.id : null}
+            openBoxRef={openBoxRef}
             onSelect={() => setSelected(index)}
             onOpenClass={(row) => {
               setSelected(index);
@@ -148,34 +205,43 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
     <View style={styles.container}>
       <ModalHeader title="BOATHOUSE SCHEDULE" onBack={onClose} backTestID="close-full-schedule" />
 
-      <ScrollView contentContainerStyle={styles.body}>
-        <View style={styles.monthRow}>
-          <View style={styles.monthText}>
-            <Text style={[styles.month, twoMonths && styles.monthTwo]} testID="schedule-month">
-              {title}
-            </Text>
-            <Text style={styles.weekLabel} testID="schedule-week-label">
-              {weekIndex === 0 ? 'THIS WEEK' : 'NEXT WEEK'} · {dates}
-            </Text>
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <View
+          style={[styles.body, !!lift && { transform: [{ translateY: -lift }] }]}
+          onTouchStart={onTouchStart}
+          onTouchEnd={onTouchEnd}
+          onTouchCancel={() => {
+            swipeStart.current = null;
+          }}
+        >
+          <View style={styles.monthRow}>
+            <View style={styles.monthText}>
+              <Text style={[styles.month, twoMonths && styles.monthTwo]} testID="schedule-month">
+                {title}
+              </Text>
+              <Text style={styles.weekLabel} testID="schedule-week-label">
+                {weekIndex === 0 ? 'THIS WEEK' : 'NEXT WEEK'} · {dates}
+              </Text>
+            </View>
+            {arrow(0, 'chevron-back', 'This week')}
+            {arrow(1, 'chevron-forward', 'Next week')}
           </View>
-          {arrow(0, 'chevron-back', 'This week')}
-          {arrow(1, 'chevron-forward', 'Next week')}
+
+          <View style={styles.cardRow}>{cards(0, 3)}</View>
+          <View style={styles.cardRow}>{cards(3, 7)}</View>
+
+          <ExternalLinkPressable href={LOCATION_MAPS_URL} style={styles.locationCard} testID="full-schedule-location">
+            <Ionicons name="location-outline" size={20} color={colors.gold} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.locationName}>{LOCATION_NAME}</Text>
+              <Text style={styles.locationCity}>{LOCATION_CITY} · Get directions</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color="rgba(255,255,255,0.6)" />
+          </ExternalLinkPressable>
         </View>
-
-        <View style={styles.cardRow}>{cards(0, 3)}</View>
-        <View style={styles.cardRow}>{cards(3, 7)}</View>
-
-        <ExternalLinkPressable href={LOCATION_MAPS_URL} style={styles.locationCard} testID="full-schedule-location">
-          <Ionicons name="location-outline" size={20} color={colors.gold} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.locationName}>{LOCATION_NAME}</Text>
-            <Text style={styles.locationCity}>{LOCATION_CITY} · Get directions</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={16} color="rgba(255,255,255,0.6)" />
-        </ExternalLinkPressable>
       </ScrollView>
 
-      {openClass && <ClassPopup day={openClass.day} row={openClass.row} onClose={() => setOpenClass(null)} />}
+      {openClass && <ClassPopup day={openClass.day} row={openClass.row} onClose={closeClass} onTop={liftAbove} />}
     </View>
   );
 }
@@ -189,6 +255,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   // At least as tall as the screen, so the two rows of days share what is left.
+  scroll: {
+    flexGrow: 1,
+  },
   body: {
     flexGrow: 1,
     paddingHorizontal: 10,
@@ -307,6 +376,23 @@ const styles = StyleSheet.create({
     borderRadius: 7,
     paddingVertical: 5,
     paddingHorizontal: 5,
+  },
+  classBoxBooked: {
+    backgroundColor: colors.green,
+  },
+  classBoxOpen: {
+    backgroundColor: colors.gold,
+  },
+  bookedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    marginTop: 2,
+  },
+  bookedText: {
+    fontFamily: fonts.labelBold,
+    fontSize: 13,
+    lineHeight: 15,
   },
   className: {
     color: colors.green,

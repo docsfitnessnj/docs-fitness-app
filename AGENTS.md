@@ -4629,3 +4629,13 @@ No migration. This replaces Round 144's day panel.
 **A class box** opens `ClassPopup` (was `DayClassesPopup`) for that one class, at the bottom and never more than half the screen, and selects its day. What SIGN UP does is unchanged.
 
 **Checks.** `schedule-tap-` in `verify-composer-and-menus.js` passes at both sizes in Chromium and WebKit. The older `schedule-` check passes in Chromium; in WebKit its `readable` part fails, and it fails the same way on the version before this round. The full older suite was not run, and its checks that open a whole day from this screen (`boathouse-schedule/`) will need updating.
+
+## Round 146 (migration_067): CHECKPOINT 8 UX ROUND 9, booking clarity
+
+**Boathouse Schedule.** The class whose popup is open is gold. If the popup would cover it, the schedule moves up (`lift` in `FullScheduleScreen`). A booked class is a green BOOKED box here and in `TodaysClasses`, and `ClassPopup` shows YOU'RE BOOKED with the usual cancel. A sideways swipe is the same as the arrows; the arrows and the swipe both call `showWeek`.
+
+**Checkout wait.** `confirmingMessage` in `checkoutRedirectGate.ts`. Only single class purchases come back with `plan` in the address, so a 10 Class Pack still says MEMBERSHIP.
+
+**Class reminders.** The push itself always waited, but `enqueue_push` made the inbox item and the icon badge at booking. **Rule: a notification asked for later gets its inbox item from `process_push_outbox_if_due`, when it is due.** With that push switched off, the row waits as `inbox_only`. PUSH TEST MODE never affected the timing. `class_reminder_for()` is the one place a reminder's time and words come from; `move_class_reminders` keeps waiting ones right when a class moves or is canceled. A booking also sends You're Booked at once (`class_booked`), quiet hours or not, under the Class Reminders switch.
+
+**Checks.** `booked-`, `swipe-` and `confirming-` in `verify-composer-and-menus.js`, at both sizes in Chromium and WebKit. WebKit cannot be given a real finger, so there the swipe is made of its events. The migration was run twice over an older database, and fresh, on a local Postgres. The full older suite was not run.

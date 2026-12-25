@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
@@ -14,31 +14,40 @@ type Props = {
   day: WeekDay;
   row: ClassRow;
   onClose: () => void;
+  // Where the popup's top edge is on the screen, once it is drawn.
+  onTop?: (y: number) => void;
 };
 
 // One class from the Boathouse Schedule, at the bottom of the screen with the
 // schedule still showing behind it. SIGN UP is the same useClassBooking() flow
 // every other screen uses. The X and a tap on the dimmed schedule both only
 // close it.
-export function ClassPopup({ day, row, onClose }: Props) {
+export function ClassPopup({ day, row, onClose, onTop }: Props) {
+  const sheet = useRef<View>(null);
   const { getSession, getMyBooking } = useClassBookingData();
-  const { handleSignUp, isFull } = useClassBooking();
+  const { handleSignUp, handleCancel, isFull } = useClassBooking();
 
   const weekdayName = day.date.toLocaleDateString('en-US', { weekday: 'long' });
   const monthDay = day.date.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
   const session = getSession(row.id, formatDateKey(day.date));
   const inertLabel = !session
     ? 'NOT YET AVAILABLE'
-    : getMyBooking(session.id)
-      ? "YOU'RE SIGNED UP"
-      : isFull(session)
-        ? 'CLASS FULL'
-        : null;
+    : isFull(session)
+      ? 'CLASS FULL'
+      : null;
+  const booked = !!session && !!getMyBooking(session.id);
+  const label = `${row.className} · ${weekdayName} · ${row.time}`;
 
   return (
     <AppModal visible transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose} testID="class-popup-backdrop">
-        <Pressable style={styles.sheet} onPress={() => {}} testID="class-popup">
+        <Pressable
+          ref={sheet}
+          style={styles.sheet}
+          onPress={() => {}}
+          onLayout={() => sheet.current?.measureInWindow((_x, y) => onTop?.(y))}
+          testID="class-popup"
+        >
           <View style={styles.header}>
             <Text style={styles.heading} testID="class-popup-title">
               {weekdayName.toUpperCase()}, {monthDay.toUpperCase()}
@@ -65,10 +74,24 @@ export function ClassPopup({ day, row, onClose }: Props) {
             )}
           </ScrollView>
 
-          {session && !inertLabel ? (
+          {session && booked ? (
+            <View style={styles.bookedRow}>
+              <View style={styles.bookedTag} testID="class-popup-booked">
+                <Ionicons name="checkmark-circle" size={20} color={colors.green} />
+                <Text style={styles.bookedText}>YOU'RE BOOKED</Text>
+              </View>
+              <AppPressable
+                style={styles.cancelButton}
+                onPress={() => handleCancel(session, label)}
+                testID="class-popup-cancel"
+              >
+                <Text style={styles.cancelButtonText}>CANCEL CLASS</Text>
+              </AppPressable>
+            </View>
+          ) : session && !inertLabel ? (
             <AppPressable
               style={styles.signUpButton}
-              onPress={() => handleSignUp(session, `${row.className} · ${weekdayName} · ${row.time}`)}
+              onPress={() => handleSignUp(session, label)}
               testID="class-popup-signup"
             >
               <Text style={styles.signUpButtonText}>SIGN UP</Text>
@@ -162,6 +185,36 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: 15,
     lineHeight: 21,
+  },
+  bookedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  bookedTag: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  bookedText: {
+    color: colors.green,
+    fontFamily: fonts.labelBold,
+    fontSize: 17,
+    letterSpacing: 0.8,
+  },
+  cancelButton: {
+    borderWidth: 1.5,
+    borderColor: colors.scoreboardRed,
+    borderRadius: 8,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+  },
+  cancelButtonText: {
+    color: colors.scoreboardRed,
+    fontFamily: fonts.labelBold,
+    fontSize: 14,
+    letterSpacing: 0.8,
   },
   signUpButton: {
     backgroundColor: colors.green,

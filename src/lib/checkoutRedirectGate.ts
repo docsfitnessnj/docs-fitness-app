@@ -41,6 +41,15 @@ const hasSuccessParamOnLoad =
     ? new URLSearchParams(window.location.search).get('checkout') === 'success'
     : false;
 
+// Only a single class purchase comes back with its plan in the address (see
+// create-checkout's planParam). Read here because the address is cleaned up
+// before the loading screen goes away.
+export const confirmingMessage =
+  hasSuccessParamOnLoad &&
+  ['drop_in', 'pilates_guest'].includes(new URLSearchParams(window.location.search).get('plan') ?? '')
+    ? 'CONFIRMING YOUR CLASS'
+    : 'CONFIRMING YOUR MEMBERSHIP';
+
 let phase: CheckoutGatePhase = hasSuccessParamOnLoad ? 'confirming' : null;
 const listeners = new Set<() => void>();
 
