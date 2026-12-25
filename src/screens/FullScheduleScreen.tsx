@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { GestureResponderEvent, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import React, { memo, useEffect, useRef, useState } from 'react';
+import { Animated, ScrollView, StyleSheet, Text, useWindowDimensions, View, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from '../components/AppPressable';
 import { ClassPopup } from '../components/ClassPopup';
@@ -8,16 +8,15 @@ import { ModalHeader } from '../components/ModalHeader';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { formatDateKey, getTwoWeekCalendar, WeekDay } from '../data/content';
 import { ClassRow, LOCATION_CITY, LOCATION_NAME, rowsForDateWithPilates } from '../data/schedule';
+import { afterPaint, useStable } from '../lib/afterPaint';
 import { LOCATION_MAPS_URL } from '../lib/links';
+import { useWeekSlide } from '../lib/useWeekSlide';
 import { colors, fonts } from '../theme';
 
 type Props = {
   visible: boolean;
   onClose: () => void;
 };
-
-// How far a finger has to travel sideways to change the week.
-const SWIPE_DISTANCE = 50;
 
 // Room for the BOOKED line the class gains when it is booked from its popup.
 const LIFT_GAP = 28;
@@ -33,6 +32,8 @@ function isPast(day: WeekDay): boolean {
 
 type DayCardProps = {
   day: WeekDay;
+  // On the week being shown, not the one waiting off to the side.
+  live: boolean;
   name: string;
   big: boolean;
   selected: boolean;
@@ -45,9 +46,10 @@ type DayCardProps = {
 
 // The card itself only selects its day; a class box inside it opens that class.
 // Nothing on a past day can be tapped.
-function DayCard({ day, name, big, selected, openRowId, openBoxRef, onSelect, onOpenClass }: DayCardProps) {
+function DayCard({ day, live, name, big, selected, openRowId, openBoxRef, onSelect, onOpenClass }: DayCardProps) {
   const rows = rowsForDateWithPilates(day.date);
   const past = isPast(day);
+  const off = past || !live;
   const { getSession, getMyBooking } = useClassBookingData();
 
   return (
@@ -55,9 +57,9 @@ function DayCard({ day, name, big, selected, openRowId, openBoxRef, onSelect, on
       style={[styles.card, selected && styles.cardSelected, past && styles.cardPast]}
       pressedStyle={styles.cardPressed}
       onPress={onSelect}
-      disabled={past}
+      disabled={off}
       accessibilityState={{ selected }}
-      testID={`calendar-cell-${day.date.toISOString().slice(0, 10)}`}
+      testID={live ? `calendar-cell-${day.date.toISOString().slice(0, 10)}` : undefined}
     >
       <View style={styles.cardHeader}>
         <Text style={[styles.dayName, big && styles.dayNameBig]}>{name}</Text>
@@ -83,9 +85,9 @@ function DayCard({ day, name, big, selected, openRowId, openBoxRef, onSelect, on
             ref={open ? openBoxRef : undefined}
             style={[styles.classBox, booked && styles.classBoxBooked, open && styles.classBoxOpen]}
             onPress={() => onOpenClass(row)}
-            disabled={past}
+            disabled={off}
             accessibilityRole="button"
-            testID={`calendar-class-${row.id}`}
+            testID={live ? `calendar-class-${row.id}` : undefined}
           >
             <Text style={[styles.className, big && styles.classNameBig, textColor]}>{row.className}</Text>
             <Text style={[styles.classTime, big && styles.classTimeBig, textColor]}>{row.time}</Text>
@@ -103,20 +105,83 @@ function DayCard({ day, name, big, selected, openRowId, openBoxRef, onSelect, on
   );
 }
 
+type WeekPageProps = {
+  // 0 for this week, 1 for the next.
+  week: number;
+  live: boolean;
+  big: boolean;
+  // Place in the two weeks, 0 to 13.
+  selected: number;
+  openClass: { index: number; row: ClassRow } | null;
+  openBoxRef: React.RefObject<View | null>;
+  onSelect: (index: number) => void;
+  onOpenClass: (index: number, row: ClassRow) => void;
+};
+
+// Drawn again only when something on it changes, never while it slides.
+const WeekPage = memo(function WeekPage({ week, live, big, selected, openClass, openBoxRef, onSelect, onOpenClass }: WeekPageProps) {
+  const days = getTwoWeekCalendar();
+  const cards = (from: number, to: number) =>
+    DAY_NAMES.slice(from, to).map((name, i) => {
+      const index = week * 7 + from + i;
+      return (
+        <DayCard
+          key={name}
+          day={days[index]}
+          live={live}
+          name={name}
+          big={big}
+          selected={index === selected}
+          openRowId={openClass?.index === index ? openClass.row.id : null}
+          openBoxRef={openBoxRef}
+          onSelect={() => onSelect(index)}
+          onOpenClass={(row) => onOpenClass(index, row)}
+        />
+      );
+    });
+  return (
+    <View style={styles.week} aria-hidden={!live} testID={`schedule-week-${week}`}>
+      <View style={styles.cardRow}>{cards(0, 3)}</View>
+      <View style={styles.cardRow}>{cards(3, 7)}</View>
+    </View>
+  );
+});
+
 // One week at a time, this one or the next: Monday to Wednesday on top,
-// Thursday to Sunday below. Tapping a day moves the gold outline to it.
+// Thursday to Sunday below. The other week waits beside it, a swipe or an
+// arrow away. Tapping a day moves the gold outline to it.
 // Tapping a class opens that class, with the same SIGN UP every other screen
 // uses, and booking comes back here.
 export function FullScheduleScreen({ visible, onClose }: Props) {
   const [weekIndex, setWeekIndex] = useState(0);
   // Place in the two weeks, 0 to 13.
   const [selected, setSelected] = useState(() => getTwoWeekCalendar().findIndex((day) => day.isToday));
-  const [openClass, setOpenClass] = useState<{ day: WeekDay; row: ClassRow } | null>(null);
+  const [openClass, setOpenClass] = useState<{ index: number; row: ClassRow } | null>(null);
   const { width } = useWindowDimensions();
   // How far the schedule moves up so the popup never covers the tapped class.
   const [lift, setLift] = useState<number | null>(null);
   const openBoxRef = useRef<View>(null);
-  const swipeStart = useRef<{ x: number; y: number } | null>(null);
+  const bodyRef = useRef<View>(null);
+  // The other week is drawn once this one is on the screen, so opening the
+  // schedule never waits for it.
+  const [bothWeeks, setBothWeeks] = useState(false);
+  useEffect(() => afterPaint(() => setBothWeeks(true)), []);
+
+  const showWeek = (to: number) => {
+    setWeekIndex(to);
+    setSelected(getTwoWeekCalendar().findIndex((day, i) => i >= to * 7 && !isPast(day)));
+  };
+  const { position, slideTo, isSliding } = useWeekSlide({
+    areaRef: bodyRef,
+    week: weekIndex,
+    onLand: showWeek,
+    onDragStart: () => setBothWeeks(true),
+  });
+  const selectDay = useStable(setSelected);
+  const openClassAt = useStable((index: number, row: ClassRow) => {
+    setSelected(index);
+    setOpenClass({ index, row });
+  });
 
   if (!visible) return null;
 
@@ -133,10 +198,6 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
     twoMonths ? `${monthName(last, 'short')} ` : ''
   }${last.getDate()}`;
 
-  const showWeek = (to: number) => {
-    setWeekIndex(to);
-    setSelected(days.findIndex((day, i) => i >= to * 7 && !isPast(day)));
-  };
   const liftAbove = (popupTop: number) => {
     if (lift !== null) return;
     openBoxRef.current?.measureInWindow((_x, y, _w, h) => setLift(Math.max(0, y + h + LIFT_GAP - popupTop)));
@@ -145,52 +206,24 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
     setOpenClass(null);
     setLift(null);
   };
-  // Left for next week, right for this one, the same as the arrows. Only a
-  // clearly sideways move counts, so scrolling never changes the week, and the
-  // browser itself never turns a move this long into a tap.
-  const onTouchStart = (e: GestureResponderEvent) => {
-    const { touches } = e.nativeEvent;
-    swipeStart.current = touches.length === 1 ? { x: touches[0].pageX, y: touches[0].pageY } : null;
-  };
-  const onTouchEnd = (e: GestureResponderEvent) => {
-    const from = swipeStart.current;
-    swipeStart.current = null;
-    const end = e.nativeEvent.changedTouches[0];
-    if (!from || !end) return;
-    const dx = end.pageX - from.x;
-    const dy = end.pageY - from.y;
-    if (Math.abs(dx) < SWIPE_DISTANCE || Math.abs(dx) < Math.abs(dy) * 2) return;
-    const to = dx < 0 ? 1 : 0;
-    if (to !== weekIndex) showWeek(to);
-  };
-  const cards = (from: number, to: number) =>
-    week
-      .slice(from, to)
-      .map((day, i) => {
-        const index = weekIndex * 7 + from + i;
-        return (
-          <DayCard
-            key={i}
-            day={day}
-            name={DAY_NAMES[from + i]}
-            big={big}
-            selected={index === selected}
-            openRowId={openClass && openClass.day.date.getTime() === day.date.getTime() ? openClass.row.id : null}
-            openBoxRef={openBoxRef}
-            onSelect={() => setSelected(index)}
-            onOpenClass={(row) => {
-              setSelected(index);
-              setOpenClass({ day, row });
-            }}
-          />
-        );
-      });
+  const weekPage = (index: number) => (
+    <WeekPage
+      week={index}
+      live={index === weekIndex}
+      big={big}
+      selected={selected}
+      openClass={index === weekIndex ? openClass : null}
+      openBoxRef={openBoxRef}
+      onSelect={selectDay}
+      onOpenClass={openClassAt}
+    />
+  );
   const arrow = (to: number, icon: 'chevron-back' | 'chevron-forward', label: string) => {
     const off = weekIndex === to;
     return (
       <AppPressable
         style={[styles.arrow, off && styles.arrowOff]}
-        onPress={() => showWeek(to)}
+        onPress={() => slideTo(to)}
         disabled={off}
         accessibilityRole="button"
         accessibilityLabel={label}
@@ -207,12 +240,9 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
 
       <ScrollView contentContainerStyle={styles.scroll}>
         <View
+          ref={bodyRef}
           style={[styles.body, !!lift && { transform: [{ translateY: -lift }] }]}
-          onTouchStart={onTouchStart}
-          onTouchEnd={onTouchEnd}
-          onTouchCancel={() => {
-            swipeStart.current = null;
-          }}
+          onMoveShouldSetResponderCapture={isSliding}
         >
           <View style={styles.monthRow}>
             <View style={styles.monthText}>
@@ -227,8 +257,17 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
             {arrow(1, 'chevron-forward', 'Next week')}
           </View>
 
-          <View style={styles.cardRow}>{cards(0, 3)}</View>
-          <View style={styles.cardRow}>{cards(3, 7)}</View>
+          <View style={styles.weeks}>
+            <Animated.View
+              style={[
+                styles.track,
+                { transform: [{ translateX: position.interpolate({ inputRange: [0, 1], outputRange: ['0%', '-50%'] }) }] },
+              ]}
+            >
+              {bothWeeks || weekIndex === 0 ? weekPage(0) : <View style={styles.week} />}
+              {bothWeeks || weekIndex === 1 ? weekPage(1) : <View style={styles.week} />}
+            </Animated.View>
+          </View>
 
           <ExternalLinkPressable href={LOCATION_MAPS_URL} style={styles.locationCard} testID="full-schedule-location">
             <Ionicons name="location-outline" size={20} color={colors.gold} />
@@ -241,7 +280,7 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
         </View>
       </ScrollView>
 
-      {openClass && <ClassPopup day={openClass.day} row={openClass.row} onClose={closeClass} onTop={liftAbove} />}
+      {openClass && <ClassPopup day={days[openClass.index]} row={openClass.row} onClose={closeClass} onTop={liftAbove} />}
     </View>
   );
 }
@@ -301,6 +340,23 @@ const styles = StyleSheet.create({
   },
   arrowOff: {
     backgroundColor: colors.hairline,
+  },
+  // Edge to edge, so a week slides in from the side of the screen itself.
+  weeks: {
+    flexGrow: 1,
+    marginHorizontal: -10,
+    overflow: 'hidden',
+  },
+  track: {
+    flexGrow: 1,
+    flexDirection: 'row',
+    width: '200%',
+    willChange: 'transform',
+  } as ViewStyle,
+  week: {
+    width: '50%',
+    paddingHorizontal: 10,
+    gap: 8,
   },
   cardRow: {
     flexGrow: 1,

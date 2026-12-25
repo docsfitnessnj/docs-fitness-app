@@ -573,7 +573,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^(booked|swipe|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -1634,13 +1634,15 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const now = { head: await head(), cards: await dayCards(page), arrows: (await off(prev)) && !(await off(next)), still: await noSideways(page) };
       await shot(page, `schedule-this-week-${size}`);
       await next.click();
+      await page.waitForTimeout(450);
       const later = { head: await head(), cards: await dayCards(page), arrows: !(await off(prev)) && (await off(next)), still: await noSideways(page) };
       await shot(page, `schedule-two-months-${size}`);
       const directions = await page.getByTestId('full-schedule-location').count();
       await prev.click();
+      await page.waitForTimeout(450);
       const plain = await openSchedule(open, '2026-12-15T09:00:00');
       await plain.next.click();
-      await plain.page.waitForTimeout(300);
+      await plain.page.waitForTimeout(450);
       await shot(plain.page, `schedule-next-week-${size}`);
       return {
         oneMonth: (await plain.head()) === 'DECEMBER 2026 | NEXT WEEK · DEC 21 TO 27',
@@ -1702,6 +1704,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const closedByDim = await gone();
 
       await next.click();
+      await page.waitForTimeout(450);
       const nextWeek = await outlined();
       const nextCircle = await circled();
       await cards.nth(2).getByText('Downbeach', { exact: false }).click();
@@ -1711,6 +1714,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await gone();
       const sameWeek = (await head()).includes('NEXT WEEK');
       await prev.click();
+      await page.waitForTimeout(450);
       const back = await outlined();
       await cards.nth(4).getByText('Yawn Patrol').click();
       await signUp.click();
@@ -1931,30 +1935,116 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
     });
 
+    // Chromium gets a real finger. WebKit cannot be given one, so it gets the
+    // events a finger makes.
+    const makeFinger = async (page) => {
+      const cdp = IPHONE ? null : await page.context().newCDPSession(page);
+      return (type, x, y) => cdp
+        ? cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })
+        : page.evaluate(([type, x, y]) => {
+          if (type === 'touchstart') window.__touched = document.elementFromPoint(x, y);
+          const t = { identifier: 1, target: window.__touched, pageX: x, pageY: y, clientX: x, clientY: y };
+          const down = type === 'touchend' ? [] : [t];
+          window.__touched.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: down, targetTouches: down, changedTouches: [t] }));
+        }, [type.toLowerCase(), x, y]);
+    };
+
+    check(`swipe-follow-${size}`, 'the week moves with the finger with the other week right beside it, glides or springs back when let go, is soft at both ends, and the arrows slide the same way', async (open) => {
+      const { page, prev, next, head } = await openSchedule(open, '2026-12-22T09:00:00');
+      const W = viewport.width;
+      const y = viewport.height * 0.6;
+      const finger = await makeFinger(page);
+      const lefts = () => page.evaluate(() => [0, 1].map((i) => Math.round(document.querySelector(`[data-testid="schedule-week-${i}"]`).getBoundingClientRect().left)));
+      const layout = () => page.evaluate(() => [0, 1].map((i) => { const n = document.querySelector(`[data-testid="schedule-week-${i}"]`); return [n.offsetLeft, n.offsetTop, n.offsetHeight].join(); }).join());
+      const which = async () => (/NEXT/.test(await head()) ? 'next' : 'this');
+      const drag = async (from, to, dy = 0) => {
+        await finger('touchStart', from, y);
+        const start = from + Math.sign(to - from) * 8;
+        await finger('touchMove', start, y);
+        for (let i = 1; i <= 10; i++) await finger('touchMove', start + ((to - start) * i) / 10, y + (dy * i) / 10);
+        await page.waitForTimeout(80);
+        return to - start;
+      };
+      // Every frame of the first week's place until it has been still a while.
+      const track = () => page.evaluate(() => { window.__track = []; const t0 = performance.now(); const f = () => { window.__track.push([Math.round(performance.now() - t0), Math.round(document.querySelector('[data-testid="schedule-week-0"]').getBoundingClientRect().left), document.querySelector('[data-testid="schedule-week-label"]').textContent.slice(0, 4)]); if (performance.now() - t0 < 700) requestAnimationFrame(f); }; f(); });
+      const tracked = async () => { await page.waitForTimeout(750); return page.evaluate(() => window.__track); };
+      const near = (a, b, by = 3) => Math.abs(a - b) <= by;
+      // Slides one way without jumping, and the words change only at the end.
+      const smooth = (t, to) => {
+        const places = t.map((p) => p[1]);
+        const dir = Math.sign(to - places[0]);
+        const landed = t.find((p) => near(p[1], to, 1));
+        return new Set(places).size >= 5 && places.every((p, i) => !i || (p - places[i - 1]) * dir >= 0) && near(places.at(-1), to, 1) && t.every((p) => p[2] === t[0][2] || near(p[1], to, 1)) && landed[0] < 600;
+      };
+      const still = await layout();
+      const out = {};
+
+      const moved = await drag(W * 0.8, W * 0.3);
+      const mid = await lefts();
+      out.follows = near(mid[0], moved) && near(mid[1], mid[0] + W, 1) && (await which()) === 'this';
+      out.nothingLit = (await page.locator('[data-testid^="calendar-cell-"]').evaluateAll((all) => all.every((n) => getComputedStyle(n).backgroundColor === 'rgb(255, 255, 255)')));
+      out.noReflow = (await layout()) === still;
+      await shot(page, `swipe-mid-drag-${size}`);
+      await track();
+      await finger('touchEnd', W * 0.3, y);
+      const glide = await tracked();
+      out.glides = smooth(glide, -W) && (await which()) === 'next';
+      await shot(page, `swipe-settled-next-${size}`);
+
+      const pull = await drag(W * 0.9, W * 0.2);
+      const wall = await lefts();
+      out.softEnd = near(wall[1], pull / 3) && (await which()) === 'next';
+      await shot(page, `swipe-end-pull-${size}`);
+      await track();
+      await finger('touchEnd', W * 0.2, y);
+      out.softEndBack = smooth(await tracked(), -W) && (await which()) === 'next';
+
+      const short = await drag(W * 0.3, W * 0.55);
+      await track();
+      await finger('touchEnd', W * 0.55, y);
+      const back = await tracked();
+      out.springsBack = near(back[0][1], short - W, 12) && smooth(back, -W) && (await which()) === 'next';
+
+      // A quick flick, well short of a third.
+      await finger('touchStart', W * 0.4, y);
+      for (let i = 1; i <= 6; i++) await finger('touchMove', W * 0.4 + i * 12, y);
+      await finger('touchEnd', W * 0.4 + 72, y);
+      await page.waitForTimeout(500);
+      out.flick = (await which()) === 'this' && (await lefts())[0] === 0;
+
+      const first = await drag(W * 0.2, W * 0.8);
+      out.softStart = near((await lefts())[0], first / 3);
+      await finger('touchEnd', W * 0.8, y);
+      await page.waitForTimeout(500);
+
+      // Mostly down, then a long way sideways: still a scroll.
+      await finger('touchStart', W * 0.8, y);
+      await finger('touchMove', W * 0.8 - 6, y + 12);
+      for (let i = 1; i <= 8; i++) await finger('touchMove', W * 0.8 - 6 - i * 25, y + 12);
+      out.scrollStays = (await lefts())[0] === 0;
+      await finger('touchEnd', W * 0.2, y + 12);
+      await page.waitForTimeout(400);
+
+      await track();
+      await next.click();
+      const there = await tracked();
+      await track();
+      await prev.click();
+      const home = await tracked();
+      out.arrows = smooth(there, -W) && smooth(home, 0) && (await which()) === 'this';
+      return { ...out, _: { moved, mid, glide, wall, pull, short, back, there } };
+    });
+
     check(`swipe-weeks-${size}`, 'a swipe left goes to next week and right comes back, nothing past either end, and neither scrolling nor a tap changes the week', async (open) => {
       const { page, head } = await openSchedule(open, '2026-12-22T09:00:00');
-      const cdp = IPHONE ? null : await page.context().newCDPSession(page);
       const [x, y] = [viewport.width / 2, viewport.height * 0.6];
-      // Chromium gets a real finger. WebKit cannot be given one, so it gets
-      // the events a finger makes.
+      const finger = await makeFinger(page);
       const swipe = async (dx, dy) => {
-        const at = (i) => ({ x: x - dx / 2 + (dx * i) / 8, y: y - dy / 2 + (dy * i) / 8 });
-        if (cdp) {
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at(0)] });
-          for (let i = 1; i <= 8; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at(i)] });
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-        } else {
-          await page.evaluate(([a, b]) => {
-            const node = document.elementFromPoint(a.x, a.y);
-            const fire = (type, p, down) => {
-              const t = { identifier: 1, target: node, pageX: p.x, pageY: p.y, clientX: p.x, clientY: p.y };
-              const e = new Event(type, { bubbles: true, cancelable: true });
-              node.dispatchEvent(Object.assign(e, { touches: down ? [t] : [], targetTouches: down ? [t] : [], changedTouches: [t] }));
-            };
-            fire('touchstart', a, true); fire('touchmove', b, true); fire('touchend', b, false);
-          }, [at(0), at(8)]);
-        }
-        await page.waitForTimeout(300);
+        const at = (i) => [x - dx / 2 + (dx * i) / 8, y - dy / 2 + (dy * i) / 8];
+        await finger('touchStart', ...at(0));
+        for (let i = 1; i <= 8; i++) await finger('touchMove', ...at(i));
+        await finger('touchEnd', ...at(8));
+        await page.waitForTimeout(450);
         return `${/NEXT/.test(await head()) ? 'next' : 'this'} ${await page.getByTestId('class-popup').count()}`;
       };
       const steps = [await swipe(180, 0), await swipe(0, -200), await swipe(90, 80), await swipe(-25, 0), await swipe(-180, 10)];
