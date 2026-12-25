@@ -1634,43 +1634,87 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         layout: threeThenFour(now.cards) && threeThenFour(later.cards) && now.still && later.still,
         readable: [...now.cards, ...later.cards].every((c) => c.good),
         past: now.cards.map((c) => c.faded && c.off).join() === 'true,false,false,false,false,false,false' && later.cards.every((c) => !c.faded),
-        today: now.cards.map((c) => c.gold).join() === 'false,true,false,false,false,false,false' && later.cards.every((c) => !c.gold),
+        today: now.cards.map((c) => c.gold).join() === 'false,true,false,false,false,false,false' && later.cards.map((c) => c.gold).join() === 'true,false,false,false,false,false,false',
         inOrder: now.cards[2].text === 'WED|23|Dawn Patrol|5:30 AM|Downbeach Pilates with Marina|8:30 AM|Yawn Patrol|9:30 AM',
-        noClasses: now.cards[6].text === 'SUN|27|No classes' && now.cards[6].off,
+        noClasses: now.cards[6].text === 'SUN|27|No classes',
         firstOfMonth: later.cards[4].text.startsWith('FRI|JAN|1|'),
         directions: directions === 1,
         _: { now, later },
       };
     });
 
-    check(`schedule-panel-${size}`, 'a day opens a large panel with its date, every class with a button, and an X that comes back to the same week', async (open) => {
-      const { page, next, head } = await openSchedule(open, '2026-12-22T09:00:00');
-      const sheet = page.getByTestId('day-classes-sheet');
-      const buttons = page.locator('[data-testid^="day-classes-signup-"], [data-testid^="day-classes-unavailable-"]');
+    check(`schedule-tap-${size}`, 'tapping a day only moves the gold outline to it, and tapping a class opens a half screen popup for that class with the schedule behind it', async (open) => {
+      const { page, prev, next, head } = await openSchedule(open, '2026-12-22T09:00:00');
+      const popup = page.getByTestId('class-popup');
       const cards = page.locator('[data-testid^="calendar-cell-"]');
-      const reach = async () => {
-        const all = [];
-        for (const b of await buttons.all()) {
-          await b.scrollIntoViewIfNeeded();
-          all.push(await b.evaluate((n) => { const r = n.getBoundingClientRect(); const s = document.querySelector('[data-testid="day-classes-sheet"]').getBoundingClientRect(); return r.top >= s.top && r.bottom <= s.bottom - 8 && s.bottom <= innerHeight && n.contains(document.elementFromPoint(r.x + r.width / 2, r.bottom - 3)); }));
-        }
-        return all.length && all.every(Boolean) ? all.length : 0;
-      };
-      await cards.nth(2).click();
-      await sheet.waitFor();
-      const three = await reach();
-      await page.getByTestId('day-classes-close').click();
-      const closed = await sheet.waitFor({ state: 'detached' }).then(() => true);
+      const outlined = async () => (await dayCards(page)).map((c, i) => (c.gold ? i : '')).join('');
+      // The number inside the filled gold circle, on any card.
+      const circled = () => page.locator('[data-testid^="calendar-cell-"] div').evaluateAll((all) => all.filter((n) => getComputedStyle(n).backgroundColor === 'rgb(229, 184, 11)').map((n) => n.textContent).join());
+      // Just inside the bottom of a card, under its last class.
+      const tapEmpty = async (i) => { const b = await cards.nth(i).boundingBox(); await page.mouse.click(b.x + b.width / 2, b.y + b.height - 8); await page.waitForTimeout(250); };
+      const gone = () => popup.waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false);
+
+      const opensOn = await outlined();
+      await tapEmpty(4);
+      const friday = { outline: await outlined(), circle: await circled(), popups: await popup.count() };
+      await shot(page, `schedule-friday-${size}`);
+      await tapEmpty(0);
+      const afterPast = await outlined();
+      await cards.nth(0).getByText('Yawn Patrol').click({ force: true });
+      const pastOpens = await popup.count();
+      await tapEmpty(6);
+      const sunday = await outlined();
+      await tapEmpty(3);
+
+      await cards.nth(4).getByText('Yawn Patrol').click();
+      await popup.waitFor();
+      await page.waitForTimeout(300);
+      await shot(page, `schedule-class-popup-${size}`);
+      const box = await popup.boundingBox();
+      const text = await popup.innerText();
+      const classOutline = await outlined();
+      const signUp = page.getByTestId('class-popup-signup');
+      const b = await signUp.boundingBox();
+      const buttonShows = await signUp.evaluate((n) => { const q = n.getBoundingClientRect(); return n.contains(document.elementFromPoint(q.x + q.width / 2, q.bottom - 3)); });
+      await page.getByTestId('class-popup-close').click();
+      const closedByX = await gone();
+      await cards.nth(4).getByText('Dawn Patrol').click();
+      await popup.waitFor();
+      const other = await popup.innerText();
+      await page.mouse.click(viewport.width / 2, 150);
+      const closedByDim = await gone();
+
       await next.click();
-      await cards.nth(0).click();
-      await sheet.waitFor();
-      await page.waitForTimeout(400);
-      await shot(page, `schedule-panel-two-classes-${size}`);
-      const box = await sheet.boundingBox();
-      const title = await page.getByTestId('day-classes-title').innerText();
-      const two = await reach();
-      await page.getByTestId('day-classes-close').click();
-      return { three: three === 3, two: two === 2, closed, large: box.height >= viewport.height * 0.8 && box.width >= viewport.width - 30, title: title === 'MONDAY, DECEMBER 28', sameWeek: (await head()).includes('NEXT WEEK'), _: { three, two, box, title } };
+      const nextWeek = await outlined();
+      const nextCircle = await circled();
+      await cards.nth(2).getByText('Downbeach', { exact: false }).click();
+      await popup.waitFor();
+      const pilates = { outline: await outlined(), text: await popup.innerText() };
+      await page.getByTestId('class-popup-close').click();
+      await gone();
+      const sameWeek = (await head()).includes('NEXT WEEK');
+      await prev.click();
+      const back = await outlined();
+      await cards.nth(4).getByText('Yawn Patrol').click();
+      await signUp.click();
+      await page.waitForTimeout(500);
+      const booked = await page.locator('body').innerText();
+      return {
+        opensOn: opensOn === '1',
+        friday: friday.outline === '4' && friday.circle === '22' && friday.popups === 0,
+        past: afterPast === '4' && pastOpens === 0,
+        sunday: sunday === '6',
+        classOutline: classOutline === '4',
+        oneClass: text.includes('FRIDAY, DECEMBER 25') && text.includes('Yawn Patrol') && text.includes('9:30 AM') && text.includes('Kettlebell cardio') && text.includes('SIGN UP') && !text.includes('Dawn Patrol') && other.includes('Dawn Patrol') && !other.includes('Yawn Patrol'),
+        half: box.height <= viewport.height / 2 + 1 && Math.abs(box.y + box.height - viewport.height) <= 1,
+        buttonShows: buttonShows && b.y + b.height <= viewport.height,
+        closes: closedByX && closedByDim,
+        nextWeek: nextWeek === '0' && nextCircle === '' && sameWeek,
+        pilates: pilates.outline === '2' && pilates.text.includes('Downbeach Pilates with Marina'),
+        back: back === '1',
+        signUp: /YOU'RE IN|Have You Trained|TRAINED|Drop In|DROP IN/i.test(booked.replace(text, '')),
+        _: { friday, box, text, booked: booked.slice(-300) },
+      };
     });
 
     check(`badge-celebrates-${size}`, 'two badges earned at once celebrate one after the other once nothing else is up, SHARE opens the badge card, and DONE means never again on any device', async (open) => {

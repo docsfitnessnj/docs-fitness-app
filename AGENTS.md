@@ -4619,3 +4619,13 @@ No migration.
 **Booking tour.** The first stop reads "Tap SIGN UP to grab a spot in class."
 
 **Checks.** `schedule-` and `visit-` in `verify-composer-and-menus.js`, at both sizes. The full older suite was not run, and its checks that look for both weeks at once on this screen will need updating.
+
+## Round 145: CHECKPOINT 8 UX ROUND 8, Boathouse Schedule, tap a day or tap a class
+
+No migration. This replaces Round 144's day panel.
+
+**A day card** only selects its day: the gold outline is the selected day, and the gold circle on the number is always today. Any day that is not past can be selected, one with no classes too. The screen opens on today, and the arrows select the first day of that week that is not past.
+
+**A class box** opens `ClassPopup` (was `DayClassesPopup`) for that one class, at the bottom and never more than half the screen, and selects its day. What SIGN UP does is unchanged.
+
+**Checks.** `schedule-tap-` in `verify-composer-and-menus.js` passes at both sizes in Chromium and WebKit. The older `schedule-` check passes in Chromium; in WebKit its `readable` part fails, and it fails the same way on the version before this round. The full older suite was not run, and its checks that open a whole day from this screen (`boathouse-schedule/`) will need updating.
