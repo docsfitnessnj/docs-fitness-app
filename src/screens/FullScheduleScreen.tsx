@@ -211,7 +211,7 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
       week={index}
       live={index === weekIndex}
       big={big}
-      selected={selected}
+      selected={index === weekIndex ? selected : -1}
       openClass={index === weekIndex ? openClass : null}
       openBoxRef={openBoxRef}
       onSelect={selectDay}
