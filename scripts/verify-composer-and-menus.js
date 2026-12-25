@@ -118,17 +118,21 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
       return json(route, method === 'GET' ? db.badge_grants : []);
     }
     if (table === 'class_bookings') {
-      const mine = db.class_bookings || [];
+      // Like the server: a cancelled booking keeps its row.
+      let mine = db.class_bookings || [];
+      if (eq(url, 'status')) mine = mine.filter((b) => (b.status || 'booked') === eq(url, 'status'));
+      if (/first_class_free/.test(url.searchParams.get('or') || '')) mine = mine.filter((b) => b.payment_method !== 'first_class_free' || b.status !== 'cancelled');
       if (method === 'HEAD') return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-range', 'content-range': `*/${mine.length}` }, body: '' });
       return json(route, mine.map((b) => ({ ...b, class_sessions: { start_at: db.classes.find((c) => c.id === b.session_id)?.start_at } })));
     }
     if (table === 'book_class') {
-      db.class_bookings = [...(db.class_bookings || []), { id: `b-${body.p_session_id}`, session_id: body.p_session_id, payment_method: body.p_payment_method }];
+      db.class_bookings = [...(db.class_bookings || []), { id: `b-${body.p_session_id}-${(db.class_bookings || []).length}`, session_id: body.p_session_id, payment_method: body.p_payment_method }];
       return json(route, []);
     }
     if (table === 'cancel_class_booking') {
-      db.class_bookings = db.class_bookings.filter((b) => b.id !== body.p_booking_id);
-      return json(route, [{ payment_method: 'unlimited', needs_stripe_refund: false, stripe_checkout_session_id: null }]);
+      const booking = db.class_bookings.find((b) => b.id === body.p_booking_id);
+      booking.status = 'cancelled';
+      return json(route, [{ payment_method: booking.payment_method, needs_stripe_refund: /_paid$/.test(booking.payment_method), stripe_checkout_session_id: null }]);
     }
     if (table === 'class_sessions_with_availability') return json(route, db.classes || []);
     if (table === 'class_packs') return json(route, db.class_packs || []);
@@ -569,7 +573,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(booked|swipe|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^(booked|swipe|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -1781,18 +1785,149 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.getByTestId('see-full-schedule').click();
       await open1(box(1, 'tth-930a'));
       await page.getByTestId('class-popup-cancel').click();
-      await page.getByText('Cancel Class', { exact: true }).click();
-      await page.getByTestId('class-popup-signup').waitFor();
-      await close();
+      await page.getByText('YES, CANCEL', { exact: true }).click();
+      await popup.waitFor({ state: 'detached' });
+      await page.waitForTimeout(400);
       const cancelled = await look(box(1, 'tth-930a'));
       return {
         gold: before === plain && tapped === `${gold} false` && others === plain && after === plain,
         tappedInView: topSeen && lowSeen,
-        popup: words.includes("YOU'RE BOOKED") && words.includes('CANCEL CLASS') && !words.includes('SIGN UP') && openBooked === `${gold} true`,
+        popup: words.includes("YOU'RE BOOKED") && words.includes('CANCEL MY SPOT') && !words.includes('SIGN UP') && openBooked === `${gold} true`,
         booked: booked === green && fits,
-        community: community.bg === 'rgb(7, 102, 82)' && community.text.includes('BOOKED') && community.text.includes('CANCEL CLASS'),
+        community: community.bg === 'rgb(7, 102, 82)' && community.text.includes('BOOKED') && community.text.includes('CANCEL MY SPOT'),
         cancelled: cancelled === plain,
         _: { before, tapped, others, after, topSeen, lowSeen, words, openBooked, booked, community, cancelled },
+      };
+    });
+
+    check(`cancel-spot-${size}`, 'CANCEL MY SPOT asks once, says what happens for each way of paying, puts the class back at once without waiting for the refund, and is gone once a class has started', async (open) => {
+      const db = Object.assign(createBackend(), {
+        classes: classSessions('2026-12-21T09:00:00'),
+        subscription: { status: 'canceled' },
+        class_packs: [{ id: 'p1', user_id: MEMBER, credits_remaining: 6, total_credits: 10, expires_at: ago(-300000) }],
+      });
+      db.classes.push({ ...db.classes.find((c) => c.session_date === '2026-12-23'), id: 'pilates', class_key: 'pilates-wed-830a', class_name: 'Downbeach Pilates with Marina', is_guest_class: true, capacity: null, price_cents: 2000 });
+      const id = (key, day) => db.classes.find((c) => c.class_key === key && c.session_date === day).id;
+      const book = (key, day, payment_method) => db.class_bookings.push({ id: `b-${key}-${day}`, session_id: id(key, day), payment_method, status: 'booked' });
+      db.class_bookings = [];
+      book('tth-930a', '2026-12-22', 'pack_credit');
+      book('mwf-530a', '2026-12-23', 'drop_in_paid');
+      book('mwf-930a', '2026-12-23', 'first_class_free');
+      book('pilates-wed-830a', '2026-12-23', 'pilates_paid');
+      book('mwf-530a', '2026-12-25', 'unlimited');
+      const page = await open(db, MEMBER, viewport, startClock('2026-12-22T09:00:00'));
+      // The refund never answers; the class must not wait for it.
+      let refunds = 0;
+      await page.route('**/functions/v1/refund-booking', () => { refunds += 1; });
+      const confirm = page.getByTestId('alert-backdrop');
+      const popup = page.getByTestId('class-popup');
+      const row = page.getByTestId('class-row-tth-930a');
+      await row.scrollIntoViewIfNeeded();
+      const card = await row.innerText();
+      await shot(page, `cancel-spot-community-${size}`);
+      await page.getByTestId('cancel-class-tth-930a').click();
+      await confirm.waitFor();
+      const fromCommunity = await confirm.innerText();
+      await page.getByText('KEEP MY SPOT', { exact: true }).click();
+      const kept = /YOU'RE BOOKED/.test(await row.innerText());
+
+      await page.getByTestId('see-full-schedule').click();
+      const cards = page.locator('[data-testid^="calendar-cell-"]');
+      const box = (day, key) => cards.nth(day).getByTestId(`calendar-class-${key}`);
+      await box(1, 'tth-930a').waitFor();
+      const says = [];
+      for (const [day, key] of [[2, 'mwf-530a'], [2, 'mwf-930a'], [2, 'pilates-wed-830a'], [4, 'mwf-530a'], [1, 'tth-930a']]) {
+        await box(day, key).click();
+        await popup.waitFor();
+        await page.waitForTimeout(300);
+        const last = key === 'tth-930a';
+        if (last) await shot(page, `cancel-spot-popup-${size}`);
+        await page.getByTestId('class-popup-cancel').click();
+        await confirm.waitFor();
+        const text = await confirm.innerText();
+        await page.waitForTimeout(300);
+        if (last) await shot(page, `cancel-spot-confirm-${size}`);
+        const popups = await confirm.count();
+        await page.getByText('YES, CANCEL', { exact: true }).click();
+        await page.waitForTimeout(600);
+        says.push({ text: text.split('\n').filter((t) => /[a-z]\.$/.test(t)).join(), popups, title: text.includes('Cancel This Class?'), open: await popup.count() + await confirm.count(), booked: /BOOKED/.test(await box(day, key).textContent()) });
+      }
+      await shot(page, `cancel-spot-after-${size}`);
+      const cancelled = db.class_bookings.every((b) => b.status === 'cancelled');
+
+      // The same class half an hour after it started.
+      db.class_bookings = [{ id: 'b-late', session_id: id('tth-930a', '2026-12-22'), payment_method: 'pack_credit', status: 'booked' }];
+      const late = await open(db, MEMBER, viewport, startClock('2026-12-22T15:00:00Z'));
+      const lateCard = await late.getByTestId('class-row-tth-930a').innerText();
+      await late.getByTestId('see-full-schedule').click();
+      await late.locator('[data-testid^="calendar-cell-"]').nth(1).getByTestId('calendar-class-tth-930a').click();
+      const latePopup = await late.getByTestId('class-popup').innerText();
+      const card2 = (t) => /YOU'RE BOOKED/.test(t) && !/CANCEL/.test(t) && !/SIGN UP/.test(t);
+      return {
+        community: /YOU'RE BOOKED/.test(card) && /CANCEL MY SPOT/.test(card) && !/SIGN UP/.test(card) && fromCommunity.includes('Your class credit goes back on your pack.') && kept,
+        lines: says.map((s) => s.text).join('|') === "You'll get a full refund to your card.|Your free first class goes back on your account.|You'll get a full refund to your card.|Your spot opens up for someone else.|Your class credit goes back on your pack.",
+        oneConfirm: says.every((s) => s.title && s.popups === 1 && s.open === 0),
+        backAtOnce: says.every((s) => !s.booked) && cancelled && refunds === 2,
+        started: card2(lateCard) && card2(latePopup),
+        _: { card, says, refunds, lateCard, latePopup },
+      };
+    });
+
+    check(`first-class-${size}`, 'the first class question is only for someone with no booking that counts, ever: not after a paid or cancelled drop in outside the window, still after backing out of checkout, and again after cancelling the free class', async (open) => {
+      const start = async (bookings) => {
+        const db = Object.assign(createBackend(), { classes: classSessions('2026-12-21T09:00:00'), subscription: { status: 'canceled' }, class_bookings: bookings });
+        const page = await open(db, MEMBER, viewport, startClock('2026-12-22T09:00:00'));
+        await page.route('**/functions/v1/create-checkout', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ url: `${new URL(page.url()).origin}/docs-fitness-app/?checkout=cancel&plan=drop_in` }) }));
+        return { db, page };
+      };
+      const alert = (page) => page.getByTestId('alert-backdrop');
+      const tap = async (page) => {
+        const button = page.getByTestId('sign-up-tth-930a');
+        await button.scrollIntoViewIfNeeded();
+        await button.click();
+        await alert(page).waitFor();
+        await page.waitForTimeout(300);
+        return alert(page).innerText();
+      };
+      const asks = (t) => /Have You Trained/.test(t);
+      const old = (payment_method, status) => [{ id: 'old', session_id: 'not-loaded', payment_method, status }];
+
+      const paid = await start(old('drop_in_paid', 'booked'));
+      const paidSays = await tap(paid.page);
+      await shot(paid.page, `first-class-paid-before-${size}`);
+      const counts = [];
+      for (const b of [old('drop_in_paid', 'cancelled'), old('first_class_free', 'booked')]) counts.push(await tap((await start(b)).page));
+
+      const { db, page } = await start([]);
+      const first = await tap(page);
+      await page.getByText("I'VE BEEN BEFORE", { exact: true }).click();
+      await page.waitForTimeout(300);
+      const price = await alert(page).innerText();
+      const left = page.waitForEvent('load');
+      await page.getByText('PAY $25 AND BOOK', { exact: true }).click();
+      await left;
+      await page.waitForTimeout(1500);
+      const again = await tap(page);
+      await shot(page, `first-class-left-checkout-${size}`);
+
+      await page.getByText(/^FIRST TIME HERE/).click();
+      await page.getByText('OK', { exact: true }).click();
+      await page.waitForTimeout(400);
+      if (await alert(page).isVisible()) await alert(page).click({ position: { x: 5, y: 5 } });
+      await page.getByTestId('cancel-class-tth-930a').click();
+      await page.getByText('YES, CANCEL', { exact: true }).click();
+      await page.getByTestId('sign-up-tth-930a').waitFor();
+      await page.waitForTimeout(400);
+      const afterCancel = await tap(page);
+      await page.getByText(/^FIRST TIME HERE/).click();
+      await page.getByText('OK', { exact: true }).click();
+      return {
+        paid: /\$25/.test(paidSays) && !asks(paidSays),
+        counts: counts.every((t) => /\$25/.test(t) && !asks(t)),
+        first: asks(first) && /\$25/.test(price),
+        leftCheckout: asks(again),
+        backAfterCancel: asks(afterCancel) && db.class_bookings.filter((b) => b.status !== 'cancelled').length === 1,
+        _: { paidSays, counts, first, price, again, afterCancel, b: db.class_bookings },
       };
     });
 
