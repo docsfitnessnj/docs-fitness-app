@@ -53,6 +53,7 @@ export function TodaysClasses() {
   const weekdayName = dateFormatter({ weekday: 'long' }).format(date);
   const scheduleRows = rowsForDate(date);
   const pilatesSession = sessions.find((s) => s.isGuestClass && s.dateKey === dateKey);
+  const pilatesBooked = !!pilatesSession && !!getMyBooking(pilatesSession.id);
 
   return (
     <View testID="todays-classes">
@@ -76,21 +77,21 @@ export function TodaysClasses() {
           const myBooking = getMyBooking(session.id);
           const full = isFull(session);
           return (
-            <View key={row.id} style={styles.classRow}>
+            <View key={row.id} style={[styles.classRow, !!myBooking && styles.bookedBox]} testID={`class-row-${row.id}`}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.classTime}>
+                <Text style={[styles.classTime, !!myBooking && styles.bookedWhite]}>
                   {row.time} · {row.className}
                 </Text>
-                <Text style={styles.classMeta}>{row.classType}</Text>
+                <Text style={[styles.classMeta, !!myBooking && styles.bookedWhite]}>{row.classType}</Text>
                 <ExternalLinkPressable href={LOCATION_MAPS_URL} hitSlop={4}>
-                  <Text style={styles.classLocation}>{LOCATION_NAME}</Text>
+                  <Text style={[styles.classLocation, !!myBooking && styles.bookedWhite]}>{LOCATION_NAME}</Text>
                 </ExternalLinkPressable>
               </View>
               {myBooking ? (
                 <View style={styles.signedUpWrap}>
                   <View style={styles.signedUpBadge}>
-                    <Ionicons name="checkmark-circle" size={13} color={colors.green} />
-                    <Text style={styles.signedUpBadgeText}>YOU'RE IN</Text>
+                    <Ionicons name="checkmark-circle" size={16} color={colors.white} />
+                    <Text style={styles.signedUpBadgeText}>BOOKED</Text>
                   </View>
                   <AppPressable
                     style={styles.cancelPill}
@@ -135,10 +136,10 @@ export function TodaysClasses() {
           // discipline the class reminder push notification's own
           // to_char(... at time zone 'America/New_York' ...) already uses
           // server side.
-          <View style={styles.pilatesCard} testID="pilates-class-row">
+          <View style={[styles.pilatesCard, pilatesBooked && styles.bookedBox]} testID="pilates-class-row">
             <View style={{ flex: 1 }}>
-              <Text style={styles.pilatesTag}>SEPARATE CLASS · NOT INCLUDED IN ANY DOC'S MEMBERSHIP</Text>
-              <Text style={styles.classTime}>
+              <Text style={[styles.pilatesTag, pilatesBooked && styles.bookedWhite]}>SEPARATE CLASS · NOT INCLUDED IN ANY DOC'S MEMBERSHIP</Text>
+              <Text style={[styles.classTime, pilatesBooked && styles.bookedWhite]}>
                 {new Date(pilatesSession.startAt).toLocaleTimeString('en-US', {
                   timeZone: 'America/New_York',
                   hour: 'numeric',
@@ -147,16 +148,16 @@ export function TodaysClasses() {
                 })}{' '}
                 · {pilatesSession.className}
               </Text>
-              <Text style={styles.classMeta}>{pilatesSession.classType}</Text>
+              <Text style={[styles.classMeta, pilatesBooked && styles.bookedWhite]}>{pilatesSession.classType}</Text>
               <ExternalLinkPressable href={LOCATION_MAPS_URL} hitSlop={4}>
-                <Text style={styles.classLocation}>{LOCATION_NAME}</Text>
+                <Text style={[styles.classLocation, pilatesBooked && styles.bookedWhite]}>{LOCATION_NAME}</Text>
               </ExternalLinkPressable>
             </View>
-            {getMyBooking(pilatesSession.id) ? (
+            {pilatesBooked ? (
               <View style={styles.signedUpWrap}>
                 <View style={styles.signedUpBadge}>
-                  <Ionicons name="checkmark-circle" size={13} color={colors.green} />
-                  <Text style={styles.signedUpBadgeText}>YOU'RE IN</Text>
+                  <Ionicons name="checkmark-circle" size={16} color={colors.white} />
+                  <Text style={styles.signedUpBadgeText}>BOOKED</Text>
                 </View>
                 <AppPressable
                   style={styles.cancelPill}
@@ -249,6 +250,18 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.background,
   },
+  // A class this member has booked.
+  bookedBox: {
+    backgroundColor: colors.green,
+    borderColor: colors.green,
+    borderBottomWidth: 0,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    marginVertical: 6,
+  },
+  bookedWhite: {
+    color: colors.white,
+  },
   classTime: {
     color: colors.text,
     fontFamily: fonts.bodyBold,
@@ -302,9 +315,9 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   signedUpBadgeText: {
-    color: colors.green,
+    color: colors.white,
     fontFamily: fonts.labelBold,
-    fontSize: 11,
+    fontSize: 14,
     letterSpacing: 0.8,
   },
   pilatesCard: {
@@ -325,13 +338,13 @@ const styles = StyleSheet.create({
   },
   cancelPill: {
     borderWidth: 1,
-    borderColor: colors.scoreboardRed,
+    borderColor: colors.white,
     borderRadius: 20,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
   cancelPillText: {
-    color: colors.scoreboardRed,
+    color: colors.white,
     fontFamily: fonts.labelBold,
     fontSize: 10,
     letterSpacing: 0.5,
