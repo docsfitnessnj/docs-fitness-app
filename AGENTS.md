@@ -4595,3 +4595,15 @@ No migration.
 **YOUR WORKOUTS strip.** With the list showing, a day only marks its row; tapping that row, or any other, opens it. This replaces the one tap open from Round 138 and 139, and `pressRow` is gone. A locked day is marked too, and its row gives the join card. With a workout already open there is no list to mark, so the strip still swaps to the tapped day. Links and notifications still open a workout directly.
 
 **Checks.** `home-` in `verify-composer-and-menus.js` (new: `home-how-to-`, `home-highlight-`) passes at both sizes in Chromium and WebKit. The full older suite was not run.
+
+## Round 143: CHECKPOINT 8 UX ROUND 6, first visit for members who only book classes
+
+No migration. Who counts is `useIsBookingOnly` in `useSeesClassCard.ts`: sees the class card on Community and has no full access. An online member with no plan is not one, and keeps the `limited` tour.
+
+**Add To Home Screen.** The guide never looked at the plan. REMIND ME LATER is saved on the phone, not the account, so a new account on a phone where somebody had tapped it got no guide. `restartHomeScreenGuideForNewAccount()` clears it at every sign up. Booking only members also get one line saying why.
+
+**Community.** SEE SCHEDULE on the banner now shows only to a first time visitor with no class card. A first time visitor who has the card gets JOIN THE CREW there instead, since their tour rings it.
+
+**Tour.** A third variant, `booking`: `todays-classes`, `full-schedule`, `join-crew`, then the full tour's own last stop. The ringed JOIN THE CREW button really works; tapping it ends the tour. On a small phone with three classes the first ring stops short, so the card never covers a class inside it.
+
+**Checks.** `visit-` in `verify-composer-and-menus.js` signs up for real in a Safari tab (`db.tab`), at both sizes. It passes in WebKit, with `tour-`, `community-` and `story-dockside`. The full older suite was not run.

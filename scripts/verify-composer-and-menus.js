@@ -80,7 +80,7 @@ function chatMessage(id, sender, body, min) {
 // One in-memory backend shared by every page, so two signed in accounts in
 // two browser contexts genuinely see each other's writes.
 async function openAs(browser, db, userId, base, viewport, beforeLoad) {
-  const context = await browser.newContext(IPHONE ? { ...IPHONE, viewport, screen: viewport, serviceWorkers: 'block' } : { viewport, hasTouch: true, isMobile: true, serviceWorkers: 'block' });
+  const context = await browser.newContext(IPHONE ? { ...IPHONE, viewport, screen: viewport, serviceWorkers: 'block' } : { viewport, hasTouch: true, isMobile: true, serviceWorkers: 'block', ...(db.tab && { userAgent: playwright().devices['iPhone 15 Pro'].userAgent }) });
   const page = await context.newPage();
   const json = (route, body, status = 200, headers) =>
     route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', ...headers }, body: JSON.stringify(body) });
@@ -118,6 +118,7 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
       return json(route, method === 'GET' ? db.badge_grants : []);
     }
     if (table === 'class_sessions_with_availability') return json(route, db.classes || []);
+    if (table === 'class_packs') return json(route, db.class_packs || []);
     if (table === 'stories_feed') return json(route, db.stories_feed || []);
     if (table === 'subscriptions') {
       return json(route, [{ user_id: userId, plan: 'in_person_monthly', status: 'active', current_period_end: ago(-30000), trial_end: null, cancel_at_period_end: false, ...db.subscription }]);
@@ -261,14 +262,16 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
   if (IPHONE) {
     // The app as it runs from the home screen icon. WebKit also checks CORS on
     // mocked replies, so backend calls go to this same origin instead.
-    await page.addInitScript(() => {
+    await page.addInitScript((tab) => {
       const realFetch = window.fetch.bind(window);
       const local = (u) => String(u).replace(/^https:\/\/[^/]+\.supabase\.co/, location.origin);
       window.fetch = (input, init) => realFetch(typeof input === 'string' || input instanceof URL ? local(input) : input, init);
+      // db.tab: an ordinary Safari tab instead.
+      if (tab) return;
       Object.defineProperty(navigator, 'standalone', { value: true });
       const real = window.matchMedia.bind(window);
       window.matchMedia = (q) => (q.includes('display-mode: standalone') ? { matches: true, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : real(q));
-    });
+    }, !!db.tab);
   }
   if (userId) await page.addInitScript(({ ref, u }) => {
     localStorage.setItem(`sb-${ref}-auth-token`, JSON.stringify({
@@ -553,7 +556,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^dots/.test(name) ? 'uxround1' : /^(deck-browse|schedule|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(deck-browse|schedule|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -1987,6 +1990,88 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         };
       });
     }
+
+    // A real sign up in a Safari tab, on a phone where an earlier account had
+    // tapped REMIND ME LATER.
+    const signUp = async (open, over, at = TEST_MONDAY, extra = []) => {
+      const db = Object.assign(createBackend(), { tab: true, posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek()], stories_feed: STORY, classes: [...classSessions(TEST_MONDAY), ...extra] }, over, { profile: { tour_completed_at: null } });
+      const page = await open(db, null, viewport, async (page, json) => {
+        await startClock(at)(page);
+        await page.addInitScript((t) => localStorage.setItem('docsfitness.addToHomeScreenRemindAt.v1', String(t)), new Date(at).getTime() + 86400000);
+        await page.route('**/auth/v1/signup**', (route) => json(route, {
+          access_token: 't', token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(new Date(at) / 1000) + 90 * 86400, refresh_token: 'r',
+          user: { id: MEMBER, email: 'member@example.com', aud: 'authenticated', role: 'authenticated' },
+        }));
+      });
+      await page.getByTestId('about-book-class').click();
+      await page.getByTestId('welcome-email').fill('member@example.com');
+      await page.getByTestId('welcome-password').fill('kettlebell1');
+      await page.getByText('CONTINUE', { exact: true }).click();
+      await page.getByTestId('add-to-home-screen-guide').waitFor({ timeout: 15000 });
+      await page.waitForTimeout(700);
+      return page;
+    };
+    const holds = (ring, box) => box.x >= ring.x && box.y >= ring.y && box.x + box.width <= ring.x + ring.width && box.y + box.height <= ring.y + ring.height;
+    const NO_PLAN = { subscription: { plan: null, status: null } };
+    const PACK = { ...NO_PLAN, class_packs: [{ credits_remaining: 10, expires_at: '2027-12-01T00:00:00Z' }] };
+    const BOOKING_TOUR = ['YOUR CLASSES', 'BOOK ANY DAY', 'WANT MORE THAN CLASSES?', 'THE FOUR ROOMS'];
+    const RINGS = ['todays-classes-card', 'see-full-schedule', 'status-banner-join-crew'];
+    for (const [kind, over, titles] of [
+      ['pack', PACK, BOOKING_TOUR],
+      ['guest', NO_PLAN, BOOKING_TOUR],
+      ['full', {}, ["DOC'S DAILY STORY", 'YOUR WEEK LIVES HERE', 'LOG IT. POST IT.', 'YOUR FOUR TABS', 'THE FOUR ROOMS']],
+    ]) {
+      check(`visit-${kind}-${size}`, 'a new account gets the home screen guide and then its own tour, and Community has one schedule button', async (open) => {
+        const page = await signUp(open, over);
+        const booking = kind !== 'full';
+        const why = (await page.getByTestId('add-to-home-screen-booking-why').count()) === (booking ? 1 : 0);
+        const card = page.getByTestId('tour-card');
+        const waits = (await card.count()) === 0;
+        await shot(page, `visit-${kind}-guide-${size}`);
+        await page.getByTestId('add-to-home-screen-remind-later').click();
+        const seen = [];
+        let clear = true;
+        for (let i = 0; i < titles.length; i++) {
+          await card.waitFor();
+          await page.waitForTimeout(900);
+          const [c, ring, text] = [await card.boundingBox(), await page.getByTestId('tour-spotlight').boundingBox(), await card.innerText()];
+          seen.push(text.includes(titles[i]) && text.includes(`${i + 1} OF ${titles.length}`));
+          clear = clear && c.y >= 0 && c.y + c.height <= viewport.height && (c.y >= ring.y + ring.height || c.y + c.height <= ring.y);
+          if (booking && RINGS[i]) seen.push(holds(ring, await page.getByTestId(RINGS[i]).boundingBox()));
+          await shot(page, `visit-${kind}-tour-${i + 1}-${size}`);
+          if (i < titles.length - 1) await page.getByTestId('tour-next').click();
+        }
+        await page.getByTestId('tour-next').click();
+        await page.waitForTimeout(600);
+        const ended = (await card.count()) === 0;
+        await shot(page, `visit-${kind}-community-${size}`);
+        const oneButton = (await page.getByText(/SEE (FULL WEEKLY )?SCHEDULE/).count()) === 1;
+        let joins = true;
+        if (booking) {
+          await page.getByTestId('status-banner-join-crew').click();
+          joins = await page.getByText('UNLOCK EVERYTHING').first().waitFor().then(() => true);
+        }
+        return { why, waits, order: seen.every(Boolean), clear, ended, oneButton, joins, _: { seen } };
+      });
+    }
+
+    check(`visit-join-during-tour-${size}`, 'the ringed JOIN THE CREW button works during the tour, and a day with three classes still leaves room for the card', async (open) => {
+      const wednesday = '2026-12-30';
+      const page = await signUp(open, PACK, `${wednesday}T09:00:00`, [{ id: 'pil', class_key: 'pilates-wed-830a', session_date: wednesday, start_at: `${wednesday}T13:30:00Z`, class_name: 'Downbeach Pilates with Marina', class_type: 'Group Mat Pilates', location_name: 'Boathouse', capacity: null, is_guest_class: true, price_cents: 2000, stripe_price_id: null, booked_count: 3 }]);
+      await page.getByTestId('add-to-home-screen-remind-later').click();
+      const card = page.getByTestId('tour-card');
+      await card.waitFor();
+      await page.waitForTimeout(900);
+      const [c, ring, first] = [await card.boundingBox(), await page.getByTestId('tour-spotlight').boundingBox(), await page.getByTestId('sign-up-mwf-530a').boundingBox()];
+      await shot(page, `visit-three-classes-${size}`);
+      await page.getByTestId('tour-next').click();
+      await page.getByTestId('tour-next').click();
+      await page.getByTestId('tour-join-crew').click();
+      await page.getByText('UNLOCK EVERYTHING').first().waitFor();
+      await page.waitForTimeout(500);
+      await shot(page, `visit-join-${size}`);
+      return { clear: c.y >= ring.y + ring.height && c.y + c.height <= viewport.height, signUpInRing: holds(ring, first), tourGone: (await card.count()) === 0, _: { c, ring } };
+    });
 
     check(`deck-browse-${size}`, 'browse mode shows all 54 cards face up with name and format, spades then hearts then clubs then diamonds then the Jokers, and one tap opens a card', async (open) => {
       const db = Object.assign(createBackend(), ONLINE, { deck_completions: [{ id: 'd1', user_id: MEMBER, card_id: '2-spade', completed_at: TEST_MONDAY, notes: '', movement_weights: {} }] });

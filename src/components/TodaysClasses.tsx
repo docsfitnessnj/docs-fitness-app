@@ -5,6 +5,7 @@ import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { useMembership } from '../context/MembershipContext';
+import { useTour } from '../context/TourContext';
 import { formatDateKey, formatFullDate } from '../data/content';
 import { LOCATION_NAME, rowsForDate } from '../data/schedule';
 import { LOCATION_MAPS_URL } from '../lib/links';
@@ -24,6 +25,7 @@ export function TodaysClasses() {
   const { sessions, loading, getSession, getMyBooking } = useClassBookingData();
   const { hasActivePack, tenPackClassesRemaining } = useMembership();
   const isDesktop = useIsDesktop();
+  const { registerTarget } = useTour();
 
   // Read from the real sessions, so a day the gym is closed is skipped. Until
   // they load, the weekly timetable says which day it will be.
@@ -39,7 +41,7 @@ export function TodaysClasses() {
     }
   }
   const scheduleButton = (
-    <AppPressable style={styles.scheduleButton} onPress={openFullSchedule} testID="see-full-schedule">
+    <AppPressable ref={registerTarget('full-schedule')} style={styles.scheduleButton} onPress={openFullSchedule} testID="see-full-schedule">
       <Ionicons name="calendar-outline" size={16} color={colors.green} />
       <Text style={styles.scheduleButtonText}>SEE FULL WEEKLY SCHEDULE</Text>
     </AppPressable>
@@ -57,7 +59,7 @@ export function TodaysClasses() {
       <Text style={[styles.dateHeading, isDesktop && styles.dateHeadingDesktop]} testID="todays-classes-date">
         {isToday ? 'TODAY' : 'NEXT CLASSES'} · {formatFullDate(date).toUpperCase()}
       </Text>
-      <View style={styles.card}>
+      <View ref={registerTarget('todays-classes')} style={styles.card} testID="todays-classes-card">
         <Text style={[styles.cardHeading, isDesktop && styles.cardHeadingDesktop]}>
           DOC'S FITNESS GROUP TRAINING (IN PERSON)
         </Text>

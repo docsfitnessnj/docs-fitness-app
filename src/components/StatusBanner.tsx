@@ -6,6 +6,8 @@ import { StoryRing, useHasStoryRing } from './StoryRing';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { useMembership } from '../context/MembershipContext';
 import { useDisplayName, useProfile } from '../context/ProfileContext';
+import { useTour } from '../context/TourContext';
+import { useSeesClassCard } from '../lib/useSeesClassCard';
 import { openFullSchedule } from '../lib/scheduleModal';
 import { openMemberships } from '../lib/membershipsModal';
 import { colors, fonts } from '../theme';
@@ -65,6 +67,8 @@ export function StatusBanner() {
   const { fullContentAccess } = useMembership();
   const displayName = useDisplayName();
   const docksideVariant = useDocksideVariant();
+  const seesClassCard = useSeesClassCard();
+  const { registerTarget } = useTour();
   // The story ring sits beside the card, outside its border. The card gives
   // up some padding, and on a small phone a little type size, so it all stays
   // on one line.
@@ -113,12 +117,20 @@ export function StatusBanner() {
           </View>
         </View>
       </View>
-      {isFirstTime ? (
+      {/* The class card right below has its own way to the full schedule, so
+          a first time visitor who sees it gets the same button as everybody
+          else here. */}
+      {isFirstTime && !seesClassCard ? (
         <Pressable style={styles.joinButton} onPress={openFullSchedule} testID="status-banner-see-schedule">
           <Text style={styles.joinButtonText}>SEE SCHEDULE</Text>
         </Pressable>
       ) : (
-        <Pressable style={styles.joinButton} onPress={() => openMemberships('unlock')} testID="status-banner-join-crew">
+        <Pressable
+          ref={registerTarget('join-crew')}
+          style={styles.joinButton}
+          onPress={() => openMemberships('unlock')}
+          testID="status-banner-join-crew"
+        >
           <Text style={styles.joinButtonText}>JOIN THE CREW · GET FULL ACCESS TO THE APP</Text>
         </Pressable>
       )}

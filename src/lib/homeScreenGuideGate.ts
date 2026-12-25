@@ -97,6 +97,8 @@ function readRemindAtRaw(): number | null {
 
 export function setRemindLater(): void {
   if (typeof window === 'undefined') return;
+  // So the next account to sign in on this page is not shown it either.
+  guideMode = 'none';
   try {
     window.localStorage.setItem(REMIND_LATER_KEY, String(Date.now() + REMIND_LATER_MS));
   } catch {
@@ -121,11 +123,9 @@ function computeHomeScreenGuideMode(): HomeScreenGuideMode {
   return Date.now() >= remindAt ? 'banner' : 'none';
 }
 
-// Exported as a plain constant, not a function -- it genuinely never
-// changes for the rest of this page load once read, same reasoning
-// checkoutRedirectGate.ts's own `hasSuccessParamOnLoad` already applies.
-export const INITIAL_HOME_SCREEN_GUIDE_MODE: HomeScreenGuideMode =
-  typeof window === 'undefined' ? 'none' : computeHomeScreenGuideMode();
+// Read once per page load. The one thing that changes it afterwards is a new
+// account signing up on this page, see restartHomeScreenGuideForNewAccount.
+let guideMode: HomeScreenGuideMode = typeof window === 'undefined' ? 'none' : computeHomeScreenGuideMode();
 
 // ---------------------------------------------------------------------------
 // Blocking the spotlight tour -- the real reason this file has to run
@@ -139,7 +139,7 @@ export const INITIAL_HOME_SCREEN_GUIDE_MODE: HomeScreenGuideMode =
 // desktop or already installed session never delays the tour at all.
 // ---------------------------------------------------------------------------
 
-let tourBlockedByGuide = INITIAL_HOME_SCREEN_GUIDE_MODE === 'full';
+let tourBlockedByGuide = guideMode === 'full';
 const tourBlockListeners = new Set<() => void>();
 
 function notifyTourBlockListeners(): void {
@@ -161,6 +161,26 @@ export function subscribeHomeScreenGuideTourBlock(listener: () => void): () => v
 // between renders for reasons React didn't cause.
 export function useHomeScreenGuideBlockingTour(): boolean {
   return useSyncExternalStore(subscribeHomeScreenGuideTourBlock, isHomeScreenGuideBlockingTour);
+}
+
+export function useHomeScreenGuideMode(): HomeScreenGuideMode {
+  return useSyncExternalStore(subscribeHomeScreenGuideTourBlock, () => guideMode);
+}
+
+// REMIND ME LATER is remembered on the phone, not on the account. A new
+// member signing up on a phone where somebody else tapped it (or in a tab
+// where the guide was already closed) still gets the guide, before their tour.
+export function restartHomeScreenGuideForNewAccount(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(REMIND_LATER_KEY);
+  } catch {
+    // Nothing was saved if storage is blocked.
+  }
+  guideMode = computeHomeScreenGuideMode();
+  tourBlockedByGuide = guideMode === 'full';
+  if (tourBlockedByGuide) claimInterruption('addToHomeScreen');
+  notifyTourBlockListeners();
 }
 
 // Also claims the shared "one self launching interruption at a time" slot
