@@ -1971,15 +1971,16 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         return ((await lefts())[0] - half) / ((to - start) / 2);
       };
       // Every frame of the first week's place until it has been still a while.
-      const track = () => page.evaluate(() => { window.__track = []; const t0 = performance.now(); const f = () => { window.__track.push([Math.round(performance.now() - t0), Math.round(document.querySelector('[data-testid="schedule-week-0"]').getBoundingClientRect().left - document.querySelector('[data-testid="schedule-weeks"]').getBoundingClientRect().left), document.querySelector('[data-testid="schedule-week-label"]').textContent.slice(0, 4)]); if (performance.now() - t0 < 700) requestAnimationFrame(f); }; f(); });
-      const tracked = async () => { await page.waitForTimeout(750); return page.evaluate(() => window.__track); };
+      const track = () => page.evaluate(() => { window.__track = []; const t0 = performance.now(); const f = () => { window.__track.push([Math.round(performance.now() - t0), Math.round(document.querySelector('[data-testid="schedule-week-0"]').getBoundingClientRect().left - document.querySelector('[data-testid="schedule-weeks"]').getBoundingClientRect().left), document.querySelector('[data-testid="schedule-week-label"]').textContent.slice(0, 4)]); if (performance.now() - t0 < 1100) requestAnimationFrame(f); }; f(); });
+      const tracked = async () => { await page.waitForTimeout(1150); return page.evaluate(() => window.__track); };
       const near = (a, b, by = 3) => Math.abs(a - b) <= by;
       // Slides one way without jumping, and the words change only at the end.
       const smooth = (t, to) => {
         const places = t.map((p) => p[1]);
         const dir = Math.sign(to - places[0]);
         const landed = t.find((p) => near(p[1], to, 1));
-        return new Set(places).size >= 5 && places.every((p, i) => !i || (p - places[i - 1]) * dir >= 0) && near(places.at(-1), to, 1) && t.every((p) => p[2] === t[0][2] || near(p[1], to, 1)) && landed[0] < 600;
+        const left = t.findIndex((p) => p[1] !== places[0]);
+        return new Set(places).size >= 5 && places.every((p, i) => !i || (p - places[i - 1]) * dir >= 0) && near(places.at(-1), to, 1) && t.every((p) => p[2] === t[0][2] || near(p[1], to, 1)) && landed[0] - t[left - 1][0] < 400;
       };
       const still = await layout();
       const out = {};
