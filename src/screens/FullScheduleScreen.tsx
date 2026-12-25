@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from '../components/AppPressable';
-import { DayClassesPopup } from '../components/DayClassesPopup';
+import { ClassPopup } from '../components/ClassPopup';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { ModalHeader } from '../components/ModalHeader';
 import { getTwoWeekCalendar, WeekDay } from '../data/content';
@@ -28,19 +28,24 @@ type DayCardProps = {
   day: WeekDay;
   name: string;
   big: boolean;
-  onOpenDay: (day: WeekDay, rows: ClassRow[]) => void;
+  selected: boolean;
+  onSelect: () => void;
+  onOpenClass: (row: ClassRow) => void;
 };
 
-// A day with no classes, or one already past, cannot be tapped.
-function DayCard({ day, name, big, onOpenDay }: DayCardProps) {
+// The card itself only selects its day; a class box inside it opens that class.
+// Nothing on a past day can be tapped.
+function DayCard({ day, name, big, selected, onSelect, onOpenClass }: DayCardProps) {
   const rows = rowsForDateWithPilates(day.date);
   const past = isPast(day);
 
   return (
     <AppPressable
-      style={[styles.card, day.isToday && styles.cardToday, past && styles.cardPast]}
-      onPress={() => onOpenDay(day, rows)}
-      disabled={past || rows.length === 0}
+      style={[styles.card, selected && styles.cardSelected, past && styles.cardPast]}
+      pressedStyle={styles.cardPressed}
+      onPress={onSelect}
+      disabled={past}
+      accessibilityState={{ selected }}
       testID={`calendar-cell-${day.date.toISOString().slice(0, 10)}`}
     >
       <View style={styles.cardHeader}>
@@ -56,10 +61,17 @@ function DayCard({ day, name, big, onOpenDay }: DayCardProps) {
       </View>
 
       {rows.map((row) => (
-        <View key={row.id} style={styles.classBox}>
+        <AppPressable
+          key={row.id}
+          style={styles.classBox}
+          onPress={() => onOpenClass(row)}
+          disabled={past}
+          accessibilityRole="button"
+          testID={`calendar-class-${row.id}`}
+        >
           <Text style={[styles.className, big && styles.classNameBig]}>{row.className}</Text>
           <Text style={[styles.classTime, big && styles.classTimeBig]}>{row.time}</Text>
-        </View>
+        </AppPressable>
       ))}
       {rows.length === 0 && <Text style={[styles.noClasses, big && styles.classTimeBig]}>No classes</Text>}
     </AppPressable>
@@ -67,17 +79,21 @@ function DayCard({ day, name, big, onOpenDay }: DayCardProps) {
 }
 
 // One week at a time, this one or the next: Monday to Wednesday on top,
-// Thursday to Sunday below. Tapping a day opens its classes, each with the
-// same SIGN UP every other screen uses, and booking comes back here.
+// Thursday to Sunday below. Tapping a day moves the gold outline to it.
+// Tapping a class opens that class, with the same SIGN UP every other screen
+// uses, and booking comes back here.
 export function FullScheduleScreen({ visible, onClose }: Props) {
   const [weekIndex, setWeekIndex] = useState(0);
-  const [openDayState, setOpenDayState] = useState<{ day: WeekDay; rows: ClassRow[] } | null>(null);
+  // Place in the two weeks, 0 to 13.
+  const [selected, setSelected] = useState(() => getTwoWeekCalendar().findIndex((day) => day.isToday));
+  const [openClass, setOpenClass] = useState<{ day: WeekDay; row: ClassRow } | null>(null);
   const { width } = useWindowDimensions();
 
   if (!visible) return null;
 
   const big = width >= 414;
-  const week = getTwoWeekCalendar().slice(weekIndex * 7, weekIndex * 7 + 7);
+  const days = getTwoWeekCalendar();
+  const week = days.slice(weekIndex * 7, weekIndex * 7 + 7);
   const first = week[0].date;
   const last = week[6].date;
   const twoMonths = first.getMonth() !== last.getMonth();
@@ -88,19 +104,36 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
     twoMonths ? `${monthName(last, 'short')} ` : ''
   }${last.getDate()}`;
 
-  const openDay = (day: WeekDay, rows: ClassRow[]) => setOpenDayState({ day, rows });
+  const showWeek = (to: number) => {
+    setWeekIndex(to);
+    setSelected(days.findIndex((day, i) => i >= to * 7 && !isPast(day)));
+  };
   const cards = (from: number, to: number) =>
     week
       .slice(from, to)
-      .map((day, i) => (
-        <DayCard key={i} day={day} name={DAY_NAMES[from + i]} big={big} onOpenDay={openDay} />
-      ));
+      .map((day, i) => {
+        const index = weekIndex * 7 + from + i;
+        return (
+          <DayCard
+            key={i}
+            day={day}
+            name={DAY_NAMES[from + i]}
+            big={big}
+            selected={index === selected}
+            onSelect={() => setSelected(index)}
+            onOpenClass={(row) => {
+              setSelected(index);
+              setOpenClass({ day, row });
+            }}
+          />
+        );
+      });
   const arrow = (to: number, icon: 'chevron-back' | 'chevron-forward', label: string) => {
     const off = weekIndex === to;
     return (
       <AppPressable
         style={[styles.arrow, off && styles.arrowOff]}
-        onPress={() => setWeekIndex(to)}
+        onPress={() => showWeek(to)}
         disabled={off}
         accessibilityRole="button"
         accessibilityLabel={label}
@@ -142,11 +175,7 @@ export function FullScheduleScreen({ visible, onClose }: Props) {
         </ExternalLinkPressable>
       </ScrollView>
 
-      <DayClassesPopup
-        day={openDayState?.day ?? null}
-        rows={openDayState?.rows ?? []}
-        onClose={() => setOpenDayState(null)}
-      />
+      {openClass && <ClassPopup day={openClass.day} row={openClass.row} onClose={() => setOpenClass(null)} />}
     </View>
   );
 }
@@ -219,8 +248,11 @@ const styles = StyleSheet.create({
     padding: 5,
     gap: 5,
   },
-  cardToday: {
+  cardSelected: {
     borderColor: colors.gold,
+  },
+  cardPressed: {
+    backgroundColor: colors.background,
   },
   cardPast: {
     opacity: 0.4,
