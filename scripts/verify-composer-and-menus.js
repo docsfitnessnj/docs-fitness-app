@@ -556,7 +556,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(deck-browse|schedule|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -1592,32 +1592,85 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     };
     const DAY = 1440;
 
-    check(`schedule-${size}`, 'the Boathouse Schedule fills the screen with tall day boxes and readable classes, seven across, and a day still opens its sign ups', async (open) => {
-      const page = await open(Object.assign(createBackend(), { classes: classSessions(TEST_MONDAY) }), MEMBER, viewport, startClock('2026-12-22T09:00:00'));
+    // Every day card: where it sits, and whether each word is whole and inside.
+    const dayCards = (page) => page.locator('[data-testid^="calendar-cell-"]').evaluateAll((all) => all.map((n) => {
+      const r = n.getBoundingClientRect();
+      const texts = [...n.querySelectorAll('div')].filter((d) => !d.children.length && d.textContent);
+      const lines = (d, from, to) => { const w = document.createRange(); w.setStart(d.firstChild, from); w.setEnd(d.firstChild, to); return new Set([...w.getClientRects()].map((q) => Math.round(q.top))).size; };
+      const css = getComputedStyle(n);
+      return { top: Math.round(r.top), w: Math.round(r.width), text: texts.map((d) => d.textContent).join('|'), gold: css.borderTopColor === 'rgb(229, 184, 11)', faded: css.opacity === '0.4', off: n.getAttribute('aria-disabled') === 'true',
+        good: r.left >= 0 && r.right <= innerWidth && texts.every((d) => parseFloat(getComputedStyle(d).fontSize) >= 13 && d.scrollWidth <= d.clientWidth + 1 && d.getBoundingClientRect().right <= r.right && [...d.textContent.matchAll(/\w+/g)].every((m) => lines(d, m.index, m.index + m[0].length) === 1)) };
+    }));
+    const threeThenFour = (c) => c.length === 7 && c.slice(0, 3).every((x) => x.top === c[0].top && Math.abs(x.w - c[0].w) <= 1) && c[3].top > c[0].top && c.slice(3).every((x) => x.top === c[3].top && Math.abs(x.w - c[3].w) <= 1);
+    const noSideways = (page) => page.evaluate(() => [document.scrollingElement, ...document.querySelectorAll('*')].every((n) => !(n.scrollWidth > n.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(n).overflowX) && n.querySelector('[data-testid^="calendar-cell-"]'))));
+    const openSchedule = async (open, at) => {
+      const page = await open(Object.assign(createBackend(), { classes: classSessions('2026-12-21T09:00:00') }), MEMBER, viewport, startClock(at));
       await page.getByTestId('see-full-schedule').click();
-      const cells = page.locator('[data-testid^="calendar-cell-"]');
-      await cells.first().waitFor();
+      await page.getByTestId('schedule-month').waitFor();
       await page.waitForTimeout(500);
-      const boxes = await cells.evaluateAll((all) => all.map((n) => {
-        const r = n.getBoundingClientRect();
-        const texts = [...n.querySelectorAll('div')].filter((d) => !d.children.length && d.textContent);
-        return { top: Math.round(r.top), h: r.height, font: Math.min(...texts.map((d) => parseFloat(getComputedStyle(d).fontSize))),
-          whole: texts.every((d) => [...d.textContent.matchAll(/\w+/g)].every((m) => { const w = document.createRange(); w.setStart(d.firstChild, m.index); w.setEnd(d.firstChild, m.index + m[0].length); return new Set([...w.getClientRects()].map((q) => Math.round(q.top))).size === 1; })), fits: r.left >= 0 && r.right <= innerWidth && texts.every((d) => d.scrollWidth <= d.clientWidth) };
-      }));
-      await shot(page, `schedule-${size}`);
-      await cells.nth(2).click();
-      await page.getByText('SIGN UP', { exact: true }).last().waitFor();
-      await page.waitForTimeout(300);
-      await shot(page, `schedule-day-${size}`);
-      // Wednesday the 23rd has three classes: every button is inside the box,
-      // scrolled to where it has to be.
-      const inside = [];
-      for (const b of await page.locator('[data-testid^="day-classes-signup-"], [data-testid^="day-classes-unavailable-"]').all()) {
-        await b.scrollIntoViewIfNeeded();
-        inside.push(await b.evaluate((n) => { const r = n.getBoundingClientRect(); const s = document.querySelector('[data-testid="day-classes-sheet"]').getBoundingClientRect(); return r.top >= s.top && r.bottom <= s.bottom - 8 && s.bottom <= innerHeight && n.contains(document.elementFromPoint(r.x + r.width / 2, r.bottom - 3)); }));
-      }
-      await shot(page, `schedule-day-end-${size}`);
-      return { threeButtonsInside: inside.length === 3 && inside.every(Boolean), twoWeeksOfSeven: boxes.length === 14 && boxes.filter((b) => b.top === boxes[0].top).length === 7, tall: boxes.every((b) => b.h >= 190), readable: boxes.every((b) => b.font >= 10.5), wholeWords: boxes.every((b) => b.whole), fits: boxes.every((b) => b.fits), _: boxes.slice(0, 3) };
+      const [prev, next] = [page.getByTestId('schedule-this-week'), page.getByTestId('schedule-next-week')];
+      return { page, prev, next, head: async () => `${await page.getByTestId('schedule-month').innerText()} | ${await page.getByTestId('schedule-week-label').innerText()}`, off: async (b) => (await b.getAttribute('aria-disabled')) === 'true' };
+    };
+
+    check(`schedule-${size}`, 'the Boathouse Schedule shows one week as three days over four, past days faded, today in gold, and the arrows go to next week and back', async (open) => {
+      const { page, prev, next, head, off } = await openSchedule(open, '2026-12-22T09:00:00');
+      const now = { head: await head(), cards: await dayCards(page), arrows: (await off(prev)) && !(await off(next)), still: await noSideways(page) };
+      await shot(page, `schedule-this-week-${size}`);
+      await next.click();
+      const later = { head: await head(), cards: await dayCards(page), arrows: !(await off(prev)) && (await off(next)), still: await noSideways(page) };
+      await shot(page, `schedule-two-months-${size}`);
+      const directions = await page.getByTestId('full-schedule-location').count();
+      await prev.click();
+      const plain = await openSchedule(open, '2026-12-15T09:00:00');
+      await plain.next.click();
+      await plain.page.waitForTimeout(300);
+      await shot(plain.page, `schedule-next-week-${size}`);
+      return {
+        oneMonth: (await plain.head()) === 'DECEMBER 2026 | NEXT WEEK · DEC 21 TO 27',
+        thisWeek: now.head === 'DECEMBER 2026 | THIS WEEK · DEC 21 TO 27',
+        nextWeek: later.head === 'DECEMBER / JANUARY | NEXT WEEK · DEC 28 TO JAN 3',
+        comesBack: (await head()) === now.head,
+        arrows: now.arrows && later.arrows,
+        layout: threeThenFour(now.cards) && threeThenFour(later.cards) && now.still && later.still,
+        readable: [...now.cards, ...later.cards].every((c) => c.good),
+        past: now.cards.map((c) => c.faded && c.off).join() === 'true,false,false,false,false,false,false' && later.cards.every((c) => !c.faded),
+        today: now.cards.map((c) => c.gold).join() === 'false,true,false,false,false,false,false' && later.cards.every((c) => !c.gold),
+        inOrder: now.cards[2].text === 'WED|23|Dawn Patrol|5:30 AM|Downbeach Pilates with Marina|8:30 AM|Yawn Patrol|9:30 AM',
+        noClasses: now.cards[6].text === 'SUN|27|No classes' && now.cards[6].off,
+        firstOfMonth: later.cards[4].text.startsWith('FRI|JAN|1|'),
+        directions: directions === 1,
+        _: { now, later },
+      };
+    });
+
+    check(`schedule-panel-${size}`, 'a day opens a large panel with its date, every class with a button, and an X that comes back to the same week', async (open) => {
+      const { page, next, head } = await openSchedule(open, '2026-12-22T09:00:00');
+      const sheet = page.getByTestId('day-classes-sheet');
+      const buttons = page.locator('[data-testid^="day-classes-signup-"], [data-testid^="day-classes-unavailable-"]');
+      const cards = page.locator('[data-testid^="calendar-cell-"]');
+      const reach = async () => {
+        const all = [];
+        for (const b of await buttons.all()) {
+          await b.scrollIntoViewIfNeeded();
+          all.push(await b.evaluate((n) => { const r = n.getBoundingClientRect(); const s = document.querySelector('[data-testid="day-classes-sheet"]').getBoundingClientRect(); return r.top >= s.top && r.bottom <= s.bottom - 8 && s.bottom <= innerHeight && n.contains(document.elementFromPoint(r.x + r.width / 2, r.bottom - 3)); }));
+        }
+        return all.length && all.every(Boolean) ? all.length : 0;
+      };
+      await cards.nth(2).click();
+      await sheet.waitFor();
+      const three = await reach();
+      await page.getByTestId('day-classes-close').click();
+      const closed = await sheet.waitFor({ state: 'detached' }).then(() => true);
+      await next.click();
+      await cards.nth(0).click();
+      await sheet.waitFor();
+      await page.waitForTimeout(400);
+      await shot(page, `schedule-panel-two-classes-${size}`);
+      const box = await sheet.boundingBox();
+      const title = await page.getByTestId('day-classes-title').innerText();
+      const two = await reach();
+      await page.getByTestId('day-classes-close').click();
+      return { three: three === 3, two: two === 2, closed, large: box.height >= viewport.height * 0.8 && box.width >= viewport.width - 30, title: title === 'MONDAY, DECEMBER 28', sameWeek: (await head()).includes('NEXT WEEK'), _: { three, two, box, title } };
     });
 
     check(`badge-celebrates-${size}`, 'two badges earned at once celebrate one after the other once nothing else is up, SHARE opens the badge card, and DONE means never again on any device', async (open) => {
@@ -2035,7 +2088,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
           await card.waitFor();
           await page.waitForTimeout(900);
           const [c, ring, text] = [await card.boundingBox(), await page.getByTestId('tour-spotlight').boundingBox(), await card.innerText()];
-          seen.push(text.includes(titles[i]) && text.includes(`${i + 1} OF ${titles.length}`));
+          seen.push(text.includes(titles[i]) && (!booking || i > 0 || text.includes('Tap SIGN UP to grab a spot in class.')) && text.includes(`${i + 1} OF ${titles.length}`));
           clear = clear && c.y >= 0 && c.y + c.height <= viewport.height && (c.y >= ring.y + ring.height || c.y + c.height <= ring.y);
           if (booking && RINGS[i]) seen.push(holds(ring, await page.getByTestId(RINGS[i]).boundingBox()));
           await shot(page, `visit-${kind}-tour-${i + 1}-${size}`);

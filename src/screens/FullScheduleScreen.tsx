@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { AppPressable } from '../components/AppPressable';
 import { DayClassesPopup } from '../components/DayClassesPopup';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { ModalHeader } from '../components/ModalHeader';
-import { dayHasContent, getTwoWeekCalendar, WeekDay } from '../data/content';
+import { getTwoWeekCalendar, WeekDay } from '../data/content';
 import { ClassRow, LOCATION_CITY, LOCATION_NAME, rowsForDateWithPilates } from '../data/schedule';
 import { LOCATION_MAPS_URL } from '../lib/links';
 import { colors, fonts } from '../theme';
@@ -14,141 +15,122 @@ type Props = {
   onClose: () => void;
 };
 
-const WEEKDAY_INITIALS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+const DAY_NAMES = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
-// Only today and days after it have anywhere to land — the Community date
-// strip this hands off to has never scrolled backward before today, and
-// that stays true here too (see the module comment below).
+const monthName = (date: Date, month: 'long' | 'short') =>
+  date.toLocaleDateString('en-US', { month }).toUpperCase();
+
 function isPast(day: WeekDay): boolean {
   return day.date.getTime() < new Date(new Date().setHours(0, 0, 0, 0)).getTime();
 }
 
-// Everything in the scroll area that is not the two weeks of day boxes.
-const AROUND_THE_WEEKS = 200;
-const MIN_WEEK_HEIGHT = 200;
-
-type DayCellProps = {
+type DayCardProps = {
   day: WeekDay;
-  height: number;
+  name: string;
   big: boolean;
   onOpenDay: (day: WeekDay, rows: ClassRow[]) => void;
 };
 
-// FIX ROUND: tapping a day used to hand off to the Community tab's own
-// day view (navigateToTab) -- a genuine dead end for an online member
-// (that view never lists classes for them at all) and, for everyone
-// else, a surprise jump away from the schedule they were just looking
-// at. Every member now gets the identical popup, right here, listing the
-// day's real classes with a real SIGN UP button each -- see
-// DayClassesPopup. A day with zero classes (Sunday) or already in the
-// past stays fully inert, same as before.
-function DayCell({ day, height, big, onOpenDay }: DayCellProps) {
+// A day with no classes, or one already past, cannot be tapped.
+function DayCard({ day, name, big, onOpenDay }: DayCardProps) {
   const rows = rowsForDateWithPilates(day.date);
-  const hasWorkout = dayHasContent(day);
   const past = isPast(day);
-  const inert = past || rows.length === 0;
 
   return (
-    <Pressable
-      style={[styles.cell, { minHeight: height }]}
-      onPress={() => !inert && onOpenDay(day, rows)}
-      disabled={inert}
+    <AppPressable
+      style={[styles.card, day.isToday && styles.cardToday, past && styles.cardPast]}
+      onPress={() => onOpenDay(day, rows)}
+      disabled={past || rows.length === 0}
       testID={`calendar-cell-${day.date.toISOString().slice(0, 10)}`}
     >
-      <View style={[styles.dateBadge, day.isToday && styles.dateBadgeToday]}>
-        <Text style={[styles.dateNumber, day.isToday && styles.dateNumberToday, past && styles.pastText]}>
-          {day.date.getDate()}
-        </Text>
-      </View>
-
-      <View style={styles.cellBody}>
-        {/* Never cut short: a long class name wraps, and the whole week
-            grows with its tallest day. */}
-        {rows.map((row) => (
-          <View key={row.id}>
-            <Text
-              style={[
-                styles.classChip,
-                big && styles.classChipBig,
-                past && styles.pastText,
-                /\w{9}/.test(row.className) && (big ? styles.longWordBig : styles.longWord),
-              ]}
-            >
-              {row.className}
+      <View style={styles.cardHeader}>
+        <Text style={[styles.dayName, big && styles.dayNameBig]}>{name}</Text>
+        <View style={styles.dateGroup}>
+          {day.date.getDate() === 1 && <Text style={styles.monthTag}>{monthName(day.date, 'short')}</Text>}
+          <View style={day.isToday && styles.todayCircle}>
+            <Text style={[styles.dateNumber, big && styles.dateNumberBig, day.isToday && styles.dateNumberToday]}>
+              {day.date.getDate()}
             </Text>
-            <Text style={[styles.classTime, big && styles.classChipBig, past && styles.pastText]}>{row.time}</Text>
           </View>
-        ))}
+        </View>
       </View>
 
-      {hasWorkout && <View style={[styles.workoutDot, past && styles.workoutDotPast]} />}
-    </Pressable>
+      {rows.map((row) => (
+        <View key={row.id} style={styles.classBox}>
+          <Text style={[styles.className, big && styles.classNameBig]}>{row.className}</Text>
+          <Text style={[styles.classTime, big && styles.classTimeBig]}>{row.time}</Text>
+        </View>
+      ))}
+      {rows.length === 0 && <Text style={[styles.noClasses, big && styles.classTimeBig]}>No classes</Text>}
+    </AppPressable>
   );
 }
 
-// A real Mon-Sun-by-Mon-Sun calendar grid — this week and next week only,
-// so it fits a phone screen without cramming. Tapping a day (today or
-// later, with at least one class) opens a popup listing that day's real
-// classes, each with a SIGN UP button that goes straight into the same
-// booking flow every other entry point in this app already uses — see
-// DayClassesPopup. "Back from booking returns to the schedule" is
-// already true by construction: this popup stays open underneath
-// whatever confirmation/alert the booking flow shows, and a paid class's
-// own Stripe cancel return already lands back on the schedule's own home
-// (Round 25), never Memberships.
+// One week at a time, this one or the next: Monday to Wednesday on top,
+// Thursday to Sunday below. Tapping a day opens its classes, each with the
+// same SIGN UP every other screen uses, and booking comes back here.
 export function FullScheduleScreen({ visible, onClose }: Props) {
+  const [weekIndex, setWeekIndex] = useState(0);
   const [openDayState, setOpenDayState] = useState<{ day: WeekDay; rows: ClassRow[] } | null>(null);
-
-  const [scrollHeight, setScrollHeight] = useState(0);
   const { width } = useWindowDimensions();
 
   if (!visible) return null;
 
-  // The two weeks share whatever height the screen has to give.
-  const cellHeight = Math.max(MIN_WEEK_HEIGHT, Math.floor((scrollHeight - AROUND_THE_WEEKS) / 2));
-
-  const days = getTwoWeekCalendar();
-  const thisWeek = days.slice(0, 7);
-  const nextWeek = days.slice(7, 14);
+  const big = width >= 414;
+  const week = getTwoWeekCalendar().slice(weekIndex * 7, weekIndex * 7 + 7);
+  const first = week[0].date;
+  const last = week[6].date;
+  const twoMonths = first.getMonth() !== last.getMonth();
+  const title = twoMonths
+    ? `${monthName(first, 'long')} / ${monthName(last, 'long')}`
+    : `${monthName(first, 'long')} ${first.getFullYear()}`;
+  const dates = `${monthName(first, 'short')} ${first.getDate()} TO ${
+    twoMonths ? `${monthName(last, 'short')} ` : ''
+  }${last.getDate()}`;
 
   const openDay = (day: WeekDay, rows: ClassRow[]) => setOpenDayState({ day, rows });
+  const cards = (from: number, to: number) =>
+    week
+      .slice(from, to)
+      .map((day, i) => (
+        <DayCard key={i} day={day} name={DAY_NAMES[from + i]} big={big} onOpenDay={openDay} />
+      ));
+  const arrow = (to: number, icon: 'chevron-back' | 'chevron-forward', label: string) => {
+    const off = weekIndex === to;
+    return (
+      <AppPressable
+        style={[styles.arrow, off && styles.arrowOff]}
+        onPress={() => setWeekIndex(to)}
+        disabled={off}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        testID={to === 0 ? 'schedule-this-week' : 'schedule-next-week'}
+      >
+        <Ionicons name={icon} size={22} color={off ? colors.textMuted : colors.white} />
+      </AppPressable>
+    );
+  };
 
   return (
     <View style={styles.container}>
       <ModalHeader title="BOATHOUSE SCHEDULE" onBack={onClose} backTestID="close-full-schedule" />
 
-      <ScrollView contentContainerStyle={styles.body} onLayout={(e) => setScrollHeight(e.nativeEvent.layout.height)}>
-        <View style={styles.headerRow}>
-          {WEEKDAY_INITIALS.map((initial, i) => (
-            <Text key={i} style={styles.headerCell}>
-              {initial}
+      <ScrollView contentContainerStyle={styles.body}>
+        <View style={styles.monthRow}>
+          <View style={styles.monthText}>
+            <Text style={[styles.month, twoMonths && styles.monthTwo]} testID="schedule-month">
+              {title}
             </Text>
-          ))}
+            <Text style={styles.weekLabel} testID="schedule-week-label">
+              {weekIndex === 0 ? 'THIS WEEK' : 'NEXT WEEK'} · {dates}
+            </Text>
+          </View>
+          {arrow(0, 'chevron-back', 'This week')}
+          {arrow(1, 'chevron-forward', 'Next week')}
         </View>
 
-        <View style={styles.weekRow}>
-          {thisWeek.map((day) => (
-            <DayCell key={day.date.toISOString()} day={day} height={cellHeight} big={width >= 414} onOpenDay={openDay} />
-          ))}
-        </View>
-        <View style={styles.weekRow}>
-          {nextWeek.map((day) => (
-            <DayCell key={day.date.toISOString()} day={day} height={cellHeight} big={width >= 414} onOpenDay={openDay} />
-          ))}
-        </View>
-
-        <View style={styles.legendRow}>
-          <View style={styles.legendItem}>
-            <View style={styles.workoutDot} />
-            <Text style={styles.legendText}>WOD / WEEKEND DAY</Text>
-          </View>
-          <View style={styles.legendItem}>
-            <View style={[styles.dateBadge, styles.dateBadgeToday, styles.legendBadge]}>
-              <Text style={[styles.dateNumber, styles.dateNumberToday]}>·</Text>
-            </View>
-            <Text style={styles.legendText}>TODAY</Text>
-          </View>
-        </View>
+        <View style={styles.cardRow}>{cards(0, 3)}</View>
+        <View style={styles.cardRow}>{cards(3, 7)}</View>
 
         <ExternalLinkPressable href={LOCATION_MAPS_URL} style={styles.locationCard} testID="full-schedule-location">
           <Ionicons name="location-outline" size={20} color={colors.gold} />
@@ -177,123 +159,149 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
+  // At least as tall as the screen, so the two rows of days share what is left.
   body: {
-    paddingHorizontal: 6,
-    paddingBottom: 40,
+    flexGrow: 1,
+    paddingHorizontal: 10,
+    paddingBottom: 16,
+    gap: 8,
   },
-  headerRow: {
+  monthRow: {
     flexDirection: 'row',
-    marginBottom: 6,
-    paddingHorizontal: 2,
-  },
-  headerCell: {
-    flex: 1,
-    textAlign: 'center',
-    color: colors.textMuted,
-    fontFamily: fonts.labelBold,
-    fontSize: 12,
-    letterSpacing: 0.5,
-  },
-  weekRow: {
-    flexDirection: 'row',
-    marginBottom: 8,
-  },
-  cell: {
-    flex: 1,
-    marginHorizontal: 1,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    borderRadius: 8,
-    paddingVertical: 6,
-    paddingHorizontal: 1,
     alignItems: 'center',
-  },
-  dateBadge: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 4,
     marginBottom: 4,
   },
-  dateBadgeToday: {
-    backgroundColor: colors.gold,
+  monthText: {
+    flex: 1,
+  },
+  month: {
+    color: colors.green,
+    fontFamily: fonts.headline,
+    fontSize: 36,
+    lineHeight: 38,
+    letterSpacing: 0.5,
+  },
+  // So the two longest months still fit beside the arrows on one line.
+  monthTwo: {
+    fontSize: 29,
+  },
+  weekLabel: {
+    color: colors.gold,
+    fontFamily: fonts.labelBold,
+    fontSize: 14,
+    letterSpacing: 1,
+  },
+  arrow: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.green,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  arrowOff: {
+    backgroundColor: colors.hairline,
+  },
+  cardRow: {
+    flexGrow: 1,
+    flexDirection: 'row',
+    gap: 6,
+  },
+  card: {
+    flex: 1,
+    minWidth: 0,
+    backgroundColor: colors.card,
+    borderWidth: 2,
+    borderColor: colors.hairline,
+    borderRadius: 12,
+    padding: 5,
+    gap: 5,
+  },
+  cardToday: {
+    borderColor: colors.gold,
+  },
+  cardPast: {
+    opacity: 0.4,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    height: 28,
+    paddingHorizontal: 2,
+  },
+  dayName: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelBold,
+    fontSize: 13,
+    letterSpacing: 0.5,
+  },
+  dayNameBig: {
+    fontSize: 15,
+  },
+  dateGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  monthTag: {
+    color: colors.green,
+    fontFamily: fonts.labelBold,
+    fontSize: 13,
   },
   dateNumber: {
     color: colors.text,
     fontFamily: fonts.bodyBold,
-    fontSize: 13,
+    fontSize: 16,
+  },
+  dateNumberBig: {
+    fontSize: 18,
   },
   dateNumberToday: {
     color: colors.greenDeep,
   },
-  pastText: {
-    opacity: 0.4,
+  todayCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.gold,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  cellBody: {
-    flex: 1,
-    width: '100%',
-    gap: 9,
+  classBox: {
+    backgroundColor: 'rgba(7,102,82,0.09)',
+    borderRadius: 7,
+    paddingVertical: 5,
+    paddingHorizontal: 5,
   },
-  classChip: {
+  className: {
     color: colors.green,
     fontFamily: fonts.labelBold,
-    fontSize: 11.5,
-    lineHeight: 13,
-    textAlign: 'center',
+    fontSize: 14,
+    lineHeight: 15,
+  },
+  classNameBig: {
+    fontSize: 16,
+    lineHeight: 18,
   },
   classTime: {
     color: colors.text,
     fontFamily: fonts.labelSemiBold,
-    fontSize: 11.5,
-    lineHeight: 13,
-    textAlign: 'center',
-    marginTop: 2,
-  },
-  // So "Downbeach" fits a day box on one line.
-  longWord: {
-    fontSize: 10.5,
-  },
-  longWordBig: {
-    fontSize: 12,
-  },
-  classChipBig: {
     fontSize: 13,
     lineHeight: 15,
+    marginTop: 1,
   },
-  workoutDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-    backgroundColor: colors.gold,
-    marginTop: 4,
+  classTimeBig: {
+    fontSize: 15,
+    lineHeight: 18,
   },
-  workoutDotPast: {
-    opacity: 0.4,
-  },
-  legendRow: {
-    flexDirection: 'row',
-    gap: 20,
-    marginTop: 4,
-    marginBottom: 20,
-    paddingHorizontal: 10,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  legendBadge: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-  },
-  legendText: {
+  noClasses: {
     color: colors.textMuted,
     fontFamily: fonts.labelSemiBold,
-    fontSize: 10,
-    letterSpacing: 0.5,
+    fontSize: 13,
+    paddingHorizontal: 2,
   },
   locationCard: {
     flexDirection: 'row',
@@ -301,9 +309,9 @@ const styles = StyleSheet.create({
     gap: 12,
     backgroundColor: colors.greenDeep,
     borderRadius: 12,
-    padding: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
     marginTop: 4,
-    marginHorizontal: 6,
   },
   locationName: {
     color: colors.white,

@@ -82,7 +82,8 @@ export function rowsForDate(date: Date): ClassRow[] {
 // Pilates card of its own.
 export function rowsForWeekdayIndexWithPilates(index: number): ClassRow[] {
   const base = rowsForWeekdayIndex(index);
-  return index === 2 ? [...base, ...PILATES_ROWS] : base;
+  if (index !== 2) return base;
+  return [...base, ...PILATES_ROWS].sort((a, b) => parseTimeToMinutes(a.time) - parseTimeToMinutes(b.time));
 }
 
 export function rowsForDateWithPilates(date: Date): ClassRow[] {

@@ -4607,3 +4607,15 @@ No migration. Who counts is `useIsBookingOnly` in `useSeesClassCard.ts`: sees th
 **Tour.** A third variant, `booking`: `todays-classes`, `full-schedule`, `join-crew`, then the full tour's own last stop. The ringed JOIN THE CREW button really works; tapping it ends the tour. On a small phone with three classes the first ring stops short, so the card never covers a class inside it.
 
 **Checks.** `visit-` in `verify-composer-and-menus.js` signs up for real in a Safari tab (`db.tab`), at both sizes. It passes in WebKit, with `tour-`, `community-` and `story-dockside`. The full older suite was not run.
+
+## Round 144: CHECKPOINT 8 UX ROUND 7, Boathouse Schedule, one week in two rows
+
+No migration.
+
+**Boathouse Schedule** shows this week or next week, never both: three day cards over four, in `FullScheduleScreen.tsx`. The rows share the height the screen has through `flexGrow`, with nothing measured. It always opens on this week. The gold workout dots and their legend are gone, since the screen is only about classes now. `rowsForDateWithPilates` returns classes in time order, so the panel is in order too.
+
+**The day panel** (`DayClassesPopup`) is always 88% of the screen tall, with the day and date as its title. What SIGN UP does is unchanged.
+
+**Booking tour.** The first stop reads "Tap SIGN UP to grab a spot in class."
+
+**Checks.** `schedule-` and `visit-` in `verify-composer-and-menus.js`, at both sizes. The full older suite was not run, and its checks that look for both weeks at once on this screen will need updating.

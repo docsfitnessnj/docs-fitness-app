@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
+import { AppPressable } from './AppPressable';
 import { ClassSession, useClassBookingData } from '../context/ClassBookingContext';
 import { CLASS_DESCRIPTIONS, ClassRow } from '../data/schedule';
 import { formatDateKey, WeekDay } from '../data/content';
@@ -38,12 +39,20 @@ export function DayClassesPopup({ day, rows, onClose }: Props) {
     <AppModal visible transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose} testID="day-classes-backdrop">
         <Pressable style={styles.sheet} onPress={() => {}} testID="day-classes-sheet">
-          <Pressable style={styles.closeButton} onPress={onClose} hitSlop={8} testID="day-classes-close">
-            <Ionicons name="close" size={20} color={colors.textMuted} />
-          </Pressable>
-          <Text style={styles.heading}>
-            {weekdayName.toUpperCase()}, {monthDay.toUpperCase()}
-          </Text>
+          <View style={styles.header}>
+            <Text style={styles.heading} testID="day-classes-title">
+              {weekdayName.toUpperCase()}, {monthDay.toUpperCase()}
+            </Text>
+            <AppPressable
+              style={styles.closeButton}
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+              testID="day-classes-close"
+            >
+              <Ionicons name="close" size={24} color={colors.green} />
+            </AppPressable>
+          </View>
 
           {/* Three classes can be taller than a small phone: the list scrolls
               inside the box, under the day's name and the X. */}
@@ -76,13 +85,13 @@ export function DayClassesPopup({ day, rows, onClose }: Props) {
                     <Text style={styles.signUpButtonTextInert}>CLASS FULL</Text>
                   </View>
                 ) : (
-                  <Pressable
+                  <AppPressable
                     style={styles.signUpButton}
                     onPress={() => handleSignUp(session, label)}
                     testID={`day-classes-signup-${row.id}`}
                   >
                     <Text style={styles.signUpButtonText}>SIGN UP</Text>
-                  </Pressable>
+                  </AppPressable>
                 )}
               </View>
             );
@@ -100,84 +109,96 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(18,33,28,0.55)',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 24,
+    padding: 12,
   },
+  // Most of the screen, whatever the day holds.
   sheet: {
     width: '100%',
-    maxWidth: 360,
-    maxHeight: '92%',
+    maxWidth: 560,
+    height: '88%',
     backgroundColor: colors.card,
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: colors.hairline,
-    padding: 22,
-    paddingTop: 44,
-    gap: 16,
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 20,
+    gap: 14,
   },
-  closeButton: {
-    position: 'absolute',
-    top: 14,
-    right: 14,
-    zIndex: 1,
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
   heading: {
-    color: colors.text,
+    flex: 1,
+    color: colors.green,
     fontFamily: fonts.headline,
-    fontSize: 20,
+    fontSize: 28,
+    lineHeight: 30,
     letterSpacing: 0.5,
   },
+  closeButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1.5,
+    borderColor: colors.green,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   list: {
-    flexGrow: 0,
-    flexShrink: 1,
+    flex: 1,
   },
   listContent: {
-    gap: 16,
+    gap: 20,
   },
   classRow: {
     borderTopWidth: 1,
     borderTopColor: colors.hairline,
-    paddingTop: 14,
-    gap: 4,
+    paddingTop: 18,
+    gap: 5,
   },
   classRowHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'baseline',
+    gap: 10,
   },
   className: {
     color: colors.text,
     fontFamily: fonts.bodyBold,
-    fontSize: 16,
+    fontSize: 19,
     flex: 1,
   },
   classTime: {
-    color: colors.textMuted,
+    color: colors.text,
     fontFamily: fonts.labelSemiBold,
-    fontSize: 13,
+    fontSize: 17,
   },
   classType: {
     color: colors.green,
     fontFamily: fonts.labelSemiBold,
-    fontSize: 11,
+    fontSize: 13,
     letterSpacing: 0.5,
   },
   classDescription: {
     color: colors.textMuted,
     fontFamily: fonts.body,
-    fontSize: 13,
-    lineHeight: 18,
-    marginBottom: 6,
+    fontSize: 15,
+    lineHeight: 21,
+    marginBottom: 8,
   },
   signUpButton: {
     backgroundColor: colors.green,
     borderRadius: 8,
-    paddingVertical: 11,
+    paddingVertical: 14,
     alignItems: 'center',
   },
   signUpButtonText: {
     color: colors.white,
     fontFamily: fonts.labelBold,
-    fontSize: 13,
+    fontSize: 15,
     letterSpacing: 1,
   },
   signUpButtonInert: {
@@ -188,7 +209,7 @@ const styles = StyleSheet.create({
   signUpButtonTextInert: {
     color: colors.textMuted,
     fontFamily: fonts.labelBold,
-    fontSize: 13,
+    fontSize: 15,
     letterSpacing: 1,
   },
 });
