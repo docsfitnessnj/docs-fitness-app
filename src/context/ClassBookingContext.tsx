@@ -73,6 +73,12 @@ type ClassBookingContextValue = {
   // spirit as the old local bookingEvents log it replaces. Drives the
   // "first time visitor" Dockside banner variant (StatusBanner.tsx).
   hasEverBooked: boolean;
+  // Whether this account is past its free first class: any booking ever made
+  // counts, except a free first class that was cancelled. Counted on the
+  // server over all time, by the same rule book_class() enforces. Null until
+  // it is known.
+  firstClassUsed: boolean | null;
+  checkFirstClassUsed: () => Promise<boolean | null>;
   // True the moment this account has ever paid for a $25 Drop In, even if
   // that booking was later cancelled — lets an online member who's dropped
   // in before keep seeing the in-person booking card (CommunityScreen.tsx),
@@ -130,12 +136,25 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
   const [sessions, setSessions] = useState<ClassSession[]>([]);
   const [myBookings, setMyBookings] = useState<MyBooking[]>([]);
   const [hasEverBooked, setHasEverBooked] = useState(false);
+  const [firstClassUsed, setFirstClassUsed] = useState<boolean | null>(null);
   const [hasBookedDropInBefore, setHasBookedDropInBefore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refetching, setRefetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hasLoadedOnce = useRef(false);
   const lastUserId = useRef<string | null>(null);
+
+  const checkFirstClassUsed = async () => {
+    if (!user) return null;
+    const { count, error: countError } = await supabase
+      .from('class_bookings')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', user.id)
+      .or('payment_method.neq.first_class_free,status.neq.cancelled');
+    if (countError || count === null) return null;
+    setFirstClassUsed(count > 0);
+    return count > 0;
+  };
 
   const refetch = async () => {
     if (!user) return;
@@ -168,6 +187,7 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
         .eq('user_id', user.id),
       supabase.from('class_bookings').select('id', { count: 'exact', head: true }),
       supabase.from('in_person_purchases').select('id', { count: 'exact', head: true }).eq('plan', 'drop_in'),
+      checkFirstClassUsed(),
     ]);
     if (sessionsRes.error || bookingsRes.error) {
       const err = sessionsRes.error ?? bookingsRes.error;
@@ -235,6 +255,7 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
       setSessions([]);
       setMyBookings([]);
       setHasEverBooked(false);
+      setFirstClassUsed(null);
       setHasBookedDropInBefore(false);
       setError(null);
       setRefetching(false);
@@ -288,7 +309,7 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
     // classes within the same race window, each landing on its own
     // session row lock with nothing to serialize them against each
     // other — reaches the backstop unique index
-    // (class_bookings_one_first_class_free_ever_idx, setup.sql) instead
+    // (class_bookings_one_first_class_free_held_idx, setup.sql) instead
     // of the friendly ALREADY_USED check inside book_class(), which only
     // ever catches this when both calls hit the SAME session's row lock.
     // Confirmed directly against a real two-tab race: the losing tab's
@@ -300,8 +321,8 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
     // own exists() check already raises for the ordinary, same-session
     // case, so the two are indistinguishable to the member either way.
     if (rpcError.code === '23505') {
-      if (rpcError.message.includes('one_first_class_free_ever')) {
-        return { ok: false, code: 'ALREADY_USED', message: 'ALREADY_USED: first class free has already been redeemed on this account.' };
+      if (rpcError.message.includes('one_first_class_free')) {
+        return { ok: false, code: 'ALREADY_USED', message: 'Your free first class is already booked.' };
       }
       return { ok: false, code: 'ALREADY_BOOKED', message: 'ALREADY_BOOKED' };
     }
@@ -322,6 +343,8 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
       getSession: (classKey, dateKey) => sessionsByKey.get(`${classKey}::${dateKey}`),
       getMyBooking: (sessionId) => bookingsBySessionId.get(sessionId),
       hasEverBooked,
+      firstClassUsed,
+      checkFirstClassUsed,
       hasBookedDropInBefore,
       refetch,
       book: async (sessionId, paymentMethod) => {
@@ -334,6 +357,9 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
       },
       cancel: async (bookingId) => {
         const { data, error: rpcError } = await supabase.rpc('cancel_class_booking', { p_booking_id: bookingId });
+        // The class goes back to normal now, not after the refund and the
+        // reload below.
+        if (!rpcError) setMyBookings((mine) => mine.filter((b) => b.id !== bookingId));
         // "drop in and Pilates payments auto refunded through Stripe
         // server side" — cancel_class_booking itself only ever touches
         // this app's own tables (it can't call out to Stripe from
@@ -352,7 +378,7 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
         return rpcErrorToResult(rpcError);
       },
     }),
-    [loading, refetching, error, sessions, myBookings, sessionsByKey, bookingsBySessionId, hasEverBooked, hasBookedDropInBefore]
+    [loading, refetching, error, sessions, myBookings, sessionsByKey, bookingsBySessionId, hasEverBooked, firstClassUsed, hasBookedDropInBefore]
   );
 
   return <ClassBookingContext.Provider value={value}>{children}</ClassBookingContext.Provider>;

@@ -21,7 +21,7 @@ const DAYS_TO_LOOK_AHEAD = 21;
 // person. On a day with none (a Sunday, a holiday) it is the next day that
 // has some. Any other day is booked from the full schedule.
 export function TodaysClasses() {
-  const { handleSignUp: signUpForClass, handleCancel: cancelClass, isFull } = useClassBooking();
+  const { handleSignUp: signUpForClass, handleCancel: cancelClass, canCancel, isFull } = useClassBooking();
   const { sessions, loading, getSession, getMyBooking } = useClassBookingData();
   const { hasActivePack, tenPackClassesRemaining } = useMembership();
   const isDesktop = useIsDesktop();
@@ -91,15 +91,17 @@ export function TodaysClasses() {
                 <View style={styles.signedUpWrap}>
                   <View style={styles.signedUpBadge}>
                     <Ionicons name="checkmark-circle" size={16} color={colors.white} />
-                    <Text style={styles.signedUpBadgeText}>BOOKED</Text>
+                    <Text style={styles.signedUpBadgeText}>YOU'RE BOOKED</Text>
                   </View>
-                  <AppPressable
-                    style={styles.cancelPill}
-                    onPress={() => cancelClass(session, label)}
-                    testID={`cancel-class-${row.id}`}
-                  >
-                    <Text style={styles.cancelPillText}>CANCEL CLASS</Text>
-                  </AppPressable>
+                  {canCancel(session) && (
+                    <AppPressable
+                      style={styles.cancelPill}
+                      onPress={() => cancelClass(session)}
+                      testID={`cancel-class-${row.id}`}
+                    >
+                      <Text style={styles.cancelPillText}>CANCEL MY SPOT</Text>
+                    </AppPressable>
+                  )}
                 </View>
               ) : (
                 // Full is a dead end, not a flow — no waitlist, no tap at
@@ -157,20 +159,17 @@ export function TodaysClasses() {
               <View style={styles.signedUpWrap}>
                 <View style={styles.signedUpBadge}>
                   <Ionicons name="checkmark-circle" size={16} color={colors.white} />
-                  <Text style={styles.signedUpBadgeText}>BOOKED</Text>
+                  <Text style={styles.signedUpBadgeText}>YOU'RE BOOKED</Text>
                 </View>
-                <AppPressable
-                  style={styles.cancelPill}
-                  onPress={() =>
-                    cancelClass(
-                      pilatesSession,
-                      `${pilatesSession.className} · ${weekdayName} · ${new Date(pilatesSession.startAt).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', hour12: true })}`
-                    )
-                  }
-                  testID="cancel-class-pilates"
-                >
-                  <Text style={styles.cancelPillText}>CANCEL CLASS</Text>
-                </AppPressable>
+                {canCancel(pilatesSession) && (
+                  <AppPressable
+                    style={styles.cancelPill}
+                    onPress={() => cancelClass(pilatesSession)}
+                    testID="cancel-class-pilates"
+                  >
+                    <Text style={styles.cancelPillText}>CANCEL MY SPOT</Text>
+                  </AppPressable>
+                )}
               </View>
             ) : (
               <AppPressable

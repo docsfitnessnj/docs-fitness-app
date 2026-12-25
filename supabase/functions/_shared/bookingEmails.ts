@@ -128,16 +128,8 @@ export function paymentLineFor(facts: Pick<BookingFacts, 'paymentMethod' | 'pack
 // line." itself is rendered as nothing at all, never the literal words
 // "no refund line."
 //
-// first_class_free: confirmed directly by reading cancel_class_booking()
-// (migration_023.sql) -- it has no branch at all for this payment method,
-// and the partial unique index class_bookings_one_first_class_free_ever_idx
-// is keyed on `payment_method = 'first_class_free'` regardless of
-// `status` (a cancelled row still has that payment_method, the row is
-// never deleted, only its status flips) -- so cancelling a first-class-
-// free booking does NOT free up a new one. Round 24's own AGENTS.md
-// already documents this as deliberate ("a book-free-then-cancel-then-
-// book-free-again loop"). The existing refund logic does not restore the
-// free class, so per the brief's own instruction: no refund line.
+// first_class_free: no money moved, so no refund line. Since migration_068
+// the free class itself does go back to the member.
 export function refundLineFor(facts: Pick<CancellationFacts, 'paymentMethod' | 'packCreditsRemaining' | 'amountCents' | 'packRefundApplied'>): string | null {
   switch (facts.paymentMethod) {
     case 'pack_credit':

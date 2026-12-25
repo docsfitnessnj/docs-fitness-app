@@ -4639,3 +4639,13 @@ No migration. This replaces Round 144's day panel.
 **Class reminders.** The push itself always waited, but `enqueue_push` made the inbox item and the icon badge at booking. **Rule: a notification asked for later gets its inbox item from `process_push_outbox_if_due`, when it is due.** With that push switched off, the row waits as `inbox_only`. PUSH TEST MODE never affected the timing. `class_reminder_for()` is the one place a reminder's time and words come from; `move_class_reminders` keeps waiting ones right when a class moves or is canceled. A booking also sends You're Booked at once (`class_booked`), quiet hours or not, under the Class Reminders switch.
 
 **Checks.** `booked-`, `swipe-` and `confirming-` in `verify-composer-and-menus.js`, at both sizes in Chromium and WebKit. WebKit cannot be given a real finger, so there the swipe is made of its events. The migration was run twice over an older database, and fresh, on a local Postgres. The full older suite was not run.
+
+## Round 147 (migration_068): CHECKPOINT 8 UX ROUND 10, cancel in three taps, first class free only for a first booking
+
+**Cancelling.** CANCEL MY SPOT in `ClassPopup` and `TodaysClasses` opens one confirm, and its line comes from how that booking was paid (`CANCEL_LINES` in `useClassBooking.ts`). The class goes back to normal as soon as the cancel lands, without waiting for the refund. `canCancel` hides the button once a class has started, and `cancel_class_booking` refuses one too (`CLASS_STARTED`), or somebody could take the free class, cancel it afterwards and take another.
+
+**First class free.** `firstClassUsed` in `ClassBookingContext` counts on the server over all time: any booking ever, except a free first class that was cancelled. **Rule: `book_class` enforces the same thing; change both together.** I'VE BEEN BEFORE is never remembered. The unique index only covers a free class still held, so a cancelled one can be booked again. `hasEverBooked` still counts cancelled ones; it is for the banner and the notification ask only.
+
+**Seen, left alone:** when Doc cancels a whole class its bookings stay booked, so a first timer's free class counts as used, and a drop in is not refunded by the app.
+
+**Checks.** `cancel-spot-` and `first-class-` in `verify-composer-and-menus.js`, and `booked-` updated, pass at both sizes in Chromium and WebKit. The migration was run twice over the older database, and fresh, on a local Postgres. The full older suite was not run.
