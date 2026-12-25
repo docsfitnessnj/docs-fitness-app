@@ -521,6 +521,31 @@ Deno.serve(async (req) => {
                   .update({ booking_error: bookingError.message })
                   .eq('id', session.id);
                 console.error('stripe-webhook: could not book', plan, 'class for', userId, bookingError);
+                // The class was canceled while this member was paying. There
+                // is no booking to refund, so the payment goes straight back.
+                if (bookingError.message.startsWith('CLASS_CANCELED') && session.payment_intent) {
+                  try {
+                    await stripe.refunds.create(
+                      { payment_intent: session.payment_intent as string },
+                      { idempotencyKey: `refund-${session.id}` }
+                    );
+                    await admin
+                      .from('in_person_purchases')
+                      .update({ booking_error: 'Class canceled before payment finished. Refunded.' })
+                      .eq('id', session.id);
+                    await admin.rpc('enqueue_push', {
+                      p_user_id: userId,
+                      p_type: 'class_canceled',
+                      p_title: 'Class Canceled',
+                      p_body: "The class you just paid for was canceled. You'll get a full refund to your card.",
+                      p_url: 'class',
+                      p_dedupe_key: `class_canceled_paid:${session.id}`,
+                      p_pref_key: 'class_changes',
+                    });
+                  } catch (err) {
+                    console.error('stripe-webhook: could not refund a canceled class for', userId, session.id, err);
+                  }
+                }
               }
             }
           }

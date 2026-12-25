@@ -54,6 +54,7 @@ export const APP_URL = 'https://docsfitnessnj.github.io/docs-fitness-app';
 export const HEADER_IMAGE_URL = `${APP_URL}/email-header.png`; // Sunday Drop — "YOUR WORKOUTS ARE HERE" (unchanged, same file, same pixels)
 export const HEADER_IMAGE_URL_BOOKED = `${APP_URL}/email-header-booked.png`; // Member booking confirmation — "YOU'RE BOOKED"
 export const HEADER_IMAGE_URL_SPOT_CANCELED = `${APP_URL}/email-header-spot-canceled.png`; // Member cancellation confirmation — "YOUR SPOT IS CANCELED"
+export const HEADER_IMAGE_URL_BACK_ON = `${APP_URL}/email-header-back-on.png`; // A canceled class that was restored — "CLASS IS BACK ON"
 export const HEADER_IMAGE_URL_IN = `${APP_URL}/email-header-in.png`; // Welcome emails, all three versions — "YOU'RE IN."
 export const HEADER_IMAGE_URL_3_DAYS_LEFT = `${APP_URL}/email-header-3-days-left.png`; // Trial ending reminder — "3 DAYS LEFT"
 export const HEADER_IMAGE_URL_GUIDE = `${APP_URL}/email-header-guide.png`; // KB Size Guide delivery email — "YOUR GUIDE IS HERE"
