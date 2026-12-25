@@ -3259,6 +3259,23 @@ $$;
 
 grant execute on function public.ensure_class_sessions(date) to authenticated;
 
+-- CHECKPOINT 8 UX ROUND 12 (migration_069): a class the gym cancels.
+-- cancel_count goes up by one each time a class is canceled, and the bookings
+-- that cancellation took with it carry the same number. That is how restoring a
+-- class knows exactly who to tell, and why nothing is ever sent twice.
+alter table public.class_sessions
+  add column if not exists canceled boolean not null default false;
+alter table public.class_sessions
+  add column if not exists cancel_count integer not null default 0;
+alter table public.class_bookings
+  add column if not exists class_cancel_number integer;
+-- Set when a canceled class owes this booking its money back, and when the
+-- refund-booking function has actually sent it.
+alter table public.class_bookings
+  add column if not exists refund_due_at timestamptz;
+alter table public.class_bookings
+  add column if not exists refunded_at timestamptz;
+
 -- ----------------------------------------------------------------------------
 -- class_sessions_with_availability() — the schedule UI's one read call.
 -- Members can't see other members' class_bookings rows (RLS above), so the
@@ -3266,7 +3283,8 @@ grant execute on function public.ensure_class_sessions(date) to authenticated;
 -- than a plain view — no names or per-member detail are ever exposed here,
 -- only counts.
 -- ----------------------------------------------------------------------------
-create or replace function public.class_sessions_with_availability(through_date date default null)
+drop function if exists public.class_sessions_with_availability(date);
+create function public.class_sessions_with_availability(through_date date default null)
 returns table (
   id uuid,
   class_key text,
@@ -3280,7 +3298,8 @@ returns table (
   price_cents integer,
   stripe_price_id text,
   booked_count integer,
-  waiting_count integer
+  waiting_count integer,
+  canceled boolean
 )
 language sql
 security definer
@@ -3300,7 +3319,8 @@ as $$
     cs.price_cents,
     cs.stripe_price_id,
     coalesce(b.cnt, 0)::integer as booked_count,
-    coalesce(w.cnt, 0)::integer as waiting_count
+    coalesce(w.cnt, 0)::integer as waiting_count,
+    cs.canceled
   from public.class_sessions cs
   left join (
     select session_id, count(*) as cnt from public.class_bookings where status = 'booked' group by session_id
@@ -3417,6 +3437,9 @@ begin
   if session_row.id is null then
     raise exception 'SESSION_NOT_FOUND';
   end if;
+  if session_row.canceled then
+    raise exception 'CLASS_CANCELED: this class was canceled.';
+  end if;
 
   select id into existing_booking_id
   from public.class_bookings
@@ -3523,7 +3546,13 @@ begin
     raise exception 'CUTOFF_PASSED';
   end if;
 
-  update public.class_bookings set status = 'cancelled', cancelled_at = now() where id = p_booking_id;
+  -- Checked again now that the class is locked: if the gym canceled the class
+  -- while this was waiting, the credit has already gone back once.
+  update public.class_bookings set status = 'cancelled', cancelled_at = now()
+  where id = p_booking_id and status = 'booked';
+  if not found then
+    raise exception 'NOT_FOUND';
+  end if;
 
   if booking_row.payment_method = 'pack_credit' then
     perform public.refund_class_pack_credit();
@@ -3644,7 +3673,8 @@ drop trigger if exists class_bookings_notify_cancelled on public.class_bookings;
 create trigger class_bookings_notify_cancelled
   after update on public.class_bookings
   for each row
-  when (old.status = 'booked' and new.status = 'cancelled')
+  -- A canceled class sends its own email to everyone at once instead.
+  when (old.status = 'booked' and new.status = 'cancelled' and new.class_cancel_number is null)
   execute function public.notify_booking_cancelled();
 
 -- ----------------------------------------------------------------------------
@@ -4671,13 +4701,9 @@ create policy "a member manages their own dismissals"
   with check (user_id = auth.uid());
 
 -- ----------------------------------------------------------------------------
--- 6. class_sessions.canceled -- the one new column item 4's "when admin
--- cancels a class or changes its time" needs. session_date/start_time_local
--- (migration_023) already carry the "changes its time" half; this is the
--- one piece that was missing.
+-- 6. class_sessions.canceled -- added with the other class cancellation
+-- columns, above class_sessions_with_availability().
 -- ----------------------------------------------------------------------------
-alter table public.class_sessions
-  add column if not exists canceled boolean not null default false;
 
 -- ----------------------------------------------------------------------------
 -- 7. compute_push_scheduled_for -- quiet hours, item 6, in one place every
@@ -5200,32 +5226,231 @@ grant execute on function public.admin_count_announcement_audience(text) to auth
 -- class_sessions write path directly, not assumed). Both idempotent --
 -- calling either twice for the same real change raises a plain, named
 -- error instead of silently firing a second round of notifications.
--- Neither one notifies anybody directly -- that's class_sessions_notify_
--- change (section 13), an ordinary AFTER UPDATE trigger, so ANY future
--- write path that changes these same columns is covered too, not just
--- these two functions.
+-- A new time is announced by class_sessions_notify_change (section 13).
+-- Canceling and restoring do everything themselves, right here.
 -- ----------------------------------------------------------------------------
+-- What a canceled class does with each way of paying, in the same words as
+-- CANCEL_LINES in useClassBooking.ts and classCancelLineFor in bookingEmails.ts.
+create or replace function public.class_cancel_line(p_payment_method text)
+returns text
+language sql
+immutable
+as $$
+  select case p_payment_method
+    when 'pack_credit' then 'Your class credit goes back on your pack.'
+    when 'drop_in_paid' then 'You''ll get a full refund to your card.'
+    when 'pilates_paid' then 'You''ll get a full refund to your card.'
+    when 'first_class_free' then 'Your free first class goes back on your account.'
+    else 'Your spot opens up for someone else.'
+  end;
+$$;
+
+-- Asks the refund-booking function for every refund a canceled class still
+-- owes. Called when a class is canceled and again every 10 minutes, so a
+-- refund that could not be sent the first time is not forgotten. Stripe never
+-- refunds the same payment twice, however often this asks.
+create or replace function public.request_class_refunds()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_secret text;
+  b record;
+begin
+  select decrypted_secret into v_secret from vault.decrypted_secrets where name = 'db_webhook_secret';
+  if v_secret is null then
+    return;
+  end if;
+  for b in
+    select id from public.class_bookings
+    where refund_due_at > now() - interval '7 days'
+      and refunded_at is null
+      and stripe_checkout_session_id is not null
+  loop
+    perform net.http_post(
+      url := 'https://qooezwnskaqvmquydijg.supabase.co/functions/v1/refund-booking',
+      body := jsonb_build_object('bookingId', b.id),
+      headers := jsonb_build_object('Content-Type', 'application/json', 'x-webhook-secret', v_secret)
+    );
+  end loop;
+exception when others then
+  raise warning 'request_class_refunds: could not dispatch (%)', sqlerrm;
+end;
+$$;
+
+revoke execute on function public.request_class_refunds() from public, anon, authenticated;
+
+-- One email to everyone a class cancellation took off the list, either that
+-- the class is canceled or that it is back on.
+create or replace function public.email_class_change(p_session_id uuid, p_cancel_number integer, p_change text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_secret text;
+begin
+  select decrypted_secret into v_secret from vault.decrypted_secrets where name = 'db_webhook_secret';
+  if v_secret is null then
+    return;
+  end if;
+  perform net.http_post(
+    url := 'https://qooezwnskaqvmquydijg.supabase.co/functions/v1/send-class-change-email',
+    body := jsonb_build_object('session_id', p_session_id, 'cancel_number', p_cancel_number, 'change', p_change),
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-webhook-secret', v_secret)
+  );
+exception when others then
+  raise warning 'email_class_change: could not dispatch % for class % (%)', p_change, p_session_id, sqlerrm;
+end;
+$$;
+
+revoke execute on function public.email_class_change(uuid, integer, text) from public, anon, authenticated;
+
+-- Cancels the class and makes everyone booked on it whole, all or nothing.
+-- The row lock is the same one book_class() and cancel_class_booking() take,
+-- so a booking made at the same moment is either included here or refused.
 create or replace function public.admin_cancel_class_session(p_session_id uuid)
 returns void
 language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_session public.class_sessions;
+  v_class text;
+  v_number integer;
+  v_urgent boolean;
+  b record;
 begin
   if not public.is_admin(auth.uid()) then
     raise exception 'FORBIDDEN: only an admin may cancel a class.';
   end if;
-  if (select canceled from public.class_sessions where id = p_session_id) is true then
-    raise exception 'ALREADY_CANCELED: this class is already canceled.';
-  end if;
-  if not exists (select 1 from public.class_sessions where id = p_session_id) then
+  select * into v_session from public.class_sessions where id = p_session_id for update;
+  if v_session.id is null then
     raise exception 'NOT_FOUND: that class session does not exist.';
   end if;
-  update public.class_sessions set canceled = true where id = p_session_id;
+  if v_session.canceled then
+    raise exception 'ALREADY_CANCELED: this class is already canceled.';
+  end if;
+
+  v_number := v_session.cancel_count + 1;
+  update public.class_sessions set canceled = true, cancel_count = v_number where id = p_session_id;
+
+  v_class := v_session.class_name || ' on ' || (select r.class_label from public.class_reminder_for(v_session.start_at) r);
+  -- Quiet hours hold this until 6 AM, unless the class would be over by then.
+  v_urgent := public.compute_push_scheduled_for(false, now()) >= v_session.start_at;
+
+  -- Not sent yet, and no longer true.
+  update public.push_outbox set status = 'canceled'
+  where status = 'pending' and dedupe_key like 'class_restored:' || p_session_id::text || ':%';
+
+  for b in
+    update public.class_bookings
+    set status = 'cancelled', cancelled_at = now(), class_cancel_number = v_number,
+        refund_due_at = case when payment_method in ('drop_in_paid', 'pilates_paid') then now() end
+    where session_id = p_session_id and status = 'booked'
+    returning user_id, payment_method
+  loop
+    if b.payment_method = 'pack_credit' then
+      -- The pack that runs out first, the same one a booking spends from. One
+      -- that ran out since the booking still gets its credit if it is all
+      -- there is.
+      update public.class_packs
+      set credits_remaining = credits_remaining + 1
+      where id = (
+        select cp.id from public.class_packs cp
+        where cp.user_id = b.user_id and cp.credits_remaining < cp.total_credits
+        order by cp.expires_at <= now(), abs(extract(epoch from cp.expires_at - now()))
+        limit 1
+        for update
+      );
+    end if;
+
+    perform public.enqueue_push(
+      b.user_id, 'class_canceled', 'Class Canceled',
+      v_class || ' is canceled. ' || public.class_cancel_line(b.payment_method),
+      'class', 'class_canceled:' || p_session_id::text || ':' || v_number,
+      'class_changes', v_urgent, null, now()
+    );
+  end loop;
+
+  if exists (select 1 from public.class_bookings where session_id = p_session_id and class_cancel_number = v_number) then
+    perform public.request_class_refunds();
+    perform public.email_class_change(p_session_id, v_number, 'canceled');
+    begin
+      perform public.process_push_outbox_if_due();
+    exception when others then
+      raise warning 'admin_cancel_class_session: immediate dispatch failed for % (%)', p_session_id, sqlerrm;
+    end;
+  end if;
 end;
 $$;
 
 grant execute on function public.admin_cancel_class_session(uuid) to authenticated;
+
+-- Puts a canceled class back on the schedule. Nobody is rebooked or charged;
+-- everyone the cancellation took off the list is told they can book again.
+create or replace function public.admin_restore_class_session(p_session_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_session public.class_sessions;
+  v_class text;
+  v_urgent boolean;
+  b record;
+begin
+  if not public.is_admin(auth.uid()) then
+    raise exception 'FORBIDDEN: only an admin may restore a class.';
+  end if;
+  select * into v_session from public.class_sessions where id = p_session_id for update;
+  if v_session.id is null then
+    raise exception 'NOT_FOUND: that class session does not exist.';
+  end if;
+  if not v_session.canceled then
+    raise exception 'NOT_CANCELED: this class is not canceled.';
+  end if;
+  if v_session.start_at <= now() then
+    raise exception 'CLASS_STARTED: this class has already started.';
+  end if;
+
+  update public.class_sessions set canceled = false where id = p_session_id;
+
+  v_class := v_session.class_name || ' on ' || (select r.class_label from public.class_reminder_for(v_session.start_at) r);
+  v_urgent := public.compute_push_scheduled_for(false, now()) >= v_session.start_at;
+
+  update public.push_outbox set status = 'canceled'
+  where status = 'pending' and dedupe_key like 'class_canceled:' || p_session_id::text || ':%';
+
+  for b in
+    select user_id from public.class_bookings
+    where session_id = p_session_id and class_cancel_number = v_session.cancel_count
+  loop
+    perform public.enqueue_push(
+      b.user_id, 'class_restored', 'Class Is Back On',
+      v_class || ' is back on. Book again if you can make it.',
+      'class', 'class_restored:' || p_session_id::text || ':' || v_session.cancel_count,
+      'class_changes', v_urgent, null, now()
+    );
+  end loop;
+
+  if exists (select 1 from public.class_bookings where session_id = p_session_id and class_cancel_number = v_session.cancel_count) then
+    perform public.email_class_change(p_session_id, v_session.cancel_count, 'restored');
+    begin
+      perform public.process_push_outbox_if_due();
+    exception when others then
+      raise warning 'admin_restore_class_session: immediate dispatch failed for % (%)', p_session_id, sqlerrm;
+    end;
+  end if;
+end;
+$$;
+
+grant execute on function public.admin_restore_class_session(uuid) to authenticated;
 
 create or replace function public.admin_reschedule_class_session(p_session_id uuid, p_new_date date, p_new_time time)
 returns void
@@ -5257,10 +5482,8 @@ grant execute on function public.admin_reschedule_class_session(uuid, date, time
 
 -- ----------------------------------------------------------------------------
 -- 13. class_sessions_notify_change -- every active booking on a session
--- that just got canceled, or whose date/time just changed, gets told.
--- Fires on the column changing at all, from any real write path --
--- admin_cancel_class_session/admin_reschedule_class_session above are
--- simply the only two paths that exist today.
+-- whose date/time just changed gets told. A canceled class is handled by
+-- admin_cancel_class_session() above.
 -- ----------------------------------------------------------------------------
 create or replace function public.notify_class_session_change()
 returns trigger
@@ -5273,17 +5496,7 @@ declare
   v_label text;
   v_stamp text := extract(epoch from now())::bigint::text;
 begin
-  if new.canceled = true and old.canceled = false then
-    v_label := to_char(old.start_at at time zone 'America/New_York', 'FMHH12:MI AM');
-    for b in select user_id from public.class_bookings where session_id = new.id and status = 'booked' loop
-      perform public.enqueue_push(
-        b.user_id, 'class_canceled', 'Class Canceled',
-        'Your ' || v_label || ' class was canceled. Sorry about that.',
-        'class', 'class_canceled:' || new.id::text || ':' || v_stamp,
-        'class_changes', false, null, now()
-      );
-    end loop;
-  elsif new.canceled = false and (new.session_date <> old.session_date or new.start_time_local <> old.start_time_local) then
+  if new.canceled = false and (new.session_date <> old.session_date or new.start_time_local <> old.start_time_local) then
     v_label := to_char(new.start_at at time zone 'America/New_York', 'FMDay FMHH12:MI AM');
     for b in select user_id from public.class_bookings where session_id = new.id and status = 'booked' loop
       perform public.enqueue_push(
@@ -5869,6 +6082,13 @@ begin
         'process-push-outbox',
         '*/5 * * * *',
         $cron$select public.process_push_outbox_if_due();$cron$
+      );
+    end if;
+    if not exists (select 1 from cron.job where jobname = 'request-class-refunds') then
+      perform cron.schedule(
+        'request-class-refunds',
+        '*/10 * * * *',
+        $cron$select public.request_class_refunds();$cron$
       );
     end if;
   end if;
