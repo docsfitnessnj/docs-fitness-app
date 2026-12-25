@@ -35,6 +35,8 @@ export type ClassSession = {
   priceCents: number | null;
   stripePriceId: string | null;
   bookedCount: number;
+  // Canceled by the gym. It stays on the schedule, and nobody can book it.
+  canceled: boolean;
 };
 
 export type MyBooking = {
@@ -123,6 +125,8 @@ type SessionRow = {
   price_cents: number | null;
   stripe_price_id: string | null;
   booked_count: number;
+  // Missing until migration_069 has run.
+  canceled?: boolean;
   // class_sessions_with_availability() still returns waiting_count (the
   // underlying class_waitlist table is dormant, not dropped — see the
   // file-top comment) — deliberately not read here, since nothing in this
@@ -216,6 +220,7 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
         priceCents: row.price_cents,
         stripePriceId: row.stripe_price_id,
         bookedCount: row.booked_count,
+        canceled: !!row.canceled,
       }))
     );
     setMyBookings(
@@ -330,6 +335,7 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
     // human text'` — the code is always the leading token up to the first
     // colon or whitespace, same convention throughout migration_023.sql.
     const code = rpcError.message.split(/[:\s]/)[0] || 'ERROR';
+    if (code === 'CLASS_CANCELED') return { ok: false, code, message: 'This class was canceled.' };
     return { ok: false, code, message: rpcError.message };
   }
 

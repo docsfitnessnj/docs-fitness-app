@@ -51,6 +51,8 @@ function DayCard({ day, live, name, big, selected, openRowId, openBoxRef, onSele
   const past = isPast(day);
   const off = past || !live;
   const { getSession, getMyBooking } = useClassBookingData();
+  const sessions = rows.map((row) => getSession(row.id, formatDateKey(day.date)));
+  const allCanceled = rows.length > 0 && sessions.every((session) => session?.canceled);
 
   return (
     <AppPressable
@@ -73,24 +75,29 @@ function DayCard({ day, live, name, big, selected, openRowId, openBoxRef, onSele
         </View>
       </View>
 
-      {rows.map((row) => {
-        const session = getSession(row.id, formatDateKey(day.date));
-        const booked = !!session && !!getMyBooking(session.id);
+      {allCanceled && (
+        <Text style={[styles.canceledText, styles.dayCanceled, big && styles.classTimeBig]}>CLASSES CANCELED</Text>
+      )}
+      {rows.map((row, i) => {
+        const session = sessions[i];
+        const canceled = !!session?.canceled;
+        const booked = !!session && !canceled && !!getMyBooking(session.id);
         const open = row.id === openRowId;
-        const color = open ? colors.text : booked ? colors.white : null;
+        const color = open ? colors.text : booked ? colors.white : canceled ? colors.textMuted : null;
         const textColor = color && { color };
         return (
           <AppPressable
             key={row.id}
             ref={open ? openBoxRef : undefined}
-            style={[styles.classBox, booked && styles.classBoxBooked, open && styles.classBoxOpen]}
+            style={[styles.classBox, booked && styles.classBoxBooked, canceled && styles.classBoxCanceled, open && styles.classBoxOpen]}
             onPress={() => onOpenClass(row)}
-            disabled={off}
+            disabled={off || canceled}
             accessibilityRole="button"
             testID={live ? `calendar-class-${row.id}` : undefined}
           >
-            <Text style={[styles.className, big && styles.classNameBig, textColor]}>{row.className}</Text>
+            <Text style={[styles.className, big && styles.classNameBig, textColor, canceled && styles.crossedOut]}>{row.className}</Text>
             <Text style={[styles.classTime, big && styles.classTimeBig, textColor]}>{row.time}</Text>
+            {canceled && <Text style={[styles.canceledText, big && styles.classTimeBig]}>CLASS CANCELED</Text>}
             {booked && (
               <View style={styles.bookedRow}>
                 <Ionicons name="checkmark-circle" size={big ? 15 : 13} color={color!} />
@@ -438,6 +445,23 @@ const styles = StyleSheet.create({
   },
   classBoxOpen: {
     backgroundColor: colors.gold,
+  },
+  classBoxCanceled: {
+    backgroundColor: colors.hairline,
+  },
+  crossedOut: {
+    textDecorationLine: 'line-through',
+  },
+  canceledText: {
+    color: colors.playingCardRed,
+    fontFamily: fonts.labelBold,
+    fontSize: 13,
+    lineHeight: 15,
+    marginTop: 2,
+  },
+  dayCanceled: {
+    marginTop: 0,
+    paddingHorizontal: 2,
   },
   bookedRow: {
     flexDirection: 'row',

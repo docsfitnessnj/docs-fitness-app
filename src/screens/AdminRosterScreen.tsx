@@ -105,20 +105,20 @@ function paymentMethodLabel(method: string): string {
 }
 
 // CHECKPOINT 3, item 4's own admin half: CANCEL CLASS and CHANGE TIME,
-// below the roster list in the same expanded card. Both call the real
-// admin_cancel_class_session/admin_reschedule_class_session RPCs
-// (migration_054) -- the actual notification to every booked member
-// fires from an ordinary AFTER UPDATE trigger on class_sessions itself
-// (notify_class_session_change), so this screen never has to send
-// anything directly; it just performs the real write and refetches.
+// below the roster list in the same expanded card, and RESTORE CLASS on a
+// canceled class that has not started. The database does everything that
+// follows from each (credits, refunds, notifications, emails), so this screen
+// only asks for the change and reads the class again.
 function CancelRescheduleControls({
   sessionId,
   startAt,
   canceled,
+  bookedCount,
   onChanged,
 }: {
   sessionId: string;
   startAt: number;
+  bookedCount: number;
   canceled: boolean;
   onChanged: () => void;
 }) {
@@ -128,19 +128,10 @@ function CancelRescheduleControls({
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  if (canceled) {
-    return (
-      <View style={styles.canceledBadge} testID={`roster-canceled-${sessionId}`}>
-        <Ionicons name="close-circle" size={14} color={colors.playingCardRed} />
-        <Text style={styles.canceledBadgeText}>CLASS CANCELED</Text>
-      </View>
-    );
-  }
-
-  const doCancel = async () => {
+  const run = async (rpc: 'admin_cancel_class_session' | 'admin_restore_class_session') => {
     setBusy(true);
     setActionError(null);
-    const { error } = await supabase.rpc('admin_cancel_class_session', { p_session_id: sessionId });
+    const { error } = await supabase.rpc(rpc, { p_session_id: sessionId });
     setBusy(false);
     if (error) {
       setActionError(error.message);
@@ -151,11 +142,57 @@ function CancelRescheduleControls({
 
   const confirmCancel = (e: { stopPropagation: () => void }) => {
     e.stopPropagation();
-    showAlert('Cancel This Class?', 'Everyone currently booked will be told right away.', [
+    const line =
+      bookedCount === 0
+        ? 'Nobody is booked on this class.'
+        : `${bookedCount} ${bookedCount === 1 ? 'member is' : 'members are'} booked. They will be notified and refunded right away.`;
+    showAlert('Cancel This Class?', line, [
       { text: 'KEEP IT', style: 'cancel' },
-      { text: 'CANCEL CLASS', style: 'destructive', onPress: doCancel },
+      { text: 'CANCEL CLASS', style: 'destructive', onPress: () => run('admin_cancel_class_session') },
     ]);
   };
+
+  const confirmRestore = (e: { stopPropagation: () => void }) => {
+    e.stopPropagation();
+    showAlert(
+      'Restore This Class?',
+      'It goes back on the schedule and can be booked again. Members who lost their spot will be told. Nobody is booked or charged.',
+      [
+        { text: 'LEAVE IT CANCELED', style: 'cancel' },
+        { text: 'RESTORE CLASS', onPress: () => run('admin_restore_class_session') },
+      ]
+    );
+  };
+
+  const errorLine = actionError ? (
+    <Text style={styles.actionError} testID={`roster-action-error-${sessionId}`}>
+      {actionError}
+    </Text>
+  ) : null;
+
+  if (canceled) {
+    return (
+      <View style={styles.adminActions}>
+        <View style={styles.canceledBadge} testID={`roster-canceled-${sessionId}`}>
+          <Ionicons name="close-circle" size={14} color={colors.playingCardRed} />
+          <Text style={styles.canceledBadgeText}>CLASS CANCELED</Text>
+        </View>
+        {startAt > Date.now() && (
+          <View style={[styles.adminButtonRow, styles.restoreRow]}>
+            <AppPressable
+              style={[styles.adminButtonPrimary, busy && styles.disabled]}
+              disabled={busy}
+              onPress={confirmRestore}
+              testID={`restore-class-${sessionId}`}
+            >
+              <Text style={styles.adminButtonPrimaryText}>RESTORE CLASS</Text>
+            </AppPressable>
+          </View>
+        )}
+        {errorLine}
+      </View>
+    );
+  }
 
   const saveReschedule = async (e: { stopPropagation: () => void }) => {
     e.stopPropagation();
@@ -248,11 +285,7 @@ function CancelRescheduleControls({
           </AppPressable>
         </View>
       )}
-      {actionError ? (
-        <Text style={styles.actionError} testID={`roster-action-error-${sessionId}`}>
-          {actionError}
-        </Text>
-      ) : null}
+      {errorLine}
     </View>
   );
 }
@@ -268,6 +301,13 @@ function ClassRosterCard({ sessionId, label, dateLabel, startAt, capacity, booke
   const [expanded, setExpanded] = useState(false);
   const [roster, setRoster] = useState<RosterRow[] | null>(null);
   const [canceled, setCanceled] = useState(false);
+  const { refetch } = useClassBookingData();
+
+  const loadRoster = () => {
+    supabase
+      .rpc('admin_class_roster', { p_session_id: sessionId })
+      .then(({ data }) => setRoster((data as RosterRow[] | null) ?? []));
+  };
 
   const loadCanceledStatus = () => {
     supabase
@@ -280,11 +320,7 @@ function ClassRosterCard({ sessionId, label, dateLabel, startAt, capacity, booke
 
   useEffect(() => {
     if (!expanded) return;
-    if (roster === null) {
-      supabase
-        .rpc('admin_class_roster', { p_session_id: sessionId })
-        .then(({ data }) => setRoster((data as RosterRow[] | null) ?? []));
-    }
+    loadRoster();
     loadCanceledStatus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expanded]);
@@ -310,7 +346,7 @@ function ClassRosterCard({ sessionId, label, dateLabel, startAt, capacity, booke
           {roster === null ? (
             <Text style={styles.noBookers}>Loading...</Text>
           ) : roster.length === 0 ? (
-            <Text style={styles.noBookers}>No one booked yet.</Text>
+            canceled ? null : <Text style={styles.noBookers}>No one booked yet.</Text>
           ) : (
             roster.map((r) => (
               <View key={r.booking_id} style={styles.bookerRow}>
@@ -332,7 +368,12 @@ function ClassRosterCard({ sessionId, label, dateLabel, startAt, capacity, booke
             sessionId={sessionId}
             startAt={startAt}
             canceled={canceled}
-            onChanged={loadCanceledStatus}
+            bookedCount={roster?.length ?? bookedCount}
+            onChanged={() => {
+              loadCanceledStatus();
+              loadRoster();
+              refetch();
+            }}
           />
         </View>
       )}
@@ -1086,6 +1127,9 @@ const styles = StyleSheet.create({
   adminButtonRow: {
     flexDirection: 'row',
     gap: 10,
+  },
+  restoreRow: {
+    marginTop: 12,
   },
   adminButtonSecondary: {
     flex: 1,

@@ -16,7 +16,9 @@ const INSTANT_BOOK_TIERS = ['admin', 'in_person_unlimited'];
 // in-person plan.
 const ONLINE_ONLY_TIERS = ['trial', 'online_paid', 'online_free'];
 const DROP_IN_PRICE = 25;
-// What cancelling does, by how this booking was paid for.
+// What cancelling does, by how this booking was paid for. A class the gym
+// cancels says the same: class_cancel_line() in the database and
+// classCancelLineFor in bookingEmails.ts.
 const CANCEL_LINES: Record<MyBooking['paymentMethod'], string> = {
   pack_credit: 'Your class credit goes back on your pack.',
   drop_in_paid: "You'll get a full refund to your card.",
@@ -88,7 +90,7 @@ export function useClassBooking() {
     // $25 drop-in popup, and real Stripe checkout for a class with zero
     // room left. Pilates is always capacity: null, so this never applies
     // to it — its own universal paid gate below is unaffected.
-    if (isFull(session)) return;
+    if (isFull(session) || session.canceled) return;
 
     // CHECKPOINT 3, item 8a: "ask right after a member books their first
     // class" — captured here, BEFORE the booking call, since
