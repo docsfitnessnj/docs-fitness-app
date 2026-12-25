@@ -2,6 +2,7 @@ import React, { createContext, useContext, useMemo, useRef, useState } from 'rea
 import { isCheckoutRedirectPending } from '../lib/checkoutRedirectGate';
 import { isHomeScreenGuideBlockingTour } from '../lib/homeScreenGuideGate';
 import { claimTour, releaseInterruption } from '../lib/interruptionGate';
+import { useIsBookingOnly } from '../lib/useSeesClassCard';
 import { useMembership } from './MembershipContext';
 import { useProfile } from './ProfileContext';
 
@@ -16,6 +17,9 @@ export const TOUR_TARGET_KEYS = [
   'tabs',
   'wods-tab',
   'posts-feed',
+  'todays-classes',
+  'full-schedule',
+  'join-crew',
 ] as const;
 export type TourTargetKey = (typeof TOUR_TARGET_KEYS)[number];
 
@@ -38,8 +42,12 @@ export type TourTargetKey = (typeof TOUR_TARGET_KEYS)[number];
 // sits right before the last stop of both variants.
 const FULL_ACCESS_STOPS: TourTargetKey[] = ['story-ring', 'date-strip', 'composer-bar', 'tabs', 'tab-bar'];
 const LIMITED_ACCESS_STOPS: TourTargetKey[] = ['date-strip', 'wods-tab', 'tabs', 'composer-bar'];
+// Members who only book classes: their classes, then the same last stop as the
+// full tour.
+const BOOKING_STOPS: TourTargetKey[] = ['todays-classes', 'full-schedule', 'join-crew', 'tab-bar'];
+const STOPS_BY_VARIANT = { full: FULL_ACCESS_STOPS, limited: LIMITED_ACCESS_STOPS, booking: BOOKING_STOPS };
 
-export type TourVariant = 'full' | 'limited';
+export type TourVariant = keyof typeof STOPS_BY_VARIANT;
 
 // Minimal shape we rely on from the registered node — Pressable/View both
 // forward a ref exposing this on every RN platform including web.
@@ -109,6 +117,7 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
     stateLoading: membershipLoading,
     stateRefetching: membershipRefetching,
   } = useMembership();
+  const bookingOnly = useIsBookingOnly();
   const completed = tourCompletedAt !== null;
   const memberStateSettled = !profileLoading && !profileRefetching && !membershipLoading && !membershipRefetching;
   const [active, setActive] = useState(false);
@@ -137,8 +146,8 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
   // there is no render/measure race here to wait out, only a genuine
   // "does this element exist in this signed-in session at all" check.
   const buildStops = (): { variant: TourVariant; stops: TourTargetKey[] } => {
-    const nextVariant: TourVariant = fullContentAccess ? 'full' : 'limited';
-    const candidates = nextVariant === 'full' ? FULL_ACCESS_STOPS : LIMITED_ACCESS_STOPS;
+    const nextVariant: TourVariant = fullContentAccess ? 'full' : bookingOnly ? 'booking' : 'limited';
+    const candidates = STOPS_BY_VARIANT[nextVariant];
     const present = candidates.filter((key) =>
       // The week is on YOUR WORKOUTS, which may not be built yet. The overlay
       // opens that tab for its stop and waits for it.
@@ -292,6 +301,7 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
       membershipLoading,
       membershipRefetching,
       fullContentAccess,
+      bookingOnly,
     ]
   );
 

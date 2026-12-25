@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { MeasurableNode, TourTargetKey, useTour } from '../context/TourContext';
+import { openMemberships } from '../lib/membershipsModal';
 import { navigateToTab } from '../lib/navigationRef';
 import { useIsDesktop } from '../lib/responsive';
 import { colors, fonts } from '../theme';
@@ -134,6 +135,31 @@ const LIMITED_STOPS: Stop[] = [
   },
 ];
 
+// Members who only book classes: no workout they cannot open, just their
+// classes and what joining adds. The last stop is the full tour's own.
+const BOOKING_STOPS: Stop[] = [
+  {
+    key: 'todays-classes',
+    title: 'YOUR CLASSES',
+    body: "Tap SIGN UP to grab a spot in today's class.",
+    radius: 20,
+  },
+  {
+    key: 'full-schedule',
+    title: 'BOOK ANY DAY',
+    body: 'See every class this week and next, and book ahead.',
+    radius: 16,
+  },
+  {
+    key: 'join-crew',
+    title: 'WANT MORE THAN CLASSES?',
+    body: "Join the crew for Doc's weekly workouts, the Deck of WODs, COWs and the whole community.",
+    radius: 16,
+  },
+  FULL_STOPS[FULL_STOPS.length - 1],
+];
+const STOPS_BY_VARIANT = { full: FULL_STOPS, limited: LIMITED_STOPS, booking: BOOKING_STOPS };
+
 const SPOTLIGHT_PADDING = 10;
 const CARD_GAP = 16;
 const CARD_MARGIN = 16;
@@ -172,7 +198,7 @@ export function TourOverlay() {
   // makes a skipped stop simply not exist here: it was never in
   // tour.stops to begin with, so it never gets a dot, a number, or a
   // position in this array.
-  const variantStops = tour.variant === 'full' ? FULL_STOPS : LIMITED_STOPS;
+  const variantStops = STOPS_BY_VARIANT[tour.variant];
   const STOPS = tour.stops
     .map((key) => variantStops.find((s) => s.key === key))
     .filter((s): s is Stop => s !== undefined);
@@ -317,7 +343,7 @@ export function TourOverlay() {
           if (typeof scrollable?.scrollIntoView === 'function') {
             // The post bar goes near the top, so its picture fits underneath
             // even on a small phone with a class card above it.
-            const nearTop = stop.key === 'composer-bar';
+            const nearTop = stop.key === 'composer-bar' || stop.key === 'todays-classes';
             if (nearTop) (scrollable as unknown as HTMLElement).style.scrollMarginTop = '24px';
             scrollable.scrollIntoView({ block: nearTop ? 'start' : 'center', inline: 'nearest', behavior: 'instant' });
             frameId = requestAnimationFrame(tick);
@@ -381,8 +407,8 @@ export function TourOverlay() {
     const spotLeft = rect.x - spotPadding;
     const spotTop = rect.y - spotPadding;
     const spotWidth = rect.width + spotPadding * 2;
-    const spotHeight = rect.height + spotPadding * 2;
-    const radius = stop.radius === 'circle' ? Math.min(spotWidth, spotHeight) / 2 : stop.radius;
+    const fullSpotHeight = rect.height + spotPadding * 2;
+    const radius = stop.radius === 'circle' ? Math.min(spotWidth, fullSpotHeight) / 2 : stop.radius;
 
     // The root (this overlay) is sized to whatever it's nested inside —
     // the full window on phone, but only the main content column on
@@ -394,6 +420,18 @@ export function TourOverlay() {
     const containerHeight = rootSize?.height ?? winHeight;
     const maxCardWidth = isDesktop ? MAX_CARD_WIDTH_DESKTOP : MAX_CARD_WIDTH;
     const cardWidth = Math.min(containerWidth - CARD_MARGIN * 2, maxCardWidth);
+    const pad = isDesktop ? 24 : 18;
+    const wordsHeight = pad * 2 + textHeight + NAV_BUTTON_HEIGHT;
+    // A day with three classes can be taller than a small phone has room for
+    // with the card under it. The ring then stops where the card needs to
+    // start, still around the first classes.
+    const spotHeight =
+      stop.key === 'todays-classes'
+        ? Math.min(
+            fullSpotHeight,
+            containerHeight - spotTop - GLOW_BLEED - CARD_GAP - SCREEN_EDGE_MARGIN - wordsHeight
+          )
+        : fullSpotHeight;
     const targetCenterX = rect.x + rect.width / 2;
     const cardLeft = Math.min(
       Math.max(targetCenterX - cardWidth / 2, CARD_MARGIN),
@@ -407,8 +445,6 @@ export function TourOverlay() {
     // The card goes where its words fit, below if it can. Its picture takes
     // the room left there, or moves the card above when only that side has
     // enough for one.
-    const pad = isDesktop ? 24 : 18;
-    const wordsHeight = pad * 2 + textHeight + NAV_BUTTON_HEIGHT;
     const pictureHeightIn = (room: number) =>
       picture
         ? Math.min(room - CARD_GAP - SCREEN_EDGE_MARGIN - wordsHeight - PICTURE_GAP, (cardWidth - pad * 2) / picture.ratio)
@@ -473,6 +509,20 @@ export function TourOverlay() {
             ]}
           />
         </View>
+
+        {/* The ringed button works, like it does without the tour. It ends the
+            tour, so nothing covers the screen it opens. */}
+        {stop.key === 'join-crew' && (
+          <Pressable
+            style={{ position: 'absolute', left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
+            onPress={() => {
+              tour.skip();
+              openMemberships('unlock');
+            }}
+            accessibilityLabel="Join the crew"
+            testID="tour-join-crew"
+          />
+        )}
 
         <View
           style={
