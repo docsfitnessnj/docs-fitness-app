@@ -39,6 +39,8 @@ function iconForType(type: string): keyof typeof Ionicons.glyphMap {
   switch (type) {
     case 'class_reminder':
       return 'alarm-outline';
+    case 'class_booked':
+      return 'checkmark-circle-outline';
     case 'class_canceled':
       return 'close-circle-outline';
     case 'class_changed':
