@@ -3,6 +3,7 @@ import type { Session, User } from '@supabase/supabase-js';
 import { dismissAlert } from '../lib/alert';
 import { releaseAllInterruptions } from '../lib/interruptionGate';
 import { resetScreenUrlToHome } from '../lib/screenUrlSync';
+import { restartHomeScreenGuideForNewAccount } from '../lib/homeScreenGuideGate';
 import { markSignedUpThisSession } from '../lib/signupSessionFlag';
 import { supabase } from '../lib/supabaseClient';
 
@@ -148,6 +149,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // show a calm "check your email" message instead of assuming
         // they're in.
         if (!data.session) return { error: null, needsEmailConfirmation: true };
+        restartHomeScreenGuideForNewAccount();
         if (howTrain && data.user) {
           // Best-effort, same fire-and-forget-tolerant pattern as every
           // other profile write in this app — a failure here just leaves

@@ -20,6 +20,7 @@ import { useHomeScreenGuideBlockingTour } from '../lib/homeScreenGuideGate';
 import { useDisplayName, useProfile } from '../context/ProfileContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
 import { useStories } from '../context/StoriesContext';
+import { useSeesClassCard } from '../lib/useSeesClassCard';
 import { useTour } from '../context/TourContext';
 import { useClassBooking } from '../lib/useClassBooking';
 import { openMemberships } from '../lib/membershipsModal';
@@ -209,18 +210,14 @@ function OnCommunityFocus() {
 export default function CommunityScreen() {
   const feedScreens = useRef<FeedScreens>(null);
   const { refetch: refetchPosts } = useCommunityActions();
-  const { tier, communityAccess, hasActivePack, isAdmin: isAdminTier } = useMembership();
-  const { howTrain, loading: profileLoading } = useProfile();
+  const { communityAccess } = useMembership();
+  const { loading: profileLoading } = useProfile();
   const { refetch: refetchStories } = useStories();
-  const { hasBookedDropInBefore, refetch: refetchClassBooking } = useClassBookingData();
+  const { refetch: refetchClassBooking } = useClassBookingData();
   const { refetch: refetchScheduledContent } = useScheduledContent();
-  // Online members train on their own, so they get no class card, UNLESS
-  // they have added in-person booking on top (a 10 Class Pack, or a paid drop
-  // in before). Everyone else, and anyone who has not said how they train,
-  // sees today's classes. Until the profile has loaded that answer is not
-  // known, so nothing is drawn rather than the wrong layout.
-  const showClassCard =
-    isAdminTier || tier === 'in_person_unlimited' || howTrain !== 'online' || hasActivePack || hasBookedDropInBefore;
+  // Until the profile has loaded the answer is not known, so nothing is drawn
+  // rather than the wrong layout.
+  const showClassCard = useSeesClassCard();
 
   // Pull to refresh reloads what this screen shows. Membership and profile
   // are account state and refresh on their own elsewhere.

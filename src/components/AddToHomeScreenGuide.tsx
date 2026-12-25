@@ -6,15 +6,16 @@ import { AppPressable } from './AppPressable';
 import { ScreenOverlay } from './ScreenOverlay';
 import { useAuth } from '../context/AuthContext';
 import { APP_SHARE_URL } from '../lib/links';
+import { useIsBookingOnly } from '../lib/useSeesClassCard';
 import {
   detectHomeScreenGuidePlatform,
   HomeScreenGuidePlatform,
-  INITIAL_HOME_SCREEN_GUIDE_MODE,
   isStandaloneDisplay,
   keepTourBlockedThisSession,
   resolveHomeScreenGuideTourBlock,
   setRemindLater,
   useBeforeInstallPromptEvent,
+  useHomeScreenGuideMode,
 } from '../lib/homeScreenGuideGate';
 import { maybeShowPushPermissionPrompt } from '../lib/pushPermissionPrompt';
 import { colors, fonts } from '../theme';
@@ -65,11 +66,7 @@ export function AddToHomeScreenGuideOverlay({ manualOpen, onCloseManual, onBackM
   const platform = useMemo(() => detectHomeScreenGuidePlatform(), []);
   const { user } = useAuth();
 
-  // A plain exported constant from the gate module, not a hook -- see
-  // that file's own top comment for why: it genuinely never changes for
-  // the rest of this page load, computed once well before this component
-  // ever mounted.
-  const autoMode = INITIAL_HOME_SCREEN_GUIDE_MODE;
+  const autoMode = useHomeScreenGuideMode();
 
   const showFull = !showAllSet && (manualOpen || (autoMode === 'full' && !autoDismissed));
   const showBanner = !showAllSet && !manualOpen && autoMode === 'banner' && !autoDismissed;
@@ -198,6 +195,7 @@ type ContentProps = {
 };
 
 function AddToHomeScreenGuideContent({ platform, onBack, onDidIt, onRemindLater }: ContentProps) {
+  const bookingOnly = useIsBookingOnly();
   return (
     <View style={styles.screen}>
       {onBack && <BackButton onPress={onBack} style={styles.back} testID="add-to-home-screen-back" />}
@@ -209,6 +207,11 @@ function AddToHomeScreenGuideContent({ platform, onBack, onDidIt, onRemindLater 
       >
         <HomeScreenGuideHero />
         <Text style={styles.title}>ADD DOC'S TO YOUR HOME SCREEN</Text>
+        {bookingOnly && (
+          <Text style={[styles.why, styles.whyBooking]} testID="add-to-home-screen-booking-why">
+            Do this so class reminders and booking updates reach your phone.
+          </Text>
+        )}
         <Text style={styles.why}>Read through each step before starting.</Text>
 
         <PlatformSteps platform={platform} />
@@ -820,6 +823,11 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 10,
     marginBottom: 28,
+  },
+  whyBooking: {
+    color: colors.text,
+    fontFamily: fonts.bodySemiBold,
+    marginBottom: 0,
   },
   stepList: {
     gap: 18,
