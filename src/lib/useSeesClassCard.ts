@@ -18,3 +18,14 @@ export function useIsBookingOnly(): boolean {
   const { fullContentAccess } = useMembership();
   return useSeesClassCard() && !fullContentAccess;
 }
+
+// Members who train at the gym: Monthly Unlimited, an active 10 Class Pack,
+// any class ever booked, or a booking only account. An online plan on top
+// does not change it. Having said "in person" at sign up is not enough for
+// somebody who only pays for the online plan.
+export function useTrainsInPerson(): boolean {
+  const { tier, hasActivePack } = useMembership();
+  const { hasEverBooked, hasBookedDropInBefore } = useClassBookingData();
+  const bookingOnly = useIsBookingOnly();
+  return tier === 'in_person_unlimited' || hasActivePack || hasEverBooked || hasBookedDropInBefore || bookingOnly;
+}

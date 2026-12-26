@@ -22,6 +22,7 @@ import { CLOSE_FRIENDS_ENABLED } from '../lib/featureFlags';
 import { MERCH_STORE_URL, LOCATION_MAPS_URL } from '../lib/links';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { openFullSchedule } from '../lib/scheduleModal';
+import { useTrainsInPerson } from '../lib/useSeesClassCard';
 import { colors, fonts, TAGLINE, LOCATION } from '../theme';
 
 type Props = {
@@ -110,6 +111,7 @@ export function SidebarDrawer({
   // alone flip them.
   const { isAdmin: realAdmin } = useProfile();
   const tour = useTour();
+  const trainsInPerson = useTrainsInPerson();
 
   const myWorkoutsCount =
     weeklyWorkoutCount +
@@ -199,14 +201,18 @@ export function SidebarDrawer({
       icon: 'play-circle-outline',
       onPress: () => openNested(() => openMovementVault()),
     },
-    {
-      key: 'schedule',
-      label: 'TRAIN AT THE BOATHOUSE',
-      subtext: "In Ventnor? See this week's classes",
-      icon: 'location',
-      highlight: true,
-      onPress: () => openNested(openFullSchedule),
-    },
+    // Only online members need to be told about the gym. Everyone who already
+    // trains there gets a plain row.
+    trainsInPerson
+      ? { key: 'schedule', label: 'CLASS SCHEDULE', icon: 'calendar-outline', onPress: () => openNested(openFullSchedule) }
+      : {
+          key: 'schedule',
+          label: 'TRAIN AT THE BOATHOUSE',
+          subtext: "In Ventnor? See this week's classes",
+          icon: 'location',
+          highlight: true,
+          onPress: () => openNested(openFullSchedule),
+        },
     { key: 'merch', label: 'MERCH STORE', icon: 'bag-handle-outline', href: MERCH_STORE_URL, onPress: onClose },
     // MESSAGE DOC DIRECTLY is a member messaging Doc — meaningless for
     // Doc's own account, which uses DOC'S INBOX above instead. Every

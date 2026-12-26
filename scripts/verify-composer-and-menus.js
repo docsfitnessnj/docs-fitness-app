@@ -589,7 +589,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -2283,8 +2283,62 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
     });
 
+    check(`menu-schedule-${size}`, 'Members who train in person get the plain CLASS SCHEDULE row, with or without an online plan, online members keep TRAIN AT THE BOATHOUSE, and CLASS SCHEDULE opens the Boathouse Schedule', async (open) => {
+      const pack = { class_packs: [{ id: 'p1', user_id: MEMBER, credits_remaining: 6, total_credits: 10, expires_at: ago(-300000) }] };
+      const booked = (payment_method, status = 'booked') => ({ class_bookings: [{ id: 'b1', session_id: 'x', payment_method, status }] });
+      const unlimited = { subscription: { plan: 'in_person_monthly' } };
+      const noPlan = { subscription: { plan: 'monthly', status: 'canceled' } };
+      const online = (subscription) => ({ profile: { how_train: 'online' }, subscription });
+      const cases = {
+        unlimited: [unlimited, true],
+        switchover: [{ subscription: { plan: 'in_person_monthly', status: 'trialing' } }, true],
+        pack: [{ ...online(noPlan.subscription), ...pack }, true],
+        bookingOnly: [noPlan, true],
+        freeClassNoPlan: [{ ...online(noPlan.subscription), ...booked('first_class_free') }, true],
+        onlineAndPack: [{ ...ONLINE, ...pack }, true],
+        onlineAndDropIn: [{ ...ONLINE, ...booked('drop_in_paid') }, true],
+        monthly: [ONLINE, false],
+        annual: [online({ plan: 'annual' }), false],
+        trial: [online({ plan: 'monthly', status: 'trialing', trial_end: ago(-12 * 1440) }), false],
+        founding: [online({ plan: 'founding' }), false],
+        onlineNoPlan: [LOCKED, false],
+        saidInPersonPaysOnline: [{ subscription: { plan: 'monthly' } }, false],
+      };
+      const seen = {};
+      for (const [name, [over, inPerson]] of Object.entries(cases)) {
+        const page = await open(Object.assign(createBackend(), { classes: classSessions(TEST_MONDAY) }, over), MEMBER, viewport, startClock(TEST_MONDAY));
+        await page.getByTestId('open-sidebar').click();
+        const row = page.getByTestId('sidebar-schedule');
+        await row.waitFor();
+        await page.waitForTimeout(400);
+        const look = (id) => page.getByTestId(id).evaluate((n) => {
+          const c = getComputedStyle(n);
+          const all = [...n.querySelectorAll('div')].filter((d) => !d.children.length && d.textContent.trim().length);
+          return { bg: c.backgroundColor, h: n.offsetHeight, words: all.filter((d) => d.textContent.length > 2).map((d) => d.textContent).join('|'), colors: all.map((d) => getComputedStyle(d).color).join() };
+        });
+        const got = await look('sidebar-schedule');
+        const merch = await look('sidebar-merch');
+        const plain = got.bg === merch.bg && got.h === merch.h && got.colors === merch.colors;
+        seen[name] = inPerson
+          ? (got.words === 'CLASS SCHEDULE' && plain) || got
+          : (got.words === "TRAIN AT THE BOATHOUSE|In Ventnor? See this week's classes" && got.bg === 'rgb(249, 233, 168)') || got;
+        if (['unlimited', 'monthly'].includes(name)) { await row.scrollIntoViewIfNeeded(); await shot(page, `menu-schedule-${name}-${size}`); }
+        if (name === 'unlimited') {
+          await row.click();
+          await page.getByTestId('close-full-schedule').waitFor();
+          await page.waitForTimeout(900);
+          seen.opens = (await page.locator('body').innerText()).includes('BOATHOUSE SCHEDULE');
+          await page.getByTestId('close-full-schedule').click();
+          await page.waitForTimeout(400);
+          seen.backToMenu = await row.isVisible();
+        }
+        await page.context().close();
+      }
+      return Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, v === true]).concat([['_', seen]]));
+    });
+
     check(`menu-boathouse-${size}`, 'TRAIN AT THE BOATHOUSE has its second line and a rounded gold background with nothing cut off, no other row changed, and a tap opens the Boathouse Schedule', async (open) => {
-      const page = await open(Object.assign(createBackend(), { classes: classSessions(TEST_MONDAY) }), MEMBER, viewport, startClock(TEST_MONDAY));
+      const page = await open(Object.assign(createBackend(), { classes: classSessions(TEST_MONDAY) }, ONLINE), MEMBER, viewport, startClock(TEST_MONDAY));
       await page.getByTestId('open-sidebar').click();
       const row = page.getByTestId('sidebar-schedule');
       await row.waitFor();
