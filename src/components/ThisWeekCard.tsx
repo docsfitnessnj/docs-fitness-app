@@ -205,7 +205,7 @@ export function ThisWeekCard({ highlightedKey, onOpenDay }: Props) {
     },
     {
       key: 'wed',
-      dayLabel: WEEKDAY_FULL_LABELS[2],
+      dayLabel: `${WEEKDAY_FULL_LABELS[2]} · COW`,
       isToday: wednesdayDay.isToday,
       name: currentChallenge.sourceId ? currentChallenge.title : undefined,
       completed: cowCompleted,

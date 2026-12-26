@@ -144,12 +144,13 @@ const NESTED_ORDER: Array<keyof ScreenUrlState> = [
   'foundingFiftyAdminOpen',
   'memberManagerOpen',
   'adminRosterOpen',
+  // Before Settings, which can be open underneath it.
+  'profileOpen',
   'settingsOpen',
   'closeFriendsOpen',
   'myWorkoutsOpen',
   'membershipsOpen',
   'trophyCaseOpen',
-  'profileOpen',
 ];
 const NESTED_PATH: Record<string, string> = {
   messagesOpen: 'messages',

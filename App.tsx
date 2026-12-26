@@ -1419,9 +1419,6 @@ function MainApp({
           <DocsGroupChatScreen visible={groupChatOpen} onClose={onCloseGroupChat} />
         </ScreenErrorBoundary>
       </ScreenOverlay>
-      <ScreenOverlay visible={profileOpen} fullBleed={sidebarOpen} topBasePadding={60}>
-        <ProfileScreen visible={profileOpen} onClose={() => setProfileOpen(false)} />
-      </ScreenOverlay>
       <ScreenOverlay visible={membershipsOpen} fullBleed={sidebarOpen} topBasePadding={60}>
         <MembershipsScreen
           visible={membershipsOpen}
@@ -1448,8 +1445,13 @@ function MainApp({
             setSettingsOpen(false);
             openMemberships('all');
           }}
+          onOpenProfile={() => setProfileOpen(true)}
           onOpenAddToHomeScreen={openGuide}
         />
+      </ScreenOverlay>
+      {/* After Settings, which opens it on top of itself. */}
+      <ScreenOverlay visible={profileOpen} fullBleed={sidebarOpen} topBasePadding={60}>
+        <ProfileScreen visible={profileOpen} onClose={() => setProfileOpen(false)} />
       </ScreenOverlay>
       <ScreenOverlay visible={memberManagerOpen} fullBleed={sidebarOpen} topBasePadding={60}>
         <MemberManagerScreen visible={memberManagerOpen} onClose={() => setMemberManagerOpen(false)} />
