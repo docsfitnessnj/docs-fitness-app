@@ -80,7 +80,7 @@ function chatMessage(id, sender, body, min) {
 // One in-memory backend shared by every page, so two signed in accounts in
 // two browser contexts genuinely see each other's writes.
 async function openAs(browser, db, userId, base, viewport, beforeLoad) {
-  const context = await browser.newContext(IPHONE ? { ...IPHONE, viewport, screen: viewport, serviceWorkers: 'block' } : { viewport, hasTouch: true, isMobile: true, serviceWorkers: 'block', ...(db.tab && { userAgent: playwright().devices['iPhone 15 Pro'].userAgent }) });
+  const context = await browser.newContext(IPHONE ? { ...IPHONE, viewport, screen: viewport, serviceWorkers: 'block', ...(db.userAgent && { userAgent: db.userAgent }) } : { viewport, hasTouch: true, isMobile: true, serviceWorkers: 'block', ...(db.tab && { userAgent: playwright().devices['iPhone 15 Pro'].userAgent }), ...(db.userAgent && { userAgent: db.userAgent }) });
   const page = await context.newPage();
   const json = (route, body, status = 200, headers) =>
     route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', ...headers }, body: JSON.stringify(body) });
@@ -2790,7 +2790,6 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       check(`visit-${kind}-${size}`, 'a new account gets the home screen guide and then its own tour, and Community has one schedule button', async (open) => {
         const page = await signUp(open, over);
         const booking = kind !== 'full';
-        const why = (await page.getByTestId('add-to-home-screen-booking-why').count()) === (booking ? 1 : 0);
         const card = page.getByTestId('tour-card');
         const waits = (await card.count()) === 0;
         await shot(page, `visit-${kind}-guide-${size}`);
@@ -2817,7 +2816,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
           await page.getByTestId('status-banner-join-crew').click();
           joins = await page.getByText('UNLOCK EVERYTHING').first().waitFor().then(() => true);
         }
-        return { why, waits, order: seen.every(Boolean), clear, ended, oneButton, joins, _: { seen } };
+        return { waits, order: seen.every(Boolean), clear, ended, oneButton, joins, _: { seen } };
       });
     }
 
@@ -2837,6 +2836,87 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.waitForTimeout(500);
       await shot(page, `visit-join-${size}`);
       return { clear: c.y >= ring.y + ring.height && c.y + c.height <= viewport.height, signUpInRing: holds(ring, first), tourGone: (await card.count()) === 0, _: { c, ring } };
+    });
+
+    // One phone and browser each: only its own steps, never a second way.
+    const IOS = (os, rest) => `Mozilla/5.0 (iPhone; CPU iPhone OS ${os} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ${rest}`;
+    const ANDROID = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36';
+    const ADD_STEPS = ['Scroll down, tap Add to Home Screen', 'Tap Add'];
+    const ANDROID_STEPS = ['Tap the three dots at the top right', 'Tap Add to Home screen or Install app', 'Tap Install'];
+    const openGuide = async (open, userAgent, before) => {
+      const db = Object.assign(createBackend(), { tab: true, userAgent, posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek()], stories_feed: STORY }, { profile: { tour_completed_at: null } });
+      const page = await open(db, MEMBER, viewport, async (page) => { await startClock(TEST_MONDAY)(page); if (before) await page.addInitScript(before); });
+      await page.getByTestId('add-to-home-screen-guide').waitFor({ timeout: 15000 });
+      await page.waitForTimeout(600);
+      return page;
+    };
+    const guideLayout = async (page) => {
+      const text = await page.getByTestId('add-to-home-screen-guide').innerText();
+      const [icon, small, later, title] = await Promise.all([page.getByTestId('add-to-home-screen-icon').boundingBox(), page.getByTestId('add-to-home-screen-icon-small').boundingBox(), page.getByTestId('add-to-home-screen-remind-later').boundingBox(), page.getByText("PUT DOC'S ON YOUR HOME SCREEN").boundingBox()]);
+      return {
+        words: ['ONE LAST STEP', 'So it opens full screen like a real app, and reminders reach your phone.', 'Look for this icon on your home screen.', 'REMIND ME LATER'].every((t) => text.includes(t)) && !/[-\u2013\u2014]/.test(text),
+        icons: icon.width === 60 && small.width < 60 && icon.x + icon.width <= title.x && (await page.getByTestId('add-to-home-screen-guide').locator('img').evaluateAll((all) => all.length === 2 && all.every((n) => n.naturalWidth > 0 && n.src === document.querySelector('link[rel="apple-touch-icon"]').href))),
+        fits: later.y + later.height <= viewport.height,
+        tourWaits: (await page.getByTestId('tour-card').count()) === 0,
+      };
+    };
+    const stepsShown = (page) => page.locator('[data-testid^="add-to-home-screen-step-"]').evaluateAll((all) => all.map((n) => n.innerText.split('\n').filter((t) => /^Tap |^Scroll /.test(t.trim())).join()));
+    for (const [kind, userAgent, steps] of [
+      ['safari26', IOS('18_6', 'Version/26.1 Mobile/15E148 Safari/604.1'), ['Tap the three dots at the bottom right', 'Tap Share', 'Tap Add to Home Screen, then Add']],
+      ['safari', IOS('18_5', 'Version/18.5 Mobile/15E148 Safari/604.1'), ['Tap the Share square at the bottom', ...ADD_STEPS]],
+      ['chrome', IOS('26_1', 'CriOS/143.0.0.0 Mobile/15E148 Safari/604.1'), ['Tap Share at the top right, next to the address bar', ...ADD_STEPS]],
+      ...(IPHONE ? [] : [['android-steps', ANDROID, ANDROID_STEPS]]),
+      ['instagram', IOS('26_1', 'Mobile/23B85 Instagram 400.0.0.0'), []],
+    ]) {
+      check(`guide-${kind}-${size}`, 'the home screen guide shows only the steps for this phone and browser', async (open) => {
+        const page = await openGuide(open, userAgent);
+        const layout = await guideLayout(page);
+        const shown = await stepsShown(page);
+        await shot(page, `guide-${kind}-${size}`);
+        const copy = (await page.getByTestId('add-to-home-screen-copy-link').count()) === (steps.length ? 0 : 1);
+        const install = (await page.getByTestId('add-to-home-screen-install').count()) === 0;
+        await page.getByTestId('add-to-home-screen-remind-later').click();
+        await page.getByTestId('tour-card').waitFor();
+        return { ...layout, steps: shown.join('|') === steps.join('|'), copy, install, closed: (await page.getByTestId('add-to-home-screen-guide').count()) === 0, _: { shown } };
+      });
+    }
+
+    if (!IPHONE) check(`guide-install-${size}`, 'INSTALL THE APP opens the install prompt; a no leaves the steps, a yes says all set', async (open) => {
+      const offer = (outcome) => `window.asked = 0; addEventListener('load', () => setTimeout(() => { const e = new Event('beforeinstallprompt', { cancelable: true }); e.prompt = async () => { window.asked++; }; e.userChoice = Promise.resolve({ outcome: '${outcome}' }); dispatchEvent(e); }, 300));`;
+      const page = await openGuide(open, ANDROID, offer('dismissed'));
+      const button = page.getByTestId('add-to-home-screen-install');
+      await button.waitFor();
+      const layout = await guideLayout(page);
+      const only = (await button.innerText()) === 'INSTALL THE APP' && (await stepsShown(page)).length === 0;
+      await shot(page, `guide-install-${size}`);
+      await button.click();
+      await page.getByTestId('add-to-home-screen-steps').waitFor();
+      const no = (await stepsShown(page)).join('|') === ANDROID_STEPS.join('|') && (await page.evaluate(() => window.asked)) === 1;
+      const second = await openGuide(open, ANDROID, offer('accepted'));
+      await second.getByTestId('add-to-home-screen-install').click();
+      await second.getByTestId('add-to-home-screen-all-set').click();
+      await second.waitForTimeout(600);
+      return { ...layout, only, no, yes: (await second.getByTestId('add-to-home-screen-guide').count()) === 0 && (await second.getByTestId('tour-card').count()) === 0 };
+    });
+
+    check(`guide-menu-${size}`, 'the menu row opens the same guide and BACK returns to the menu; an installed app has neither', async (open) => {
+      const db = () => Object.assign(createBackend(), { userAgent: IOS('18_6', 'Version/26.1 Mobile/15E148 Safari/604.1'), posts: [makePost('p1', 0)] });
+      const page = await open(Object.assign(db(), { tab: true }), MEMBER, viewport, startClock(TEST_MONDAY));
+      await page.getByTestId('add-to-home-screen-remind-later').click();
+      await page.getByTestId('open-sidebar').click();
+      await page.getByTestId('sidebar-add-to-home-screen').click();
+      await page.getByTestId('add-to-home-screen-guide').waitFor();
+      await page.waitForTimeout(400);
+      const { fits } = await guideLayout(page);
+      await shot(page, `guide-menu-${size}`);
+      await page.getByTestId('add-to-home-screen-back').click();
+      const back = await page.getByTestId('sidebar-add-to-home-screen').waitFor().then(() => true);
+      const app = await open(db(), MEMBER, viewport, startClock(TEST_MONDAY));
+      await app.waitForTimeout(800);
+      const never = (await app.getByTestId('add-to-home-screen-guide').count()) === 0;
+      await app.getByTestId('open-sidebar').click();
+      await app.waitForTimeout(400);
+      return { fits, back, never, noRow: (await app.getByTestId('sidebar-add-to-home-screen').count()) === 0 };
     });
 
     check(`deck-browse-${size}`, 'browse mode shows all 54 cards face up with name and format, spades then hearts then clubs then diamonds then the Jokers, and one tap opens a card', async (open) => {

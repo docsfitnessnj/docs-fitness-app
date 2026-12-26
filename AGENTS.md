@@ -4703,3 +4703,14 @@ No migration.
 - **Memberships** has TRAIN ONLINE and TRAIN IN PERSON at the top, which only scroll.
 
 **Checks.** `fixes-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The full older suite was not run, and its `about-v2/faq-pricing/how-much` check looks for the old question.
+
+## Round 153: CHECKPOINT 8 UX ROUND 17, simpler Add To Home Screen guide
+
+No migration.
+
+**The guide** (`AddToHomeScreenGuide.tsx`) is a panel at the bottom with only the steps for this phone and browser. **Rule: never show a second way.** When and to whom it shows is unchanged (`homeScreenGuideGate.ts`). I DID IT and the extra line for booking only members are gone; REMIND ME LATER closes it.
+- `detectHomeScreenGuidePlatform` now names the exact kind. Safari on iOS 26 reports its iOS as 18, so read `Version/`. The browsers inside Instagram and Facebook count as other iPhone browsers and get COPY LINK.
+- INSTALL THE APP uses up Chrome's prompt. A no leaves the three steps; a yes, or an install from Chrome's own menu, shows You're all set, and the tour waits for the installed app.
+- Both icons are read from the `apple-touch-icon` tag.
+
+**Checks.** `guide-` and `visit-` in `verify-composer-and-menus.js`, at both sizes. The Android ones run in Chromium only. The full older suite was not run, and its `add-to-home-screen/` checks will need updating.
