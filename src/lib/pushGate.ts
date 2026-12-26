@@ -35,7 +35,7 @@ export function needsHomeScreenToEnablePush(): boolean {
   if (isPushSupported()) return false;
   if (isStandaloneDisplay()) return false;
   const platform = detectHomeScreenGuidePlatform();
-  return platform === 'iosSafari' || platform === 'iosOther';
+  return platform !== 'android' && platform !== 'desktop';
 }
 
 // Item 1c/4: the eight server-backed switches, one real jsonb column
