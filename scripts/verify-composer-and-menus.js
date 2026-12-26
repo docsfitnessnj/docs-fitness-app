@@ -80,7 +80,7 @@ function chatMessage(id, sender, body, min) {
 // One in-memory backend shared by every page, so two signed in accounts in
 // two browser contexts genuinely see each other's writes.
 async function openAs(browser, db, userId, base, viewport, beforeLoad) {
-  const context = await browser.newContext(IPHONE ? { ...IPHONE, viewport, screen: viewport, serviceWorkers: 'block', ...(db.userAgent && { userAgent: db.userAgent }) } : { viewport, hasTouch: true, isMobile: true, serviceWorkers: 'block', ...(db.tab && { userAgent: playwright().devices['iPhone 15 Pro'].userAgent }), ...(db.userAgent && { userAgent: db.userAgent }) });
+  const context = await browser.newContext(viewport.width > 1000 ? { viewport, serviceWorkers: 'block' } : IPHONE ? { ...IPHONE, viewport, screen: viewport, serviceWorkers: 'block', ...(db.userAgent && { userAgent: db.userAgent }) } : { viewport, hasTouch: true, isMobile: true, serviceWorkers: 'block', ...(db.tab && { userAgent: playwright().devices['iPhone 15 Pro'].userAgent }), ...(db.userAgent && { userAgent: db.userAgent }) });
   const page = await context.newPage();
   const json = (route, body, status = 200, headers) =>
     route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', ...headers }, body: JSON.stringify(body) });
@@ -156,6 +156,24 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
     if (table === 'subscriptions') {
       return json(route, [{ user_id: userId, plan: 'in_person_monthly', status: 'active', current_period_end: ago(-30000), trial_end: null, cancel_at_period_end: false, ...db.subscription }]);
     }
+    // Deleting and adding to a week's workouts, the way an import saves them.
+    if (/^scheduled_(weeks|wods|cows)$/.test(table) && method !== 'GET') {
+      const rows = [].concat(body);
+      if (table === 'scheduled_weeks') {
+        const week = { id: `new-${rows[0].week_start_date}`, released_at: null, scheduled_wods: [], scheduled_cows: null, ...rows[0] };
+        const sunday = new Date(`${week.week_start_date}T00:00:00`);
+        week.release_at = new Date(sunday.getTime() - 6 * 3600000).toISOString();
+        db.scheduled_weeks.push(week);
+        return json(route, { id: week.id }, 201);
+      }
+      const week = db.scheduled_weeks.find((w) => w.id === (method === 'DELETE' ? eq(url, 'week_id') : rows[0].week_id));
+      const rowsNow = method === 'DELETE' ? [] : rows.map((row, i) => ({ id: `${table}-${week.id}-${i}`, ...row }));
+      if (table === 'scheduled_cows') week.scheduled_cows = rowsNow[0] || null;
+      else if (method !== 'DELETE' && week.scheduled_wods.length) return json(route, { message: 'duplicate day' }, 409);
+      else week.scheduled_wods = rowsNow;
+      return json(route, []);
+    }
+    if (table === 'scheduled_weeks' && eq(url, 'week_start_date')) return json(route, db.scheduled_weeks.find((w) => w.week_start_date === eq(url, 'week_start_date')) || null);
     if (table === 'scheduled_weeks') return json(route, db.scheduled_weeks || []);
     if (table === 'doc_thread_summaries') {
       const last = db.doc_messages[db.doc_messages.length - 1];
@@ -589,7 +607,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -3342,6 +3360,170 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         };
       });
     }
+  }
+
+  // Doc's spreadsheet: one block a week. The first week has only a Friday.
+  const LADDER = 'Goblet Squats 20-16-12-8-4';
+  const sheetFile = () => {
+    const XLSX = require('xlsx');
+    const rows = [
+      ['WEEK OF MONDAY DECEMBER 28 · LAUNCH WEEK'],
+      ['', 'MONDAY 12/28', 'TUESDAY 12/29', 'WEDNESDAY 12/30 · COW DAY', 'THURSDAY 12/31', 'FRIDAY 1/1'],
+      ['WORKOUT NAME / CHALLENGE NAME', '', '', '', '', 'New Year Ladder'],
+      ['FORMAT / SCORING TYPE', '', '', '', '', 'For Time'],
+      ['FORMAT DESCRIPTION / PRESCRIBED BELLS', '', '', '', '', 'Rest when you need it'],
+      ['MOVEMENTS / THE WORK', '', '', '', '', `${LADDER}\nSwings 4-8-12-16-20\nRun 400m`],
+      ['THE CATCH (COW only)'],
+      ['FINISH NOTE (COW only)'],
+      ['VIDEO URL', '', '', '', '', 'https://youtu.be/uYRgU5aM4MU'],
+      ['NOTES (optional)'],
+      [],
+      ['WEEK OF MONDAY JANUARY 4'],
+      ['', 'MONDAY 1/4', 'TUESDAY 1/5', 'WEDNESDAY 1/6 · COW DAY', 'THURSDAY 1/7', 'FRIDAY 1/8'],
+      ['WORKOUT NAME / CHALLENGE NAME', 'Iron Monday', 'Swing City', 'The Long Haul', 'Press Day', 'Friday Grind'],
+      ['FORMAT / SCORING TYPE', '30 Minute AMQRAP', 'EMOM', 'FOR TIME', '5 Rounds', 'For Time'],
+      ['FORMAT DESCRIPTION / PRESCRIBED BELLS', 'As Many Quality Rounds As Possible', '', 'Dudes: 24kg Rx / 20kg Scaled. Girls: 16kg Rx / 12kg Scaled', '', ''],
+      ['MOVEMENTS / THE WORK', `${LADDER}\n5 Heavy Deads\n15 Swings`, '10 Swings\n5 Burpees', '100 Swings\n\nEvery 2 minutes: 5 Burpees', '8 Presses', '20 Lunges\n10 Rows'],
+      ['THE CATCH (COW only)', '', '', 'Drop the bell and you owe 10 Burpees.', '', ''],
+      ['FINISH NOTE (COW only)', '', '', 'Your time stops on the last swing.', '', ''],
+      ['VIDEO URL', '', '', 'https://youtu.be/uYRgU5aM4MU', '', ''],
+      ['NOTES (optional)', 'Go up in weight as you move.', '', '', '', ''],
+      ['WARM UP', 'Jump rope', '', '', '', ''],
+    ];
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), 'January');
+    return { name: 'January Programming.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) };
+  };
+  const openLibrary = async (page) => {
+    await page.getByTestId('open-sidebar').click();
+    await page.getByTestId('sidebar-content-library').click();
+    await page.getByTestId('content-local-only-banner').waitFor();
+    await page.waitForTimeout(500);
+  };
+  for (const [size, viewport] of [...SIZES, ['1440x900', { width: 1440, height: 900 }]]) {
+    check(`import-weeks-${size}`, 'Doc\'s spreadsheet is previewed, saved to the schedule, and reaches a member', async (open) => {
+      const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek(-1), scheduledWeek(1)] });
+      const page = await open(db, DOC, viewport, startClock(TEST_MONDAY));
+      await openLibrary(page);
+      const note = (await page.getByTestId('content-local-only-banner').innerText()).trim();
+      await shot(page, `import-library-note-${size}`);
+      await page.getByTestId('content-tab-weekly-releases').click();
+      const button = (await page.getByTestId('scheduled-weeks-open-import').innerText()).trim();
+      const pick = async () => {
+        const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByTestId('scheduled-import-choose-file').click()]);
+        await chooser.setFiles(sheetFile());
+        await page.getByTestId('scheduled-import-summary').waitFor();
+        await page.waitForTimeout(300);
+      };
+      await page.getByTestId('scheduled-weeks-open-import').click();
+      await pick();
+      const cards = page.locator('[data-testid^="scheduled-import-week-"]');
+      const [friday, full] = await cards.allInnerTexts();
+      await shot(page, `import-preview-${size}`);
+      await page.getByTestId('scheduled-import-confirm').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+      await shot(page, `import-preview-end-${size}`);
+      // CANCEL saves nothing.
+      const before = JSON.stringify(db.scheduled_weeks);
+      await page.getByTestId('scheduled-import-cancel').click();
+      await page.getByTestId('scheduled-weeks-open-import').waitFor();
+      const cancelled = JSON.stringify(db.scheduled_weeks) === before;
+      await page.getByTestId('scheduled-weeks-open-import').click();
+      await pick();
+      await page.getByTestId('scheduled-import-confirm').click();
+      await page.getByTestId('scheduled-week-toggle-w1').click();
+      await page.getByTestId('scheduled-week-toggle-new-2026-12-28').click();
+      await page.waitForTimeout(400);
+      const schedule = [await page.getByTestId('scheduled-week-new-2026-12-28').innerText(), await page.getByTestId('scheduled-week-w1').innerText()];
+      await page.getByTestId('scheduled-week-new-2026-12-28').evaluate((n) => n.scrollIntoView({ block: 'start' }));
+      await shot(page, `import-schedule-${size}`);
+      const [w0, w1] = [db.scheduled_weeks.find((w) => w.week_start_date === '2026-12-28'), db.scheduled_weeks.find((w) => w.id === 'w1')];
+
+      // A member on the first week, then on the second.
+      const member = async (day, name) => {
+        const at = await open(Object.assign(db, { ...ONLINE }), MEMBER, viewport, startClock(day));
+        await at.getByRole('tab', { name: 'YOUR WORKOUTS' }).click();
+        await at.getByTestId('this-week-card').waitFor();
+        await at.waitForTimeout(400);
+        await shot(at, `import-member-${name}-${size}`);
+        return at;
+      };
+      const one = await member('2026-12-28T09:00:00', 'friday-only');
+      const oneCard = await one.getByTestId('this-week-card').innerText();
+      const oneRests = await one.locator('[data-testid^="date-strip-cell-"]').evaluateAll((all) => all.filter((n) => /REST/.test(n.textContent)).length);
+      const two = await member('2027-01-04T09:00:00', 'full');
+      const twoCard = await two.getByTestId('this-week-card').innerText();
+      await two.getByTestId('this-week-row-mon').click();
+      await two.getByTestId('week-day-detail-wod-title').waitFor();
+      const workout = await two.getByTestId('move-line-0').innerText();
+      await shot(two, `import-member-open-${size}`);
+      return {
+        note: note === 'Drafts here save on this device only. To put workouts in the app, use IMPORT WEEKS on the weekly release schedule.',
+        button: button.endsWith('IMPORT WEEKS'),
+        fridayPreview: /MONDAY, DECEMBER 28, 2026/.test(friday) && friday.includes('New Year Ladder') && friday.includes(LADDER) && friday.includes('and 1 more') && !friday.includes('TUESDAY') && !friday.includes('WILL REPLACE'),
+        fullPreview: full.includes('WILL REPLACE') && ['Iron Monday', 'Swing City', 'The Long Haul', 'Press Day', 'Friday Grind', 'FOR TIME', '30 Minute AMQRAP'].every((t) => full.includes(t)),
+        unreadableShown: full.includes('Row 22 (WARM UP) could not be read and was left out.'),
+        cancelled,
+        fridaySaved: w0.scheduled_wods.length === 1 && w0.scheduled_wods[0].day_of_week === 'fri' && w0.scheduled_cows === null && w0.scheduled_wods[0].movements.join('|') === `${LADDER}|Swings 4-8-12-16-20|Run 400m`,
+        replaced: w1.scheduled_wods.map((w) => w.name).join() === 'Iron Monday,Swing City,Press Day,Friday Grind' && db.scheduled_weeks.length === 3,
+        cowSaved: w1.scheduled_cows.name === 'The Long Haul' && w1.scheduled_cows.scoring_type === 'time' && w1.scheduled_cows.the_work === '100 Swings\n\nEvery 2 minutes: 5 Burpees' && /^Dudes/.test(w1.scheduled_cows.kettlebells) && /^Drop/.test(w1.scheduled_cows.the_catch) && /^Your time/.test(w1.scheduled_cows.finish_note),
+        onSchedule: schedule[0].includes('New Year Ladder') && schedule[1].includes('Iron Monday') && !schedule[1].includes('Kettlebell Strength'),
+        memberFriday: oneCard.includes('New Year Ladder') && !/GAUNTLET|IRON GRIP/i.test(oneCard) && oneRests === 4,
+        memberFull: ['Iron Monday', 'Swing City', 'The Long Haul', 'Press Day', 'Friday Grind'].every((t) => twoCard.includes(t)),
+        ladderExact: workout.includes(LADDER),
+        _: { note, friday, full, oneCard, oneRests, twoCard, workout },
+      };
+    });
+    check(`admin-locks-${size}`, 'Doc sees no tab locks, unless a plan preview is on, and locks match what opens', async (open) => {
+      const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek()] });
+      // A tier left behind by signing up a test account in this browser.
+      const page = await open(db, DOC, viewport, async (p) => {
+        await startClock(TEST_MONDAY)(p);
+        await p.addInitScript(() => localStorage.setItem('docsfitness.simulatedMembership.v1', localStorage.getItem('docsfitness.simulatedMembership.v1') || JSON.stringify({ tier: 'online_free' })));
+      });
+      const state = async (p) => {
+        const locks = await p.locator('[data-testid^="tab-lock-badge-"]').filter({ visible: true }).evaluateAll((all) => [...new Set(all.map((n) => n.dataset.testid.slice(15)))].join());
+        const opens = [];
+        for (const [tab, name, id] of [['YOUR WORKOUTS', 'DocsWods', 'this-week-row-mon-lock'], ["DOC'S COWS", 'DocsCows', 'cows-locked-unlock'], ['THE DECK', 'Deck', 'browse-toggle']]) {
+          await p.getByRole('tab', { name: tab }).click();
+          await p.waitForTimeout(500);
+          const text = await p.evaluate(() => document.body.innerText);
+          const locked = name === 'DocsWods' ? await p.getByTestId(id).filter({ visible: true }).count() > 0 : await p.getByText('SEE MEMBERSHIPS').or(p.getByText('UNLOCK EVERYTHING')).or(p.getByText('JOIN THE BOATHOUSE')).filter({ visible: true }).evaluateAll((all) => all.some((n) => { const r = n.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && n.contains(document.elementFromPoint(r.left + r.width / 2, Math.min(innerHeight - 1, r.top + r.height / 2))); }));
+          if (!locked) opens.push(name);
+          void text;
+        }
+        await p.getByRole('tab', { name: 'COMMUNITY' }).click();
+        await p.waitForTimeout(300);
+        return `${locks}/${opens.join()}`;
+      };
+      const ALL = 'DocsWods,DocsCows,Deck';
+      const plain = await state(page);
+      const noBanner = await page.getByTestId('preview-banner').count() === 0;
+      await shot(page, `admin-locks-none-${size}`);
+      await page.getByTestId('open-sidebar').click();
+      const toggle = page.getByTestId('dev-tier-toggle');
+      const off = (await toggle.innerText()).includes('OFF');
+      await toggle.click();
+      await toggle.click();
+      await page.getByTestId('close-sidebar').click();
+      await page.waitForTimeout(400);
+      const banner = (await page.getByTestId('preview-banner').innerText()).replace(/\s+/g, ' ').trim();
+      await shot(page, `admin-locks-preview-${size}`);
+      const previewed = await state(page);
+      await page.getByTestId('end-preview').click();
+      await page.waitForTimeout(300);
+      const ended = await state(page);
+      const free = await state(await open(Object.assign(createBackend(), { scheduled_weeks: [scheduledWeek()] }, LOCKED), MEMBER, viewport, startClock(TEST_MONDAY)));
+      const paid = await state(await open(Object.assign(createBackend(), { scheduled_weeks: [scheduledWeek()] }, ONLINE), MEMBER, viewport, startClock(TEST_MONDAY)));
+      return {
+        plain: plain === `/${ALL}`, noBanner, off,
+        banner: banner === 'PREVIEWING: FREE TIER END PREVIEW',
+        previewed: previewed === `${ALL}/`,
+        ended: ended === `/${ALL}` && await page.getByTestId('preview-banner').count() === 0,
+        free: free === `${ALL}/`, paid: paid === `/${ALL}`,
+        _: { plain, banner, previewed, ended, free, paid },
+      };
+    });
   }
 
   // Independent checks, each in its own browser contexts, a few at a time.

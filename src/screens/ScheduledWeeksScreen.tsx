@@ -30,7 +30,7 @@ function weekLabel(week: ScheduledWeek): string {
   const monday = new Date(week.weekStartDate);
   const friday = new Date(week.weekStartDate);
   friday.setDate(friday.getDate() + 4);
-  return `${monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${friday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`.toUpperCase();
+  return `${monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} TO ${friday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`.toUpperCase();
 }
 
 function WodEditor({ week, wod, onClose }: { week: ScheduledWeek; wod: ScheduledWod; onClose: () => void }) {
@@ -351,11 +351,11 @@ export function ScheduledWeeksScreen({
     <View>
       <Pressable style={styles.importButton} onPress={onImport} testID="scheduled-weeks-open-import">
         <Ionicons name="cloud-upload-outline" size={16} color={colors.green} />
-        <Text style={styles.importButtonText}>IMPORT FROM .XLSX / .CSV</Text>
+        <Text style={styles.importButtonText}>IMPORT WEEKS</Text>
       </Pressable>
 
       {loading ? (
-        <Text style={styles.emptyText}>Loading…</Text>
+        <Text style={styles.emptyText}>Loading</Text>
       ) : weeks.length === 0 ? (
         <Text style={styles.emptyText}>No scheduled weeks yet.</Text>
       ) : (
