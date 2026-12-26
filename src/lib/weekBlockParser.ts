@@ -54,8 +54,9 @@ function dayOf(cell: XLSX.CellObject | undefined): (typeof DAYS)[number] | undef
   return DAYS.find(([match]) => match.test(text));
 }
 
-// The title has no year, so it is the year, closest to now, in which that
-// date is a Monday. Null when it cannot be read or is never a Monday.
+// The title has no year, so it is the year in which that date falls within
+// about six months of today. Null when it cannot be read or is not a Monday
+// there, so a mistyped date is reported and never lands in another year.
 export function mondayFromTitle(title: string, now = new Date()): number | null {
   const text = title.split('·')[0].toUpperCase();
   const written = text.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
@@ -67,7 +68,7 @@ export function mondayFromTitle(title: string, now = new Date()): number | null 
   const years = year ? [year < 100 ? 2000 + year : year] : [0, 1, -1].map((n) => now.getFullYear() + n);
   const mondays = years
     .map((y) => new Date(y, month, day))
-    .filter((d) => d.getMonth() === month && d.getDate() === day && d.getDay() === 1)
+    .filter((d) => d.getMonth() === month && d.getDate() === day && d.getDay() === 1 && (year || Math.abs(d.getTime() - now.getTime()) < 184 * 86400000))
     .map((d) => d.getTime())
     .sort((a, b) => Math.abs(a - now.getTime()) - Math.abs(b - now.getTime()));
   return mondays[0] ?? null;

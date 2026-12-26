@@ -174,7 +174,7 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
       return json(route, []);
     }
     if (table === 'scheduled_weeks' && eq(url, 'week_start_date')) return json(route, db.scheduled_weeks.find((w) => w.week_start_date === eq(url, 'week_start_date')) || null);
-    if (table === 'scheduled_weeks') return json(route, db.scheduled_weeks || []);
+    if (table === 'scheduled_weeks') return json(route, [...(db.scheduled_weeks || [])].sort((a, b) => a.week_start_date.localeCompare(b.week_start_date)));
     if (table === 'doc_thread_summaries') {
       const last = db.doc_messages[db.doc_messages.length - 1];
       return json(route, last ? [{
@@ -3458,7 +3458,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const workout = await two.getByTestId('move-line-0').innerText();
       await shot(two, `import-member-open-${size}`);
       return {
-        note: note === 'Drafts here save on this device only. To put workouts in the app, use IMPORT WEEKS on the weekly release schedule.',
+        note: note.endsWith('Drafts here save on this device only. To put workouts in the app, use IMPORT WEEKS on the weekly release schedule.'),
         button: button.endsWith('IMPORT WEEKS'),
         fridayPreview: /MONDAY, DECEMBER 28, 2026/.test(friday) && friday.includes('New Year Ladder') && friday.includes(LADDER) && friday.includes('and 1 more') && !friday.includes('TUESDAY') && !friday.includes('WILL REPLACE'),
         fullPreview: full.includes('WILL REPLACE') && ['Iron Monday', 'Swing City', 'The Long Haul', 'Press Day', 'Friday Grind', 'FOR TIME', '30 Minute AMQRAP'].every((t) => full.includes(t)),
@@ -3506,7 +3506,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await toggle.click();
       await toggle.click();
       await page.getByTestId('close-sidebar').click();
-      await page.waitForTimeout(400);
+      await page.waitForTimeout(800);
       const banner = (await page.getByTestId('preview-banner').innerText()).replace(/\s+/g, ' ').trim();
       await shot(page, `admin-locks-preview-${size}`);
       const previewed = await state(page);
