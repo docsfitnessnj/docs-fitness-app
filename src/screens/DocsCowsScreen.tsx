@@ -30,6 +30,7 @@ import { formatChallengePrimaryScore } from '../lib/challengeResultsLine';
 import { formatEtTime, isChristmasClassicLive } from '../lib/challengeSchedule';
 import { formatKettlebellKg } from '../lib/kettlebellDisplay';
 import { openMovementVault } from '../lib/movementVaultModal';
+import { fitTextWidth, getMeasureCtx } from '../lib/videoThumbnailShared';
 import { colors, fonts } from '../theme';
 
 // Free text ("2x24", "16/20 kg", pounds) — no format validation, just a
@@ -87,6 +88,27 @@ export function KettlebellLine({ label, levels }: { label: string; levels: Kettl
   );
 }
 
+// One prescribed kettlebell line, always on a single line: it starts a touch
+// smaller than the text around it and steps down only if it has to.
+const PRESCRIBED_SIZE = 14;
+function PrescribedLine({ text, spaced = false }: { text: string; spaced?: boolean }) {
+  const [width, setWidth] = useState(0);
+  const ctx = getMeasureCtx();
+  const fontSize = width && ctx ? fitTextWidth(ctx, text, fonts.labelBold, PRESCRIBED_SIZE, 10, width, 0) : PRESCRIBED_SIZE;
+  return (
+    <Text
+      style={[styles.prescribedLine, spaced && styles.kettlebellRow, { fontSize }]}
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      testID="cow-prescribed-line"
+    >
+      {text}
+    </Text>
+  );
+}
+
+const levelsLine = (label: string, levels: KettlebellLevels) =>
+  `${label}: ${levels.rx} RX / ${levels.scaled} Scaled / ${levels.modified} Modified`;
+
 // COW THUMBNAIL ROUND, item 3: a scheduled-system COW's own prescribed
 // kettlebells are stored as ONE flat free-text field (migration_030's own
 // deliberately flatter shape -- see ChallengeContext's own comment), which
@@ -105,7 +127,7 @@ export function KettlebellLine({ label, levels }: { label: string; levels: Kettl
 export function splitKettlebellsText(text: string): string[] {
   const trimmed = text.trim();
   const dudesMatch = /\bdudes\b/i.exec(trimmed);
-  const otherMatch = /\b(girls|females)\b/i.exec(trimmed);
+  const otherMatch = /\b(girls|gals|females)\b/i.exec(trimmed);
   if (!dudesMatch || !otherMatch || otherMatch.index <= dudesMatch.index) {
     return [trimmed];
   }
@@ -203,15 +225,9 @@ function ChallengeHero({ current, past = false }: { current: CurrentChallenge; p
           {(current.kettlebellsDudes || current.kettlebellsFemales) && (
             <View style={styles.kettlebellBox} testID="cow-kettlebells-box">
               <Text style={styles.sectionHeading}>DOC'S PRESCRIBED KETTLEBELLS</Text>
-              {current.kettlebellsDudes && (
-                <View style={styles.kettlebellRow}>
-                  <KettlebellLine label="DUDES" levels={current.kettlebellsDudes} />
-                </View>
-              )}
+              {current.kettlebellsDudes && <PrescribedLine text={levelsLine('DUDES', current.kettlebellsDudes)} spaced />}
               {current.kettlebellsFemales && (
-                <View style={styles.kettlebellRow}>
-                  <KettlebellLine label="FEMALES" levels={current.kettlebellsFemales} />
-                </View>
+                <PrescribedLine text={levelsLine('FEMALES', current.kettlebellsFemales)} spaced />
               )}
             </View>
           )}
@@ -227,11 +243,15 @@ function ChallengeHero({ current, past = false }: { current: CurrentChallenge; p
           {!!current.kettlebells && (
             <View style={styles.kettlebellBox} testID="cow-kettlebells-box">
               <Text style={styles.sectionHeading}>DOC'S PRESCRIBED KETTLEBELLS</Text>
-              {splitKettlebellsText(current.kettlebells).map((line, i) => (
-                <Text key={i} style={[styles.bodyText, i > 0 && styles.kettlebellRow]}>
-                  {line}
-                </Text>
-              ))}
+              {splitKettlebellsText(current.kettlebells).map((line, i, lines) =>
+                lines.length > 1 ? (
+                  <PrescribedLine key={i} text={line} spaced={i > 0} />
+                ) : (
+                  <Text key={i} style={styles.bodyText}>
+                    {line}
+                  </Text>
+                )
+              )}
             </View>
           )}
 
@@ -1175,6 +1195,11 @@ const styles = StyleSheet.create({
   // now that label+line are one Text tree.
   kettlebellRow: {
     marginTop: 4,
+  },
+  prescribedLine: {
+    color: colors.text,
+    fontFamily: fonts.labelBold,
+    lineHeight: 20,
   },
   // Confirmed by direct pixel sampling against reference-cow-screen.png:
   // the DUDES/FEMALES label is colors.textMuted, not full black.
