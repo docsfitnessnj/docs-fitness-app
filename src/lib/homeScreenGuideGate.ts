@@ -35,34 +35,23 @@ export function isStandaloneDisplay(): boolean {
   return matchesMedia || iosLegacyStandalone;
 }
 
-export type HomeScreenGuidePlatform = 'iosSafari' | 'iosOther' | 'androidChrome' | 'androidOther' | 'desktop';
+export type HomeScreenGuidePlatform = 'iosSafari26' | 'iosSafari' | 'iosChrome' | 'iosOther' | 'android' | 'desktop';
 
-// Plain user agent sniffing -- the one reliable way to tell these apart
-// from inside an ordinary web page, with no native bridge of any kind.
-// Chrome on iOS carries "CriOS" in its own UA string specifically so a
-// page CAN tell it apart from real Safari (Firefox/Edge/Opera on iOS do
-// the same with their own "FxiOS"/"EdgiOS"/"OPiOS" markers) -- real
-// Safari carries none of those. Chrome on Android carries a plain
-// "Chrome/" token that Samsung Internet/Edge/Opera's own Android builds
-// also carry (they're all Chromium under the hood), so those three are
-// explicitly excluded from the "Chrome" branch -- this matters because
-// rule 3c's beforeinstallprompt affordance is Chrome specific, and
-// Samsung/Edge/Opera on Android each have their own, different install
-// menu wording this app has no way to detect or describe precisely.
+// Which phone and browser this is, from the user agent. Only real Safari
+// carries both "Version/" and "Safari/"; the browsers built into Instagram and
+// Facebook carry neither, and cannot add anything to the home screen.
+// Since iOS 26, Safari no longer reports the real iOS version ("iPhone OS
+// 18_6"), so its own version number is the one to read.
 export function detectHomeScreenGuidePlatform(): HomeScreenGuidePlatform {
   if (typeof navigator === 'undefined') return 'desktop';
   const ua = navigator.userAgent || '';
-  const isIOS = /iPad|iPhone|iPod/.test(ua);
-  if (isIOS) {
-    const isOtherIOSBrowser = /CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
-    return isOtherIOSBrowser ? 'iosOther' : 'iosSafari';
+  if (/iPad|iPhone|iPod/.test(ua)) {
+    if (/CriOS/.test(ua)) return 'iosChrome';
+    const version = /Version\/(\d+).*Safari\//.exec(ua);
+    if (!version || /FxiOS|EdgiOS|OPiOS|OPT\/|GSA\/|DuckDuckGo|YaBrowser|Instagram|FBAN|FBAV/.test(ua)) return 'iosOther';
+    return Number(version[1]) >= 26 ? 'iosSafari26' : 'iosSafari';
   }
-  const isAndroid = /Android/.test(ua);
-  if (isAndroid) {
-    const isChrome = /Chrome\//.test(ua) && !/SamsungBrowser|EdgA|OPR|Firefox/.test(ua);
-    return isChrome ? 'androidChrome' : 'androidOther';
-  }
-  return 'desktop';
+  return /Android/.test(ua) ? 'android' : 'desktop';
 }
 
 export function isMobileHomeScreenGuidePlatform(platform: HomeScreenGuidePlatform): boolean {
@@ -197,8 +186,7 @@ if (tourBlockedByGuide) {
 }
 
 // Called once the guide (full screen, auto triggered or reopened from the
-// menu) is dismissed by any real path -- I DID IT, REMIND ME LATER, or the
-// corner X. Idempotent: safe to call from a manual reopen's own close too,
+// menu) is dismissed with REMIND ME LATER. Idempotent: safe to call from a manual reopen's own close too,
 // where this has already long since resolved.
 export function resolveHomeScreenGuideTourBlock(): void {
   releaseInterruption('addToHomeScreen');
@@ -207,8 +195,8 @@ export function resolveHomeScreenGuideTourBlock(): void {
   notifyTourBlockListeners();
 }
 
-// TUNE UP 9, item 3: a member who taps I DID IT from an ordinary browser
-// tab is about to leave it for the real home screen icon, so running the
+// TUNE UP 9, item 3: a member who has just installed the app from an ordinary
+// browser tab is about to leave it for the real home screen icon, so running the
 // tour here would be wasted on a page they're about to abandon -- it
 // instead runs the first time this same, not-yet-completed account opens
 // the app from the real home screen icon. That needs no new state of its
@@ -254,6 +242,14 @@ function notifyBip(): void {
 
 export function getBeforeInstallPromptEvent(): BeforeInstallPromptEvent | null {
   return bipEvent;
+}
+
+// A prompt can only be shown once. After that the guide falls back to the
+// steps, unless Chrome has already offered a new one.
+export function forgetInstallPrompt(used: BeforeInstallPromptEvent): void {
+  if (bipEvent !== used) return;
+  bipEvent = null;
+  notifyBip();
 }
 
 export function subscribeBeforeInstallPrompt(listener: () => void): () => void {
