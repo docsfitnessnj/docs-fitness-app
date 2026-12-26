@@ -52,6 +52,10 @@ type Row = {
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
   meta?: string;
+  // A second, smaller line under the label.
+  subtext?: string;
+  // The light gold row (TRAIN AT THE BOATHOUSE), so it stands out.
+  highlight?: boolean;
   unread?: boolean;
   // DOC'S GROUP CHAT's unread badge — a count, not just a dot (UnreadDot
   // above is still what every other row's plain "something new" indicator
@@ -197,8 +201,10 @@ export function SidebarDrawer({
     },
     {
       key: 'schedule',
-      label: 'BOATHOUSE SCHEDULE',
-      icon: 'calendar-outline',
+      label: 'TRAIN AT THE BOATHOUSE',
+      subtext: "In Ventnor? See this week's classes",
+      icon: 'location',
+      highlight: true,
       onPress: () => openNested(openFullSchedule),
     },
     { key: 'merch', label: 'MERCH STORE', icon: 'bag-handle-outline', href: MERCH_STORE_URL, onPress: onClose },
@@ -350,13 +356,16 @@ function MenuRow({ row }: { row: Row }) {
   const content = (
     <>
       <View style={styles.rowIconWrap}>
-        <Ionicons name={row.icon} size={20} color={colors.white} />
+        <Ionicons name={row.icon} size={row.highlight ? 24 : 20} color={row.highlight ? colors.goldDeep : colors.white} />
       </View>
-      <Text style={styles.rowLabel}>{row.label}</Text>
+      <View style={styles.rowText}>
+        <Text style={[styles.rowLabel, row.highlight && styles.highlightLabel]}>{row.label}</Text>
+        {row.subtext ? <Text style={styles.rowSubtext}>{row.subtext}</Text> : null}
+      </View>
       {row.unread ? <UnreadDot style={styles.rowUnreadDot} /> : null}
       {row.badgeCount ? <UnreadCountBadge count={row.badgeCount} style={styles.rowUnreadBadge} /> : null}
       {row.meta ? <Text style={styles.rowMeta}>{row.meta}</Text> : null}
-      <Ionicons name="chevron-forward" size={16} color="rgba(255,255,255,0.5)" />
+      <Ionicons name="chevron-forward" size={16} color={row.highlight ? colors.greenDeep : 'rgba(255,255,255,0.5)'} />
     </>
   );
   if (row.href) {
@@ -367,7 +376,7 @@ function MenuRow({ row }: { row: Row }) {
     );
   }
   return (
-    <AppPressable style={styles.row} onPress={row.onPress} testID={`sidebar-${row.key}`}>
+    <AppPressable style={[styles.row, row.highlight && styles.rowHighlight]} onPress={row.onPress} testID={`sidebar-${row.key}`}>
       {content}
     </AppPressable>
   );
@@ -419,13 +428,33 @@ const styles = StyleSheet.create({
     width: 44,
     alignItems: 'center',
   },
-  rowLabel: {
+  // The margin and padding add up to the plain row's 20, so the icon and
+  // the label stay in line with the rows above and below.
+  rowHighlight: {
+    marginHorizontal: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#F9E9A8',
+  },
+  rowText: {
     flex: 1,
+    marginLeft: 12,
+  },
+  rowLabel: {
     color: colors.white,
     fontFamily: fonts.labelSemiBold,
     fontSize: 15,
     letterSpacing: 0.8,
-    marginLeft: 12,
+  },
+  highlightLabel: {
+    color: colors.greenDeep,
+  },
+  rowSubtext: {
+    color: colors.greenDeep,
+    fontFamily: fonts.body,
+    fontSize: 13,
+    marginTop: 2,
   },
   rowMeta: {
     color: colors.goldBright,
