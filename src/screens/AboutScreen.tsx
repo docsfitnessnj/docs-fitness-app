@@ -83,10 +83,22 @@ const FAQS: FaqItem[] = [
       "Your one stop shop for all kettlebell training at Doc's Fitness. Whether you train online or in person, this is where it all lives: your weekly workouts, the Challenge of the Week with a leaderboard, the community board, the full Deck of WODs, and class booking for upstairs of the boathouse in Ventnor City, NJ.",
   },
   {
-    key: 'how-much',
-    question: 'HOW MUCH IS THE APP?',
+    key: 'why-doc',
+    question: "WHY DO PEOPLE LOVE DOC'S?",
     answer:
-      'Online Monthly is $27 a month and starts with 2 weeks free. Online Annual is $243 a year, which works out to 3 months free. Monthly Unlimited (in person) is $120 a month and includes the full app. A 10 Class Pack is $200 and a Drop In is $25. Those two book classes at the Boathouse but do not include the workouts in the app. Downbeach Pilates with Marina is $20 a class for everyone.',
+      'The crew. Post your results, see how you stack up against everyone else, and cheer each other on. The older we get, the fewer chances we have to compete. This gives you one, every single week.',
+  },
+  {
+    key: 'how-much-online',
+    question: 'HOW MUCH IS ONLINE TRAINING?',
+    answer:
+      'Online Monthly is $27 a month and starts with 2 weeks free. Online Annual is $243 a year, which works out to 3 months free.',
+  },
+  {
+    key: 'how-much-in-person',
+    question: 'HOW MUCH ARE IN PERSON CLASSES?',
+    answer:
+      'Monthly Unlimited (in person) is $120 a month and includes the full app. A 10 Class Pack is $200 and a Drop In is $25. Those two book classes at the Boathouse but do not include the workouts in the app. Downbeach Pilates with Marina is $20 a class for everyone.',
   },
   {
     key: 'how-long',
