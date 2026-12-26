@@ -4683,3 +4683,9 @@ No migration.
 No migration. The menu's BOATHOUSE SCHEDULE row (`SidebarDrawer.tsx`; `IdentitySidebar.tsx` is the desktop rail) is now TRAIN AT THE BOATHOUSE, with a second line, a gold pin and a light gold rounded background (`subtext` and `highlight` on `Row`). The pin is `goldDeep`, because plain gold is too faint on light gold. The screen it opens still says BOATHOUSE SCHEDULE. **Rule: checks open it by `sidebar-schedule`, never by its words.**
 
 **Checks.** `menu-` in `verify-composer-and-menus.js` (new: `menu-boathouse-`) passes at both sizes in Chromium and WebKit. The full older suite was not run; its one step that tapped the old words now uses the testID and has not been run.
+
+## Round 151: CHECKPOINT 8 UX ROUND 14, CLASS SCHEDULE row for in person members
+
+No migration. The Round 150 gold row is now only for online members. `useTrainsInPerson` in `useSeesClassCard.ts` decides: Monthly Unlimited, an active 10 Class Pack, any class ever booked (a cancelled one counts), or a booking only account get a plain CLASS SCHEDULE row, with or without an online plan. It is not the same as `useSeesClassCard`: a member who said "in person" at sign up but only pays for the online plan still gets the gold row. Doc's own account has a full plan and no bookings, so it does too.
+
+**Checks.** `menu-schedule-` in `verify-composer-and-menus.js` covers 13 kinds of member, and passes with `menu-boathouse-` at both sizes in WebKit. The full older suite was not run.
