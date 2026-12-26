@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { AppPressable } from '../components/AppPressable';
 import { ModalHeader } from '../components/ModalHeader';
 import { PlanSectionHeader } from '../components/PlanSectionHeader';
 import { FOUNDING_FIFTY_PRICE, useFoundingFifty } from '../context/FoundingFiftyContext';
@@ -83,6 +84,15 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false, on
   const founding50 = useFoundingFifty();
   const subscription = useSubscription();
   const profile = useProfile();
+  const scrollRef = useRef<ScrollView>(null);
+  const onlineRef = useRef<View>(null);
+  const inPersonRef = useRef<View>(null);
+  // Measured on the tap, since what sits above a section can still change.
+  const jumpTo = (section: View | null) => {
+    const content = scrollRef.current?.getInnerViewRef() as unknown as View | null;
+    if (!section || !content) return;
+    section.measureLayout(content, (_x, y) => scrollRef.current?.scrollTo({ y, animated: true }));
+  };
   const [checkoutPendingKey, setCheckoutPendingKey] = useState<string | null>(null);
 
   if (!visible) return null;
@@ -282,7 +292,15 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false, on
         backTestID="close-memberships"
       />
 
-      <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+      <ScrollView ref={scrollRef} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+        <View style={styles.jumpRow}>
+          <AppPressable style={styles.jumpButton} onPress={() => jumpTo(onlineRef.current)} testID="jump-train-online">
+            <Text style={styles.jumpButtonText}>TRAIN ONLINE</Text>
+          </AppPressable>
+          <AppPressable style={styles.jumpButton} onPress={() => jumpTo(inPersonRef.current)} testID="jump-train-in-person">
+            <Text style={styles.jumpButtonText}>TRAIN IN PERSON</Text>
+          </AppPressable>
+        </View>
         {onlyFullAccess && (
           <Text style={styles.unlockIntro}>These plans include full access to the app.</Text>
         )}
@@ -292,7 +310,9 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false, on
           </Text>
         )}
 
-        <PlanSectionHeader title={ONLINE_SECTION_HEADER.title} subtitle={ONLINE_SECTION_HEADER.subtitle} />
+        <View ref={onlineRef} testID="online-section">
+          <PlanSectionHeader title={ONLINE_SECTION_HEADER.title} subtitle={ONLINE_SECTION_HEADER.subtitle} />
+        </View>
         <View style={styles.plans}>
           {ONLINE_PLANS.map((plan) => {
             // Only the Monthly plan ever carries the Founding 50 offer —
@@ -427,7 +447,9 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false, on
           </Pressable>
         )}
 
-        <PlanSectionHeader title={IN_PERSON_SECTION_HEADER.title} subtitle={IN_PERSON_SECTION_HEADER.subtitle} spaced />
+        <View ref={inPersonRef} testID="in-person-section">
+          <PlanSectionHeader title={IN_PERSON_SECTION_HEADER.title} subtitle={IN_PERSON_SECTION_HEADER.subtitle} spaced />
+        </View>
         <View style={styles.plans}>
           {inPersonPlans.map((plan) => (
             <View key={plan.key} style={[styles.planCard, plan.topBanner && styles.planCardBest]}>
@@ -522,6 +544,26 @@ const styles = StyleSheet.create({
   body: {
     paddingHorizontal: 20,
     paddingBottom: 40,
+  },
+  jumpRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 20,
+  },
+  jumpButton: {
+    flex: 1,
+    backgroundColor: colors.card,
+    borderWidth: 1.5,
+    borderColor: colors.green,
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  jumpButtonText: {
+    color: colors.green,
+    fontFamily: fonts.labelBold,
+    fontSize: 13,
+    letterSpacing: 1,
   },
   trialLine: {
     color: colors.gold,
