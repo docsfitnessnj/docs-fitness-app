@@ -4677,3 +4677,9 @@ No migration.
 **Left as it was:** classes canceled before this migration keep their old bookings. Restoring one and canceling it again makes those members whole.
 
 **Checks.** `gym-cancel-` in `verify-composer-and-menus.js` passes at both sizes in Chromium and WebKit. The migration was run twice over an older database, and fresh, on a local Postgres. Stripe, Resend and real pushes were not reached from here. The full older suite was not run.
+
+## Round 150: CHECKPOINT 8 UX ROUND 13, TRAIN AT THE BOATHOUSE menu row
+
+No migration. The menu's BOATHOUSE SCHEDULE row (`SidebarDrawer.tsx`; `IdentitySidebar.tsx` is the desktop rail) is now TRAIN AT THE BOATHOUSE, with a second line, a gold pin and a light gold rounded background (`subtext` and `highlight` on `Row`). The pin is `goldDeep`, because plain gold is too faint on light gold. The screen it opens still says BOATHOUSE SCHEDULE. **Rule: checks open it by `sidebar-schedule`, never by its words.**
+
+**Checks.** `menu-` in `verify-composer-and-menus.js` (new: `menu-boathouse-`) passes at both sizes in Chromium and WebKit. The full older suite was not run; its one step that tapped the old words now uses the testID and has not been run.
