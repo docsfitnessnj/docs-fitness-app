@@ -75,7 +75,15 @@ export function releasedWeekOf(date: Date, weeks: ScheduledWeek[]): ScheduledWee
 // per-cell loop) that already has `currentWeek` in hand and can't call a
 // hook per cell.
 export function isCowDayFor(day: WeekDay, currentWeek: ScheduledWeek | null): boolean {
-  return !!day.wod && day.wod.key === 'wed' && !!coveringScheduledWeek(day, currentWeek);
+  return !!day.wod && day.wod.key === 'wed' && !!coveringScheduledWeek(day, currentWeek)?.cow;
+}
+
+// A week on the server schedule can have fewer than five workouts. A day it
+// leaves out is a rest day, never one of the built in workouts.
+export function isLeftOutOfWeek(day: WeekDay, currentWeek: ScheduledWeek | null): boolean {
+  const week = coveringScheduledWeek(day, currentWeek);
+  if (!week || !day.wod) return false;
+  return day.wod.key === 'wed' ? !week.cow : !week.wods.some((w) => w.dayOfWeek === day.wod!.key);
 }
 
 // FIX ROUND: the real Monday "this week" should be built from -- the
@@ -137,6 +145,7 @@ export function useWeekdayWod(day: WeekDay): DayWod | undefined {
         numberedList: match.numberedList ?? null,
       };
     }
+    return undefined;
   }
 
   const override = findPublishedFor(workouts, 'wod', day.date);

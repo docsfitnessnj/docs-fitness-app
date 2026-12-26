@@ -10,8 +10,8 @@ type Membership = ReturnType<typeof useMembership>;
 // MembershipContext; this just gives testers one obvious lever instead of
 // cycling every named state. Covers every Dockside status-banner variant
 // (first-time visitor, free tier, 10-Class Pack with its live count, Drop
-// In), both Crew tiers that matter for booking (online, in-person
-// unlimited), and Admin.
+// In) and both Crew tiers that matter for booking (online, in-person
+// unlimited).
 //
 // FIRST VISIT and FREE TIER are both tier === 'online_free' under the
 // hood — they're told apart by hasEverTrialed, which is why `matches` and
@@ -22,7 +22,13 @@ type Step = {
   apply: (m: Membership) => void;
 };
 
+// The first step is off: the account as it really is.
 const STEPS: Step[] = [
+  {
+    label: 'OFF',
+    matches: (m) => !m.previewing,
+    apply: (m) => m.endPreview(),
+  },
   {
     label: 'FIRST VISIT',
     matches: (m) => m.tier === 'online_free' && !m.hasEverTrialed,
@@ -53,12 +59,12 @@ const STEPS: Step[] = [
     matches: (m) => m.tier === 'in_person_unlimited',
     apply: (m) => m.setDevTier('in_person_unlimited'),
   },
-  {
-    label: 'ADMIN PREVIEW',
-    matches: (m) => m.tier === 'admin',
-    apply: (m) => m.setDevTier('admin'),
-  },
 ];
+
+// The name of the plan being previewed.
+export function previewLabel(m: Membership): string {
+  return STEPS.find((step) => step.matches(m))?.label ?? m.tier.replace(/_/g, ' ').toUpperCase();
+}
 
 export function MembershipToggle() {
   const membership = useMembership();
@@ -67,15 +73,14 @@ export function MembershipToggle() {
 
   const cycle = () => STEPS[(safeIndex + 1) % STEPS.length].apply(membership);
 
-  const isAdminPreview = membership.tier === 'admin';
   const isOn = safeIndex > 0;
-  const label = STEPS[safeIndex].label;
-  const labelColor = isAdminPreview ? colors.scoreboardRed : isOn ? colors.goldBright : 'rgba(255,255,255,0.85)';
+  const label = previewLabel(membership);
+  const labelColor = isOn ? colors.goldBright : 'rgba(255,255,255,0.85)';
 
   return (
     <Pressable onPress={cycle} style={styles.wrapper} hitSlop={8} testID="dev-tier-toggle">
       <Text style={styles.caption}>PREVIEW</Text>
-      <View style={[styles.track, isOn && styles.trackOn, isAdminPreview && styles.trackAdmin]}>
+      <View style={[styles.track, isOn && styles.trackOn]}>
         <View style={[styles.thumb, isOn && styles.thumbOn]} />
       </View>
       <Text style={[styles.label, { color: labelColor }]}>{label}</Text>
@@ -106,9 +111,6 @@ const styles = StyleSheet.create({
   },
   trackOn: {
     backgroundColor: colors.goldBright,
-  },
-  trackAdmin: {
-    backgroundColor: colors.scoreboardRed,
   },
   thumb: {
     width: 16,

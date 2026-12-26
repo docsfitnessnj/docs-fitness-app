@@ -57,6 +57,7 @@ import { prefetchMyThread, prefetchThreadSummaries } from './src/lib/docsInboxCa
 import { claimSwitchoverClassPackOnSignIn } from './src/lib/switchoverClassPackClaim';
 import { TourProvider, useTour } from './src/context/TourContext';
 import { AppTopBar } from './src/components/AppTopBar';
+import { PreviewBanner } from './src/components/PreviewBanner';
 import { DebugOverlay } from './src/components/DebugOverlay';
 import { SafeAreaBottomFill } from './src/components/SafeAreaBottomFill';
 import { SearchModal } from './src/components/SearchModal';
@@ -1264,6 +1265,7 @@ function MainApp({
           }
           onBackPress={goBackFromTopBar}
         />
+        <PreviewBanner />
         <TabBarHiddenContext.Provider value={tabBarHidden}>
           <RootNavigator onTabPress={onTabPress} />
         </TabBarHiddenContext.Provider>

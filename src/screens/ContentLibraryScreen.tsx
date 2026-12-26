@@ -593,8 +593,8 @@ export function ContentLibraryScreen({ visible, onClose }: Props) {
         <View style={styles.localBanner} testID="content-local-only-banner">
           <Ionicons name="information-circle-outline" size={16} color={colors.textMuted} />
           <Text style={styles.localBannerText}>
-            Drafts are stored locally on this device until the backend is connected. Members never see anything
-            that isn't PUBLISHED.
+            Drafts here save on this device only. To put workouts in the app, use IMPORT WEEKS on the weekly release
+            schedule.
           </Text>
         </View>
 
