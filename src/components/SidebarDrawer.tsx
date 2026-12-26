@@ -23,7 +23,11 @@ import { MERCH_STORE_URL, LOCATION_MAPS_URL } from '../lib/links';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { openFullSchedule } from '../lib/scheduleModal';
 import { useTrainsInPerson } from '../lib/useSeesClassCard';
-import { colors, fonts, TAGLINE, LOCATION } from '../theme';
+import { colors, fonts, LOCATION } from '../theme';
+
+// The menu's own wording of the tagline, always on two lines.
+const MENU_QUOTE =
+  'Look and feel better than you did 10 years ago\nwith just 2 hours of kettlebell training a week.';
 
 type Props = {
   visible: boolean;
@@ -348,7 +352,7 @@ export function SidebarDrawer({
             </Text>
           </ExternalLinkPressable>
 
-          <Text style={styles.tagline}>{TAGLINE}</Text>
+          <Text style={styles.tagline}>{MENU_QUOTE}</Text>
         </View>
       </View>
   );
