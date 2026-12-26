@@ -95,30 +95,36 @@ export function AppTopBar({
           source of the real inset. See AGENTS.md. */}
       <SafeAreaTopFill backgroundColor={colors.card} />
       <View style={styles.bar}>
-        {showBackButton && onBackPress ? (
-          <AppPressable onPress={onBackPress} hitSlop={8} style={styles.iconButton} testID="docs-cows-back">
-            <Ionicons name="arrow-back" size={24} color={colors.text} />
-          </AppPressable>
-        ) : (
-          <AppPressable onPress={onOpenSidebar} hitSlop={8} style={styles.iconButton} testID="open-sidebar">
-            <Ionicons name="menu-outline" size={24} color={colors.text} />
-          </AppPressable>
-        )}
+        {/* The two sides share the space equally, so the text between them
+            sits in the middle of the screen. */}
+        <View style={styles.side}>
+          {showBackButton && onBackPress ? (
+            <AppPressable onPress={onBackPress} hitSlop={8} style={styles.iconButton} testID="docs-cows-back">
+              <Ionicons name="arrow-back" size={24} color={colors.text} />
+            </AppPressable>
+          ) : (
+            <AppPressable onPress={onOpenSidebar} hitSlop={8} style={styles.iconButton} testID="open-sidebar">
+              <Ionicons name="menu-outline" size={24} color={colors.text} />
+            </AppPressable>
+          )}
+        </View>
 
         <View style={styles.titleWrap}>
-          <AppPressable onPress={handleWordmarkPress} style={styles.titleRow} testID="app-wordmark">
-            <KettlewaveMark height={TOP_BAR_MARK_HEIGHT} />
+          <AppPressable onPress={handleWordmarkPress} testID="app-wordmark">
+            {/* Hangs off the left of the text, taking up no room of its own. */}
+            <View style={styles.mark}>
+              <KettlewaveMark height={TOP_BAR_MARK_HEIGHT} />
+            </View>
             <Text style={styles.title}>DOC'S FITNESS</Text>
           </AppPressable>
-          {/* A sibling of titleRow (not nested inside it) so its own width —
+          {/* A sibling of the wordmark (not nested inside it) so its own width —
               which varies a lot by tab ("COMMUNITY" vs "DOC'S COWS + LEADERBOARD")
-              — can never influence titleRow's width and shift the mark +
-              wordmark lockup itself; titleWrap's alignItems:'center' centers
+              — can never shift the wordmark itself; titleWrap's alignItems:'center' centers
               each of them independently. */}
           {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
         </View>
 
-        <View style={styles.rightGroup}>
+        <View style={[styles.side, styles.rightGroup]}>
           {onOpenGroupChat ? (
             <AppPressable onPress={onOpenGroupChat} hitSlop={8} style={styles.iconButton} testID="open-group-chat">
               <Ionicons name="chatbubbles-outline" size={22} color={colors.text} />
@@ -171,13 +177,17 @@ const styles = StyleSheet.create({
     right: -2,
   },
   titleWrap: {
-    flex: 1,
     alignItems: 'center',
   },
-  titleRow: {
+  side: {
+    flex: 1,
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+  },
+  mark: {
+    position: 'absolute',
+    right: '100%',
+    top: 0,
+    marginRight: 6,
   },
   title: {
     color: colors.text,
@@ -189,17 +199,20 @@ const styles = StyleSheet.create({
     // mark next to it.
     lineHeight: TITLE_FONT_SIZE,
     letterSpacing: 0.8,
+    // The browser adds the spacing after the last letter too.
+    marginRight: -0.8,
   },
   subtitle: {
     color: colors.gold,
     fontFamily: fonts.labelSemiBold,
     fontSize: 11,
     letterSpacing: 1.5,
+    marginRight: -1.5,
     marginTop: 1,
     textAlign: 'center',
   },
   rightGroup: {
-    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'flex-end',
   },
 });
