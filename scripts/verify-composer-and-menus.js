@@ -589,7 +589,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -2335,6 +2335,117 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         await page.context().close();
       }
       return Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, v === true]).concat([['_', seen]]));
+    });
+
+    const lineRects = (locator) => locator.evaluate((n) => {
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      return [...new Set([...range.getClientRects()].map((r) => Math.round(r.top)))].length;
+    });
+
+    check(`fixes-faq-${size}`, 'the About page has WHY DO PEOPLE LOVE DOC\'S? and the two split price questions, in order', async (open) => {
+      const page = await open(createBackend(), null, viewport);
+      const keys = await page.locator('[data-testid^="about-faq-"]').evaluateAll((all) => all.map((n) => n.dataset.testid));
+      const q = async (text) => page.getByText(text, { exact: true });
+      const y = [];
+      for (const text of ["WHAT IS THE DOC'S FITNESS APP?", "WHY DO PEOPLE LOVE DOC'S?", 'HOW MUCH IS ONLINE TRAINING?', 'HOW MUCH ARE IN PERSON CLASSES?', 'HOW LONG ARE THE WORKOUTS?']) y.push((await (await q(text)).boundingBox()).y);
+      const answers = {};
+      for (const [name, text, answer] of [
+        ['why', "WHY DO PEOPLE LOVE DOC'S?", 'The crew. Post your results, see how you stack up against everyone else, and cheer each other on. The older we get, the fewer chances we have to compete. This gives you one, every single week.'],
+        ['online', 'HOW MUCH IS ONLINE TRAINING?', 'Online Monthly is $27 a month and starts with 2 weeks free. Online Annual is $243 a year, which works out to 3 months free.'],
+        ['in-person', 'HOW MUCH ARE IN PERSON CLASSES?', 'Monthly Unlimited (in person) is $120 a month and includes the full app. A 10 Class Pack is $200 and a Drop In is $25. Those two book classes at the Boathouse but do not include the workouts in the app. Downbeach Pilates with Marina is $20 a class for everyone.'],
+      ]) {
+        const row = await q(text);
+        await row.click();
+        await page.waitForTimeout(250);
+        await row.evaluate((n) => n.scrollIntoView({ block: 'center' }));
+        answers[name] = await page.getByText(answer, { exact: true }).isVisible();
+        await shot(page, `fixes-faq-${name}-${size}`);
+      }
+      return { inOrder: y.every((v, i) => !i || v > y[i - 1]), oldGone: !(await page.getByText('HOW MUCH IS THE APP?').count()), ...answers, _: { keys, y } };
+    });
+
+    check(`fixes-screens-${size}`, 'WEDNESDAY · COW, PROFILE from Settings and back, one line per bell, the menu quote on two lines, a centered top bar, and the Memberships jump buttons', async (open) => {
+      const week = scheduledWeek();
+      week.scheduled_cows.kettlebells = 'Dudes: 24kg Rx / 20kg Scaled / 16kg Modified. Females: 16kg Rx / 14kg Scaled / 12kg Modified';
+      const page = await open(Object.assign(createBackend(), { scheduled_weeks: [week], posts: [makePost('p1', 0)] }, ONLINE), MEMBER, viewport, startClock(TEST_MONDAY));
+      const offCenter = {};
+      const topBar = async (tab) => {
+        offCenter[tab] = await page.getByTestId('app-wordmark').evaluate((n) => [n, n.nextElementSibling].map((el) => {
+          const text = [...el.querySelectorAll('*'), el].filter((d) => !d.children.length && d.textContent.trim().length > 3)[0];
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const r = range.getBoundingClientRect();
+          return Math.round((r.left + (r.width - parseFloat(getComputedStyle(text).letterSpacing)) / 2 - innerWidth / 2) * 100) / 100;
+        }));
+      };
+      await topBar('community');
+      await shot(page, `fixes-topbar-community-${size}`);
+      await page.getByRole('tab', { name: 'YOUR WORKOUTS' }).click();
+      await page.waitForTimeout(500);
+      await topBar('workouts');
+      const wed = page.getByTestId('this-week-row-wed');
+      const label = wed.getByText('WEDNESDAY · COW', { exact: true });
+      const wednesday = (await label.isVisible()) && (await label.evaluate((n) => getComputedStyle(n).color)) === 'rgb(229, 184, 11)';
+      await shot(page, `fixes-week-${size}`);
+      await page.getByRole('tab', { name: 'THE DECK' }).click();
+      await page.waitForTimeout(500);
+      await topBar('deck');
+      await page.getByRole('tab', { name: "DOC'S COWS" }).click();
+      await page.waitForTimeout(700);
+      await topBar('cows');
+      const lines = page.getByTestId('cow-prescribed-line').filter({ visible: true });
+      await lines.first().evaluate((n) => n.scrollIntoView({ block: 'center' }));
+      await page.waitForTimeout(300);
+      const bells = [];
+      for (let i = 0; i < (await lines.count()); i++) bells.push({ rows: await lineRects(lines.nth(i)), ...(await lines.nth(i).evaluate((n) => ({ text: n.textContent, size: getComputedStyle(n).fontSize, fits: n.scrollWidth <= n.clientWidth }))) });
+      await shot(page, `fixes-cow-${size}`);
+
+      await page.getByTestId('open-sidebar').click();
+      await page.waitForTimeout(400);
+      const quote = page.getByText('Look and feel better than you did 10 years ago');
+      const menuQuote = quote.filter({ visible: true }).last();
+      await menuQuote.scrollIntoViewIfNeeded();
+      const quoteText = await menuQuote.evaluate((n) => n.textContent);
+      const quoteRows = await lineRects(menuQuote);
+      await shot(page, `fixes-menu-${size}`);
+
+      await page.getByTestId('sidebar-settings').click();
+      await page.getByTestId('settings-profile').waitFor();
+      await page.waitForTimeout(400);
+      await shot(page, `fixes-settings-${size}`);
+      await page.getByTestId('settings-profile').click();
+      await page.waitForTimeout(500);
+      const onTop = (id) => page.getByTestId(id).evaluate((n) => { const r = n.getBoundingClientRect(); return n.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
+      const profileOpened = (await onTop('close-profile')) && page.url().endsWith('/menu/profile');
+      await shot(page, `fixes-settings-profile-${size}`);
+      await page.getByTestId('close-profile').click();
+      await page.waitForTimeout(400);
+      const backToSettings = (await onTop('settings-profile')) && page.url().endsWith('/menu/settings');
+      await page.getByTestId('close-settings').click();
+
+      await page.getByTestId('sidebar-memberships').click();
+      await page.getByTestId('jump-train-in-person').waitFor();
+      await page.waitForTimeout(400);
+      await shot(page, `fixes-memberships-top-${size}`);
+      const top = (id) => page.getByTestId(id).evaluate((n) => { let p = n.parentElement; while (!/auto|scroll/.test(getComputedStyle(p).overflowY)) p = p.parentElement; return Math.round(n.getBoundingClientRect().top - p.getBoundingClientRect().top); });
+      await page.getByTestId('jump-train-in-person').click();
+      await page.waitForTimeout(1500);
+      const inPerson = await top('in-person-section');
+      await shot(page, `fixes-memberships-in-person-${size}`);
+      await page.getByTestId('jump-train-in-person').evaluate((n) => { let p = n.parentElement; while (!/auto|scroll/.test(getComputedStyle(p).overflowY)) p = p.parentElement; p.scrollTop = 0; });
+      await page.waitForTimeout(300);
+      await page.getByTestId('jump-train-online').click();
+      await page.waitForTimeout(1200);
+      const online = await top('online-section');
+      return {
+        wednesday, profileOpened, backToSettings,
+        bellsOneLine: bells.length === 2 && bells.every((b) => b.rows === 1 && b.fits),
+        menuQuote: quoteRows === 2 && quoteText === 'Look and feel better than you did 10 years ago\nwith just 2 hours of kettlebell training a week.',
+        topBarCentered: Object.values(offCenter).flat().every((v) => Math.abs(v) <= 0.6),
+        jumped: Math.abs(inPerson) <= 1 && Math.abs(online) <= 1,
+        _: { offCenter, bells, quoteText, quoteRows, inPerson, online },
+      };
     });
 
     check(`menu-boathouse-${size}`, 'TRAIN AT THE BOATHOUSE has its second line and a rounded gold background with nothing cut off, no other row changed, and a tap opens the Boathouse Schedule', async (open) => {

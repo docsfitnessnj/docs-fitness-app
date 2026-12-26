@@ -4689,3 +4689,17 @@ No migration. The menu's BOATHOUSE SCHEDULE row (`SidebarDrawer.tsx`; `IdentityS
 No migration. The Round 150 gold row is now only for online members. `useTrainsInPerson` in `useSeesClassCard.ts` decides: Monthly Unlimited, an active 10 Class Pack, any class ever booked (a cancelled one counts), or a booking only account get a plain CLASS SCHEDULE row, with or without an online plan. It is not the same as `useSeesClassCard`: a member who said "in person" at sign up but only pays for the online plan still gets the gold row. Doc's own account has a full plan and no bookings, so it does too.
 
 **Checks.** `menu-schedule-` in `verify-composer-and-menus.js` covers 13 kinds of member, and passes with `menu-boathouse-` at both sizes in WebKit. The full older suite was not run.
+
+## Round 152: CHECKPOINT 8 UX ROUND 15, small text and style fixes
+
+No migration.
+
+- **About FAQ.** The price question is now two, online and in person, and WHY DO PEOPLE LOVE DOC'S? is second.
+- **Wednesday** reads WEDNESDAY · COW in THIS WEEK OF WORKOUTS. On Wednesday itself the row still says TODAY'S WORKOUT, like every other day.
+- **Settings** has a PROFILE row. Profile is drawn after Settings in `App.tsx` and comes before it in `screenUrlSync.ts`, because it opens on top of it.
+- **COW bells.** `PrescribedLine` keeps each line on one row and shrinks only if it must. Text with no Dudes and Girls (or Gals, Females) labels is shown as before. My Completed Workouts still has the older look.
+- **Menu quote** is `MENU_QUOTE` in `SidebarDrawer.tsx`; the desktop rail and About keep `TAGLINE`.
+- **Top bar.** Both sides share the width equally, and the logo hangs off the text, so the text is centered on the screen. **Keep the logo out of the text's own row.**
+- **Memberships** has TRAIN ONLINE and TRAIN IN PERSON at the top, which only scroll.
+
+**Checks.** `fixes-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The full older suite was not run, and its `about-v2/faq-pricing/how-much` check looks for the old question.

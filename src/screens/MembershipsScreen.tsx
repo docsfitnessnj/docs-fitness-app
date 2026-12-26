@@ -89,7 +89,7 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false, on
   const inPersonRef = useRef<View>(null);
   // Measured on the tap, since what sits above a section can still change.
   const jumpTo = (section: View | null) => {
-    const content = scrollRef.current?.getInnerViewRef() as unknown as View | null;
+    const content = (scrollRef.current as any)?.getInnerViewRef() as View | null;
     if (!section || !content) return;
     section.measureLayout(content, (_x, y) => scrollRef.current?.scrollTo({ y, animated: true }));
   };
