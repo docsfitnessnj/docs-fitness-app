@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { ModalHeader } from '../components/ModalHeader';
 import { useAuth } from '../context/AuthContext';
 import { MembershipTier, planLabel, useMembership } from '../context/MembershipContext';
@@ -18,6 +19,7 @@ type Props = {
   visible: boolean;
   onClose: () => void;
   onOpenMemberships: () => void;
+  onOpenProfile: () => void;
   // CHECKPOINT 3, item 8d: the "add to home screen to turn on
   // notifications" line's own button — opens the SAME full screen guide
   // the hamburger menu's own row and the one-time auto-prompts (item 8a/
@@ -66,7 +68,7 @@ function Toggle({ on }: { on: boolean }) {
   );
 }
 
-export function SettingsScreen({ visible, onClose, onOpenMemberships, onOpenAddToHomeScreen }: Props) {
+export function SettingsScreen({ visible, onClose, onOpenMemberships, onOpenProfile, onOpenAddToHomeScreen }: Props) {
   const membership = useMembership();
   const { user, signOut: authSignOut } = useAuth();
   const {
@@ -249,6 +251,15 @@ export function SettingsScreen({ visible, onClose, onOpenMemberships, onOpenAddT
       <ModalHeader title="SETTINGS & NOTIFICATIONS" onBack={onClose} backTestID="close-settings" />
 
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+        <View style={[styles.rowGroup, styles.profileGroup]}>
+          <Pressable style={[styles.row, styles.rowLast]} onPress={onOpenProfile} testID="settings-profile">
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowLabel}>PROFILE</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          </Pressable>
+        </View>
+
         <Text style={styles.sectionHeading}>MEMBERSHIP</Text>
         {/* CHECKPOINT 8 TUNE UP 4, item 3 -- a real admin account's own
             dev preview tier (membership.tier) is a device local, simulated
@@ -626,6 +637,9 @@ const styles = StyleSheet.create({
     borderColor: colors.hairline,
     borderRadius: 14,
     overflow: 'hidden',
+  },
+  profileGroup: {
+    marginBottom: 28,
   },
   row: {
     flexDirection: 'row',
