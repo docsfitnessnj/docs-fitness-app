@@ -28,7 +28,7 @@ import {
   pastWorkoutDay,
   useDocsWodsOpenDay,
 } from '../lib/weekDayDetail';
-import { isCowDayFor, releasedWeekMonday } from '../lib/weekendContent';
+import { isCowDayFor, isLeftOutOfWeek, releasedWeekMonday } from '../lib/weekendContent';
 import { colors, fonts } from '../theme';
 
 export default function DocsWodsScreen() {
@@ -175,7 +175,7 @@ export default function DocsWodsScreen() {
         </Pressable>
       )}
       <DateStrip
-        week={week}
+        week={week.map((d) => (isLeftOutOfWeek(d, scheduledCurrentWeek) ? { ...d, wod: undefined } : d))}
         selectedIndex={open?.week ? -1 : selectedIndex}
         onSelect={handleSelectDay}
         isUnlocked={isUnlocked}

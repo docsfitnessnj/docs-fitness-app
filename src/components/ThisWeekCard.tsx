@@ -207,7 +207,7 @@ export function ThisWeekCard({ highlightedKey, onOpenDay }: Props) {
       key: 'wed',
       dayLabel: `${WEEKDAY_FULL_LABELS[2]} · COW`,
       isToday: wednesdayDay.isToday,
-      name: currentChallenge.sourceId ? currentChallenge.title : undefined,
+      name: currentChallenge.sourceId && (!scheduledCurrentWeek || scheduledCurrentWeek.cow) ? currentChallenge.title : undefined,
       completed: cowCompleted,
       locked: !cowsAccess,
       gold: true,
