@@ -24174,7 +24174,7 @@ async function run() {
     }
     await page.getByTestId('open-sidebar').click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(500);
-    await page.getByText('BOATHOUSE SCHEDULE', { exact: false }).first().click({ timeout: 5000 }).catch(() => {});
+    await page.getByTestId('sidebar-schedule').click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
 
     // --- Wednesday: both classes, with the exact final description copy. ---

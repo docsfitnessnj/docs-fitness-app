@@ -589,7 +589,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -2280,6 +2280,36 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         member: member === 'memberships,profile,workouts,invite,trophy-case,movement-vault,schedule,merch,message,settings',
         doc: doc.startsWith('memberships,profile,workouts,docs-inbox,invite,trophy-case,movement-vault,schedule,merch,admin-roster,member-manager,') && doc.endsWith(',announcements,settings'),
         oldAddressShowsNothing: !(await page.getByTestId('close-close-friends').count()), _: { member, doc },
+      };
+    });
+
+    check(`menu-boathouse-${size}`, 'TRAIN AT THE BOATHOUSE has its second line and a rounded gold background with nothing cut off, no other row changed, and a tap opens the Boathouse Schedule', async (open) => {
+      const page = await open(Object.assign(createBackend(), { classes: classSessions(TEST_MONDAY) }), MEMBER, viewport, startClock(TEST_MONDAY));
+      await page.getByTestId('open-sidebar').click();
+      const row = page.getByTestId('sidebar-schedule');
+      await row.waitFor();
+      await page.waitForTimeout(400);
+      const look = (id) => page.getByTestId(id).evaluate((n) => {
+        const c = getComputedStyle(n);
+        const texts = [...n.querySelectorAll('div')].filter((d) => !d.children.length && d.textContent.length > 1);
+        return { bg: c.backgroundColor, round: parseFloat(c.borderTopLeftRadius), left: texts[0].getBoundingClientRect().left, fits: texts.every((t) => t.scrollWidth <= t.clientWidth + 1), lines: texts.map((t) => t.textContent), heights: texts.map((t) => t.clientHeight), h: n.offsetHeight };
+      });
+      const gold = await look('sidebar-schedule');
+      const plain = await look('sidebar-merch');
+      await row.scrollIntoViewIfNeeded();
+      await shot(page, `menu-boathouse-${size}`);
+      await row.click();
+      await page.getByTestId('close-full-schedule').waitFor();
+      await page.waitForTimeout(900);
+      const opened = (await page.locator('body').innerText()).includes('BOATHOUSE SCHEDULE');
+      await shot(page, `menu-boathouse-opened-${size}`);
+      await page.getByTestId('close-full-schedule').click();
+      await page.waitForTimeout(400);
+      return {
+        words: gold.lines.join('|') === "TRAIN AT THE BOATHOUSE|In Ventnor? See this week's classes",
+        gold: gold.bg === 'rgb(249, 233, 168)' && gold.round >= 8 && plain.bg === 'rgba(0, 0, 0, 0)',
+        oneLineEach: gold.fits && gold.heights.every((h) => h < 26), linedUp: Math.abs(gold.left - plain.left) < 1,
+        opened, backToMenu: await row.isVisible(), _: { gold, plain },
       };
     });
 

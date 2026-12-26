@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 // Mirrors lib/alert.ts's module-level-ref pattern so any screen (Community's
-// "SEE FULL SCHEDULE" link, the hamburger's "BOATHOUSE SCHEDULE" row) can open
+// "SEE FULL SCHEDULE" link, the hamburger's "TRAIN AT THE BOATHOUSE" row) can open
 // the Full Schedule screen without prop-drilling through React Navigation.
 let setOpenRef: ((open: boolean) => void) | null = null;
 
