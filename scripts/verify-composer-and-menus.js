@@ -159,6 +159,10 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
     // Deleting and adding to a week's workouts, the way an import saves them.
     if (/^scheduled_(weeks|wods|cows)$/.test(table) && method !== 'GET') {
       const rows = [].concat(body);
+      if (method === 'PATCH') {
+        for (const w of db.scheduled_weeks) for (const row of [...w.scheduled_wods, w.scheduled_cows]) if (row && row.id === eq(url, 'id')) Object.assign(row, body);
+        return json(route, []);
+      }
       if (table === 'scheduled_weeks') {
         const week = { id: `new-${rows[0].week_start_date}`, released_at: null, scheduled_wods: [], scheduled_cows: null, ...rows[0] };
         const sunday = new Date(`${week.week_start_date}T00:00:00`);
@@ -607,7 +611,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -3472,6 +3476,70 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         memberFull: ['Iron Monday', 'Swing City', 'The Long Haul', 'Press Day', 'Friday Grind'].every((t) => twoCard.includes(t)),
         ladderExact: workout.includes(LADDER),
         _: { note, friday, full, oneCard, oneRests, twoCard, workout },
+      };
+    });
+    if (size !== '1440x900') check(`release-weeks-${size}`, 'A scheduled week lists its workouts in calendar order and shows which videos are in', async (open) => {
+      const URL_ = 'https://youtu.be/uYRgU5aM4MU';
+      const shuffled = (n, videos) => {
+        const week = scheduledWeek(n);
+        const [mon, tue, thu, fri] = week.scheduled_wods;
+        week.scheduled_wods = [fri, mon, thu, tue];
+        for (const w of week.scheduled_wods) if (videos.includes(w.day_of_week)) w.video_url = URL_;
+        if (videos.includes('cow')) week.scheduled_cows.video_url = URL_;
+        return week;
+      };
+      const short = shuffled(2, []);
+      short.scheduled_wods = short.scheduled_wods.filter((w) => ['fri', 'tue'].includes(w.day_of_week));
+      short.scheduled_cows = null;
+      short.released_at = null;
+      const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [shuffled(-1, ['mon', 'tue', 'cow', 'thu', 'fri']), shuffled(0, ['tue']), shuffled(1, ['mon', 'cow']), short] });
+      const page = await open(db, DOC, viewport, startClock(TEST_MONDAY));
+      await openLibrary(page);
+      await page.getByTestId('content-tab-weekly-releases').click();
+      await page.getByTestId('scheduled-week-toggle-w0').waitFor();
+      const line = (id) => page.getByTestId(`scheduled-week-videos-${id}`);
+      const lines = await Promise.all(['w-1', 'w0', 'w1', 'w2'].map((id) => line(id).innerText()));
+      const greens = await Promise.all(['w-1', 'w0'].map((id) => line(id).evaluate((n) => getComputedStyle(n).color)));
+      const top = (id) => page.getByTestId(`scheduled-week-${id}`).evaluate((n) => n.scrollIntoView({ block: 'start' }));
+      await page.getByTestId('scheduled-weeks-open-import').evaluate((n) => n.scrollIntoView({ block: 'start' }));
+      await page.waitForTimeout(300);
+      await shot(page, `release-weeks-collapsed-${size}`);
+      const rowsOf = (id) => page.getByTestId(`scheduled-week-${id}`).locator('[data-testid^="scheduled-wod-row-"], [data-testid="scheduled-cow-row"], [data-testid^="scheduled-add-day-"]').evaluateAll((all) => all.map((n) => {
+        const mark = n.querySelector('[data-testid^="scheduled-video-"]');
+        const label = n.firstElementChild;
+        const oneLine = label.getBoundingClientRect().height < 20;
+        const beside = !mark || mark.getBoundingClientRect().right <= n.lastElementChild.getBoundingClientRect().left;
+        return `${n.children[/ADD/.test(n.textContent) ? 1 : 0].textContent}${mark ? `:${mark.dataset.testid.split('-').pop()}` : ''}${oneLine && beside ? '' : ' BAD'}`;
+      }));
+      await page.getByTestId('scheduled-week-toggle-w0').click();
+      await top('w0');
+      await page.waitForTimeout(300);
+      await shot(page, `release-weeks-open-${size}`);
+      const full = await rowsOf('w0');
+      // Saving a video link fills that row's check and moves the count.
+      await page.getByTestId('scheduled-wod-row-mon0').click();
+      await page.getByTestId('scheduled-wod-editor-mon0').locator('input').nth(3).fill(URL_);
+      await page.getByTestId('scheduled-wod-save').click();
+      await page.getByTestId('scheduled-video-mon-yes').waitFor();
+      const after = await line('w0').innerText();
+      await page.getByTestId('scheduled-week-toggle-w0').click();
+      await page.getByTestId('scheduled-week-toggle-w2').click();
+      const partial = await rowsOf('w2');
+      // A first COW takes its place on Wednesday with its editor still open.
+      await page.getByTestId('scheduled-cow-row').click();
+      await page.getByTestId('scheduled-cow-name').fill('New COW');
+      await page.getByTestId('scheduled-cow-save').click();
+      await page.getByTestId('scheduled-video-cow-no').waitFor();
+      const withCow = await rowsOf('w2');
+      const stillOpen = await page.getByTestId('scheduled-cow-name').inputValue() === 'New COW';
+      return {
+        lines: lines.join() === 'ALL VIDEOS IN,VIDEOS 1 OF 5,VIDEOS 2 OF 5,VIDEOS 0 OF 2',
+        green: greens[0] === 'rgb(7, 102, 82)' && greens[1] !== greens[0],
+        order: full.join() === 'MONDAY:no,TUESDAY:yes,WEDNESDAY · COW:no,THURSDAY:no,FRIDAY:no',
+        counted: after === 'VIDEOS 2 OF 5',
+        partial: partial.join() === 'TUESDAY:no,FRIDAY:no,ADD MONDAY WORKOUT,ADD THURSDAY WORKOUT,WEDNESDAY · COW',
+        withCow: withCow.join() === 'TUESDAY:no,WEDNESDAY · COW:no,FRIDAY:no,ADD MONDAY WORKOUT,ADD THURSDAY WORKOUT' && stillOpen,
+        _: { lines, greens, full, after, partial, withCow },
       };
     });
     check(`admin-locks-${size}`, 'Doc sees no tab locks, unless a plan preview is on, and locks match what opens', async (open) => {
