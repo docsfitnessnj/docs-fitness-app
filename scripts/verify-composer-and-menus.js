@@ -3639,7 +3639,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const none = await type('zzz');
       const noneText = await page.getByTestId('content-search-none').innerText();
       await page.getByTestId('content-archive-toggle').click();
-      await page.waitForTimeout(700);
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid^="content-archived-"]').length >= 126, null, { timeout: 5000 }).catch(() => {});
       const archive = await page.locator('[data-testid^="content-archived-"]').count();
       await page.getByTestId('content-archive-toggle').click();
       await search.scrollIntoViewIfNeeded();

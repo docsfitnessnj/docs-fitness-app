@@ -4760,3 +4760,13 @@ No migration.
 **Cover.** YouTube's vertical picture (`oardefault`), or the regular one cropped to fill where there is none.
 
 **Checks.** `vertical-` in `verify-composer-and-menus.js`, at both sizes in WebKit, with YouTube stubbed. The full older suite was not run.
+
+## Round 158: CHECKPOINT 8 UX ROUND 23, Content Library search
+
+No migration.
+
+**One search bar**, under the tabs on DOC'S WODS and DOC'S COWS (`SearchableSchedule` in `ContentLibraryScreen.tsx`). What was typed stays when switching between those two, and is gone after WEEKEND or WEEKLY RELEASES. The ARCHIVE keeps its own search. Typing redraws only the list, so keep the search text out of `ContentLibraryScreen` itself.
+
+**Matching** is the start of any word in the name (`wordStartsWithQuery` in `searchMatch.ts`). `wordStartMatch.ts` was removed in Round 136, and members' search still matches titles from the first letter only.
+
+**Checks.** `library-` in `verify-composer-and-menus.js` (new: `library-search-`) passes at both sizes in WebKit. `library-archive-` waits a fixed time for its rows, so it can fail while other checks run beside it. The full older suite was not run.
