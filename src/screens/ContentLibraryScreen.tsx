@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from '../components/AppPressable';
 import { ModalHeader } from '../components/ModalHeader';
@@ -22,6 +22,8 @@ import { defaultQuoteIndexForSunday, SUNDAY_QUOTES } from '../data/sundayQuotes'
 import { showAlert } from '../lib/alert';
 import { getChallengeCycle } from '../lib/challengeSchedule';
 import { formatHistoryDate } from '../lib/historyDateFormat';
+import { preventBlurOnPress } from '../lib/preventBlurOnPress';
+import { wordStartsWithQuery } from '../lib/searchMatch';
 import { ArchivedWorkoutScreen, ArchiveSection } from './ArchivedWorkouts';
 import { ContentWorkoutForm } from './ContentWorkoutForm';
 import { ScheduledWeekImportScreen } from './ScheduledWeekImportScreen';
@@ -95,7 +97,7 @@ function formatReleaseAt(ms: number): string {
 
 // Every WOD, or every COW, on the server release schedule, newest first. A row
 // opens the very editor WEEKLY RELEASES uses, so there is only one copy.
-function ScheduledList({ kind }: { kind: 'wod' | 'cow' }) {
+function ScheduledList({ kind, query }: { kind: 'wod' | 'cow'; query: string }) {
   const { weeks, loading, error } = useScheduledContent();
   const [editing, setEditing] = useState<string | null>(null);
 
@@ -110,6 +112,10 @@ function ScheduledList({ kind }: { kind: 'wod' | 'cow' }) {
           );
     return all.sort((a, b) => b.date - a.date);
   }, [weeks, kind]);
+  const shown = useMemo(
+    () => (query.trim() ? rows.filter(({ wod, cow }) => wordStartsWithQuery((wod ?? cow)!.name, query)) : rows),
+    [rows, query]
+  );
 
   if (rows.length === 0) {
     return (
@@ -121,9 +127,17 @@ function ScheduledList({ kind }: { kind: 'wod' | 'cow' }) {
     );
   }
 
+  if (shown.length === 0) {
+    return (
+      <Text style={styles.emptyText} testID="content-search-none">
+        No workouts match.
+      </Text>
+    );
+  }
+
   return (
     <View testID={`content-scheduled-${kind}s`}>
-      {rows.map(({ date, week, wod, cow }) => {
+      {shown.map(({ date, week, wod, cow }) => {
         const workout = (wod ?? cow)!;
         const format = wod ? wod.format : SCORING_TYPE_LABELS[cow!.scoringType];
         return (
@@ -147,6 +161,43 @@ function ScheduledList({ kind }: { kind: 'wod' | 'cow' }) {
         );
       })}
     </View>
+  );
+}
+
+// One search for both lists. It stays as typed when switching between them,
+// and typing here redraws only the list, never the ARCHIVE below.
+function SearchableSchedule({ kind }: { kind: 'wod' | 'cow' }) {
+  const [query, setQuery] = useState('');
+  return (
+    <>
+      <View style={styles.searchBar}>
+        <Ionicons name="search" size={16} color={colors.textMuted} />
+        <TextInput
+          style={styles.searchInput}
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search workouts"
+          placeholderTextColor={colors.textMuted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          aria-label="Search workouts"
+          testID="content-search"
+        />
+        {!!query && (
+          <AppPressable
+            {...preventBlurOnPress}
+            style={styles.searchClear}
+            onPress={() => setQuery('')}
+            accessibilityRole="button"
+            accessibilityLabel="Clear search"
+            testID="content-search-clear"
+          >
+            <Ionicons name="close" size={20} color={colors.textMuted} />
+          </AppPressable>
+        )}
+      </View>
+      <ScheduledList key={kind} kind={kind} query={query} />
+    </>
   );
 }
 
@@ -367,7 +418,7 @@ export function ContentLibraryScreen({ visible, onClose }: Props) {
 
         {(activeTab === 'wod' || activeTab === 'cow') && (
           <>
-            <ScheduledList key={activeTab} kind={activeTab} />
+            <SearchableSchedule kind={activeTab} />
             <ArchiveSection onOpen={setArchived} />
           </>
         )}
@@ -462,6 +513,33 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontFamily: fonts.body,
     fontSize: 13,
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 46,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    borderRadius: 10,
+    paddingLeft: 14,
+    marginBottom: 16,
+  },
+  // 16 or larger, or iPhone zooms in.
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    height: 44,
+    paddingHorizontal: 10,
+    color: colors.text,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 16,
+  },
+  searchClear: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   inventoryRow: {
     flexDirection: 'row',

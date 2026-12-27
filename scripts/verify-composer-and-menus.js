@@ -3614,6 +3614,54 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         _: { wods, cows, there, after: after.slice(0, 4), stored },
       };
     });
+    if (size !== '1440x900') check(`library-search-${size}`, 'one search filters DOC\'S WODS and DOC\'S COWS by the start of any word, newest first, says when nothing matches, and X clears it', async (open) => {
+      const weeks = [scheduledWeek(-1), scheduledWeek(0), scheduledWeek(1)];
+      weeks[1].scheduled_wods[0].name = 'The Grinder';
+      weeks[0].scheduled_cows.name = 'Uphill Grind';
+      const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: weeks });
+      const page = await open(db, DOC, viewport, startClock(TEST_MONDAY));
+      await openLibrary(page);
+      const search = page.getByTestId('content-search');
+      const names = () => page.locator('[data-testid^="content-scheduled-row-"]').evaluateAll((all) => all.map((n) => n.innerText.trim().split(/\s*\n\s*/)[1]));
+      const type = async (text) => { await search.fill(text); await page.waitForTimeout(200); return names(); };
+      const tab = async (key) => { await page.getByTestId(`content-tab-${key}`).click(); await page.waitForTimeout(200); return names(); };
+      const box = await search.evaluate((n) => ({ hint: n.placeholder, size: parseFloat(getComputedStyle(n).fontSize) }));
+      const all = await names();
+      const noX = (await page.getByTestId('content-search-clear').count()) === 0;
+      await shot(page, `library-search-empty-${size}`);
+      const wod = await type('gri');
+      await shot(page, `library-search-wod-${size}`);
+      const cow = await tab('cow');
+      await shot(page, `library-search-cow-${size}`);
+      const middle = await type('rind');
+      await tab('wod');
+      const several = await type('SWING lad');
+      const none = await type('zzz');
+      const noneText = await page.getByTestId('content-search-none').innerText();
+      await page.getByTestId('content-archive-toggle').click();
+      await page.waitForTimeout(700);
+      const archive = await page.locator('[data-testid^="content-archived-"]').count();
+      await page.getByTestId('content-archive-toggle').click();
+      await search.scrollIntoViewIfNeeded();
+      await shot(page, `library-search-none-${size}`);
+      await search.focus();
+      await page.getByTestId('content-search-clear').click();
+      await page.waitForTimeout(200);
+      const cleared = await names();
+      const focused = await search.evaluate((n) => document.activeElement === n);
+      await tab('weekend');
+      return {
+        box: box.hint === 'Search workouts' && box.size >= 16 && noX,
+        wod: wod.join() === 'The Grinder',
+        cow: cow.join() === 'Uphill Grind',
+        wordStartsOnly: middle.length === 0 && none.length === 0,
+        newestFirst: several.join() === 'Swing Ladder,Swing Ladder,Swing Ladder' && all.length === 12,
+        noneText: noneText === 'No workouts match.',
+        archiveAlone: archive === 126,
+        cleared: cleared.join() === all.join() && (await search.count()) === 0 && focused,
+        _: { box, wod, cow, middle, several, noneText, archive, cleared, focused },
+      };
+    });
     if (size !== '1440x900') check(`library-archive-${size}`, 'the ARCHIVE is closed until tapped, is searched by name, opens workouts read only, and BACK returns to the same place', async (open) => {
       const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek(0)] });
       const page = await open(db, DOC, viewport, startClock(TEST_MONDAY));
