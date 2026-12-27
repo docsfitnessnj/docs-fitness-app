@@ -4726,3 +4726,13 @@ No migration.
 **Admin tab locks.** Doc's account used to take its plan from a tier saved in the browser, and signing up a test account there leaves one (`enterFreeTier`). Now his account is `admin` unless `previewing` is on, which only the menu's PREVIEW control turns on. `PreviewBanner` shows on every tab while it is. A tier seeded in `docsfitness.simulatedMembership.v1` needs `previewing: true` to count for an admin.
 
 **Checks.** `import-weeks-` and `admin-locks-` in `verify-composer-and-menus.js`, in WebKit at 375x667, 430x932 and 1440x900. The full older suite was not run. Its checks for the old import screen (SKIP and REPLACE) and for the admin's old default preview will need updating.
+
+## Round 155: CHECKPOINT 8 UX ROUND 20, weekly releases in day order, video checks
+
+No migration. All in `ScheduledWeeksScreen.tsx`.
+
+**Order.** An opened week lists its workouts Monday to Friday, with the COW as WEDNESDAY · COW (`ROW_ORDER`). Missing days are skipped; the ADD rows, and a COW that is not set yet, come after the workouts. **Keep every row in the one keyed list**, so an open editor survives its row moving.
+
+**Videos.** Each workout has a check circle by its pencil, filled when a video link is saved. The week's header counts them, out of the workouts that week has, not always five.
+
+**Checks.** `release-weeks-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The full older suite was not run.
