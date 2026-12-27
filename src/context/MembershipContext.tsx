@@ -142,6 +142,10 @@ type MembershipContextValue = {
   // MANAGE / CANCEL buttons), since a real admin has no real Stripe
   // subscription behind whatever tier she happens to be previewing.
   realAdmin: boolean;
+  // True only while Doc's own account is looking at the app as another plan,
+  // switched on by hand from the menu. The banner and END PREVIEW follow it.
+  previewing: boolean;
+  endPreview: () => void;
   // Full access to Doc's WODs, COWS, The Deck, and Community.
   fullContentAccess: boolean;
   wodAccessLevel: WodAccessLevel;
@@ -233,6 +237,10 @@ const SIMULATED_STORAGE_KEY = 'docsfitness.simulatedMembership.v1';
 // still persisted per *device*, not per account, since it only ever
 // matters for Doc's own dev-preview now.
 type SimulatedMembershipState = {
+  // Set only by the PREVIEW control. `tier` alone is not enough: signing up a
+  // test account in the same browser also leaves a tier here (enterFreeTier),
+  // which used to put lock badges on Doc's own tabs.
+  previewing?: boolean;
   tier: MembershipTier;
   trialEndsAtMs: number | null;
   trialWarningDismissed: boolean;
@@ -370,6 +378,7 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
   );
   const {
     tier: simulatedTier,
+    previewing: simulatedPreviewing,
     trialEndsAtMs,
     trialWarningDismissed,
     tenPackClassesRemaining,
@@ -393,12 +402,13 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
     // in-person Monthly Unlimited, both real Stripe subscriptions) and
     // ClassPackContext (10 Class Pack's real credits).
     const isAdminPreview = realAdmin;
+    const previewing = realAdmin && !!simulatedPreviewing;
 
     let tier: MembershipTier;
     let hasEverTrialed: boolean;
     if (isAdminPreview) {
-      tier = simulatedTier;
-      hasEverTrialed = simulatedHasEverTrialed;
+      tier = previewing ? simulatedTier : 'admin';
+      hasEverTrialed = previewing ? simulatedHasEverTrialed : true;
     } else if (subscription.loading || classPack.loading) {
       // Safe default while the real reads are in flight — the safe
       // direction to be wrong in for a moment is "no access yet," not the
@@ -531,6 +541,8 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
 
       isAdmin: tier === 'admin',
       realAdmin,
+      previewing,
+      endPreview: () => setSimulated((prev) => ({ ...prev, previewing: false })),
       fullContentAccess,
       wodAccessLevel,
       cowsAccess: fullContentAccess,
@@ -542,7 +554,7 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
       // single tier is selected, so "has an active pack" there just means
       // "currently previewing the ten_pack tier." Every real account reads
       // this straight from ClassPackContext, regardless of `tier`.
-      hasActivePack: isAdminPreview ? simulatedTier === 'ten_pack' : classPack.active,
+      hasActivePack: isAdminPreview ? tier === 'ten_pack' : classPack.active,
       tenPackClassesRemaining: isAdminPreview ? tenPackClassesRemaining : classPack.creditsRemaining,
       tenPackExpiresAt: isAdminPreview ? null : classPack.expiresAt,
       firstClassUsed,
@@ -559,6 +571,7 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
       setDevTier: (nextTier: MembershipTier) => {
         setSimulated((prev) => ({
           ...prev,
+          previewing: true,
           tier: nextTier,
           trialEndsAtMs: nextTier === 'trial' && !prev.trialEndsAtMs
             ? (() => {
@@ -584,7 +597,7 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
         }));
       },
       previewFirstTimeVisitor: () => {
-        setSimulated((prev) => ({ ...prev, tier: 'online_free', hasEverTrialed: false }));
+        setSimulated((prev) => ({ ...prev, previewing: true, tier: 'online_free', hasEverTrialed: false }));
       },
       dismissTrialWarning: () => setSimulated((prev) => ({ ...prev, trialWarningDismissed: true })),
       useTenPackClass: () => {
@@ -622,6 +635,7 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
     realAdminRefetching,
     realAdminError,
     simulatedTier,
+    simulatedPreviewing,
     subscription.loading,
     subscription.refetching,
     subscription.error,

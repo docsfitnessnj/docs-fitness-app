@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { AppPressable } from '../components/AppPressable';
 import { ModalHeader } from '../components/ModalHeader';
+import { SCORING_TYPE_LABELS } from '../context/ContentLibraryContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
-import { buildImportPreview, ParsedWeekPreview } from '../lib/scheduledWeekParser';
+import { buildImportPreview, ImportPreview, ParsedWeekPreview } from '../lib/scheduledWeekParser';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -11,7 +13,34 @@ type Props = {
   onImported: () => void;
 };
 
-const DAY_LABEL: Record<string, string> = { mon: 'MON', tue: 'TUE', thu: 'THU', fri: 'FRI' };
+const DAYS = [
+  ['mon', 'MONDAY'],
+  ['tue', 'TUESDAY'],
+  ['wed', 'WEDNESDAY · COW'],
+  ['thu', 'THURSDAY'],
+  ['fri', 'FRIDAY'],
+] as const;
+
+type PreviewRow = { day: string; name: string; format: string; moves: string[] };
+
+// The week as it will be saved, Monday to Friday.
+function rowsOf(week: ParsedWeekPreview): PreviewRow[] {
+  return DAYS.flatMap(([key, day]): PreviewRow[] => {
+    if (key === 'wed') {
+      if (!week.cow) return [];
+      const moves = (week.cow.theWork ?? '').split('\n').filter((l) => l.trim());
+      return [{ day, name: week.cow.name, format: week.cowFormat || SCORING_TYPE_LABELS[week.cow.scoringType], moves }];
+    }
+    const wod = week.wods.find((w) => w.dayOfWeek === key);
+    return wod ? [{ day, name: wod.name, format: wod.format, moves: wod.movements }] : [];
+  });
+}
+
+// Weeks go out the Sunday before at 6:00pm Eastern, worked out by the server.
+// This only warns that a new week's time has already gone by.
+function alreadyDue(weekStartDate: number): boolean {
+  return Date.now() >= weekStartDate - 6 * 60 * 60 * 1000;
+}
 
 function pickSpreadsheetFile(): Promise<File | null> {
   return new Promise((resolve) => {
@@ -32,14 +61,13 @@ function pickSpreadsheetFile(): Promise<File | null> {
 }
 
 function weekLabel(ms: number): string {
-  return new Date(ms).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  return new Date(ms).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 }
 
 export function ScheduledWeekImportScreen({ onBack, onImported }: Props) {
   const { weeks: existingWeeks, importWeeks } = useScheduledContent();
   const [fileName, setFileName] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ weeks: ParsedWeekPreview[]; globalProblems: string[] } | null>(null);
-  const [modes, setModes] = useState<Record<number, 'replace' | 'skip'>>({});
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [importing, setImporting] = useState(false);
   // Round 71: importWeeks() now throws a real, specific message the instant
   // any write fails — never silently succeeds, never leaves the admin
@@ -56,13 +84,8 @@ export function ScheduledWeekImportScreen({ onBack, onImported }: Props) {
     if (!file) return;
     setFileName(file.name);
     const bytes = await file.arrayBuffer();
-    const result = buildImportPreview(bytes);
-    setPreview(result);
-    const nextModes: Record<number, 'replace' | 'skip'> = {};
-    for (const w of result.weeks) {
-      if (existingDates.has(w.weekStartDate)) nextModes[w.weekStartDate] = 'skip';
-    }
-    setModes(nextModes);
+    setImportError(null);
+    setPreview(buildImportPreview(bytes));
   };
 
   const handleImport = async () => {
@@ -75,33 +98,32 @@ export function ScheduledWeekImportScreen({ onBack, onImported }: Props) {
           weekStartDate: w.weekStartDate,
           wods: w.wods,
           cow: w.cow,
-          mode: modes[w.weekStartDate] ?? 'replace',
+          mode: 'replace' as const,
         }))
       );
       onImported();
     } catch (e) {
-      setImportError((e as Error)?.message ?? "Couldn't import. Try again.");
+      setImportError((e as Error)?.message ?? "Couldn't save. Try again.");
     } finally {
       setImporting(false);
     }
   };
 
+  const blocked = importing || !preview || preview.weeks.length === 0 || preview.globalProblems.length > 0;
+
   return (
     <View style={styles.container}>
-      <ModalHeader title="IMPORT SCHEDULED WEEKS" onBack={onBack} backTestID="scheduled-import-back" />
+      <ModalHeader title="IMPORT WEEKS" onBack={onBack} backTestID="scheduled-import-back" />
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
         <Text style={styles.intro}>
-          Upload an .xlsx or .csv with a WODs sheet (Release date, Day, Workout name, Format, Format description,
-          Movements, Video URL, Notes, Numbered List) and/or a COWs sheet (Week of, Challenge name, Video URL,
-          Scoring type, Prescribed kettlebells, Workout, How to score, Finish note). Numbered List is optional: leave
-          it blank to decide automatically from Format, or enter YES or NO to force it either way. Nothing is saved
-          until you review the preview below and confirm.
+          Pick your programming spreadsheet. Every week in it shows here first, and nothing is saved until you tap SAVE
+          ALL WEEKS. Each week goes out the Sunday before at 6:00 PM.
         </Text>
 
-        <Pressable style={styles.chooseButton} onPress={handleChooseFile} testID="scheduled-import-choose-file">
+        <AppPressable style={styles.chooseButton} onPress={handleChooseFile} testID="scheduled-import-choose-file">
           <Ionicons name="document-attach-outline" size={16} color={colors.green} />
           <Text style={styles.chooseButtonText}>{fileName ?? 'CHOOSE FILE'}</Text>
-        </Pressable>
+        </AppPressable>
 
         {preview && (
           <View style={styles.results}>
@@ -115,23 +137,38 @@ export function ScheduledWeekImportScreen({ onBack, onImported }: Props) {
               </View>
             )}
 
-            <Text style={styles.summary}>
+            <Text style={styles.summary} testID="scheduled-import-summary">
               {preview.weeks.length} week{preview.weeks.length === 1 ? '' : 's'} found
             </Text>
 
             {preview.weeks.map((w) => {
-              const collides = existingDates.has(w.weekStartDate);
-              const mode = modes[w.weekStartDate] ?? 'replace';
+              const replaces = existingDates.has(w.weekStartDate);
               return (
                 <View key={w.weekStartDate} style={styles.weekCard} testID={`scheduled-import-week-${w.weekStartDate}`}>
-                  <Text style={styles.weekTitle}>WEEK OF {weekLabel(w.weekStartDate).toUpperCase()}</Text>
+                  <View style={styles.weekHeader}>
+                    <Text style={styles.weekTitle}>WEEK OF {weekLabel(w.weekStartDate).toUpperCase()}</Text>
+                    {replaces && <Text style={styles.replaceTag}>WILL REPLACE</Text>}
+                  </View>
+                  {replaces && (
+                    <Text style={styles.weekNote}>Everything on the schedule for this week is swapped for what is below.</Text>
+                  )}
+                  {!replaces && alreadyDue(w.weekStartDate) && (
+                    <Text style={styles.weekNote}>This week has already started, so members get it as soon as you save.</Text>
+                  )}
 
-                  {w.wods.map((wod) => (
-                    <Text key={wod.dayOfWeek} style={styles.wodLine}>
-                      {DAY_LABEL[wod.dayOfWeek]} · {wod.name}
-                    </Text>
+                  {rowsOf(w).map((row) => (
+                    <View key={row.day} style={styles.dayRow}>
+                      <Text style={[styles.dayLabel, row.day.endsWith('COW') && styles.dayLabelCow]}>{row.day}</Text>
+                      <Text style={styles.dayName}>{row.name}</Text>
+                      {!!row.format && <Text style={styles.dayFormat}>{row.format}</Text>}
+                      {row.moves.slice(0, 2).map((move, i) => (
+                        <Text key={i} style={styles.dayMove}>
+                          {move}
+                        </Text>
+                      ))}
+                      {row.moves.length > 2 && <Text style={styles.dayMore}>and {row.moves.length - 2} more</Text>}
+                    </View>
                   ))}
-                  <Text style={styles.cowLine}>{w.cow ? `COW · ${w.cow.name}` : 'No COW given for this week.'}</Text>
 
                   {w.problems.map((p, i) => (
                     <View key={i} style={styles.problemRow}>
@@ -139,54 +176,33 @@ export function ScheduledWeekImportScreen({ onBack, onImported }: Props) {
                       <Text style={styles.problemText}>{p}</Text>
                     </View>
                   ))}
-
-                  {collides && (
-                    <View style={styles.collisionRow}>
-                      <Text style={styles.collisionText}>A week is already scheduled for this date.</Text>
-                      <View style={styles.modeRow}>
-                        <Pressable
-                          style={[styles.modePill, mode === 'skip' && styles.modePillActive]}
-                          onPress={() => setModes((m) => ({ ...m, [w.weekStartDate]: 'skip' }))}
-                          testID={`scheduled-import-skip-${w.weekStartDate}`}
-                        >
-                          <Text style={[styles.modePillText, mode === 'skip' && styles.modePillTextActive]}>SKIP</Text>
-                        </Pressable>
-                        <Pressable
-                          style={[styles.modePill, mode === 'replace' && styles.modePillActive]}
-                          onPress={() => setModes((m) => ({ ...m, [w.weekStartDate]: 'replace' }))}
-                          testID={`scheduled-import-replace-${w.weekStartDate}`}
-                        >
-                          <Text style={[styles.modePillText, mode === 'replace' && styles.modePillTextActive]}>REPLACE</Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  )}
                 </View>
               );
             })}
 
-            {/* Round 95: a row whose date couldn't be read always lands in
-                globalProblems, never silently skipped -- import must be
-                genuinely blocked while that's non-empty, not just when
-                literally every row failed (preview.weeks.length === 0),
-                since an otherwise-valid week elsewhere in the same file
-                could previously still be confirmed and written while a
-                real problem sat unresolved right above it. */}
-            <Pressable
-              style={[
-                styles.importButton,
-                (importing || preview.weeks.length === 0 || preview.globalProblems.length > 0) && styles.importButtonDisabled,
-              ]}
-              disabled={importing || preview.weeks.length === 0 || preview.globalProblems.length > 0}
+            {preview.notices?.map((n, i) => (
+              <Text key={i} style={styles.weekNote}>
+                {n}
+              </Text>
+            ))}
+
+            {/* A week that could not be read stops the save, so a file is never
+                half saved without Doc noticing. */}
+            <AppPressable
+              style={[styles.importButton, blocked && styles.importButtonDisabled]}
+              disabled={blocked}
               onPress={handleImport}
               testID="scheduled-import-confirm"
             >
-              <Text style={styles.importButtonText}>{importing ? 'IMPORTING…' : `IMPORT ${preview.weeks.length} WEEK${preview.weeks.length === 1 ? '' : 'S'}`}</Text>
-            </Pressable>
+              <Text style={styles.importButtonText}>{importing ? 'SAVING' : 'SAVE ALL WEEKS'}</Text>
+            </AppPressable>
+            <AppPressable style={styles.cancelButton} disabled={importing} onPress={onBack} testID="scheduled-import-cancel">
+              <Text style={styles.cancelButtonText}>CANCEL</Text>
+            </AppPressable>
 
             {preview.globalProblems.length > 0 && (
               <Text style={styles.blockedNote} testID="scheduled-import-blocked-note">
-                Fix the problem{preview.globalProblems.length === 1 ? '' : 's'} above before importing.
+                Fix the problem{preview.globalProblems.length === 1 ? '' : 's'} above in the file, then choose it again.
               </Text>
             )}
 
@@ -263,24 +279,76 @@ const styles = StyleSheet.create({
     padding: 14,
     marginBottom: 10,
   },
+  weekHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
   weekTitle: {
+    flex: 1,
     color: colors.green,
     fontFamily: fonts.labelBold,
-    fontSize: 12,
+    fontSize: 13,
     letterSpacing: 0.8,
-    marginBottom: 8,
   },
-  wodLine: {
+  replaceTag: {
+    backgroundColor: colors.goldBright,
+    color: colors.greenDeep,
+    fontFamily: fonts.labelBold,
+    fontSize: 11,
+    letterSpacing: 0.8,
+    borderRadius: 6,
+    overflow: 'hidden',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  weekNote: {
+    color: colors.textMuted,
+    fontFamily: fonts.body,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 6,
+  },
+  dayRow: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: colors.hairline,
+  },
+  dayLabel: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 11,
+    letterSpacing: 1,
+  },
+  dayLabelCow: {
+    color: colors.goldDeep,
+  },
+  dayName: {
     color: colors.text,
-    fontFamily: fonts.bodyMedium,
-    fontSize: 14,
-    marginBottom: 3,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: 15,
+    marginTop: 1,
   },
-  cowLine: {
+  dayFormat: {
+    color: colors.text,
+    fontFamily: fonts.body,
+    fontSize: 13,
+    marginTop: 2,
+  },
+  dayMove: {
     color: colors.textMuted,
     fontFamily: fonts.body,
     fontSize: 13,
-    marginTop: 4,
+    lineHeight: 18,
+    marginTop: 2,
+  },
+  dayMore: {
+    color: colors.textMuted,
+    fontFamily: fonts.body,
+    fontSize: 12,
+    marginTop: 2,
   },
   problemRow: {
     flexDirection: 'row',
@@ -294,49 +362,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
     flex: 1,
   },
-  collisionRow: {
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.hairline,
-  },
-  collisionText: {
-    color: colors.gold,
-    fontFamily: fonts.labelSemiBold,
-    fontSize: 12,
-    marginBottom: 8,
-  },
-  modeRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  modePill: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    borderRadius: 8,
-    paddingVertical: 8,
-    alignItems: 'center',
-  },
-  modePillActive: {
-    backgroundColor: colors.greenDeep,
-    borderColor: colors.greenDeep,
-  },
-  modePillText: {
-    color: colors.textMuted,
-    fontFamily: fonts.labelBold,
-    fontSize: 11,
-    letterSpacing: 0.8,
-  },
-  modePillTextActive: {
-    color: colors.goldBright,
-  },
   importButton: {
     backgroundColor: colors.green,
     borderRadius: 10,
     paddingVertical: 15,
     alignItems: 'center',
     marginTop: 8,
+  },
+  cancelButton: {
+    alignItems: 'center',
+    paddingVertical: 15,
+  },
+  cancelButtonText: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelBold,
+    fontSize: 13,
+    letterSpacing: 1,
   },
   importButtonDisabled: {
     opacity: 0.4,

@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import { ContentCowScoringType } from '../context/ContentLibraryContext';
 import { ScheduledCowInput, ScheduledDayOfWeek, ScheduledWodInput } from '../context/ScheduledContentContext';
 import { getWeekStart } from '../data/content';
+import { hasWeekBlocks, parseWeekBlocks } from './weekBlockParser';
 
 // Round 46, Part 4: parses an admin-uploaded .xlsx/.csv into the same
 // {weekStartDate, wods, cow} shape ScheduledContentContext.importWeeks()
@@ -80,6 +81,8 @@ export type ParsedWeekPreview = {
   weekStartDate: number;
   wods: ScheduledWodInput[];
   cow: ScheduledCowInput | null;
+  // The COW's scoring as Doc wrote it, for the preview.
+  cowFormat?: string;
   // Human-readable issues specific to this one week: missing fields, a
   // duplicate day, a WOD dated Wednesday, no COW at all.
   problems: string[];
@@ -90,6 +93,8 @@ export type ImportPreview = {
   // Problems that don't belong to any one week — an unreadable file, a
   // sheet with no recognizable header row, a row whose date won't parse.
   globalProblems: string[];
+  // Things left out that do not stop the rest from being saved.
+  notices?: string[];
 };
 
 // Keys are normalized (trimmed, lowercased) so a header's exact casing or
@@ -222,7 +227,7 @@ function parseWodSheet(sheet: XLSX.WorkSheet, weeks: Map<number, ParsedWeekPrevi
 
     const dedupeKey = `${weekStartDate}-${dayOfWeek}`;
     if (seenDayPerWeek.has(dedupeKey)) {
-      week.problems.push(`Two WODs both dated ${dayKey} this week — only the first was kept.`);
+      week.problems.push(`Two WODs both dated ${dayKey} this week. Only the first was kept.`);
       return;
     }
     seenDayPerWeek.add(dedupeKey);
@@ -282,7 +287,7 @@ function parseCowSheet(sheet: XLSX.WorkSheet, weeks: Map<number, ParsedWeekPrevi
     const week = findWeek(weeks, weekStartDate);
 
     if (week.cow) {
-      week.problems.push(`Two COWs both given for this same week — only the first was kept.`);
+      week.problems.push(`Two COWs both given for this same week. Only the first was kept.`);
       return;
     }
 
@@ -313,10 +318,13 @@ export function buildImportPreview(fileBytes: ArrayBuffer): ImportPreview {
     // cell is unaffected either way (it comes through as its own bare
     // Excel serial number, decoded TZ-safely by parseReleaseDateCell()),
     // but a CSV text date cell is only ever TZ-safe this way.
-    workbook = XLSX.read(fileBytes, { type: 'array', raw: true });
+    workbook = XLSX.read(fileBytes, { type: 'array', raw: true, cellNF: true });
   } catch {
-    return { weeks: [], globalProblems: ["Couldn't read this file — is it a real .xlsx or .csv?"] };
+    return { weeks: [], globalProblems: ["Couldn't read this file. Is it a real .xlsx or .csv?"] };
   }
+
+  // Doc's own layout. The two plain tables below are the older one, still read.
+  if (hasWeekBlocks(workbook)) return parseWeekBlocks(workbook);
 
   for (const sheetName of workbook.SheetNames) {
     const sheet = workbook.Sheets[sheetName];
@@ -326,7 +334,7 @@ export function buildImportPreview(fileBytes: ArrayBuffer): ImportPreview {
     } else if (isCowSheet(keys)) {
       parseCowSheet(sheet, weeks, globalProblems);
     } else if (keys.length > 0) {
-      globalProblems.push(`Sheet "${sheetName}" doesn't look like either a WODs or a COWs sheet — skipped.`);
+      globalProblems.push(`Sheet "${sheetName}" doesn't look like either a WODs or a COWs sheet, so it was skipped.`);
     }
   }
 

@@ -4714,3 +4714,15 @@ No migration.
 - Both icons are read from the `apple-touch-icon` tag.
 
 **Checks.** `guide-` and `visit-` in `verify-composer-and-menus.js`, at both sizes. The Android ones run in Chromium only. The full older suite was not run, and its `add-to-home-screen/` checks will need updating.
+
+## Round 154: CHECKPOINT 8 UX ROUND 19, import weeks from Doc's spreadsheet, admin tab locks
+
+No migration.
+
+**IMPORT WEEKS** (WEEKLY RELEASES in the Content Library) reads the spreadsheet Doc already writes in, through `weekBlockParser.ts`: one block a week, days across, rows found by the first words in column A. The older two table layout is still read. The title has no year, so a week is the Monday within about six months of today. **Rule: text from a cell is saved exactly as written; anything not understood is shown on the preview, never guessed at or dropped quietly.** A week that cannot be read stops the save. Every week is saved through `importWeeks`, always replacing.
+
+**A scheduled week can have fewer than five workouts.** The other days, and a Wednesday with no COW, are rest days (`isLeftOutOfWeek`). They used to show the built in workouts. ON FIRE still needs four, so a short week cannot earn it.
+
+**Admin tab locks.** Doc's account used to take its plan from a tier saved in the browser, and signing up a test account there leaves one (`enterFreeTier`). Now his account is `admin` unless `previewing` is on, which only the menu's PREVIEW control turns on. `PreviewBanner` shows on every tab while it is. A tier seeded in `docsfitness.simulatedMembership.v1` needs `previewing: true` to count for an admin.
+
+**Checks.** `import-weeks-` and `admin-locks-` in `verify-composer-and-menus.js`, in WebKit at 375x667, 430x932 and 1440x900. The full older suite was not run. Its checks for the old import screen (SKIP and REPLACE) and for the admin's old default preview will need updating.
