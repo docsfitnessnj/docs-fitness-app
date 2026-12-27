@@ -17,6 +17,9 @@ import { useSaveConfirmation } from '../lib/useSaveConfirmation';
 import { colors, fonts } from '../theme';
 
 const DAY_LABEL: Record<ScheduledDayOfWeek, string> = { mon: 'MONDAY', tue: 'TUESDAY', thu: 'THURSDAY', fri: 'FRIDAY' };
+const COW_LABEL = 'WEDNESDAY · COW';
+// Calendar order for a week's rows. The database hands them back in any order.
+const ROW_ORDER: (ScheduledDayOfWeek | 'cow')[] = ['mon', 'tue', 'cow', 'thu', 'fri'];
 const SCORING_OPTIONS: ContentCowScoringType[] = ['time', 'rounds_reps', 'emom'];
 // CHECKPOINT 6 TUNE UP 1: null is "automatic" (shouldNumberMovements()
 // decides from Format) -- true/false always wins over that rule.
@@ -31,6 +34,20 @@ function weekLabel(week: ScheduledWeek): string {
   const friday = new Date(week.weekStartDate);
   friday.setDate(friday.getDate() + 4);
   return `${monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} TO ${friday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`.toUpperCase();
+}
+
+const hasVideo = (workout: { videoUrl?: string | null }) => !!workout.videoUrl?.trim();
+
+function VideoCheck({ done, testID }: { done: boolean; testID: string }) {
+  return (
+    <Ionicons
+      name={done ? 'checkmark-circle' : 'ellipse-outline'}
+      size={16}
+      color={done ? colors.green : colors.textMuted}
+      accessibilityLabel={done ? 'Video saved' : 'No video yet'}
+      testID={`${testID}-${done ? 'yes' : 'no'}`}
+    />
+  );
 }
 
 function WodEditor({ week, wod, onClose }: { week: ScheduledWeek; wod: ScheduledWod; onClose: () => void }) {
@@ -257,6 +274,63 @@ function WeekCard({ week, focusWeekId }: { week: ScheduledWeek; focusWeekId?: st
     (d) => !week.wods.some((w) => w.dayOfWeek === d)
   );
 
+  const workouts = [...week.wods, ...(week.cow ? [week.cow] : [])];
+  const videoCount = workouts.filter(hasVideo).length;
+  const allVideosIn = videoCount === workouts.length;
+
+  const wodRow = (wod: ScheduledWod) => (
+    <View key={wod.id}>
+      <Pressable
+        style={styles.wodRow}
+        onPress={() => setEditingWodId(editingWodId === wod.id ? null : wod.id)}
+        testID={`scheduled-wod-row-${wod.id}`}
+      >
+        <Text style={styles.wodRowDay}>{DAY_LABEL[wod.dayOfWeek]}</Text>
+        <Text style={styles.wodRowName}>{wod.name}</Text>
+        <VideoCheck done={hasVideo(wod)} testID={`scheduled-video-${wod.dayOfWeek}`} />
+        <Ionicons name="pencil" size={14} color={colors.textMuted} />
+      </Pressable>
+      {editingWodId === wod.id && <WodEditor week={week} wod={wod} onClose={() => setEditingWodId(null)} />}
+    </View>
+  );
+
+  // Always keyed 'cow' in the one list below, so its open editor survives
+  // moving from the bottom to Wednesday when a missing COW is first saved.
+  const cowRow = (
+    <View key="cow">
+      <Pressable style={styles.wodRow} onPress={() => setEditingCow((v) => !v)} testID="scheduled-cow-row">
+        <Text style={styles.wodRowDay}>{COW_LABEL}</Text>
+        <Text style={styles.wodRowName}>{week.cow ? week.cow.name : 'Not set'}</Text>
+        {week.cow && <VideoCheck done={hasVideo(week.cow)} testID="scheduled-video-cow" />}
+        <Ionicons name="pencil" size={14} color={colors.textMuted} />
+      </Pressable>
+      {editingCow && <CowEditor week={week} cow={week.cow} />}
+    </View>
+  );
+
+  const addRow = (d: ScheduledDayOfWeek) => (
+    <View key={`add-${d}`}>
+      <Pressable
+        style={styles.addDayRow}
+        onPress={() => setAddingDay(addingDay === d ? null : d)}
+        testID={`scheduled-add-day-${d}`}
+      >
+        <Ionicons name="add-circle-outline" size={16} color={colors.green} />
+        <Text style={styles.addDayText}>ADD {DAY_LABEL[d]} WORKOUT</Text>
+      </Pressable>
+      {addingDay === d && <AddWodForm week={week} dayOfWeek={d} onDone={() => setAddingDay(null)} />}
+    </View>
+  );
+
+  // The week's workouts in calendar order, then whatever can still be added.
+  const rows = () => [
+    ...ROW_ORDER.flatMap((d) =>
+      d === 'cow' ? (week.cow ? [cowRow] : []) : week.wods.filter((w) => w.dayOfWeek === d).map(wodRow)
+    ),
+    ...missingDays.map(addRow),
+    ...(week.cow ? [] : [cowRow]),
+  ];
+
   const handleDelete = () => {
     showAlert(`Delete the week of ${weekLabel(week)}?`, 'This permanently deletes every WOD and the COW scheduled for this week. This cannot be undone.', [
       { text: 'Cancel', style: 'cancel' },
@@ -278,51 +352,18 @@ function WeekCard({ week, focusWeekId }: { week: ScheduledWeek; focusWeekId?: st
               minute: '2-digit',
             })}
           </Text>
+          {workouts.length > 0 && (
+            <Text style={[styles.weekMeta, allVideosIn && styles.weekVideosIn]} testID={`scheduled-week-videos-${week.id}`}>
+              {allVideosIn ? 'ALL VIDEOS IN' : `VIDEOS ${videoCount} OF ${workouts.length}`}
+            </Text>
+          )}
         </View>
         <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
       </Pressable>
 
       {expanded && (
         <View style={styles.weekBody}>
-          {week.wods.map((wod) => (
-            <View key={wod.id}>
-              <Pressable
-                style={styles.wodRow}
-                onPress={() => setEditingWodId(editingWodId === wod.id ? null : wod.id)}
-                testID={`scheduled-wod-row-${wod.id}`}
-              >
-                <Text style={styles.wodRowDay}>{DAY_LABEL[wod.dayOfWeek]}</Text>
-                <Text style={styles.wodRowName}>{wod.name}</Text>
-                <Ionicons name="pencil" size={14} color={colors.textMuted} />
-              </Pressable>
-              {editingWodId === wod.id && <WodEditor week={week} wod={wod} onClose={() => setEditingWodId(null)} />}
-            </View>
-          ))}
-
-          {missingDays.map((d) => (
-            <View key={d}>
-              <Pressable
-                style={styles.addDayRow}
-                onPress={() => setAddingDay(addingDay === d ? null : d)}
-                testID={`scheduled-add-day-${d}`}
-              >
-                <Ionicons name="add-circle-outline" size={16} color={colors.green} />
-                <Text style={styles.addDayText}>ADD {DAY_LABEL[d]} WORKOUT</Text>
-              </Pressable>
-              {addingDay === d && <AddWodForm week={week} dayOfWeek={d} onDone={() => setAddingDay(null)} />}
-            </View>
-          ))}
-
-          <Pressable
-            style={styles.wodRow}
-            onPress={() => setEditingCow((v) => !v)}
-            testID="scheduled-cow-row"
-          >
-            <Text style={styles.wodRowDay}>COW</Text>
-            <Text style={styles.wodRowName}>{week.cow ? week.cow.name : 'Not set'}</Text>
-            <Ionicons name="pencil" size={14} color={colors.textMuted} />
-          </Pressable>
-          {editingCow && <CowEditor week={week} cow={week.cow} />}
+          {rows()}
 
           <Pressable style={styles.deleteWeekButton} onPress={handleDelete} testID={`scheduled-week-delete-${week.id}`}>
             <Text style={styles.deleteWeekButtonText}>DELETE THIS WEEK</Text>
@@ -417,6 +458,10 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
     marginTop: 2,
   },
+  weekVideosIn: {
+    color: colors.green,
+    fontFamily: fonts.labelBold,
+  },
   weekBody: {
     borderTopWidth: 1,
     borderTopColor: colors.hairline,
@@ -435,7 +480,7 @@ const styles = StyleSheet.create({
     fontFamily: fonts.labelBold,
     fontSize: 11,
     letterSpacing: 0.5,
-    width: 56,
+    width: 88,
   },
   wodRowName: {
     flex: 1,
