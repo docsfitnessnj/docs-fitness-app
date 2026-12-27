@@ -12,6 +12,7 @@ import { TappableMovementText } from './movement/TappableMovementText';
 import { Attempt, formatLogSummary, hasLoggedResults } from '../context/WorkoutLogContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
 import { useContentLibrary } from '../context/ContentLibraryContext';
+import { ARCHIVED_WORKOUTS } from '../data/contentLibrarySeed';
 import { combineHowToText, movementAlreadyNumbered, shouldNumberMovements } from '../data/content';
 import { DECK_CARDS, deckCardLabel } from '../data/deckCards';
 import { showAlert } from '../lib/alert';
@@ -141,7 +142,8 @@ function MovementsList({ moves, format, numberedList }: { moves: string[]; forma
 // side effects untouched.
 export function MyCompletedWorkoutDetailPanel({ source, onClose }: Props) {
   const { weeks: scheduledWeeks } = useScheduledContent();
-  const { workouts: contentWorkouts } = useContentLibrary();
+  const { workouts: weekendWorkouts } = useContentLibrary();
+  const contentWorkouts = useMemo(() => [...ARCHIVED_WORKOUTS, ...weekendWorkouts], [weekendWorkouts]);
 
   const [bodyWidth, setBodyWidth] = useState(0);
   const [editOpen, setEditOpen] = useState(false);

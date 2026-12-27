@@ -1,29 +1,11 @@
 import { ContentWorkout } from '../context/ContentLibraryContext';
 
-// Bump this whenever CONTENT_LIBRARY_SEED below gains content that should
-// reach devices that already have Content Library data stored locally —
-// see loadSeededArray in lib/storage.ts for how that merge works. This is
-// the first versioned seed (the 125-workout import); it starts at 1 so any
-// pre-existing, unversioned local data (which reads as version 0) merges
-// with it on next load instead of shadowing it forever.
-export const CONTENT_LIBRARY_SEED_VERSION = 2;
-
-// Seeded from the "Doc's App Workouts" YouTube playlist (125 items — see the
-// PR description for the fetch/parse/schedule details, since the fetch itself
-// isn't part of this codebase). Every entry starts as DRAFT and already carries
-// the Part 4 weekly-pattern schedule assignment (Mon/Tue/Thu/Fri = a WOD,
-// Wed = the Challenge of the Week, starting Monday, January 4, 2027) computed
-// once at import time and persisted as `releaseAt` — `scheduled: true` marks
-// that this entry actually occupies a calendar slot (see ContentLibraryScreen's
-// SCHEDULE tab), as opposed to a manually-added entry still sitting unassigned
-// in the WODS/COWS inventory list.
-export const CONTENT_LIBRARY_SEED: ContentWorkout[] = [
-  // Round 39: the first real COW built on the new structured content model
-  // (DOC'S PRESCRIBED KETTLEBELLS / THE WORK / THE CATCH / finish note) —
-  // seeded PUBLISHED, with a releaseAt already in the past, so it's live
-  // as the current Weekly Challenge the moment this ships, with no admin
-  // step required to see the real screen working end to end. Every field
-  // below is the owner's own final, authoritative copy — word for word.
+// Doc's older workouts, kept for reference only: the ARCHIVE in the Content
+// Library, and the lookup behind past results (historicalWorkoutLookup.ts).
+// Nothing here can be scheduled or edited, and nothing here is ever shown as
+// this week's workout or COW. That is always the server release schedule.
+export const ARCHIVED_WORKOUTS: ContentWorkout[] = [
+  // The one COW here members really did, so past scores still open to it.
   {
     id: 'pull-yourself-together',
     name: 'PULL YOURSELF TOGETHER',

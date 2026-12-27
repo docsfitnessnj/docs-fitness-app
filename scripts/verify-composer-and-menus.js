@@ -236,6 +236,11 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
     if (table === 'community_posts' && eq(url, 'linked_workout_day_key')) {
       return json(route, db.posts.filter((x) => x.linked_workout_day_key === eq(url, 'linked_workout_day_key')));
     }
+    if (table === 'challenge_entries' && method === 'POST') {
+      const row = { id: `ce${db.challenge_entries.length}`, created_at: '2026-12-30T14:00:00Z', edited_at: null, ...[route.request().postDataJSON()].flat()[0] };
+      db.challenge_entries.push({ ...row, profiles: { display_name: NAMES[row.user_id], avatar_url: null } });
+      return json(route, db.challenge_entries[db.challenge_entries.length - 1], 201);
+    }
     if (table === 'challenge_entries') return json(route, db.challenge_entries);
     if (table === 'badge_grants') return json(route, [{ badge_id: 'day_one_doug', user_id: userId, period_key: '', profiles: { display_name: NAMES[userId] } }]);
     if (table === 'community_posts') return json(route, db.posts);
@@ -611,7 +616,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -1055,12 +1060,12 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       [DOC, MENU, 'sidebar-docs-inbox', `docs-inbox-thread-${MEMBER}`],
       [DOC, MENU, 'sidebar-docs-inbox', 'docs-inbox-new-message'],
       [DOC, MENU, 'sidebar-movement-vault', '^vault-movement-'],
-      [DOC, MENU, 'sidebar-content-library', 'content-new-workout'],
-      [DOC, MENU, 'sidebar-content-library', 'content-bulk-import-open'],
+      [DOC, MENU, 'sidebar-content-library', 'content-tab-weekend?', 'content-new-workout'],
+      [DOC, MENU, 'sidebar-content-library', 'content-archive-toggle?', 'content-archived-weapon-x'],
       [MEMBER, MENU, 'sidebar-workouts', 'my-workouts-section-deck?', '^my-workout-', 'completion-card-preview'],
     ];
     [0, 1, 2, 3].forEach((part) => check(`back-every-screen-${part + 1}-${size}`, 'every screen has BACK in the top left, and it returns to where the member came from', async (open) => {
-      const db = createBackend();
+      const db = Object.assign(createBackend(), { scheduled_weeks: [scheduledWeek(-1)] });
       db.doc_messages = [docMessage('d1', MEMBER, 'Hi Doc', 60)];
       db.group_chat_messages = [{ ...chatMessage('m1', OTHER, '', 60), media_url: GIF_URL, media_type: 'image', media_width: 150, media_height: 100 }];
       db.deck_completions = [{ id: 'dc1', user_id: MEMBER, card_id: 'A-spade', completed_at: ago(600), rounds: '', reps: null, time_taken: '', kettlebell_kg: null, media_url: null, media_type: null, edited_at: null, notes: 'Good one', movement_weights: {}, is_pb: false }];
@@ -3228,7 +3233,9 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     });
 
     check(`logs-cow-entry-unchanged-${size}`, 'the COW score entry still asks for its numbers and none of the new LOG RESULTS pieces show there', async (open) => {
-      const page = await open(createBackend(), MEMBER, viewport);
+      const week = scheduledWeek();
+      week.scheduled_cows.scoring_type = 'time';
+      const page = await open(Object.assign(createBackend(), { scheduled_weeks: [week] }), MEMBER, viewport, startClock('2026-12-30T09:00:00'));
       await page.getByRole('tab', { name: /DOC'?S COWS/ }).click();
       await page.getByTestId('cow-post-score-button').click();
       await page.waitForTimeout(400);
@@ -3401,7 +3408,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
   const openLibrary = async (page) => {
     await page.getByTestId('open-sidebar').click();
     await page.getByTestId('sidebar-content-library').click();
-    await page.getByTestId('content-local-only-banner').waitFor();
+    await page.getByTestId('content-archive').waitFor();
     await page.waitForTimeout(500);
   };
   for (const [size, viewport] of [...SIZES, ['1440x900', { width: 1440, height: 900 }]]) {
@@ -3409,8 +3416,6 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek(-1), scheduledWeek(1)] });
       const page = await open(db, DOC, viewport, startClock(TEST_MONDAY));
       await openLibrary(page);
-      const note = (await page.getByTestId('content-local-only-banner').innerText()).trim();
-      await shot(page, `import-library-note-${size}`);
       await page.getByTestId('content-tab-weekly-releases').click();
       const button = (await page.getByTestId('scheduled-weeks-open-import').innerText()).trim();
       const pick = async () => {
@@ -3462,7 +3467,6 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const workout = await two.getByTestId('move-line-0').innerText();
       await shot(two, `import-member-open-${size}`);
       return {
-        note: note.endsWith('Drafts here save on this device only. To put workouts in the app, use IMPORT WEEKS on the weekly release schedule.'),
         button: button.endsWith('IMPORT WEEKS'),
         fridayPreview: /MONDAY, DECEMBER 28, 2026/.test(friday) && friday.includes('New Year Ladder') && friday.includes(LADDER) && friday.includes('and 1 more') && !friday.includes('TUESDAY') && !friday.includes('WILL REPLACE'),
         fullPreview: full.includes('WILL REPLACE') && ['Iron Monday', 'Swing City', 'The Long Haul', 'Press Day', 'Friday Grind', 'FOR TIME', '30 Minute AMQRAP'].every((t) => full.includes(t)),
@@ -3475,7 +3479,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         memberFriday: oneCard.includes('New Year Ladder') && !/GAUNTLET|IRON GRIP/i.test(oneCard) && oneRests === 4,
         memberFull: ['Iron Monday', 'Swing City', 'The Long Haul', 'Press Day', 'Friday Grind'].every((t) => twoCard.includes(t)),
         ladderExact: workout.includes(LADDER),
-        _: { note, friday, full, oneCard, oneRests, twoCard, workout },
+        _: { friday, full, oneCard, oneRests, twoCard, workout },
       };
     });
     if (size !== '1440x900') check(`release-weeks-${size}`, 'A scheduled week lists its workouts in calendar order and shows which videos are in', async (open) => {
@@ -3540,6 +3544,138 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         partial: partial.join() === 'TUESDAY:no,FRIDAY:no,ADD MONDAY WORKOUT,ADD THURSDAY WORKOUT,WEDNESDAY · COW',
         withCow: withCow.join() === 'TUESDAY:no,WEDNESDAY · COW:no,FRIDAY:no,ADD MONDAY WORKOUT,ADD THURSDAY WORKOUT' && stillOpen,
         _: { lines, greens, full, after, partial, withCow },
+      };
+    });
+    if (size !== '1440x900') check(`library-schedule-${size}`, 'Content Library opens to the release schedule, newest first, with video checks, and its editor is the WEEKLY RELEASES one', async (open) => {
+      const URL_ = 'https://youtu.be/uYRgU5aM4MU';
+      const weeks = [scheduledWeek(-1), scheduledWeek(1), scheduledWeek(0)];
+      weeks[1].scheduled_wods.reverse();
+      weeks[1].scheduled_wods.find((w) => w.day_of_week === 'fri').video_url = URL_;
+      weeks[1].scheduled_cows.video_url = URL_;
+      const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: weeks });
+      // An older device's drafts: the weekend one is kept, the rest left alone.
+      const OLD = JSON.stringify([
+        { id: 'old-wod', name: 'Device Only Draft', type: 'wod', status: 'published', releaseAt: new Date(2026, 11, 28, 6).getTime(), movements: ['x'], format: '', formatDescription: '', videoUrl: '', notes: '', originalTitle: '', createdAt: 1, updatedAt: 1 },
+        { id: 'old-sat', name: 'Long Row Home', type: 'steady_state', status: 'draft', releaseAt: new Date(2027, 0, 2, 6).getTime(), movements: [], format: '', formatDescription: 'Easy row', videoUrl: '', notes: '', originalTitle: '', createdAt: 1, updatedAt: 1 },
+      ]);
+      const page = await open(db, DOC, viewport, async (pg) => {
+        await startClock(TEST_MONDAY)(pg);
+        await pg.addInitScript((v) => localStorage.getItem('contentLibraryDrafts.v1') || localStorage.setItem('contentLibraryDrafts.v1', v), OLD);
+      });
+      await openLibrary(page);
+      const rowsOf = () => page.locator('[data-testid^="content-scheduled-row-"]').evaluateAll((all) => all.map((n) => `${n.innerText.trim().replace(/\s*\n\s*/g, '|')}|${n.querySelector('[data-testid^="content-video-"]').dataset.testid.split('-').pop()}`));
+      const wods = await rowsOf();
+      const archiveClosed = (await page.getByTestId('content-archive-search').count()) === 0;
+      const text = await bodyText(page);
+      await shot(page, `library-wods-${size}`);
+      await page.getByTestId('content-tab-cow').click();
+      await page.waitForTimeout(200);
+      const cows = await rowsOf();
+      await shot(page, `library-cows-${size}`);
+      // An edit here is the edit there.
+      await page.getByTestId('content-scheduled-row-c1').click();
+      await page.getByTestId('scheduled-cow-name').fill('Renamed Here');
+      await shot(page, `library-editor-${size}`);
+      await page.getByTestId('scheduled-cow-save').click();
+      await page.getByTestId('content-scheduled-row-c1').getByText('Renamed Here').waitFor();
+      await page.getByTestId('content-tab-weekly-releases').click();
+      await page.getByTestId('scheduled-week-toggle-w1').click();
+      const there = await page.getByTestId('scheduled-cow-row').innerText();
+      // And one added there is here right away, in its place.
+      await page.getByTestId('scheduled-wod-row-tue1').click();
+      await page.getByTestId('scheduled-wod-name').fill('Named There');
+      await page.getByTestId('scheduled-wod-save').click();
+      await page.getByTestId('scheduled-wod-row-tue1').getByText('Named There').waitFor();
+      await page.getByTestId('content-tab-wod').click();
+      const after = await rowsOf();
+      await page.getByTestId('content-tab-weekend').click();
+      const weekend = await bodyText(page);
+      await shot(page, `library-weekend-${size}`);
+      const stored = await page.evaluate(() => [localStorage.getItem('contentLibraryDrafts.v1'), localStorage.getItem('contentWeekend.v1')]);
+      return {
+        newestFirst: wods.length === 12 && wods[0].startsWith('FRI, JAN 8, 2027|Friday Finisher|30 Minute AMQRAP') && wods[3].startsWith('MON, JAN 4, 2027|') && wods[4].startsWith('FRI, JAN 1, 2027|') && wods[11].startsWith('MON, DEC 21, 2026|'),
+        videoChecks: wods[0].endsWith('|yes') && wods.slice(1).every((r) => r.endsWith('|no')) && cows[0].endsWith('|yes') && cows[1].endsWith('|no'),
+        cows: cows.length === 3 && cows[0].startsWith('WED, JAN 6, 2027|') && cows[0].includes('|AMRAP|') && cows[2].startsWith('WED, DEC 23, 2026|'),
+        archiveClosed,
+        noteGone: !/this device only|RESET TO SEED|Device Only Draft/i.test(text),
+        sameEdit: there.includes('Renamed Here') && db.scheduled_weeks.find((w) => w.id === 'w1').scheduled_cows.name === 'Renamed Here',
+        fromReleases: after[2].startsWith('TUE, JAN 5, 2027|Named There|'),
+        weekendKept: weekend.includes('Long Row Home') && weekend.includes('NEW WORKOUT'),
+        draftsUntouched: stored[0] === OLD && stored[1].includes('Long Row Home') && !stored[1].includes('Device Only'),
+        _: { wods, cows, there, after: after.slice(0, 4), stored },
+      };
+    });
+    if (size !== '1440x900') check(`library-archive-${size}`, 'the ARCHIVE is closed until tapped, is searched by name, opens workouts read only, and BACK returns to the same place', async (open) => {
+      const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek(0)] });
+      const page = await open(db, DOC, viewport, startClock(TEST_MONDAY));
+      await openLibrary(page);
+      const closed = await page.getByTestId('content-archive').innerText();
+      const show = () => page.getByTestId('content-archive').evaluate((n) => n.scrollIntoView({ block: 'start' }));
+      await show();
+      await shot(page, `library-archive-closed-${size}`);
+      await page.getByTestId('content-archive-toggle').click();
+      await page.waitForTimeout(700);
+      const counts = [await page.locator('[data-testid="content-archive-wods"] [data-testid^="content-archived-"]').count(), await page.locator('[data-testid="content-archive-cows"] [data-testid^="content-archived-"]').count()];
+      await show();
+      await shot(page, `library-archive-open-${size}`);
+      await page.getByTestId('content-archive-search').fill('core');
+      await page.waitForTimeout(300);
+      const names = await page.locator('[data-testid^="content-archived-"]').evaluateAll((all) => all.map((n) => n.innerText.split('\n')[0]));
+      await show();
+      await shot(page, `library-archive-search-${size}`);
+      await page.getByTestId('content-archive-search').fill('zzz');
+      const none = await page.getByTestId('content-archive').innerText();
+      await page.getByTestId('content-archive-search').fill('weapon');
+      await page.getByTestId('content-archived-weapon-x').click();
+      const archived = page.getByTestId('content-archived-workout');
+      const body = await archived.innerText();
+      const inputs = await archived.locator('input, textarea').count();
+      const video = await page.getByTestId('content-archived-video').count();
+      await page.waitForTimeout(500);
+      await shot(page, `library-archived-workout-${size}`);
+      await page.getByTestId('content-archived-back').click();
+      const kept = await page.getByTestId('content-archive-search').inputValue();
+      return {
+        closed: closed.includes('ARCHIVE') && closed.includes('Older workouts, kept for reference.') && !closed.includes('Weapon X'),
+        counts: counts[0] === 124 && counts[1] === 2,
+        search: names.length > 0 && names.length < 30 && names.every((n) => /core/i.test(n)),
+        none: none.includes('No archived workout has that name.'),
+        readOnly: inputs === 0 && !/SAVE|DELETE|REMOVE|PUBLISH|SCHEDULE/.test(body) && video > 0 && body.includes('20 Rounds For Time!') && body.includes('2/2 Snatches'),
+        backKeepsPlace: kept === 'weapon',
+        _: { closed, counts, names, body: body.slice(0, 200), video },
+      };
+    });
+    if (size !== '1440x900') check(`cow-schedule-${size}`, 'a member still sees this week\'s COW, its leaderboard, posts a score, and an old score still opens to its workout', async (open) => {
+      const entry = (id, user_id, title, created_at, rounds) => ({ id, user_id, challenge_title: title, created_at, kettlebell_kg: '24', rounds, reps: '3', time_taken: '', tag: 'Online', level: null, team: null, is_pb: false, edited_at: null, profiles: { display_name: NAMES[user_id], avatar_url: null } });
+      const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek(-1), scheduledWeek(0)] }, ONLINE);
+      db.challenge_entries = [entry('e1', OTHER, 'Opening Bell', '2026-12-29T15:00:00Z', '12'), { ...entry('e2', MEMBER, 'PULL YOURSELF TOGETHER', '2026-10-28T15:00:00Z', ''), time_taken: '14:20', reps: null }];
+      const page = await open(db, MEMBER, viewport, startClock('2026-12-30T09:00:00'));
+      await page.getByRole('tab', { name: /DOC'?S COWS/ }).click();
+      await page.getByTestId('cow-hero').waitFor();
+      const hero = await page.getByTestId('cow-hero').innerText();
+      await shot(page, `cow-schedule-tab-${size}`);
+      await page.getByText('Other Member', { exact: true }).filter({ visible: true }).last().evaluate((n) => n.scrollIntoView({ block: 'center' }));
+      const board = await bodyText(page);
+      await shot(page, `cow-schedule-leaderboard-${size}`);
+      await page.getByTestId('cow-post-score-button').click();
+      await page.locator('#cowkiller-rounds-input').fill('15');
+      await page.locator('#cowkiller-kettlebell-input').fill('24');
+      await page.getByTestId('cow-submit-score').click();
+      await page.getByText('2 SCORES').waitFor({ timeout: 5000 }).catch(() => {});
+      const posted = await bodyText(page);
+      await page.getByTestId('open-sidebar').click();
+      await page.getByTestId('sidebar-workouts').click();
+      await page.getByTestId('my-workouts-section-cow').click();
+      await page.getByText('PULL YOURSELF TOGETHER').last().click();
+      await page.waitForTimeout(700);
+      const past = await bodyText(page);
+      await shot(page, `cow-schedule-past-score-${size}`);
+      return {
+        hero: hero.includes('Opening Bell') && hero.includes('20 Swings'),
+        leaderboard: board.includes('Other Member') && board.includes('1 SCORE') && board.includes('12'),
+        scorePosted: posted.includes('2 SCORES') && db.challenge_entries[2]?.challenge_title === 'Opening Bell' && db.challenge_entries[2].rounds === '15',
+        pastScore: past.includes('14:20') && past.includes('50 Pull Ups, for time.') && past.includes('8 Swings'),
+        _: { hero, board: board.slice(-500), past: past.slice(-600) },
       };
     });
     check(`admin-locks-${size}`, 'Doc sees no tab locks, unless a plan preview is on, and locks match what opens', async (open) => {

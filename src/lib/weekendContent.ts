@@ -117,15 +117,9 @@ export function useReleasedWeek(): WeekDay[] {
 // released Round 46 scheduled week covering this calendar week — the new
 // server-side system, Mon/Tue/Thu/Fri only; Wednesday returns undefined
 // here even though `day.wod` (the legacy fallback) still has one, since a
-// covered week's Wednesday is COW day now (see useIsCowDay) — (2) Doc's
-// admin-published local Content Library entry for this exact calendar date
-// (the pre-existing single-entry override, still fully live for any week
-// the new system hasn't covered), otherwise (3) the standing default from
-// WEEKDAY_WODS. Per the brief: "the 4-WOD shape applies to scheduled weeks
-// going forward only" — a week with no real scheduled-system coverage is
-// completely unaffected, still 5 real WOD days exactly as before.
+// covered week's Wednesday is COW day now (see useIsCowDay) — (2) the
+// standing default from WEEKDAY_WODS, for a week with no schedule at all.
 export function useWeekdayWod(day: WeekDay): DayWod | undefined {
-  const { workouts } = useContentLibrary();
   const { weeks } = useScheduledContent();
   if (!day.wod) return undefined;
 
@@ -148,18 +142,7 @@ export function useWeekdayWod(day: WeekDay): DayWod | undefined {
     return undefined;
   }
 
-  const override = findPublishedFor(workouts, 'wod', day.date);
-  if (!override) return day.wod;
-  return {
-    key: day.wod.key,
-    title: override.name,
-    moves: override.movements,
-    videoUrl: override.videoUrl || undefined,
-    format: override.format || undefined,
-    formatDescription: override.formatDescription || undefined,
-    notes: override.notes || undefined,
-    numberedList: override.numberedList ?? null,
-  };
+  return day.wod;
 }
 
 // True only for Wednesday, only when a real released scheduled week covers

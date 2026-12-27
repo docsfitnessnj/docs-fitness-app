@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuth } from './AuthContext';
-import { ContentCowScoringType, KettlebellLevels, useContentLibrary } from './ContentLibraryContext';
+import { ContentCowScoringType, KettlebellLevels } from './ContentLibraryContext';
 import { ScheduledCow, ScheduledWeek, useScheduledContent } from './ScheduledContentContext';
 import { getChallengeCycle } from '../lib/challengeSchedule';
 import { checkPersonalBest } from '../lib/personalBest';
@@ -399,18 +399,6 @@ export function useChallenge() {
   return ctx;
 }
 
-// The Content Library entry actually driving the Weekly Challenge tab right
-// now. The challenge closes to new scores Saturday 12:00pm ET and the next
-// one can only go live Sunday 6:00pm ET (see lib/challengeSchedule.ts) —
-// while the current cycle is CLOSED (that Saturday-to-Sunday window), this
-// stays pinned to whatever was published as of the close instant, so
-// nothing Doc publishes mid-freeze for the *next* cycle can jump the gun
-// early. Once a new cycle opens, it's simply the most recently published
-// COW whose release date has already passed, same as before. Calls
-// useContentLibrary() directly rather than living inside
-// ContentLibraryProvider, since that provider sits *below* ChallengeProvider
-// in App.tsx's tree — this only works called from a component under both,
-// which every real caller (DocsCowsScreen, IdentitySidebar) already is.
 export function scheduledCowBody(cow: ScheduledCow) {
   return {
     title: cow.name,
@@ -426,51 +414,19 @@ export function scheduledCowBody(cow: ScheduledCow) {
   };
 }
 
+// The COW on the release schedule driving the DOC'S COWS tab right now: the
+// most recently released one. The challenge closes to new scores Saturday
+// 12:00pm ET and the next goes live Sunday 6:00pm ET (challengeSchedule.ts);
+// in between, this stays pinned to what was out at the close.
 export function useCurrentChallenge(): CurrentChallenge {
-  const { workouts } = useContentLibrary();
-  // Round 46: the new server-side scheduled system (migration_030.sql) is a
-  // second, independent source of a COW — RLS already means `weeks` here
-  // only ever contains a released week (or, for admin, every week), so
-  // there's no separate "is this actually live yet" check needed beyond
-  // the same releaseAt <= asOf comparison the local path already uses.
-  // Merged by actual recency rather than one source always winning, so a
-  // real local-library COW is never hidden just because the latest
-  // scheduled week happened not to define one.
   const { weeks: scheduledWeeks } = useScheduledContent();
   const now = new Date();
   const cycle = getChallengeCycle(now);
   const asOf = cycle.isClosed ? cycle.closeAt.getTime() : now.getTime();
 
-  type Candidate = { releaseAt: number; id: string } & Omit<
-    CurrentChallenge,
-    'sourceId' | 'closeAt' | 'nextRevealAt' | 'isClosed' | 'releaseAt'
-  >;
-
-  const localCandidates: Candidate[] = workouts
-    .filter((w) => w.type === 'cow' && w.status === 'published' && w.releaseAt <= asOf)
-    .map((w) => ({
-      releaseAt: w.releaseAt,
-      id: w.id,
-      title: w.name,
-      format: w.format,
-      formatDescription: w.formatDescription,
-      movements: w.movements,
-      videoUrl: w.videoUrl,
-      scoringType: w.scoringType ?? null,
-      kettlebellsDudes: w.kettlebellsDudes,
-      kettlebellsFemales: w.kettlebellsFemales,
-      theWork: w.theWork,
-      catchIntro: w.catchIntro,
-      catchPenalties: w.catchPenalties,
-      catchFollowUp: w.catchFollowUp,
-      finishNote: w.finishNote,
-    }));
-
-  const scheduledCandidates: Candidate[] = scheduledWeeks
+  const live = scheduledWeeks
     .filter((w) => !!w.cow && w.releaseAt <= asOf)
-    .map((w) => ({ releaseAt: w.releaseAt, id: w.cow!.id, ...scheduledCowBody(w.cow!) }));
-
-  const live = [...localCandidates, ...scheduledCandidates].sort((a, b) => b.releaseAt - a.releaseAt)[0];
+    .sort((a, b) => b.releaseAt - a.releaseAt)[0]?.cow;
 
   const cycleFields = {
     closeAt: cycle.closeAt.getTime(),
@@ -480,25 +436,7 @@ export function useCurrentChallenge(): CurrentChallenge {
 
   if (!live) return { ...EMPTY_CHALLENGE, ...cycleFields };
 
-  return {
-    title: live.title,
-    format: live.format,
-    formatDescription: live.formatDescription,
-    movements: live.movements,
-    videoUrl: live.videoUrl,
-    scoringType: live.scoringType,
-    kettlebellsDudes: live.kettlebellsDudes,
-    kettlebellsFemales: live.kettlebellsFemales,
-    theWork: live.theWork,
-    catchIntro: live.catchIntro,
-    catchPenalties: live.catchPenalties,
-    catchFollowUp: live.catchFollowUp,
-    finishNote: live.finishNote,
-    kettlebells: live.kettlebells,
-    catchText: live.catchText,
-    sourceId: live.id,
-    ...cycleFields,
-  };
+  return { ...scheduledCowBody(live), sourceId: live.id, ...cycleFields };
 }
 
 // "9:42" -> 582. Anything unparseable (including the '—' placeholder) sorts

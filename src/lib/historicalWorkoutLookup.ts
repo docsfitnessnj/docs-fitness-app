@@ -7,8 +7,7 @@
 // against the two live content sources (ScheduledContentContext's own
 // `weeks`, confirmed by reading its own fetch directly to carry the COMPLETE,
 // unbounded history with no date-range filter of any kind, and
-// ContentLibraryContext's own `workouts`, a permanent, never-pruned local
-// array), never a stored copy. A completion whose own content can no longer
+// the bundled ARCHIVED_WORKOUTS), never a stored copy. A completion whose own content can no longer
 // be matched against either source (the content was since deleted, or
 // predates both systems entirely) degrades honestly -- this returns `null`,
 // and the panel shows a plain "not available" line rather than guessing or
