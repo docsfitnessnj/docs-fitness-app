@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { DeckCardData, DeckSuit, isRedSuit } from '../data/deckCards';
 import { colors, fonts } from '../theme';
 
@@ -7,9 +7,9 @@ import { colors, fonts } from '../theme';
 // caller owns the outer box (shape, rounding, border). `width` is the card's
 // width in pixels, and every size in here is a share of it.
 //
-// The ghosted art is one background picture per card, so 54 faces stay cheap
-// to draw. It uses real shapes, not text symbols, because iPhones can swap a
-// typed heart or spade for a colored emoji.
+// The ghosted art is drawn into the page itself. As a background picture per
+// card it made BROWSE DECK half again as slow to open. It uses real shapes, not
+// text symbols, because iPhones can swap a typed heart for a colored emoji.
 
 const GHOST_OPACITY = 0.13;
 
@@ -73,32 +73,32 @@ function ghostArt(card: DeckCardData): string {
   return PIPS[card.rank].map(([x, y]) => place(suit, x, y, 62, y > CENTER)).join('');
 }
 
-const picture = (width: number, height: number, ink: string, opacity: number, body: string) =>
-  `url("data:image/svg+xml,${encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}"><g fill="${ink}" opacity="${opacity}">${body}</g></svg>`
-  )}")`;
+const Ghost = React.memo(function Ghost({ card }: { card: DeckCardData }) {
+  if (Platform.OS !== 'web') return null;
+  return React.createElement('svg', {
+    viewBox: '0 0 250 350',
+    fill: inkOf(card),
+    fillOpacity: GHOST_OPACITY,
+    'aria-hidden': true,
+    style: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none' },
+    dangerouslySetInnerHTML: { __html: ghostArt(card) },
+  });
+});
 
-// Made once per card and kept.
-type FaceArt = { ghost: object; cornerSuit: object | null };
-const artByCard = new Map<string, FaceArt>();
-function artFor(card: DeckCardData): FaceArt {
-  let art = artByCard.get(card.id);
-  if (!art) {
-    const ink = inkOf(card);
-    art = {
-      ghost: { backgroundImage: picture(250, 350, ink, GHOST_OPACITY, ghostArt(card)), backgroundSize: '100% 100%' },
-      cornerSuit: card.suit
-        ? {
-            backgroundImage: picture(24, 24, ink, 1, SUIT_SHAPES[card.suit]),
-            backgroundPosition: 'center bottom',
-            backgroundRepeat: 'no-repeat',
-          }
-        : null,
-    };
-    artByCard.set(card.id, art);
-  }
-  return art;
-}
+// The small suit in the corners: one picture per suit, shared by its cards.
+const cornerSuit = (suit: DeckSuit) => ({
+  backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="${isRedSuit(suit) ? colors.playingCardRed : colors.text}">${SUIT_SHAPES[suit]}</g></svg>`
+  )}")`,
+  backgroundPosition: 'center bottom',
+  backgroundRepeat: 'no-repeat',
+});
+const CORNER_SUITS: Record<DeckSuit, object> = {
+  '♠': cornerSuit('♠'),
+  '♥': cornerSuit('♥'),
+  '♣': cornerSuit('♣'),
+  '♦': cornerSuit('♦'),
+};
 
 // A rep ladder at the end of the format gets its own line.
 const splitLadder = (format: string): [string, string] => {
@@ -121,7 +121,6 @@ const EVEN_LINES = { textWrap: 'balance' } as object;
 type Props = { card: DeckCardData; width: number; completed: boolean };
 
 export const DeckCardFace = React.memo(function DeckCardFace({ card, width, completed }: Props) {
-  const art = artFor(card);
   const [format, ladder] = splitLadder(card.format);
   // The longest names are set a touch smaller, so they clear the corners.
   const titleSize = width * (card.title.length > 20 ? 0.16 : 0.176);
@@ -140,7 +139,7 @@ export const DeckCardFace = React.memo(function DeckCardFace({ card, width, comp
             fontSize: rankSize,
             lineHeight: rankSize * 1.05,
           },
-          art.cornerSuit,
+          !!card.suit && CORNER_SUITS[card.suit],
           { backgroundSize: `${suitSize}px ${suitSize}px` } as object,
         ],
   ];
@@ -148,7 +147,8 @@ export const DeckCardFace = React.memo(function DeckCardFace({ card, width, comp
   const inset = { x: width * 0.04, y: width * 0.04 };
 
   return (
-    <View style={[StyleSheet.absoluteFill, styles.face, art.ghost]}>
+    <View style={[StyleSheet.absoluteFill, styles.face]}>
+      <Ghost card={card} />
       <Text style={[corner, { top: inset.y, left: inset.x }]}>{cornerText}</Text>
       <Text style={[corner, styles.upsideDown, { bottom: inset.y, right: inset.x }]} aria-hidden>
         {cornerText}

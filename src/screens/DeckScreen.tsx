@@ -165,7 +165,7 @@ const BrowseGrid = React.memo(function BrowseGrid({ onOpen }: { onOpen: (card: D
   // A card is just under a third of the screen inside its 20 pixel sides.
   // Past a phone's width the type stops growing with the cards.
   const cardWidth = (Math.min(useWindowDimensions().width, 430) - 40) * 0.322;
-  const cardsToDraw = useRowsToDraw(BROWSE_CARDS.length, 15, 12);
+  const cardsToDraw = useRowsToDraw(BROWSE_CARDS.length, 12, 12);
   return (
     <View style={styles.grid}>
       {BROWSE_CARDS.slice(0, cardsToDraw).map((card) => (
