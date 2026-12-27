@@ -13,11 +13,14 @@ import { colors, fonts } from '../theme';
 
 const GHOST_OPACITY = 0.13;
 
-const inkOf = (card: DeckCardData) =>
+// The format line: softer than the name, but easy to read.
+export const FORMAT_COLOR = '#36433E';
+
+export const inkOf = (card: DeckCardData) =>
   card.joker === 'red' || isRedSuit(card.suit) ? colors.playingCardRed : colors.text;
 
 // Each suit is drawn inside a 24 by 24 box.
-const SUIT_SHAPES: Record<DeckSuit, string> = {
+export const SUIT_SHAPES: Record<DeckSuit, string> = {
   '♥': '<path d="M12 22C5 16 2 12.7 2 8.3 2 4.9 4.5 2.5 7.4 2.5 9.3 2.5 11 3.5 12 5.2 13 3.5 14.7 2.5 16.6 2.5 19.5 2.5 22 4.9 22 8.3 22 12.7 19 16 12 22Z"/>',
   '♦': '<path d="M12 1.5Q15.4 7.2 20.5 12 15.4 16.8 12 22.5 8.6 16.8 3.5 12 8.6 7.2 12 1.5Z"/>',
   '♠': '<path d="M12 1.5C15 6.5 21.5 9.6 21.5 14.3A4.7 4.7 0 0 1 12.9 16.8C13 19.2 14 21 15.8 22.5H8.2C10 21 11 19.2 11.1 16.8A4.7 4.7 0 0 1 2.5 14.3C2.5 9.6 9 6.5 12 1.5Z"/>',
@@ -73,6 +76,10 @@ function ghostArt(card: DeckCardData): string {
   return PIPS[card.rank].map(([x, y]) => place(suit, x, y, 62, y > CENTER)).join('');
 }
 
+// The same art as a picture, for the share image. See deckFaceCanvas.ts.
+export const ghostSvg = (card: DeckCardData) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1400" viewBox="0 0 250 350" fill="${inkOf(card)}" fill-opacity="${GHOST_OPACITY}">${ghostArt(card)}</svg>`;
+
 const Ghost = React.memo(function Ghost({ card }: { card: DeckCardData }) {
   if (Platform.OS !== 'web') return null;
   return React.createElement('svg', {
@@ -101,7 +108,7 @@ const CORNER_SUITS: Record<DeckSuit, object> = {
 };
 
 // A rep ladder at the end of the format gets its own line.
-const splitLadder = (format: string): [string, string] => {
+export const splitLadder = (format: string): [string, string] => {
   const found = format.match(/^(.*?)\s*(\d+(?:-\d+)+)$/);
   return found ? [found[1], found[2]] : [format, ''];
 };
@@ -109,7 +116,7 @@ const splitLadder = (format: string): [string, string] => {
 // How wide each character of the ladder's font is, as a share of its size, so
 // a long ladder can be set just small enough to stay on one line.
 const LADDER_CHAR_WIDTH: Record<string, number> = { '-': 0.331, '0': 0.453, '1': 0.284, '4': 0.484 };
-const ladderFontSize = (ladder: string, width: number) => {
+export const ladderFontSize = (ladder: string, width: number) => {
   const length = [...ladder].reduce((sum, char) => sum + (LADDER_CHAR_WIDTH[char] ?? 0.44), 0);
   // A long one is slightly smaller, so its ends stay clear of the corner.
   return Math.min(width * (ladder.length > 16 ? 0.098 : 0.106), (width * 0.93) / length);
@@ -118,15 +125,30 @@ const ladderFontSize = (ladder: string, width: number) => {
 // Splits text over lines of about the same length, so no word is left alone.
 const EVEN_LINES = { textWrap: 'balance' } as object;
 
+// Every size on the face, as pixels for a card this wide.
+export const faceSizes = (card: DeckCardData, width: number) => ({
+  // The longest names are set a touch smaller, so they clear the corners.
+  title: width * (card.title.length > 20 ? 0.16 : 0.176),
+  rank: width * 0.135,
+  suit: width * 0.11,
+  joker: width * 0.09,
+  format: width * 0.103,
+  formatLine: width * 0.12,
+  formatGap: width * 0.02,
+  ladderLine: width * 0.115,
+  done: width * 0.085,
+  doneLine: width * 0.12,
+  donePadding: width * 0.05,
+  inset: width * 0.04,
+  side: width * (card.joker ? 0.13 : 0.03),
+});
+
 type Props = { card: DeckCardData; width: number; completed: boolean };
 
 export const DeckCardFace = React.memo(function DeckCardFace({ card, width, completed }: Props) {
   const [format, ladder] = splitLadder(card.format);
-  // The longest names are set a touch smaller, so they clear the corners.
-  const titleSize = width * (card.title.length > 20 ? 0.16 : 0.176);
-  const rankSize = width * 0.135;
-  const suitSize = width * 0.11;
-  const jokerSize = width * 0.09;
+  const sizes = faceSizes(card, width);
+  const { title: titleSize, rank: rankSize, suit: suitSize, joker: jokerSize, inset } = sizes;
   const corner = [
     styles.corner,
     { color: inkOf(card) },
@@ -144,32 +166,31 @@ export const DeckCardFace = React.memo(function DeckCardFace({ card, width, comp
         ],
   ];
   const cornerText = card.joker ? 'J\nO\nK\nE\nR' : card.rank;
-  const inset = { x: width * 0.04, y: width * 0.04 };
 
   return (
     <View style={[StyleSheet.absoluteFill, styles.face]}>
       <Ghost card={card} />
-      <Text style={[corner, { top: inset.y, left: inset.x }]}>{cornerText}</Text>
-      <Text style={[corner, styles.upsideDown, { bottom: inset.y, right: inset.x }]} aria-hidden>
+      <Text style={[corner, { top: inset, left: inset }]}>{cornerText}</Text>
+      <Text style={[corner, styles.upsideDown, { bottom: inset, right: inset }]} aria-hidden>
         {cornerText}
       </Text>
-      <View style={{ paddingHorizontal: card.joker ? width * 0.13 : width * 0.03 }}>
+      <View style={{ paddingHorizontal: sizes.side }}>
         <Text style={[styles.title, EVEN_LINES, { fontSize: titleSize, lineHeight: titleSize * 0.98 }]}>{card.title}</Text>
         {!!format && (
           <Text
-            style={[styles.format, EVEN_LINES, { fontSize: width * 0.103, lineHeight: width * 0.12, marginTop: width * 0.02 }]}
+            style={[styles.format, EVEN_LINES, { fontSize: sizes.format, lineHeight: sizes.formatLine, marginTop: sizes.formatGap }]}
             numberOfLines={3}
           >
             {format}
           </Text>
         )}
         {!!ladder && (
-          <Text style={[styles.ladder, { fontSize: ladderFontSize(ladder, width), lineHeight: width * 0.115 }]}>{ladder}</Text>
+          <Text style={[styles.ladder, { fontSize: ladderFontSize(ladder, width), lineHeight: sizes.ladderLine }]}>{ladder}</Text>
         )}
       </View>
       {completed && (
-        <View style={[styles.doneRow, { bottom: width * 0.04 }]}>
-          <Text style={[styles.done, { fontSize: width * 0.085, lineHeight: width * 0.12, paddingHorizontal: width * 0.05 }]}>
+        <View style={[styles.doneRow, { bottom: inset }]}>
+          <Text style={[styles.done, { fontSize: sizes.done, lineHeight: sizes.doneLine, paddingHorizontal: sizes.donePadding }]}>
             ✓ DONE
           </Text>
         </View>
@@ -199,8 +220,8 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   format: {
-    color: colors.textMuted,
-    fontFamily: fonts.labelSemiBold,
+    color: FORMAT_COLOR,
+    fontFamily: fonts.labelBold,
     textAlign: 'center',
   },
   ladder: {

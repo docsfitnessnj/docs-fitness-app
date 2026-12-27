@@ -24,9 +24,13 @@ import { HUNDRED_DOWN_TARGET } from '../context/BadgeContext';
 // the images and the prose disagreed, the images were treated as
 // authoritative, per this round's own explicit instruction.
 export const CARD_WIDTH = 1080;
-export const CARD_HEIGHT = 1357; // standard card: 4:5-ish, matches the 5 standard references exactly
-export const DECK_CARD_HEIGHT = 1512; // deck card: a true 5:7 playing-card ratio, matches both deck references exactly
+// The heights of the whole images, app footer included.
+export const CARD_HEIGHT = 1560;
+export const DECK_CARD_HEIGHT = 1837;
+// The playing card itself, a true 5:7, above its footer.
+const DECK_FACE_HEIGHT = 1512;
 
+const FOOTER_LOGO = require('../../assets/brand/badge-black-384.png');
 const KETTLEWAVE_SOURCE = require('../../assets/brand/kettlewave-green.png');
 // The real committed ink's own color (confirmed directly against the PNG's
 // own pixel data: solid #076652 everywhere alpha > 0, and the source PNG's
@@ -48,8 +52,6 @@ export type StandardColorway = {
   barTrack: string;
   barFill: string;
   road: string; // "N OF 100 · ROAD TO HUNDRED DOWN" color
-  brand: string; // "DOC'S FITNESS APP"
-  handle: string; // "@docsfitness_nj"
 };
 
 // THE FIVE COLORWAYS, exact hexes measured off the five committed
@@ -71,8 +73,6 @@ export const STANDARD_COLORWAYS: StandardColorway[] = [
     barTrack: colors.greenDeep, // #054C3D
     barFill: colors.gold,
     road: '#BFD6CF',
-    brand: colors.white,
-    handle: '#BFD6CF',
   },
   {
     id: 'bright-yellow',
@@ -86,8 +86,6 @@ export const STANDARD_COLORWAYS: StandardColorway[] = [
     barTrack: '#E3BC0E',
     barFill: colors.greenDeep,
     road: '#6B5E00',
-    brand: colors.text,
-    handle: '#6B5E00',
   },
   {
     id: 'black',
@@ -101,8 +99,6 @@ export const STANDARD_COLORWAYS: StandardColorway[] = [
     barTrack: '#2a2a28',
     barFill: colors.gold,
     road: '#9a9a93',
-    brand: colors.white,
-    handle: '#9a9a93',
   },
   {
     // Same as augusta-green but border + wave + eyebrow go bright gold.
@@ -117,8 +113,6 @@ export const STANDARD_COLORWAYS: StandardColorway[] = [
     barTrack: colors.greenDeep,
     barFill: colors.gold,
     road: '#BFD6CF',
-    brand: colors.white,
-    handle: '#BFD6CF',
   },
   {
     // Same as black but border + wave + bar fill go bright gold (one more
@@ -134,8 +128,6 @@ export const STANDARD_COLORWAYS: StandardColorway[] = [
     barTrack: '#2a2a28',
     barFill: colors.goldBright,
     road: '#9a9a93',
-    brand: colors.white,
-    handle: '#9a9a93',
   },
 ];
 
@@ -229,7 +221,7 @@ function resolveUri(source: unknown): string {
   return resolved.uri;
 }
 
-function loadImage(uri: string): Promise<HTMLImageElement> {
+export function loadImage(uri: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
@@ -289,7 +281,12 @@ function measureAscent(ctx: CanvasRenderingContext2D, text: string): number {
 // Draws `text` centered horizontally at `centerX`, with its own ink-top at
 // `inkTopY`, returns the Y of the ink's own bottom edge (for chaining the
 // next element's own margin off of).
-function drawCenteredInkTop(
+// How wide spaced out text comes out, in the font that is set.
+export function spacedWidth(ctx: CanvasRenderingContext2D, text: string, letterSpacing: number): number {
+  return [...text].reduce((sum, ch) => sum + ctx.measureText(ch).width + letterSpacing, -letterSpacing);
+}
+
+export function drawCenteredInkTop(
   ctx: CanvasRenderingContext2D,
   text: string,
   centerX: number,
@@ -397,9 +394,6 @@ export type BadgeCardPayload = {
 
 export type ShareCardPayload = StandardCardPayload | DeckCardPayload | BadgeCardPayload;
 
-const FOOTER_LINE_1 = "DOC'S FITNESS APP";
-const FOOTER_LINE_2 = '@docsfitness_nj';
-
 // ---------------------------------------------------------------------
 // Shared layout constants -- every one of these was measured directly off
 // the committed reference PNGs (design-references/) via row-band pixel
@@ -427,8 +421,6 @@ const GAP_DATE_NO = 26; // "the No. line" -- WORKOUT No. X on the standard card,
 const GAP_NO_BAR = 67;
 const BAR_HEIGHT = 18;
 const GAP_BAR_ROAD = 35;
-const GAP_ROAD_BRAND = 68;
-const GAP_BRAND_HANDLE = 34;
 
 const EYEBROW_FONT = 40;
 const EYEBROW_LETTER_SPACING = 8; // 0.2em of 40px
@@ -437,10 +429,6 @@ const DATE_LETTER_SPACING = 6.4; // 0.16em of 40px
 const NO_FONT = 108;
 const ROAD_FONT = 36;
 const ROAD_LETTER_SPACING = 5; // 0.14em of 36px
-const BRAND_FONT = 54;
-const BRAND_LETTER_SPACING = 7.6; // 0.14em of 54px
-const HANDLE_FONT = 36;
-const HANDLE_LETTER_SPACING = 6.5; // 0.18em of 36px
 
 // Converts a plain "#rrggbb" hex to "rgba(r,g,b,alpha)" -- used to derive
 // the Joker cards' own translucent progress-bar track color from their ink
@@ -455,7 +443,7 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+export function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -529,9 +517,44 @@ function drawNoAndProgress(
   return pillTop + pillH;
 }
 
-function drawFooter(ctx: CanvasRenderingContext2D, topY: number, centerX: number, brandColor: string, handleColor: string) {
-  const brandBottom = drawCenteredInkTop(ctx, FOOTER_LINE_1, centerX, topY, `${BRAND_FONT}px ${fonts.headline}`, brandColor, BRAND_LETTER_SPACING);
-  drawCenteredInkTop(ctx, FOOTER_LINE_2, centerX, brandBottom + GAP_BRAND_HANDLE, `${HANDLE_FONT}px ${fonts.labelSemiBold}`, handleColor, HANDLE_LETTER_SPACING);
+// The bottom of every image the app makes to share: the round badge in white,
+// then centered lines. `drawAppFooter` is the only place it is drawn.
+export type FooterLine = { text: string; size: number; spacing: number; color: string; semiBold?: boolean };
+
+const FOOTER_LOGO_SIZE = 104;
+const FOOTER_LOGO_GAP = 26;
+const FOOTER_LINE_GAP = 26;
+// The inked height of these capitals, as a share of their size.
+const FOOTER_CAP = 0.7;
+
+export const APP_FOOTER: FooterLine[] = [
+  { text: "DOC'S FITNESS APP", size: 60, spacing: 7, color: colors.white },
+  { text: '@DOCSFITNESS_NJ', size: 44, spacing: 6, color: colors.gold },
+];
+
+export const appFooterHeight = (lines: FooterLine[]) =>
+  FOOTER_LOGO_SIZE + FOOTER_LOGO_GAP + lines.reduce((sum, line) => sum + line.size * FOOTER_CAP, 0) + FOOTER_LINE_GAP * (lines.length - 1);
+
+export async function drawAppFooter(ctx: CanvasRenderingContext2D, topY: number, centerX: number, lines: FooterLine[] = APP_FOOTER) {
+  // Named for the dark surface it goes on: this file's own ink is white.
+  const logo = await loadImage(resolveUri(FOOTER_LOGO)).catch(() => null);
+  if (logo) ctx.drawImage(logo, centerX - FOOTER_LOGO_SIZE / 2, topY, FOOTER_LOGO_SIZE, FOOTER_LOGO_SIZE);
+  let y = topY + FOOTER_LOGO_SIZE + FOOTER_LOGO_GAP;
+  for (const line of lines) {
+    drawCenteredInkTop(ctx, line.text, centerX, y, `${line.size}px ${line.semiBold ? fonts.labelSemiBold : fonts.labelBold}`, line.color, line.spacing);
+    y += line.size * FOOTER_CAP + FOOTER_LINE_GAP;
+  }
+}
+
+// White and gold only read on dark, so under a light card the footer sits on
+// the app's deep green.
+const FOOTER_AREA = appFooterHeight(APP_FOOTER) + 96;
+async function drawCardFooter(ctx: CanvasRenderingContext2D, height: number, onLight: boolean) {
+  if (onLight) {
+    ctx.fillStyle = colors.greenDeep;
+    ctx.fillRect(0, height - FOOTER_AREA, CARD_WIDTH, FOOTER_AREA);
+  }
+  await drawAppFooter(ctx, height - FOOTER_AREA + (onLight ? 44 : 30), CARD_WIDTH / 2);
 }
 
 // Round 33 corners: the exported canvas is a plain, full-bleed rectangle
@@ -559,9 +582,13 @@ async function drawStandardCard(ctx: CanvasRenderingContext2D, payload: Standard
 
   ctx.fillStyle = colorway.background;
   ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
-  strokeBorder(ctx, colorway.border, CARD_HEIGHT);
+  const onLight = colorway.id === 'bright-yellow';
+  strokeBorder(ctx, colorway.border, onLight ? CARD_HEIGHT - FOOTER_AREA : CARD_HEIGHT);
 
-  let y = EYEBROW_INK_TOP;
+  // A name on one line leaves room below, shared out above and below.
+  const titleMaxWidth = CONTENT_WIDTH - 40;
+  const titleLines = wrapTitle(ctx, title.toUpperCase(), fonts.headline, TITLE_FONT_SIZE, titleMaxWidth);
+  let y = EYEBROW_INK_TOP + (titleLines.length === 1 ? TITLE_LINE_ADVANCE / 2 : 0);
   y = drawCenteredInkTop(ctx, 'WORKOUT COMPLETE', centerX, y, `${EYEBROW_FONT}px ${fonts.labelSemiBold}`, colorway.eyebrow, EYEBROW_LETTER_SPACING);
 
   const waveTop = y + GAP_EYEBROW_WAVE;
@@ -571,8 +598,6 @@ async function drawStandardCard(ctx: CanvasRenderingContext2D, payload: Standard
   y = waveTop + WAVE_HEIGHT;
 
   const titleTop = y + GAP_WAVE_TITLE;
-  const titleMaxWidth = CONTENT_WIDTH - 40;
-  const titleLines = wrapTitle(ctx, title.toUpperCase(), fonts.headline, TITLE_FONT_SIZE, titleMaxWidth);
   let titleFont = TITLE_FONT_SIZE;
   if (titleLines.length === 1) {
     titleFont = fitFontSize(ctx, titleLines[0], fonts.headline, TITLE_FONT_SIZE, 72, titleMaxWidth);
@@ -604,7 +629,7 @@ async function drawStandardCard(ctx: CanvasRenderingContext2D, payload: Standard
     ''
   );
 
-  drawFooter(ctx, y + GAP_ROAD_BRAND, centerX, colorway.brand, colorway.handle);
+  await drawCardFooter(ctx, CARD_HEIGHT, onLight);
 }
 
 // Shared by the renderer and the overlay's own hidden test-readable debug
@@ -798,9 +823,9 @@ async function drawDeckCard(ctx: CanvasRenderingContext2D, payload: DeckCardPayl
   const suit = card.joker ? '' : card.suit ?? '';
 
   ctx.fillStyle = colors.white;
-  ctx.fillRect(0, 0, CARD_WIDTH, DECK_CARD_HEIGHT);
+  ctx.fillRect(0, 0, CARD_WIDTH, DECK_FACE_HEIGHT);
 
-  strokeBorder(ctx, ink, DECK_CARD_HEIGHT);
+  strokeBorder(ctx, ink, DECK_FACE_HEIGHT);
 
   // Round 42: the two Jokers get their own costume -- no "JOKER" corner
   // text (a small mark derived from the center figure instead, see
@@ -808,9 +833,9 @@ async function drawDeckCard(ctx: CanvasRenderingContext2D, payload: DeckCardPayl
   // theming below. Every other deck card (the 52 standard ones) is
   // completely untouched.
   if (isJoker) {
-    drawJokerCornerMark(ctx, ink, CARD_WIDTH, DECK_CARD_HEIGHT);
+    drawJokerCornerMark(ctx, ink, CARD_WIDTH, DECK_FACE_HEIGHT);
   } else {
-    drawCornerIndex(ctx, rank, suit, ink, CARD_WIDTH, DECK_CARD_HEIGHT);
+    drawCornerIndex(ctx, rank, suit, ink, CARD_WIDTH, DECK_FACE_HEIGHT);
   }
 
   // Round 42 follow-up, SPACING RULE: for the two Joker cards only, the
@@ -846,7 +871,8 @@ async function drawDeckCard(ctx: CanvasRenderingContext2D, payload: DeckCardPayl
     gapDateNo = GAP_DATE_NO + slack / 2;
   }
 
-  let y = EYEBROW_INK_TOP;
+  // Centered on the card now that the footer has its own place below it.
+  let y = EYEBROW_INK_TOP + 70 + (titleLines.length === 1 && !isJoker ? TITLE_LINE_ADVANCE / 2 : 0);
   y = drawCenteredInkTop(ctx, "DOC'S DECK OF WODS", centerX, y, `${EYEBROW_FONT}px ${fonts.labelSemiBold}`, isJoker ? ink : colors.green, EYEBROW_LETTER_SPACING);
 
   const waveTop = y + gapEyebrowWave;
@@ -894,11 +920,12 @@ async function drawDeckCard(ctx: CanvasRenderingContext2D, payload: DeckCardPayl
     isJoker ? ink : colors.green,
     colors.textMuted,
     'WORKOUT ',
-    isJoker ? JOKER_SAFE_WIDTH : CONTENT_WIDTH,
-    isJoker ? JOKER_ROAD_FONT : ROAD_FONT
+    // Short enough to stay clear of the bottom corner.
+    isJoker ? JOKER_SAFE_WIDTH : 750,
+    isJoker ? JOKER_ROAD_FONT : 32
   );
 
-  drawFooter(ctx, y + GAP_ROAD_BRAND, centerX, colors.text, colors.textMuted);
+  await drawCardFooter(ctx, DECK_CARD_HEIGHT, true);
 }
 
 // One icon font glyph, centered on its real ink rather than its line box.
@@ -978,7 +1005,7 @@ function drawBadge(ctx: CanvasRenderingContext2D, id: BadgeId, legacyMilestone: 
 
 // A badge on the workout card's own green and gold: same border, eyebrow,
 // title, date, rule and footer, with the badge where the kettlewave goes.
-function drawBadgeCard(ctx: CanvasRenderingContext2D, payload: BadgeCardPayload) {
+async function drawBadgeCard(ctx: CanvasRenderingContext2D, payload: BadgeCardPayload) {
   const c = STANDARD_COLORWAYS[0];
   const centerX = CARD_WIDTH / 2;
   ctx.fillStyle = c.background;
@@ -1006,7 +1033,7 @@ function drawBadgeCard(ctx: CanvasRenderingContext2D, payload: BadgeCardPayload)
   y = drawCenteredInkTop(ctx, member, centerX, y + 116, `${memberFont}px ${fonts.headline}`, c.no);
   drawCenteredInkTop(ctx, formatShareCardDate(payload.date), centerX, y + 40, `${DATE_FONT}px ${fonts.labelSemiBold}`, c.date, DATE_LETTER_SPACING);
 
-  drawFooter(ctx, 1190, centerX, c.brand, c.handle);
+  await drawCardFooter(ctx, CARD_HEIGHT, false);
 }
 
 export async function drawShareCard(canvas: HTMLCanvasElement, payload: ShareCardPayload): Promise<void> {
@@ -1026,7 +1053,7 @@ export async function drawShareCard(canvas: HTMLCanvasElement, payload: ShareCar
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   if (payload.variant === 'badge') {
-    drawBadgeCard(ctx, payload);
+    await drawBadgeCard(ctx, payload);
   } else if (payload.variant === 'deck') {
     await drawDeckCard(ctx, payload);
   } else {

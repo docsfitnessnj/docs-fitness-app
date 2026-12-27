@@ -12,7 +12,6 @@ import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { DECK_CARDS, DeckCardData } from '../data/deckCards';
 import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_STORE_URL } from '../data/deckPricing';
-import { openCompletionShareCard } from '../lib/completionShareCard';
 import { colors, fonts } from '../theme';
 
 type Mode = 'shuffle' | 'browse';
@@ -205,9 +204,7 @@ function DeckOfWods() {
         onClose={() => setSelectedCard(null)}
         isComplete={selectedCard ? isComplete(selectedCard.id) : false}
         onMarkComplete={() => {
-          if (selectedCard && markComplete(selectedCard.id)) {
-            openCompletionShareCard({ kind: 'deck', card: selectedCard, date: new Date() });
-          }
+          if (selectedCard) markComplete(selectedCard.id);
         }}
       />
 
