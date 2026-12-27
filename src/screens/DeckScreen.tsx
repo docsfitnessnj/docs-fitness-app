@@ -6,10 +6,11 @@ import { ScreenContainer } from '../components/ScreenContainer';
 import { MembershipGate } from '../components/MembershipGate';
 import { DeckCardDetailModal } from '../components/DeckCardDetailModal';
 import { DeckUpsellModal } from '../components/DeckUpsellModal';
+import { DeckCardFace } from '../components/DeckCardFace';
 import { CardBack } from '../components/CardBack';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { useDeckProgress } from '../context/DeckProgressContext';
-import { DECK_CARDS, DeckCardData, isRedSuit } from '../data/deckCards';
+import { DECK_CARDS, DeckCardData } from '../data/deckCards';
 import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_STORE_URL } from '../data/deckPricing';
 import { openCompletionShareCard } from '../lib/completionShareCard';
 import { colors, fonts } from '../theme';
@@ -43,9 +44,14 @@ function ProgressLine({ completed, total }: { completed: number; total: number }
   );
 }
 
+// The same size as the card back it takes the place of.
+const DRAWN_CARD_WIDTH = 180;
+
 function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
-  const { pickRandomUncompleted, completedCount, totalCount } = useDeckProgress();
+  const { pickRandomUncompleted, isComplete, completedCount, totalCount } = useDeckProgress();
   const [shuffling, setShuffling] = useState(false);
+  // The last card dealt lies face up on the pile until the next shuffle.
+  const [drawn, setDrawn] = useState<DeckCardData | null>(null);
   const wiggle = useRef(new Animated.Value(0)).current;
 
   const deckExhausted = completedCount >= totalCount;
@@ -53,6 +59,7 @@ function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
   const handleShuffle = () => {
     if (shuffling || deckExhausted) return;
     setShuffling(true);
+    setDrawn(null);
     Animated.sequence([
       Animated.timing(wiggle, { toValue: 1, duration: 90, useNativeDriver: true }),
       Animated.timing(wiggle, { toValue: -1, duration: 90, useNativeDriver: true }),
@@ -64,7 +71,9 @@ function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
       const id = pickRandomUncompleted();
       if (!id) return;
       const card = DECK_CARDS.find((c) => c.id === id);
-      if (card) onDeal(card);
+      if (!card) return;
+      setDrawn(card);
+      onDeal(card);
     });
   };
 
@@ -89,7 +98,13 @@ function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
           ],
         }}
       >
-        <CardBack size="large" />
+        {drawn ? (
+          <Pressable style={styles.drawnCard} onPress={() => onDeal(drawn)} testID="shuffle-drawn-card">
+            <DeckCardFace card={drawn} width={DRAWN_CARD_WIDTH} completed={isComplete(drawn.id)} />
+          </Pressable>
+        ) : (
+          <CardBack size="large" />
+        )}
       </Animated.View>
 
       <Pressable
@@ -127,54 +142,34 @@ const placeInDeck = (card: DeckCardData) =>
   card.joker ? 1000 : SUIT_ORDER.indexOf(card.suit ?? '') * 100 + RANK_ORDER.indexOf(card.rank);
 const BROWSE_CARDS = [...DECK_CARDS].sort((a, b) => placeInDeck(a) - placeInDeck(b));
 
-// A short rep ladder moves to the next line whole instead of splitting after
-// one of its dashes. \u2060 is an invisible mark that says "no break here".
-const keepLadderTogether = (format: string) =>
-  format.replace(/\d+(?:-\d+){2,}/g, (ladder) => (ladder.length > 16 ? ladder : ladder.replace(/-/g, '\u2060-\u2060')));
-
 const BrowseCard = React.memo(function BrowseCard({
   card,
   completed,
-  big,
+  width,
   onOpen,
 }: {
   card: DeckCardData;
   completed: boolean;
-  big: boolean;
+  width: number;
   onOpen: (card: DeckCardData) => void;
 }) {
-  const jokerColor = card.joker === 'red' ? colors.scoreboardRed : colors.green;
-  const suitColor = card.joker ? jokerColor : isRedSuit(card.suit) ? colors.scoreboardRed : colors.green;
-
   return (
-    <Pressable
-      style={[styles.faceCard, card.joker && { borderColor: jokerColor }]}
-      onPress={() => onOpen(card)}
-      testID={`browse-card-${card.id}`}
-    >
-      <View style={styles.faceCorner}>
-        <Text style={[styles.faceRank, { color: suitColor }]}>{card.rank}</Text>
-        {!!card.suit && <Text style={[styles.faceSuit, { color: suitColor }]}>{card.suit}</Text>}
-      </View>
-      {completed && <Text style={[styles.completedMark, card.joker && styles.completedMarkJoker]}>COMPLETED</Text>}
-      <Text style={[styles.faceTitle, big && styles.faceTitleBig]}>{card.title}</Text>
-      {!!card.format && (
-        <Text style={[styles.faceFormat, big && styles.faceFormatBig]} numberOfLines={3}>
-          {keepLadderTogether(card.format)}
-        </Text>
-      )}
+    <Pressable style={styles.faceCard} onPress={() => onOpen(card)} testID={`browse-card-${card.id}`}>
+      <DeckCardFace card={card} width={width} completed={completed} />
     </Pressable>
   );
 });
 
 const BrowseGrid = React.memo(function BrowseGrid({ onOpen }: { onOpen: (card: DeckCardData) => void }) {
   const { isComplete } = useDeckProgress();
-  const big = useWindowDimensions().width >= 414;
+  // A card is just under a third of the screen inside its 20 pixel sides.
+  // Past a phone's width the type stops growing with the cards.
+  const cardWidth = (Math.min(useWindowDimensions().width, 430) - 40) * 0.322;
   const cardsToDraw = useRowsToDraw(BROWSE_CARDS.length, 15, 12);
   return (
     <View style={styles.grid}>
       {BROWSE_CARDS.slice(0, cardsToDraw).map((card) => (
-        <BrowseCard key={card.id} card={card} completed={isComplete(card.id)} big={big} onOpen={onOpen} />
+        <BrowseCard key={card.id} card={card} completed={isComplete(card.id)} width={cardWidth} onOpen={onOpen} />
       ))}
     </View>
   );
@@ -370,66 +365,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.hairline,
     borderRadius: 10,
-    paddingHorizontal: 5,
-    paddingVertical: 6,
     overflow: 'hidden',
   },
-  // The number over its suit, centered on each other, like a real card.
-  faceCorner: {
-    alignSelf: 'flex-start',
-    alignItems: 'center',
-    height: 40,
-    marginBottom: 5,
-  },
-  faceRank: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 17,
-    lineHeight: 18,
-  },
-  faceSuit: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 20,
-    lineHeight: 18,
-    marginTop: 3,
-  },
-  completedMark: {
-    position: 'absolute',
-    top: 6,
-    right: 6,
-    color: colors.greenDeep,
-    backgroundColor: colors.gold,
-    fontFamily: fonts.labelBold,
-    fontSize: 10,
-    letterSpacing: 0.8,
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 4,
+  drawnCard: {
+    width: DRAWN_CARD_WIDTH,
+    aspectRatio: 0.7,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    borderRadius: 10,
     overflow: 'hidden',
-  },
-  // Clear of the word JOKER, which takes the whole top line.
-  completedMarkJoker: {
-    top: 26,
-  },
-  faceTitle: {
-    color: colors.text,
-    fontFamily: fonts.headline,
-    fontSize: 17,
-    lineHeight: 17,
-    letterSpacing: 0.2,
-  },
-  faceFormat: {
-    color: colors.textMuted,
-    fontFamily: fonts.labelSemiBold,
-    fontSize: 11.5,
-    lineHeight: 13,
-    marginTop: 3,
-  },
-  faceTitleBig: {
-    fontSize: 19,
-    lineHeight: 19,
-  },
-  faceFormatBig: {
-    fontSize: 13,
-    lineHeight: 15,
   },
 });

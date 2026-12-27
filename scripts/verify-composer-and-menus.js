@@ -2965,8 +2965,23 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const cards = await page.locator('[data-testid^="browse-card-"]').evaluateAll((all) => all.map((n) => {
         const texts = [...n.querySelectorAll('div')].filter((d) => !d.children.length && d.textContent);
         const box = n.getBoundingClientRect();
-        const last = texts[texts.length - 1];
-        return { id: n.dataset.testid.slice(12), shape: Math.round((box.height / box.width) * 100) / 100, row: Math.round(box.top), cut: last.scrollHeight > last.clientHeight + 1, hyphens: n.textContent.includes('_'), lines: texts.map((d) => d.textContent.replace(/\u2060/g, '')), fits: n.scrollWidth <= n.clientWidth && texts.every((d) => { const r = d.getBoundingClientRect(); return r.right <= box.right && r.bottom <= box.bottom - 3 && d.scrollWidth <= d.clientWidth + 1; }) };
+        // Where the letters themselves are, one box per printed line.
+        const ink = (d) => { const r = document.createRange(); r.selectNodeContents(d); return [...r.getClientRects()]; };
+        const touch = (x, y) => x.left < y.right - 1 && y.left < x.right - 1 && x.top < y.bottom - 2 && y.top < x.bottom - 2;
+        const [corner, turned, ...rest] = texts;
+        const ladder = rest.find((d) => /^\d+(-\d+)+$/.test(d.textContent));
+        const done = rest.find((d) => d.textContent.includes('DONE'));
+        const words = rest.filter((d) => d !== done);
+        const edges = [corner, turned, ...(done ? [done] : [])].map((d) => d.getBoundingClientRect());
+        return {
+          id: n.dataset.testid.slice(12), shape: Math.round((box.height / box.width) * 100) / 100, row: Math.round(box.top),
+          cut: rest.some((d) => d.scrollHeight > d.clientHeight + 1), lines: texts.map((d) => d.textContent),
+          fits: texts.every((d) => ink(d).every((r) => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom)),
+          overlaps: words.filter((d) => ink(d).some((r) => edges.some((e) => touch(r, e)))).map((d) => d.textContent),
+          corners: corner.textContent === turned.textContent && getComputedStyle(turned).transform.startsWith('matrix(-1') && getComputedStyle(corner).color === getComputedStyle(turned).color,
+          color: getComputedStyle(corner).color, art: getComputedStyle(corner.parentElement).backgroundImage.startsWith('url('),
+          ladder: ladder ? { text: ladder.textContent, oneLine: ladder.getBoundingClientRect().height < 25 && ink(ladder).length === 1, size: getComputedStyle(ladder).fontSize } : null,
+        };
       }));
       const ranks = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
       const wanted = [...['spade', 'heart', 'club', 'diamond'].flatMap((s) => ranks.map((r) => `${r}-${s}`)), 'joker-black', 'joker-red'];
@@ -2976,18 +2991,47 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await shot(page, `deck-browse-end-${size}`);
       await page.getByTestId('browse-card-3-diamond').scrollIntoViewIfNeeded();
       await shot(page, `deck-browse-diamonds-${size}`);
+      await page.getByTestId('browse-card-J-club').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+      await shot(page, `deck-browse-clubs-${size}`);
       await page.getByTestId('browse-card-K-spade').click();
       await page.getByTestId('deck-card-log-results').waitFor();
       return {
         shuffle, order: cards.map((c) => c.id).join() === wanted.join(), fits: cards.every((c) => c.fits),
-        faceUp: cards.every((c) => c.lines.length >= 4 || c.id.startsWith('joker')),
+        faceUp: cards.every((c) => c.lines.length >= 4 && c.art && c.corners),
         cardShape: cards.every((c) => Math.abs(c.shape - 1.4) < 0.02),
         threeAcross: cards.filter((c) => c.row === cards[0].row).length === 3,
-        ladder: !cards[0].cut && cards[0].lines.includes('For Time or Take Your Time! Rep Ladder 24-20-16-12-8-4') && !cards.some((c) => c.hyphens),
-        needMoreTime: cards.find((c) => c.id === '3-diamond').lines.includes('Rep Ladder for Time'),
-        completed: cards.filter((c) => c.lines.includes('COMPLETED')).map((c) => c.id).join() === '2-spade',
-        _: { first: cards.slice(0, 2), misfits: cards.filter((c) => !c.fits).slice(0, 4), cut: cards.filter((c) => c.cut).map((c) => c.lines[c.lines.length - 1]) },
+        red: cards.every((c) => (c.color === 'rgb(200, 16, 46)') === /heart|diamond|red/.test(c.id)),
+        jokers: cards.slice(-2).every((c) => c.lines[0].replace(/\n/g, '') === 'JOKER'),
+        ladders: cards.filter((c) => c.ladder).length === 12 && cards.every((c) => !c.ladder || c.ladder.oneLine) && cards.find((c) => c.id === 'J-club').ladder.text === '10-8-6-4-2-2-4-6-8-10',
+        nothingCovered: cards.every((c) => !c.overlaps.length && !c.cut),
+        completed: cards.filter((c) => c.lines.includes('\u2713 DONE')).map((c) => c.id).join() === '2-spade',
+        _: { first: cards[0], ladders: cards.filter((c) => c.ladder).map((c) => [c.id, c.ladder]), misfits: cards.filter((c) => !c.fits).map((c) => c.id), overlaps: cards.filter((c) => c.overlaps.length).map((c) => [c.id, c.overlaps]), cut: cards.filter((c) => c.cut).map((c) => c.lines) },
       };
+    });
+
+    check(`deck-shuffle-${size}`, 'the card Shuffle deals opens as before, then lies face up on the pile until the next shuffle', async (open) => {
+      const db = Object.assign(createBackend(), ONLINE);
+      const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      await page.getByRole('tab', { name: /THE DECK/ }).click();
+      const drawn = page.getByTestId('shuffle-drawn-card');
+      const backFirst = (await drawn.count()) === 0;
+      await page.getByTestId('shuffle-deck-button').click();
+      const close = page.getByTestId('deck-card-close');
+      await close.waitFor();
+      await close.click();
+      await close.waitFor({ state: 'detached' });
+      const faceUp = await drawn.isVisible();
+      const box = await drawn.boundingBox();
+      await shot(page, `deck-shuffle-${size}`);
+      await drawn.click();
+      const opens = await close.waitFor().then(() => true);
+      await close.click();
+      await close.waitFor({ state: 'detached' });
+      await page.getByTestId('shuffle-deck-button').click();
+      await drawn.waitFor({ state: 'detached' });
+      await close.waitFor();
+      return { backFirst, faceUp, sameSize: Math.round(box.width) === 180 && Math.round(box.height) === 257, opens, nothingLogged: db.logWrites.length === 0 };
     });
 
     check(`deck-video-${size}`, 'every card shows the same video cover, the one the weekly workouts use, at the same size and shape, on suits and Jokers', async (open) => {
