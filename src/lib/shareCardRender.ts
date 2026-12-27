@@ -25,7 +25,7 @@ import { HUNDRED_DOWN_TARGET } from '../context/BadgeContext';
 // authoritative, per this round's own explicit instruction.
 export const CARD_WIDTH = 1080;
 // The heights of the whole images, app footer included.
-export const CARD_HEIGHT = 1560;
+export const CARD_HEIGHT = 1584;
 export const DECK_CARD_HEIGHT = 1837;
 // The playing card itself, a true 5:7, above its footer.
 const DECK_FACE_HEIGHT = 1512;
