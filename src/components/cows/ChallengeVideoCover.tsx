@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { VerticalVideo } from '../VerticalVideo';
 import { MovementVideoPlayer } from '../movement/MovementVideoPlayer';
-import { extractYoutubeId } from '../../lib/youtubeUrl';
+import { extractYoutubeId, isVerticalVideo } from '../../lib/youtubeUrl';
 import {
   BADGE_COLLISION_GAP,
   BADGE_CORNER_MARGIN,
@@ -66,7 +67,27 @@ const GOLD_GRADIENT = {
   backgroundImage: `linear-gradient(135deg, ${colors.goldBright}, ${colors.gold})`,
 } as object;
 
-export function ChallengeVideoCover({ videoUrl, title }: Props) {
+export function ChallengeVideoCover(props: Props) {
+  const { videoUrl, title } = props;
+  if (!isVerticalVideo(videoUrl)) return <HorizontalChallengeVideoCover {...props} />;
+  return (
+    <VerticalVideo
+      youtubeId={extractYoutubeId(videoUrl)}
+      roomAround={380}
+      gradient={GOLD_GRADIENT}
+      circleColor={colors.greenDeep}
+      iconColor={colors.goldBright}
+      tagColor={colors.greenDeep}
+      style={styles.playerWrap}
+      testID="challenge-video-cover"
+      playTestID="challenge-video-cover-play"
+      playingTestID="challenge-video-playing"
+      accessibilityLabel={`Watch the breakdown of ${title}`}
+    />
+  );
+}
+
+function HorizontalChallengeVideoCover({ videoUrl, title }: Props) {
   const [playing, setPlaying] = useState(false);
   const [coverWidth, setCoverWidth] = useState(0);
   const [tagWidth, setTagWidth] = useState(0);

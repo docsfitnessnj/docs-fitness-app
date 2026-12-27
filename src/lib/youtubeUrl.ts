@@ -31,3 +31,16 @@ export function extractYoutubeId(url: string): string | null {
     return null;
   }
 }
+
+// A Shorts link is how Doc says a video was filmed vertically. Every other
+// kind of link is 16:9, however the video itself was filmed.
+export function isVerticalVideo(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url.trim());
+    const host = parsed.hostname.replace(/^(www|m)\./, '');
+    return host === 'youtube.com' && /^\/shorts\/[^/]+/.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}

@@ -616,7 +616,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -671,6 +671,15 @@ const classSessions = (from, closed = []) => {
 };
 const ONLINE = { profile: { how_train: 'online' }, subscription: { plan: 'monthly' } };
 const LOCKED = { profile: { how_train: 'online' }, subscription: { plan: 'monthly', status: 'canceled' } };
+// YouTube cannot be reached from here: a tall picture where it keeps the
+// vertical ones, and a plain page where the player would be.
+const stubYoutube = async (page) => {
+  await page.route('https://i.ytimg.com/**', (route) => route.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 9 16"><rect width="9" height="16" fill="#7a5c46"/><circle cx="4.5" cy="5" r="1.4" fill="#e8c9a8"/><rect x="3" y="6.6" width="3" height="5" rx="1" fill="#222"/></svg>',
+  }));
+  await page.route('https://www.youtube-nocookie.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<body style="margin:0;background:#7a5c46;color:#fff;font:16px sans-serif;display:grid;place-items:center;height:100vh">video playing</body>' }));
+};
 const startClock = (at) => (page) => page.clock.install({ time: new Date(at) });
 const menuNumber = async (page) => {
   await page.getByTestId('open-sidebar').click();
@@ -3678,6 +3687,86 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         _: { hero, board: board.slice(-500), past: past.slice(-600) },
       };
     });
+    if (size !== '1440x900') for (const [link, vertical] of [['https://youtube.com/shorts/Cn5hq_s52QM', true], ['https://youtu.be/Cn5hq_s52QM', false]]) {
+      const kind = vertical ? 'short' : 'wide';
+      check(`vertical-${kind}-${size}`, vertical ? 'a Shorts link shows a 9:16 cover and player on a workout, a COW and a Deck card, with the format and first moves below' : 'any other link keeps its 16:9 cover and player', async (open) => {
+        const week = scheduledWeek(0);
+        week.scheduled_wods[1].video_url = link;
+        week.scheduled_cows.video_url = link;
+        const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [week] }, ONLINE);
+        const page = await open(db, MEMBER, viewport, async (p) => {
+          await startClock('2026-12-29T09:00:00')(p);
+          await stubYoutube(p);
+          // No Deck card has a Shorts link yet, so the first one is given it.
+          if (vertical) await p.route('**/*.js', async (route) => {
+            const response = await route.fetch();
+            await route.fulfill({ response, body: (await response.text()).replace(/https:[^'"]*328xQCWQJlo/, link) });
+          });
+        });
+        const look = (testID) => page.locator(`[data-testid="${testID}"]`).filter({ visible: true }).last().evaluate((n) => {
+          const r = n.getBoundingClientRect();
+          const box = n.parentElement.getBoundingClientRect();
+          return { ratio: Math.round((r.width / r.height) * 100) / 100, width: Math.round(r.width), height: Math.round(r.height), centered: Math.abs(r.left + r.right - box.left - box.right) < 2, inBox: r.width <= box.width + 1 };
+        });
+        const right = (r) => r.inBox && r.centered && (vertical ? r.ratio === 0.56 && r.height <= viewport.height * 0.6 + 1 : r.ratio === 1.78);
+        const bottom = (locator) => locator.filter({ visible: true }).last().evaluate((n) => n.getBoundingClientRect().bottom);
+        const tabsTop = await page.getByRole('tab').first().evaluate((n) => n.getBoundingClientRect().top);
+
+        await page.getByRole('tab', { name: /YOUR WORKOUTS/ }).click();
+        await page.getByTestId('this-week-row-tue').filter({ visible: true }).last().click();
+        await page.getByTestId('watch-video-breakdown').filter({ visible: true }).waitFor();
+        await page.waitForTimeout(900);
+        const out = { wod: await look('watch-video-breakdown') };
+        const picture = await page.getByTestId('vertical-video-picture').count();
+        const below = { format: await bottom(page.getByText('30 Minute AMQRAP', { exact: true })), move: await bottom(page.getByTestId('move-line-1')), tabsTop };
+        await shot(page, `vertical-${kind}-wod-cover-${size}`);
+        await page.getByTestId('watch-video-breakdown').filter({ visible: true }).click();
+        await page.waitForTimeout(700);
+        out.wodPlaying = await look('movement-video-player');
+        const frame = page.locator('iframe').filter({ visible: true });
+        const embed = await frame.evaluate((n) => ({ src: n.src, full: n.allowFullscreen }));
+        await shot(page, `vertical-${kind}-wod-playing-${size}`);
+        // The page still moves while the video plays, and the video stays on.
+        const scrolled = await frame.evaluate((n) => {
+          let s = n.parentElement;
+          while (s && !(s.scrollHeight > s.clientHeight + 5 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
+          if (!s) return false;
+          s.scrollTop = 120;
+          return s.scrollTop > 100 && n.isConnected;
+        });
+
+        await page.getByRole('tab', { name: /DOC'?S COWS/ }).click();
+        await page.getByTestId('challenge-video-cover').filter({ visible: true }).waitFor();
+        await page.waitForTimeout(900);
+        out.cow = await look('challenge-video-cover');
+        await shot(page, `vertical-${kind}-cow-cover-${size}`);
+        await page.getByTestId('challenge-video-cover').filter({ visible: true }).click();
+        await page.waitForTimeout(500);
+        out.cowPlaying = await page.getByTestId('challenge-video-playing').filter({ visible: true }).locator('[data-testid="movement-video-player"]').evaluate((n) => {
+          const r = n.getBoundingClientRect();
+          return { ratio: Math.round((r.width / r.height) * 100) / 100, height: r.height, centered: true, inBox: true };
+        });
+
+        await page.getByRole('tab', { name: /THE DECK/ }).click();
+        await page.getByText('BROWSE DECK', { exact: true }).click();
+        await page.getByTestId('browse-card-A-spade').click();
+        await page.waitForTimeout(900);
+        out.deck = await look('deck-watch-video-breakdown');
+        const deckMove = await bottom(page.getByTestId('deck-card-move-line-0'));
+        await shot(page, `vertical-${kind}-deck-cover-${size}`);
+        await page.getByTestId('deck-watch-video-breakdown').click();
+        await page.waitForTimeout(500);
+        out.deckPlaying = await look('movement-video-player');
+        return {
+          shapes: Object.values(out).every(right),
+          picture: vertical ? picture > 0 : picture === 0,
+          movesBelow: !vertical || (below.format < tabsTop && below.move < tabsTop && deckMove < viewport.height - 62),
+          player: embed.src.endsWith('/embed/Cn5hq_s52QM') && embed.full,
+          scrolls: scrolled,
+          _: { ...out, below, deckMove, embed },
+        };
+      });
+    }
     check(`admin-locks-${size}`, 'Doc sees no tab locks, unless a plan preview is on, and locks match what opens', async (open) => {
       const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek()] });
       // A tier left behind by signing up a test account in this browser.

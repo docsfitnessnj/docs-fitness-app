@@ -4748,3 +4748,15 @@ No migration.
 **WEEKEND** still saves on Doc's device only, now under `contentWeekend.v1`; its entries are copied once from the old key, which is left as it was. Members have never seen it.
 
 **Checks.** `library-` and `cow-schedule-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. A check that needs a COW must now give `scheduled_weeks`. The full older suite was not run, and its checks that seed `contentLibraryDrafts.v1`, or expect PULL YOURSELF TOGETHER on the COWs tab, will need updating.
+
+## Round 157: CHECKPOINT 8 UX ROUND 22, vertical workout videos
+
+No migration.
+
+**A `youtube.com/shorts/` link is vertical; every other link is 16:9**, however it was filmed (`isVerticalVideo` in `youtubeUrl.ts`). `WorkoutVideoBreakdown` (weekly workouts, Deck cards, the archive) and `ChallengeVideoCover` (COWs) hand a vertical one to `VerticalVideo.tsx` and are otherwise untouched. Movement Vault videos never go there.
+
+**Size.** 9:16, no wider than the box and no taller than 60% of the screen, but usually smaller: `roomAround` is what the rest of the screen needs so the format line and first moves show without scrolling. On a 667 tall phone that makes a weekly workout's video only about 133 wide. If something is added above the video or between it and the moves, raise `roomAround`. The height is only read again when the width changes, so the keyboard cannot shrink a playing video.
+
+**Cover.** YouTube's vertical picture (`oardefault`), or the regular one cropped to fill where there is none.
+
+**Checks.** `vertical-` in `verify-composer-and-menus.js`, at both sizes in WebKit, with YouTube stubbed. The full older suite was not run.

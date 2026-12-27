@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { VerticalVideo } from './VerticalVideo';
 import { MovementVideoPlayer } from './movement/MovementVideoPlayer';
-import { extractYoutubeId } from '../lib/youtubeUrl';
+import { extractYoutubeId, isVerticalVideo } from '../lib/youtubeUrl';
 import {
   BADGE_COLLISION_GAP,
   BADGE_CORNER_MARGIN,
@@ -37,6 +38,8 @@ type Props = {
   // app (DayPanel.tsx, DocsWodsScreen.tsx) threads the real workout title.
   name?: string;
   testID?: string;
+  // For a vertical video: how much of the screen everything else needs.
+  roomAround?: number;
 };
 
 // Round 40: matched against the owner's approved reference-wod-screen.png.
@@ -64,7 +67,26 @@ const GREEN_GRADIENT = {
 // background, so only its SIZE changes (see videoThumbnailShared.ts).
 const BADGE_IMAGE = require('../../assets/brand/badge-black-384.png');
 
-export function WorkoutVideoBreakdown({ videoUrl, name, testID = 'watch-video-breakdown' }: Props) {
+export function WorkoutVideoBreakdown(props: Props) {
+  const { videoUrl, testID = 'watch-video-breakdown', roomAround = 430 } = props;
+  if (!videoUrl || !isVerticalVideo(videoUrl)) return <HorizontalWorkoutVideoBreakdown {...props} />;
+  return (
+    <VerticalVideo
+      youtubeId={extractYoutubeId(videoUrl)}
+      roomAround={roomAround}
+      gradient={GREEN_GRADIENT}
+      circleColor="#E7ECE9"
+      iconColor={colors.green}
+      tagColor="#0F2922"
+      style={styles.vertical}
+      testID={testID}
+      playTestID="watch-video-breakdown-play"
+      accessibilityLabel="Watch the breakdown"
+    />
+  );
+}
+
+function HorizontalWorkoutVideoBreakdown({ videoUrl, name, testID = 'watch-video-breakdown' }: Props) {
   const [playing, setPlaying] = useState(false);
   const [coverWidth, setCoverWidth] = useState(0);
   const [tagWidth, setTagWidth] = useState(0);
@@ -158,6 +180,9 @@ export function WorkoutVideoBreakdown({ videoUrl, name, testID = 'watch-video-br
 }
 
 const styles = StyleSheet.create({
+  vertical: {
+    marginBottom: 10,
+  },
   thumb: {
     width: '100%',
     aspectRatio: 16 / 9,

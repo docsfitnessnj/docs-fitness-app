@@ -76,7 +76,7 @@ export function DeckCardDetailModal({ card, onClose, isComplete, onMarkComplete,
             {card.format ? <Text style={styles.format}>{card.format}</Text> : null}
             {/* The same cover the weekly workouts use, the same size on every card. */}
             <View style={styles.video}>
-              <WorkoutVideoBreakdown key={card.id} videoUrl={card.videoUrl} name={card.title} testID="deck-watch-video-breakdown" />
+              <WorkoutVideoBreakdown key={card.id} videoUrl={card.videoUrl} name={card.title} testID="deck-watch-video-breakdown" roomAround={380} />
             </View>
 
             <View style={styles.divider} />

@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { MovementVideoSource } from '../../data/movements';
 import { colors, fonts } from '../../theme';
 
 type Props = {
   video: MovementVideoSource | null;
+  // The shape of the player, for a vertical workout video. 16:9 without it.
+  frame?: ViewStyle;
 };
 
 function youtubeEmbedUrl(youtubeId: string): string {
@@ -42,7 +44,7 @@ const MAX_AUTO_RETRIES = 2;
 // interferes with this component's own render or mount lifecycle -- the
 // black box is the YouTube embed itself failing silently, not an access
 // gate (this video has never had one, and still doesn't).
-function WebVideoEmbed({ youtubeId }: { youtubeId: string }) {
+function WebVideoEmbed({ youtubeId, frame }: { youtubeId: string; frame?: ViewStyle }) {
   const [attempt, setAttempt] = useState(0);
   const [exhausted, setExhausted] = useState(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -70,7 +72,7 @@ function WebVideoEmbed({ youtubeId }: { youtubeId: string }) {
 
   if (exhausted) {
     return (
-      <Pressable style={styles.placeholder} onPress={retryNow} testID="movement-video-retry">
+      <Pressable style={[styles.placeholder, frame]} onPress={retryNow} testID="movement-video-retry">
         <View style={styles.playCircle}>
           <Ionicons name="refresh" size={22} color={colors.white} />
         </View>
@@ -80,7 +82,7 @@ function WebVideoEmbed({ youtubeId }: { youtubeId: string }) {
   }
 
   return (
-    <View style={styles.playerWrap} testID="movement-video-player">
+    <View style={[styles.playerWrap, frame]} testID="movement-video-player">
       {React.createElement('iframe', {
         // Changing `key` forces React to tear down and mount a brand new
         // iframe element -- a genuinely new browsing context, so this is a
@@ -124,10 +126,10 @@ function WebVideoEmbed({ youtubeId }: { youtubeId: string }) {
 // EVERY tier that can reach a movement detail screen at all -- no overlay,
 // no lock, no tier check here, ever. This component takes no membership
 // prop and never will.
-export function MovementVideoPlayer({ video }: Props) {
+export function MovementVideoPlayer({ video, frame }: Props) {
   if (!video) {
     return (
-      <View style={styles.placeholder} testID="movement-video-placeholder">
+      <View style={[styles.placeholder, frame]} testID="movement-video-placeholder">
         <View style={styles.playCircle}>
           <Ionicons name="videocam-outline" size={22} color={colors.white} />
         </View>
@@ -137,12 +139,12 @@ export function MovementVideoPlayer({ video }: Props) {
   }
 
   if (Platform.OS === 'web') {
-    return <WebVideoEmbed youtubeId={video.youtubeId} />;
+    return <WebVideoEmbed youtubeId={video.youtubeId} frame={frame} />;
   }
 
   return (
     <Pressable
-      style={styles.placeholder}
+      style={[styles.placeholder, frame]}
       onPress={() => Linking.openURL(youtubeWatchUrl(video.youtubeId))}
       testID="movement-video-player"
     >
