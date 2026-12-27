@@ -7,6 +7,7 @@ import { HowToDoIt } from './HowToDoIt';
 import { LockedDayCard } from './LockedDayCard';
 import { LogResultsModal } from './LogResultsModal';
 import { WorkoutActions } from './WorkoutActions';
+import { isVerticalVideo } from '../lib/youtubeUrl';
 import { WorkoutVideoBreakdown } from './WorkoutVideoBreakdown';
 import { MovementLookupList } from './movement/MovementLookupList';
 import { ScheduledWeek } from '../context/ScheduledContentContext';
@@ -111,10 +112,11 @@ export function WeekDayDetail({ day, wodUnlocked, pastWeek }: Props) {
                   {wod.title}
                 </Text>
 
-                <View style={styles.divider} />
+                {/* A tall video needs the space, so the moves still show below it. */}
+                {!isVerticalVideo(wod.videoUrl) && <View style={styles.divider} />}
 
                 {(!!wod.format || wod.moves.length > 0) && (
-                  <View style={styles.bodySection}>
+                  <View style={isVerticalVideo(wod.videoUrl) ? styles.bodySectionClose : styles.bodySection}>
                     <Text style={styles.sectionHeading}>WORKOUT</Text>
                     {!!wod.format && <Text style={[styles.bodyText, styles.bodyTextBold]}>{wod.format}</Text>}
                     {wod.moves.length > 0 && (
@@ -175,10 +177,10 @@ export function WeekDayDetail({ day, wodUnlocked, pastWeek }: Props) {
               <>
                 <WorkoutVideoBreakdown videoUrl={saturdayContent.videoUrl} name={saturdayContent.title} />
                 <Text style={styles.cardHeadline}>{saturdayContent.title}</Text>
-                <View style={styles.divider} />
+                {!isVerticalVideo(saturdayContent.videoUrl) && <View style={styles.divider} />}
 
                 {(!!saturdayContent.format || saturdayContent.movements.length > 0) && (
-                  <View style={styles.bodySection}>
+                  <View style={isVerticalVideo(saturdayContent.videoUrl) ? styles.bodySectionClose : styles.bodySection}>
                     <Text style={styles.sectionHeading}>WORKOUT</Text>
                     {!!saturdayContent.format && (
                       <Text style={[styles.bodyText, styles.bodyTextBold]}>{saturdayContent.format}</Text>
@@ -362,6 +364,9 @@ const styles = StyleSheet.create({
   },
   bodySection: {
     marginTop: 16,
+  },
+  bodySectionClose: {
+    marginTop: 4,
   },
   sectionHeading: {
     color: colors.greenDeep,
