@@ -17,5 +17,11 @@ export function nameStartsWithQuery(name: string, query: string): boolean {
   return [name, rest.join(' '), rest[rest.length - 1]].some((part) => startsWithQuery(part, query));
 }
 
+// The beginning of any word. Only the admin Content Library searches this way.
+export function wordStartsWithQuery(text: string, query: string): boolean {
+  const words = plain(text).split(' ');
+  return words.some((_, i) => startsWithQuery(words.slice(i).join(' '), query));
+}
+
 export const alphabetically = (a: string, b: string) =>
   fromFirstLetter(a).localeCompare(fromFirstLetter(b), 'en', { numeric: true });
