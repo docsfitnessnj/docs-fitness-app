@@ -441,6 +441,7 @@ const styles = StyleSheet.create({
   tab: {
     flex: 1,
     alignItems: 'center',
+    justifyContent: 'center',
     paddingVertical: 10,
     borderRadius: 9,
   },
@@ -448,6 +449,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.green,
   },
   tabText: {
+    textAlign: 'center',
     color: colors.textMuted,
     fontFamily: fonts.labelBold,
     fontSize: 12,

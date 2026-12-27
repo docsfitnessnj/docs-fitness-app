@@ -4736,3 +4736,15 @@ No migration. All in `ScheduledWeeksScreen.tsx`.
 **Videos.** Each workout has a check circle by its pencil, filled when a video link is saved. The week's header counts them, out of the workouts that week has, not always five.
 
 **Checks.** `release-weeks-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The full older suite was not run.
+
+## Round 156: CHECKPOINT 8 UX ROUND 21, Content Library opens to the release schedule, old workouts archived
+
+No migration.
+
+**Content Library.** DOC'S WODS and DOC'S COWS list the server release schedule (`ScheduledList`), newest first, and a row opens the same `WodEditor` or `CowEditor` WEEKLY RELEASES uses. ARCHIVE below them is `ArchivedWorkouts.tsx`, read only, from `ARCHIVED_WORKOUTS` in `contentLibrarySeed.ts`. The SCHEDULE tab, BULK PASTE IMPORT and RESET TO SEED LIBRARY only worked on device drafts, so they are gone.
+
+**No more drafts.** Nothing reads or writes WODs or COWs on the device. **Rule: what members see comes from `useScheduledContent`, never from the archive.** The one exception is `historicalWorkoutLookup.ts`, so an old score still opens to its workout. The server already adds each released COW to `challenges`, so the browser no longer does.
+
+**WEEKEND** still saves on Doc's device only, now under `contentWeekend.v1`; its entries are copied once from the old key, which is left as it was. Members have never seen it.
+
+**Checks.** `library-` and `cow-schedule-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. A check that needs a COW must now give `scheduled_weeks`. The full older suite was not run, and its checks that seed `contentLibraryDrafts.v1`, or expect PULL YOURSELF TOGETHER on the COWs tab, will need updating.
