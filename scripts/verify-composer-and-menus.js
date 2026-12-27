@@ -3010,28 +3010,29 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
     });
 
-    check(`deck-shuffle-${size}`, 'the card Shuffle deals opens as before, then lies face up on the pile until the next shuffle', async (open) => {
+    check(`deck-shuffle-${size}`, 'the card Shuffle deals opens, and once it is closed the pile shows the black card back again', async (open) => {
       const db = Object.assign(createBackend(), ONLINE);
       const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
       await page.getByRole('tab', { name: /THE DECK/ }).click();
-      const drawn = page.getByTestId('shuffle-drawn-card');
-      const backFirst = (await drawn.count()) === 0;
-      await page.getByTestId('shuffle-deck-button').click();
+      const back = page.getByTestId('shuffle-card-back');
       const close = page.getByTestId('deck-card-close');
-      await close.waitFor();
-      await close.click();
-      await close.waitFor({ state: 'detached' });
-      const faceUp = await drawn.isVisible();
-      const box = await drawn.boundingBox();
+      const look = async () => {
+        await page.waitForTimeout(400);
+        const box = await back.boundingBox();
+        return { size: `${Math.round(box.width)}x${Math.round(box.height)}`, art: await back.locator('img').getAttribute('src'), text: await back.innerText() };
+      };
+      const before = await look();
+      const after = [];
+      for (let i = 0; i < 2; i++) {
+        await page.getByTestId('shuffle-deck-button').click();
+        await close.waitFor();
+        await close.click();
+        await close.waitFor({ state: 'detached' });
+        after.push(await look());
+      }
       await shot(page, `deck-shuffle-${size}`);
-      await drawn.click();
-      const opens = await close.waitFor().then(() => true);
-      await close.click();
-      await close.waitFor({ state: 'detached' });
-      await page.getByTestId('shuffle-deck-button').click();
-      await drawn.waitFor({ state: 'detached' });
-      await close.waitFor();
-      return { backFirst, faceUp, sameSize: Math.round(box.width) === 180 && Math.round(box.height) === 257, opens, nothingLogged: db.logWrites.length === 0 };
+      const same = after.every((a) => JSON.stringify(a) === JSON.stringify(before));
+      return { same, isTheBack: before.size === '180x257' && /deck-card-back/.test(before.art) && !before.text, nothingLogged: db.logWrites.length === 0, _: { before, after } };
     });
 
     check(`deck-video-${size}`, 'every card shows the same video cover, the one the weekly workouts use, at the same size and shape, on suits and Jokers', async (open) => {
