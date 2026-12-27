@@ -23,7 +23,7 @@ import {
   useCurrentChallenge,
   useMostRecentTeamPick,
 } from '../context/ChallengeContext';
-import { ScheduledWeek } from '../context/ScheduledContentContext';
+import { ScheduledWeek, useScheduledContent } from '../context/ScheduledContentContext';
 import { useMembership } from '../context/MembershipContext';
 import { useCanModerate, useDisplayName } from '../context/ProfileContext';
 import { formatChallengePrimaryScore } from '../lib/challengeResultsLine';
@@ -937,6 +937,7 @@ function ClosedNoChallengeNotice({ current }: { current: CurrentChallenge }) {
 export function DocsCowsContent() {
   const { addEntry: addChallengeEntry, updateEntry, deleteEntry, error } = useChallenge();
   const current = useCurrentChallenge();
+  const { loading: scheduleLoading } = useScheduledContent();
   const entries = useChallengeLeaderboard();
   const { user } = useAuth();
   const { cowsAccess } = useMembership();
@@ -1003,7 +1004,7 @@ export function DocsCowsContent() {
   // cycle with an empty sourceId (nothing published for it) rendered as if
   // the challenge were still upcoming instead of celebrating a finished one.
   if (!current.sourceId && !current.isClosed) {
-    return <NoChallengeNotice />;
+    return scheduleLoading ? null : <NoChallengeNotice />;
   }
 
   return (

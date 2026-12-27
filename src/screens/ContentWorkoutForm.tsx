@@ -3,18 +3,15 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { Ionicons } from '@expo/vector-icons';
 import { ModalHeader } from '../components/ModalHeader';
 import {
-  ContentCowScoringType,
   ContentWorkout,
   ContentWorkoutInput,
   ContentWorkoutStatus,
   ContentWorkoutType,
-  KettlebellLevels,
-  SCORING_TYPE_LABELS,
   useContentLibrary,
 } from '../context/ContentLibraryContext';
 import { SUNDAY_SETUP_NAME } from '../data/content';
 import { defaultQuoteIndexForSunday, SUNDAY_QUOTES } from '../data/sundayQuotes';
-import { parseReleaseAt } from '../lib/contentLibraryParser';
+import { parseReleaseAt } from '../lib/releaseAt';
 import { findMovementInText } from '../lib/movementMatcher';
 import { showAlert } from '../lib/alert';
 import { colors, fonts } from '../theme';
@@ -32,8 +29,6 @@ type Props = {
 };
 
 const TYPE_OPTIONS: { value: ContentWorkoutType; label: string }[] = [
-  { value: 'wod', label: "DOC'S WOD" },
-  { value: 'cow', label: 'CHALLENGE' },
   { value: 'steady_state', label: 'SATURDAY' },
   { value: 'sunday_setup', label: 'SUNDAY' },
 ];
@@ -43,15 +38,6 @@ const STATUS_OPTIONS: { value: ContentWorkoutStatus; label: string }[] = [
   { value: 'scheduled', label: 'SCHEDULED' },
   { value: 'published', label: 'PUBLISHED' },
 ];
-
-// Exactly three real scoring types — FOR TIME, AMRAP, or EMOM — so a
-// Challenge's leaderboard never has to guess which display to show (see
-// ChallengeContext's useChallengeLeaderboard). Plain "rounds" (no reps) is
-// a legacy value some already-saved Challenges may still carry; it's still
-// handled everywhere it's read, just no longer offered as a new choice.
-const SCORING_TYPE_OPTIONS: { value: ContentCowScoringType; label: string }[] = (
-  ['time', 'rounds_reps', 'emom'] as ContentCowScoringType[]
-).map((value) => ({ value, label: SCORING_TYPE_LABELS[value] }));
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -63,7 +49,7 @@ function dateStrOf(ms: number): string {
 }
 
 // 12-hour with AM/PM, never military time -- parseReleaseAt() (see
-// src/lib/contentLibraryParser.ts) already accepts an optional AM/PM
+// src/lib/releaseAt.ts) already accepts an optional AM/PM
 // meridiem on this same field, so this pre-fill format and what the admin
 // types back agree with each other.
 function timeStrOf(ms: number): string {
@@ -94,21 +80,6 @@ function defaultReleaseAtForType(type: ContentWorkoutType): number {
   return d.getTime();
 }
 
-// Round 39: one "Rx / Scaled / Modified" line round-trips a whole
-// KettlebellLevels group — "32kg / 28kg / 24kg" in, {rx:'32kg',
-// scaled:'28kg', modified:'24kg'} out. Blank (or fewer than 3 parts)
-// means the admin hasn't filled this group in at all, matching every
-// other optional COW field's own "nothing typed = undefined" convention.
-function formatLevelsLine(levels: KettlebellLevels | undefined): string {
-  return levels ? `${levels.rx} / ${levels.scaled} / ${levels.modified}` : '';
-}
-
-function parseLevelsLine(line: string): KettlebellLevels | undefined {
-  const parts = line.split('/').map((p) => p.trim()).filter((p) => p.length > 0);
-  if (parts.length !== 3) return undefined;
-  return { rx: parts[0], scaled: parts[1], modified: parts[2] };
-}
-
 function weekdayNameFor(type: ContentWorkoutType): string | null {
   if (type === 'steady_state') return 'Saturday';
   if (type === 'sunday_setup') return 'Sunday';
@@ -121,10 +92,9 @@ function weekdayNameFor(type: ContentWorkoutType): string | null {
 // goes.
 export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onBack }: Props) {
   const { quoteCycleAnchor } = useContentLibrary();
-  const initialType = workout?.type ?? defaultType ?? 'wod';
+  const initialType = workout?.type ?? defaultType ?? 'steady_state';
   const [name, setName] = useState(workout?.name ?? '');
   const [type, setType] = useState<ContentWorkoutType>(initialType);
-  const [format, setFormat] = useState(workout?.format ?? '');
   const [formatDescription, setFormatDescription] = useState(workout?.formatDescription ?? '');
   const [movementsText, setMovementsText] = useState(workout?.movements.join('\n') ?? '');
   const [videoUrl, setVideoUrl] = useState(workout?.videoUrl ?? '');
@@ -132,38 +102,17 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
   const [dateStr, setDateStr] = useState(dateStrOf(workout?.releaseAt ?? defaultReleaseAtForType(initialType)));
   const [timeStr, setTimeStr] = useState(timeStrOf(workout?.releaseAt ?? defaultReleaseAtForType(initialType)));
   const [status, setStatus] = useState<ContentWorkoutStatus>(workout?.status ?? 'draft');
-  const [scoringType, setScoringType] = useState<ContentCowScoringType | null>(workout?.scoringType ?? null);
   const [quoteOverrideIndex, setQuoteOverrideIndex] = useState<number | null>(workout?.quoteOverrideIndex ?? null);
   const [dateError, setDateError] = useState<string | null>(null);
-  // Round 39: THE COW's own structured body — see ContentWorkout's own
-  // fields for what each means. Kettlebell levels round-trip through one
-  // "Rx / Scaled / Modified" text line per group, same free-text-not-a-
-  // number convention as every other kettlebell field in this app.
-  const [kettlebellsDudesStr, setKettlebellsDudesStr] = useState(formatLevelsLine(workout?.kettlebellsDudes));
-  const [kettlebellsFemalesStr, setKettlebellsFemalesStr] = useState(formatLevelsLine(workout?.kettlebellsFemales));
-  const [theWork, setTheWork] = useState(workout?.theWork ?? '');
-  const [catchIntro, setCatchIntro] = useState(workout?.catchIntro ?? '');
-  const [catchPenaltiesText, setCatchPenaltiesText] = useState(workout?.catchPenalties?.join('\n') ?? '');
-  const [catchFollowUp, setCatchFollowUp] = useState(workout?.catchFollowUp ?? '');
-  const [finishNote, setFinishNote] = useState(workout?.finishNote ?? '');
-
   const movementLines = movementsText.split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
   const isSaturday = type === 'steady_state';
   const isSunday = type === 'sunday_setup';
-  const isWeekendType = isSaturday || isSunday;
 
-  // A Challenge needs a scoring type before it can go anywhere — the
-  // leaderboard can't render without knowing which column(s) to show.
   // Steady State Saturday needs a title and description (movements/video
   // are optional); Sunday Setup only needs a real week picked — the prep
   // focus text itself is optional, since Doc may want to save just a quote
   // override for a week before she's written the prep note.
-  const canSave =
-    isSaturday
-      ? name.trim().length > 0 && formatDescription.trim().length > 0
-      : isSunday
-        ? true
-        : name.trim().length > 0 && movementLines.length > 0 && (type !== 'cow' || scoringType !== null);
+  const canSave = isSunday || (name.trim().length > 0 && formatDescription.trim().length > 0);
 
   // Parsed the same way handleSave parses the real release date, so the
   // preview here never disagrees with what actually gets saved — a plain
@@ -194,19 +143,11 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
       name: isSunday ? SUNDAY_SETUP_NAME : name.trim(),
       originalTitle: workout?.originalTitle ?? (isSunday ? SUNDAY_SETUP_NAME : name.trim()),
       type,
-      format: isWeekendType ? '' : format.trim(),
+      format: '',
       formatDescription: formatDescription.trim(),
       movements: isSunday ? [] : movementLines,
       videoUrl: isSunday ? '' : videoUrl.trim(),
       notes: notes.trim(),
-      scoringType: type === 'cow' ? scoringType ?? undefined : undefined,
-      kettlebellsDudes: type === 'cow' ? parseLevelsLine(kettlebellsDudesStr) : undefined,
-      kettlebellsFemales: type === 'cow' ? parseLevelsLine(kettlebellsFemalesStr) : undefined,
-      theWork: type === 'cow' ? theWork.trim() || undefined : undefined,
-      catchIntro: type === 'cow' ? catchIntro.trim() || undefined : undefined,
-      catchPenalties: type === 'cow' ? catchPenaltiesText.split('\n').map((l) => l.trim()).filter((l) => l.length > 0) : undefined,
-      catchFollowUp: type === 'cow' ? catchFollowUp.trim() || undefined : undefined,
-      finishNote: type === 'cow' ? finishNote.trim() || undefined : undefined,
       quoteOverrideIndex: isSunday ? quoteOverrideIndex ?? undefined : undefined,
       releaseAt,
       status,
@@ -261,29 +202,6 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
           ))}
         </View>
 
-        {type === 'cow' && (
-          <>
-            <Text style={styles.label}>SCORING TYPE</Text>
-            <View style={styles.segmentRow}>
-              {SCORING_TYPE_OPTIONS.map((opt) => (
-                <Pressable
-                  key={opt.value}
-                  style={[styles.segment, scoringType === opt.value && styles.segmentActive]}
-                  onPress={() => setScoringType(opt.value)}
-                  testID={`content-form-scoring-${opt.value}`}
-                >
-                  <Text style={[styles.segmentText, scoringType === opt.value && styles.segmentTextActive]}>
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            {scoringType === null && (
-              <Text style={styles.hint}>Required for a Challenge. This decides which column(s) the leaderboard shows.</Text>
-            )}
-          </>
-        )}
-
         {!isSunday && (
           <View style={styles.videoCard} testID="content-form-video-card">
             <View style={styles.videoCardHeader}>
@@ -308,24 +226,6 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
                 : "Leave blank for no video. Members won't see a video button at all. Paste a YouTube link to turn one on."}
             </Text>
           </View>
-        )}
-
-        {!isWeekendType && (
-          <>
-            <Text style={styles.label}>FORMAT</Text>
-            <TextInput
-              style={styles.input}
-              value={format}
-              onChangeText={setFormat}
-              placeholder="e.g. 30min AMRAP, 5 Rounds, EMOM 12"
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="sentences"
-              autoCorrect
-              spellCheck
-              aria-label="Format"
-              testID="content-form-format"
-            />
-          </>
         )}
 
         <Text style={styles.label}>{isSaturday ? 'DESCRIPTION' : isSunday ? 'PREP FOCUS' : 'FORMAT DESCRIPTION'}</Text>
@@ -420,110 +320,6 @@ export function ContentWorkoutForm({ workout, defaultType, onSave, onDelete, onB
             <Text style={styles.hint}>
               Overriding here only changes this one week's quote. The cycle keeps its place for every other week.
             </Text>
-          </>
-        )}
-
-        {type === 'cow' && (
-          <>
-            <Text style={styles.label}>DOC'S PRESCRIBED KETTLEBELLS · DUDES (RX / SCALED / MODIFIED)</Text>
-            <TextInput
-              style={styles.input}
-              value={kettlebellsDudesStr}
-              onChangeText={setKettlebellsDudesStr}
-              placeholder="e.g. 32kg / 28kg / 24kg"
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              spellCheck={false}
-              aria-label="Dudes kettlebell levels"
-              testID="content-form-kettlebells-dudes"
-            />
-            <Text style={styles.label}>DOC'S PRESCRIBED KETTLEBELLS · FEMALES (RX / SCALED / MODIFIED)</Text>
-            <TextInput
-              style={styles.input}
-              value={kettlebellsFemalesStr}
-              onChangeText={setKettlebellsFemalesStr}
-              placeholder="e.g. 24kg / 20kg / 16kg"
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              spellCheck={false}
-              aria-label="Females kettlebell levels"
-              testID="content-form-kettlebells-females"
-            />
-
-            <Text style={styles.label}>WORKOUT</Text>
-            <TextInput
-              style={[styles.input, styles.multilineInput]}
-              value={theWork}
-              onChangeText={setTheWork}
-              placeholder={'50 Pull Ups, for time.\nSubs: ...'}
-              placeholderTextColor={colors.textMuted}
-              multiline
-              autoCapitalize="sentences"
-              autoCorrect
-              spellCheck
-              aria-label="Workout"
-              testID="content-form-the-work"
-            />
-            <Text style={styles.hint}>Members see the first line bold, exactly as typed.</Text>
-
-            <Text style={styles.label}>HOW TO SCORE · INTRO LINE</Text>
-            <TextInput
-              style={styles.input}
-              value={catchIntro}
-              onChangeText={setCatchIntro}
-              placeholder="Every time you drop off the bar, pay the toll:"
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="sentences"
-              autoCorrect
-              spellCheck
-              aria-label="How to score intro line"
-              testID="content-form-catch-intro"
-            />
-            <Text style={styles.label}>HOW TO SCORE · PENALTY LIST (ONE PER LINE)</Text>
-            <TextInput
-              style={[styles.input, styles.multilineInput]}
-              value={catchPenaltiesText}
-              onChangeText={setCatchPenaltiesText}
-              placeholder={'8 Swings\n6 Thrusters\n4/4 Goblet Reverse Lunges\n2 Burpees'}
-              placeholderTextColor={colors.textMuted}
-              multiline
-              autoCapitalize="sentences"
-              autoCorrect
-              spellCheck
-              aria-label="How to score penalty list, one per line"
-              testID="content-form-catch-penalties"
-            />
-            <Text style={styles.label}>HOW TO SCORE · FOLLOW-UP LINE</Text>
-            <TextInput
-              style={styles.input}
-              value={catchFollowUp}
-              onChangeText={setCatchFollowUp}
-              placeholder="Then get back on the bar right where you left off."
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="sentences"
-              autoCorrect
-              spellCheck
-              aria-label="How to score follow-up line"
-              testID="content-form-catch-followup"
-            />
-
-            <Text style={styles.label}>FINISH NOTE</Text>
-            <TextInput
-              style={[styles.input, styles.multilineInput]}
-              value={finishNote}
-              onChangeText={setFinishNote}
-              placeholder="Your time stops when you finish the toll after your final pull up."
-              placeholderTextColor={colors.textMuted}
-              multiline
-              autoCapitalize="sentences"
-              autoCorrect
-              spellCheck
-              aria-label="Finish note"
-              testID="content-form-finish-note"
-            />
-            <Text style={styles.hint}>Members see the first sentence bold, exactly as typed.</Text>
           </>
         )}
 

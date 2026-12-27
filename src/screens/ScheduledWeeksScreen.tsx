@@ -16,7 +16,7 @@ import { showAlert } from '../lib/alert';
 import { useSaveConfirmation } from '../lib/useSaveConfirmation';
 import { colors, fonts } from '../theme';
 
-const DAY_LABEL: Record<ScheduledDayOfWeek, string> = { mon: 'MONDAY', tue: 'TUESDAY', thu: 'THURSDAY', fri: 'FRIDAY' };
+export const DAY_LABEL: Record<ScheduledDayOfWeek, string> = { mon: 'MONDAY', tue: 'TUESDAY', thu: 'THURSDAY', fri: 'FRIDAY' };
 const COW_LABEL = 'WEDNESDAY · COW';
 // Calendar order for a week's rows. The database hands them back in any order.
 const ROW_ORDER: (ScheduledDayOfWeek | 'cow')[] = ['mon', 'tue', 'cow', 'thu', 'fri'];
@@ -36,9 +36,9 @@ function weekLabel(week: ScheduledWeek): string {
   return `${monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} TO ${friday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`.toUpperCase();
 }
 
-const hasVideo = (workout: { videoUrl?: string | null }) => !!workout.videoUrl?.trim();
+export const hasVideo = (workout: { videoUrl?: string | null }) => !!workout.videoUrl?.trim();
 
-function VideoCheck({ done, testID }: { done: boolean; testID: string }) {
+export function VideoCheck({ done, testID }: { done: boolean; testID: string }) {
   return (
     <Ionicons
       name={done ? 'checkmark-circle' : 'ellipse-outline'}
@@ -50,7 +50,8 @@ function VideoCheck({ done, testID }: { done: boolean; testID: string }) {
   );
 }
 
-function WodEditor({ week, wod, onClose }: { week: ScheduledWeek; wod: ScheduledWod; onClose: () => void }) {
+// Also what a row on the Content Library's DOC'S WODS list opens.
+export function WodEditor({ week, wod, onClose }: { week: ScheduledWeek; wod: ScheduledWod; onClose: () => void }) {
   const { updateWod, removeWod } = useScheduledContent();
   const [name, setName] = useState(wod.name);
   const [format, setFormat] = useState(wod.format);
@@ -192,7 +193,8 @@ function AddWodForm({ week, dayOfWeek, onDone }: { week: ScheduledWeek; dayOfWee
   );
 }
 
-function CowEditor({ week, cow }: { week: ScheduledWeek; cow: ScheduledCow | null }) {
+// Also what a row on the Content Library's DOC'S COWS list opens.
+export function CowEditor({ week, cow }: { week: ScheduledWeek; cow: ScheduledCow | null }) {
   const { updateCow } = useScheduledContent();
   const [name, setName] = useState(cow?.name ?? '');
   const [videoUrl, setVideoUrl] = useState(cow?.videoUrl ?? '');
@@ -259,17 +261,12 @@ function CowEditor({ week, cow }: { week: ScheduledWeek; cow: ScheduledCow | nul
   );
 }
 
-function WeekCard({ week, focusWeekId }: { week: ScheduledWeek; focusWeekId?: string | null }) {
+function WeekCard({ week }: { week: ScheduledWeek }) {
   const { deleteWeek } = useScheduledContent();
-  // FIX ROUND, item 1: the DOC'S COWS tab's own "SCHEDULED" row jumps here
-  // and wants this exact week's card already open, with its COW editor
-  // already showing -- read once, at mount, via a lazy initializer (this
-  // screen is conditionally rendered by ContentLibraryScreen, so every
-  // navigation here from that row is a genuinely fresh mount).
-  const [expanded, setExpanded] = useState(() => focusWeekId === week.id);
+  const [expanded, setExpanded] = useState(false);
   const [editingWodId, setEditingWodId] = useState<string | null>(null);
   const [addingDay, setAddingDay] = useState<ScheduledDayOfWeek | null>(null);
-  const [editingCow, setEditingCow] = useState(() => focusWeekId === week.id);
+  const [editingCow, setEditingCow] = useState(false);
   const missingDays = (['mon', 'tue', 'thu', 'fri'] as ScheduledDayOfWeek[]).filter(
     (d) => !week.wods.some((w) => w.dayOfWeek === d)
   );
@@ -374,18 +371,7 @@ function WeekCard({ week, focusWeekId }: { week: ScheduledWeek; focusWeekId?: st
   );
 }
 
-export function ScheduledWeeksScreen({
-  onImport,
-  focusWeekId,
-}: {
-  onImport: () => void;
-  // FIX ROUND, item 1 -- set by ContentLibraryScreen's own DOC'S COWS tab
-  // when a scheduled COW's row is tapped, so the matching week's card
-  // opens with its COW editor already expanded. Undefined/null for the
-  // screen's own normal entry point (the WEEKLY RELEASES tab button) --
-  // every card then starts collapsed, exactly as before this round.
-  focusWeekId?: string | null;
-}) {
+export function ScheduledWeeksScreen({ onImport }: { onImport: () => void }) {
   const { weeks, loading } = useScheduledContent();
 
   return (
@@ -402,7 +388,7 @@ export function ScheduledWeeksScreen({
       ) : (
         [...weeks]
           .sort((a, b) => a.weekStartDate - b.weekStartDate)
-          .map((week) => <WeekCard key={week.id} week={week} focusWeekId={focusWeekId} />)
+          .map((week) => <WeekCard key={week.id} week={week} />)
       )}
     </View>
   );
