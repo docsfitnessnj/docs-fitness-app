@@ -4770,3 +4770,15 @@ No migration.
 **Matching** is the start of any word in the name (`wordStartsWithQuery` in `searchMatch.ts`). `wordStartMatch.ts` was removed in Round 136, and members' search still matches titles from the first letter only.
 
 **Checks.** `library-` in `verify-composer-and-menus.js` (new: `library-search-`) passes at both sizes in WebKit. `library-archive-` waits a fixed time for its rows, so it can fail while other checks run beside it. The full older suite was not run.
+
+## Round 159: CHECKPOINT 8 UX ROUND 24, Deck cards that look like real playing cards
+
+No migration.
+
+**`DeckCardFace.tsx`** is the face of a card, in BROWSE DECK and in Shuffle. Every size in it is a share of the card's `width`. Suits, pips, letters and the star are real shapes, never typed symbols. The ghosted art is an inline `svg`: as a background picture per card it made BROWSE DECK much slower to open. A rep ladder at the end of `format` goes on its own line, sized from the font's own widths, so card data needs nothing special. The Jokers no longer have a colored outer border.
+
+**Shuffle.** The dealt card opens as before, then lies face up on the pile until the next shuffle; tapping it opens it again.
+
+**Speed.** The first BROWSE DECK of a visit takes about 95 ms at 4x slowdown, up from about 57. Other taps are unchanged.
+
+**Checks.** `deck-browse-` (also proves no text touches a corner or the DONE tag) and `deck-shuffle-` in `verify-composer-and-menus.js`, at both sizes in WebKit. The full older suite was not run.
