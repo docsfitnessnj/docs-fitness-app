@@ -1206,7 +1206,7 @@ $$;
 grant execute on function public.next_scheduled_release_at() to authenticated;
 
 -- Round 48 — a plain, reusable "M/D/YY" date label, used by every line
--- of the release post's own YOUR WORKOUTS schedule below.
+-- of the release post's own schedule below.
 create or replace function public.scheduled_week_date_label(d date)
 returns text
 language sql
@@ -1302,7 +1302,7 @@ begin
     select * into thu_wod from public.scheduled_wods where week_id = w.id and day_of_week = 'thu';
     select * into fri_wod from public.scheduled_wods where week_id = w.id and day_of_week = 'fri';
 
-    -- Round 48 — YOUR WORKOUTS, one line per real weekday Mon-Fri, each
+    -- Round 48 — one line per real weekday Mon-Fri, each
     -- carrying its own day name + M/D/YY date + the tappable name inside
     -- `[[`/`]]` markers (never the whole line -- see weeklyReleaseLinks.ts
     -- / WeeklyReleasePostBody.tsx's own segment parser). The Wednesday
@@ -1331,7 +1331,7 @@ begin
       wod_lines := wod_lines || 'FRIDAY ' || public.scheduled_week_date_label(w.week_start_date + 4) || ': [[' || fri_wod.name || ']]|wod:' || to_char(w.week_start_date + 4, 'YYYY-MM-DD') || E'\n';
     end if;
 
-    post_body := 'YOUR NEW WEEK OF WORKOUTS IS HERE' || E'\n\n' || 'YOUR WORKOUTS' || E'\n\n' || rtrim(wod_lines, E'\n') || E'\n\n' || closer;
+    post_body := 'YOUR NEW WEEK OF WORKOUTS IS HERE' || E'\n\n' || rtrim(wod_lines, E'\n') || E'\n\n' || closer;
 
     insert into public.community_posts (author_id, title, body, kind, pinned, is_weekly_release)
     values (admin_id, '', post_body, 'text', true, true);
@@ -6031,7 +6031,7 @@ begin
       wod_lines := wod_lines || 'FRIDAY ' || public.scheduled_week_date_label(w.week_start_date + 4) || ': [[' || fri_wod.name || ']]|wod:' || to_char(w.week_start_date + 4, 'YYYY-MM-DD') || E'\n';
     end if;
 
-    post_body := 'YOUR NEW WEEK OF WORKOUTS IS HERE' || E'\n\n' || 'YOUR WORKOUTS' || E'\n\n' || rtrim(wod_lines, E'\n') || E'\n\n' || closer;
+    post_body := 'YOUR NEW WEEK OF WORKOUTS IS HERE' || E'\n\n' || rtrim(wod_lines, E'\n') || E'\n\n' || closer;
 
     insert into public.community_posts (author_id, title, body, kind, pinned, is_weekly_release)
     values (admin_id, '', post_body, 'text', true, true);

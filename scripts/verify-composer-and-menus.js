@@ -2430,7 +2430,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const post = (id, min, over) => makePost(id, 0, { created_at: ago(min), ...over });
       const byDoc = { author_id: DOC, profiles: { display_name: 'Doc', avatar_url: null }, pinned: true };
       return Object.assign(createBackend(), { posts: [
-        post('week', 600, { ...byDoc, title: '', is_weekly_release: true, body: 'YOUR NEW WEEK OF WORKOUTS IS HERE\n\nYOUR WORKOUTS\n\nMONDAY 1/4/27: [[Full Body Basics]]|wod:2027-01-04\nWEDNESDAY 1/6/27: DOC\'S COW · [[Opening Bell]] (THE CHALLENGE OF THE WEEK)|cow\n\nNever miss a Monday.' }),
+        post('week', 600, { ...byDoc, title: '', is_weekly_release: true, body: 'YOUR NEW WEEK OF WORKOUTS IS HERE\n\nMONDAY 1/4/27: [[Full Body Basics]]|wod:2027-01-04\nWEDNESDAY 1/6/27: DOC\'S COW · [[Opening Bell]] (THE CHALLENGE OF THE WEEK)|cow\n\nNever miss a Monday.' }),
         post('rules', 900, { ...byDoc, title: 'Welcome to the crew, read this one first please', body: 'Say hey.\nPost your results.\nCheer somebody on.', media_url: 'https://qooezwnskaqvmquydijg.supabase.co/storage/v1/object/public/community-media/a.jpg', media_type: 'image' }),
         post('mine', 1, { author_id: MEMBER, profiles: { display_name: 'Test Member', avatar_url: null }, title: 'Swing Ladder', body: 'That one was tough. Went up to the 20.' }),
         post('other', 30),
@@ -2479,6 +2479,33 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         memberPostInView: rows[2].top < viewport.height - 120, titles: /YOUR NEW WEEK OF WORKOUTS IS HERE/.test(rows[0].text) && /Welcome to the crew/.test(rows[1].text),
         weekTitleFits, noRest: !/Doc|comment|Say hey/.test(rows[0].text + rows[1].text), opened: opened === '1,1,1,1,0', stillOpen, closedAgain, plusOpens, _: { first, later, rows, opened },
       };
+    });
+
+    check(`pinned-release-formats-${size}`, 'the weekly release post shows its title, workouts and closer with working links, with or without the old YOUR WORKOUTS line', async (open) => {
+      const out = {};
+      for (const kind of ['new', 'old']) {
+        const db = pinnedDb();
+        const week = db.posts.find((p) => p.id === 'week');
+        if (kind === 'old') week.body = week.body.replace('HERE\n\n', 'HERE\n\nYOUR WORKOUTS\n\n');
+        const page = await open(db, MEMBER, viewport);
+        await page.getByTestId('post-card-mine').waitFor();
+        await again(page);
+        const row = page.getByTestId('post-card-week');
+        const slim = await row.getByText('YOUR NEW WEEK OF WORKOUTS IS HERE').evaluate((n) => n.scrollWidth <= n.clientWidth);
+        await page.getByTestId('post-pin-open-week').click();
+        await row.getByText('YOUR NEW WEEK OF WORKOUTS IS HERE').first().click();
+        await page.locator('#post-detail-comment-input-field').waitFor();
+        await page.waitForTimeout(500);
+        const text = await page.getByText('Never miss a Monday.').last().evaluate((n) => (n.closest('[dir="auto"]') || n).parentElement.innerText);
+        await shot(page, `pinned-release-post-${kind}-${size}`);
+        const heading = kind === 'old' ? 'YOUR WORKOUTS\n\n' : '';
+        out[kind] = slim && text.includes(`YOUR NEW WEEK OF WORKOUTS IS HERE\n\n${heading}MONDAY 1/4/27: Full Body Basics\nWEDNESDAY 1/6/27: DOC'S COW · Opening Bell (THE CHALLENGE OF THE WEEK)\n\nNever miss a Monday.`);
+        await page.getByTestId('weekly-release-link-cow-' + (kind === 'old' ? 5 : 3)).last().click();
+        await page.waitForTimeout(700);
+        out[`${kind}Link`] = await page.getByRole('tab', { name: "DOC'S COWS" }).getAttribute('aria-selected') === 'true';
+        out._ = { ...out._, [kind]: text };
+      }
+      return out;
     });
 
     check(`pinned-admin-storage-${size}`, 'Doc still pins and unpins from the menu, and with no device storage pinned posts start closed', async (open) => {
