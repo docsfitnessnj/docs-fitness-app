@@ -4,7 +4,7 @@ import { parseReleaseLineSegments } from '../lib/weeklyReleaseLinks';
 import { navigateToTab } from '../lib/navigationRef';
 import { colors, fonts } from '../theme';
 
-// Round 47/48 — renders the automatic "THE NEW WEEK IS LIVE" post body
+// Round 47/48 — renders the automatic weekly release post body
 // (community_posts.is_weekly_release) with each workout/COW name as a
 // real tappable inline Text segment, dropping the `[[`/`]]` markers and
 // the `|wod:YYYY-MM-DD` / `|cow` suffix the release function embeds.
