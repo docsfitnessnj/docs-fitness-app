@@ -12,7 +12,6 @@ import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { DECK_CARDS, DeckCardData } from '../data/deckCards';
 import { DECK_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_STORE_URL } from '../data/deckPricing';
-import { openCompletionShareCard } from '../lib/completionShareCard';
 import { colors, fonts } from '../theme';
 
 type Mode = 'shuffle' | 'browse';
@@ -44,14 +43,9 @@ function ProgressLine({ completed, total }: { completed: number; total: number }
   );
 }
 
-// The same size as the card back it takes the place of.
-const DRAWN_CARD_WIDTH = 180;
-
 function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
-  const { pickRandomUncompleted, isComplete, completedCount, totalCount } = useDeckProgress();
+  const { pickRandomUncompleted, completedCount, totalCount } = useDeckProgress();
   const [shuffling, setShuffling] = useState(false);
-  // The last card dealt lies face up on the pile until the next shuffle.
-  const [drawn, setDrawn] = useState<DeckCardData | null>(null);
   const wiggle = useRef(new Animated.Value(0)).current;
 
   const deckExhausted = completedCount >= totalCount;
@@ -59,7 +53,6 @@ function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
   const handleShuffle = () => {
     if (shuffling || deckExhausted) return;
     setShuffling(true);
-    setDrawn(null);
     Animated.sequence([
       Animated.timing(wiggle, { toValue: 1, duration: 90, useNativeDriver: true }),
       Animated.timing(wiggle, { toValue: -1, duration: 90, useNativeDriver: true }),
@@ -71,9 +64,7 @@ function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
       const id = pickRandomUncompleted();
       if (!id) return;
       const card = DECK_CARDS.find((c) => c.id === id);
-      if (!card) return;
-      setDrawn(card);
-      onDeal(card);
+      if (card) onDeal(card);
     });
   };
 
@@ -98,13 +89,9 @@ function ShuffleArea({ onDeal }: { onDeal: (card: DeckCardData) => void }) {
           ],
         }}
       >
-        {drawn ? (
-          <Pressable style={styles.drawnCard} onPress={() => onDeal(drawn)} testID="shuffle-drawn-card">
-            <DeckCardFace card={drawn} width={DRAWN_CARD_WIDTH} completed={isComplete(drawn.id)} />
-          </Pressable>
-        ) : (
+        <View testID="shuffle-card-back">
           <CardBack size="large" />
-        )}
+        </View>
       </Animated.View>
 
       <Pressable
@@ -217,9 +204,7 @@ function DeckOfWods() {
         onClose={() => setSelectedCard(null)}
         isComplete={selectedCard ? isComplete(selectedCard.id) : false}
         onMarkComplete={() => {
-          if (selectedCard && markComplete(selectedCard.id)) {
-            openCompletionShareCard({ kind: 'deck', card: selectedCard, date: new Date() });
-          }
+          if (selectedCard) markComplete(selectedCard.id);
         }}
       />
 
@@ -361,15 +346,6 @@ const styles = StyleSheet.create({
   faceCard: {
     width: '32.2%',
     aspectRatio: 2.5 / 3.5,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    borderRadius: 10,
-    overflow: 'hidden',
-  },
-  drawnCard: {
-    width: DRAWN_CARD_WIDTH,
-    aspectRatio: 0.7,
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.hairline,

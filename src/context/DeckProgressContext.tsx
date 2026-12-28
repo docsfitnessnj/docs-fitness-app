@@ -6,6 +6,8 @@ import { loadJSON, saveJSON } from '../lib/storage';
 import { describeChatFailure, supabase } from '../lib/supabaseClient';
 import { getDraft, LogDraft } from '../lib/logDrafts';
 import { useAttempts } from '../lib/useAttempts';
+import { useCollectedCards } from '../lib/cardCollected';
+import { openCompletionShareCard } from '../lib/completionShareCard';
 
 const UPSELL_STORAGE_KEY = 'docsfitness.deckUpsell.v1';
 // Browse once kept its own shuffled order here. It now always shows the deck
@@ -17,9 +19,10 @@ type DeckProgressContextValue = {
   loading: boolean;
   error: string | null;
   isComplete: (id: string) => boolean;
-  // MARK COMPLETE. Returns true when it recorded a new attempt. It never
-  // removes one: that only happens from My Completed Workouts.
-  markComplete: (id: string) => boolean;
+  // MARK COMPLETE. The first time ever for a card it opens CARD COLLECTED,
+  // any later time the usual share card. It never removes an attempt: that
+  // only happens from My Completed Workouts.
+  markComplete: (id: string) => void;
   completedCount: number;
   totalCount: number;
   pickRandomUncompleted: () => string | null;
@@ -51,6 +54,7 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
   const [lastUpsellShownAt, setLastUpsellShownAt] = useState<number | null>(() =>
     loadJSON<number | null>(UPSELL_STORAGE_KEY, null)
   );
+  const collected = useCollectedCards(user?.id, rows.map((r) => r.key), loading);
   useEffect(() => {
     saveJSON(UPSELL_STORAGE_KEY, lastUpsellShownAt);
   }, [lastUpsellShownAt]);
@@ -67,12 +71,21 @@ export function DeckProgressProvider({ children }: { children: React.ReactNode }
       error,
       isComplete: (id) => !!completed[id],
       markComplete: (id) => {
-        if (!user || completed[id]) return false;
-        create(id, getDraft('deck', id) ?? { notes: '', media: null }).catch((e: Error) => setWriteError(e.message));
-        return true;
+        const card = DECK_CARDS.find((c) => c.id === id);
+        if (!user || !card || completed[id]) return;
+        create(id, getDraft('deck', id) ?? { notes: '', media: null })
+          .then(() => collected.remember(id))
+          .catch((e: Error) => setWriteError(e.message));
+        if (collected.isFirstTime(id)) collected.celebrate(id);
+        else openCompletionShareCard({ kind: 'deck', card, date: new Date() });
       },
       attempts: rows.map(rowToAttempt),
-      saveAttempt: async (cardId, log) => rowToAttempt(await create(cardId, log)),
+      saveAttempt: async (cardId, log) => {
+        const saved = await create(cardId, log);
+        if (collected.isFirstTime(cardId)) collected.celebrate(cardId);
+        collected.remember(cardId);
+        return rowToAttempt(saved);
+      },
       updateAttempt: async (id, log, markEdited) => rowToAttempt(await update(id, log, markEdited)),
       deleteAttempt: remove,
       completedCount,

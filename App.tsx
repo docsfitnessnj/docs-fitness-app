@@ -74,6 +74,7 @@ import { TourOverlay } from './src/components/TourOverlay';
 import { PurchaseCelebrationOverlay } from './src/components/PurchaseCelebrationOverlay';
 import { CheckoutRedirectLoadingScreen } from './src/components/CheckoutRedirectLoadingScreen';
 import { MemberStateErrorScreen } from './src/components/MemberStateErrorScreen';
+import { CardCollectedOverlay } from './src/components/CardCollectedOverlay';
 import { BadgeCelebrationOverlay } from './src/components/BadgeCelebrationOverlay';
 import { CompletionShareCardOverlay } from './src/components/CompletionShareCardOverlay';
 import { DeckCardDetailModal } from './src/components/DeckCardDetailModal';
@@ -82,7 +83,6 @@ import { DECK_CARDS } from './src/data/deckCards';
 import { useScheduleModalState } from './src/lib/scheduleModal';
 import { useMovementVaultModalState } from './src/lib/movementVaultModal';
 import { useDeckCardModalState } from './src/lib/deckCardModal';
-import { openCompletionShareCard } from './src/lib/completionShareCard';
 import { closePostDetails, openPostDetail, usePostDetailModalState } from './src/lib/postDetailModal';
 import { useMemberProfileModalState } from './src/lib/memberProfileModal';
 import { openMemberships, useMembershipsModalState } from './src/lib/membershipsModal';
@@ -654,8 +654,7 @@ const GlobalDeckCard = React.memo(function GlobalDeckCard() {
       onClose={() => setDeckCardId(null)}
       isComplete={deckCardId ? isDeckCardComplete(deckCardId) : false}
       onMarkComplete={() => {
-        const card = DECK_CARDS.find((c) => c.id === deckCardId);
-        if (card && markComplete(card.id)) openCompletionShareCard({ kind: 'deck', card, date: new Date() });
+        if (deckCardId) markComplete(deckCardId);
       }}
       locked={!fullContentAccess}
     />
@@ -680,6 +679,7 @@ const GlobalPostDetail = React.memo(function GlobalPostDetail() {
 // something they are handed really changes.
 const StillInvite = React.memo(InviteFriendModal);
 const StillBadgeCelebration = React.memo(BadgeCelebrationOverlay);
+const StillCardCollected = React.memo(CardCollectedOverlay);
 const StillShareCard = React.memo(CompletionShareCardOverlay);
 const StillHomeScreenGuide = React.memo(AddToHomeScreenGuideOverlay);
 const StillTrialExpiry = React.memo(TrialExpiryModal);
@@ -1321,6 +1321,7 @@ function MainApp({
           never the real card content or its own MARK COMPLETE button. */}
       <GlobalDeckCard />
       <StillBadgeCelebration />
+      <StillCardCollected />
       <StillShareCard />
       <GlobalPostDetail />
       {/* Reuses the exact same ProfileScreen the signed-in member edits

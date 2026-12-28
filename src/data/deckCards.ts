@@ -665,6 +665,15 @@ export function deckCardLabel(card: DeckCardData): string {
   return `${card.rank}${card.suit}`;
 }
 
+const RANK_WORDS: Record<string, string> = { A: 'ACE', J: 'JACK', Q: 'QUEEN', K: 'KING' };
+const SUIT_WORDS: Record<DeckSuit, string> = { '♠': 'SPADES', '♥': 'HEARTS', '♦': 'DIAMONDS', '♣': 'CLUBS' };
+
+// "5 OF SPADES", "QUEEN OF HEARTS", "BLACK JOKER".
+export function deckCardWords(card: DeckCardData): string {
+  if (card.joker || !card.suit) return `${card.joker === 'red' ? 'RED' : 'BLACK'} JOKER`;
+  return `${RANK_WORDS[card.rank] ?? card.rank} OF ${SUIT_WORDS[card.suit]}`;
+}
+
 export function isRedSuit(suit?: DeckSuit): boolean {
   return suit === '♥' || suit === '♦';
 }

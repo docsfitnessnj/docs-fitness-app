@@ -4782,3 +4782,15 @@ No migration.
 **Speed.** The first BROWSE DECK of a visit takes about 95 ms at 4x slowdown, up from about 57. Other taps are unchanged.
 
 **Checks.** `deck-browse-` (also proves no text touches a corner or the DONE tag) and `deck-shuffle-` in `verify-composer-and-menus.js`, at both sizes in WebKit. The full older suite was not run.
+
+## Round 160: CHECKPOINT 8 UX ROUND 25, CARD COLLECTED, card back between shuffles, app footer on share images
+
+No migration.
+
+**Shuffle.** The pile always shows the card back. The dealt card no longer stays on it.
+
+**CARD COLLECTED** (`CardCollectedOverlay`) opens the first time a card is completed, from MARK COMPLETE or LOG RESULTS, in place of the usual share card. `DeckProgressContext` decides. Which cards had their moment is kept on the device and in `badge_celebrations` as `card:A-spade`, so deleting the completion does not bring it back. Every card already done when the app opens counts as collected.
+
+**Share images.** `drawAppFooter` in `shareCardRender.ts` is the one footer, and **every image the app makes to share must end with it.** White and gold need a dark ground, so on the yellow and playing card images it sits on deep green below the card. `cardCollectedImage.ts` draws the story image; its card is a canvas copy of `DeckCardFace`, and both take their sizes from `faceSizes`.
+
+**Checks.** `deck-shuffle-`, `deck-collected-`, `deck-browse-`, `share-post-`, `badge-celebrates-` and `again-deck-` in `verify-composer-and-menus.js`, at both sizes in WebKit. The full older suite was not run, and its `share-card/` checks that complete a Deck card will need updating.

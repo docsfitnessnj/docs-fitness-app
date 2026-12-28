@@ -616,7 +616,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -2980,6 +2980,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
           overlaps: words.filter((d) => ink(d).some((r) => edges.some((e) => touch(r, e)))).map((d) => d.textContent),
           corners: corner.textContent === turned.textContent && getComputedStyle(turned).transform.startsWith('matrix(-1') && getComputedStyle(corner).color === getComputedStyle(turned).color,
           color: getComputedStyle(corner).color, art: n.querySelectorAll('svg path').length === ({ A: 1, J: 2, Q: 2, K: 2 }[corner.textContent] || Number(corner.textContent) || 1),
+          format: (() => { const f = words.find((d, i) => i > 0 && d !== ladder); const c = f && getComputedStyle(f); return f && { font: c.fontFamily, color: c.color, align: c.textAlign }; })(),
           ladder: ladder ? { text: ladder.textContent, oneLine: ladder.getBoundingClientRect().height < 25 && ink(ladder).length === 1, size: getComputedStyle(ladder).fontSize } : null,
         };
       }));
@@ -3000,6 +3001,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         shuffle, order: cards.map((c) => c.id).join() === wanted.join(), fits: cards.every((c) => c.fits),
         faceUp: cards.every((c) => c.lines.length >= 4 && c.art && c.corners),
         cardShape: cards.every((c) => Math.abs(c.shape - 1.4) < 0.02),
+        boldFormat: cards.every((c) => !c.format || (c.format.font.includes('700') && c.format.color === 'rgb(54, 67, 62)' && c.format.align === 'center')) && cards.filter((c) => c.format).length > 40,
         threeAcross: cards.filter((c) => c.row === cards[0].row).length === 3,
         red: cards.every((c) => (c.color === 'rgb(200, 16, 46)') === /heart|diamond|red/.test(c.id)),
         jokers: cards.slice(-2).every((c) => c.lines[0].replace(/\n/g, '') === 'JOKER'),
@@ -3010,28 +3012,127 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
     });
 
-    check(`deck-shuffle-${size}`, 'the card Shuffle deals opens as before, then lies face up on the pile until the next shuffle', async (open) => {
+    check(`deck-shuffle-${size}`, 'the card Shuffle deals opens, and once it is closed the pile shows the black card back again', async (open) => {
       const db = Object.assign(createBackend(), ONLINE);
       const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
       await page.getByRole('tab', { name: /THE DECK/ }).click();
-      const drawn = page.getByTestId('shuffle-drawn-card');
-      const backFirst = (await drawn.count()) === 0;
-      await page.getByTestId('shuffle-deck-button').click();
+      const back = page.getByTestId('shuffle-card-back');
       const close = page.getByTestId('deck-card-close');
-      await close.waitFor();
-      await close.click();
-      await close.waitFor({ state: 'detached' });
-      const faceUp = await drawn.isVisible();
-      const box = await drawn.boundingBox();
+      const look = async () => {
+        await page.waitForTimeout(400);
+        const box = await back.boundingBox();
+        return { size: `${Math.round(box.width)}x${Math.round(box.height)}`, art: await back.locator('img').getAttribute('src'), text: await back.innerText() };
+      };
+      const before = await look();
+      const after = [];
+      for (let i = 0; i < 2; i++) {
+        await page.getByTestId('shuffle-deck-button').click();
+        await close.waitFor();
+        await close.click();
+        await close.waitFor({ state: 'detached' });
+        after.push(await look());
+      }
       await shot(page, `deck-shuffle-${size}`);
-      await drawn.click();
-      const opens = await close.waitFor().then(() => true);
-      await close.click();
-      await close.waitFor({ state: 'detached' });
-      await page.getByTestId('shuffle-deck-button').click();
-      await drawn.waitFor({ state: 'detached' });
-      await close.waitFor();
-      return { backFirst, faceUp, sameSize: Math.round(box.width) === 180 && Math.round(box.height) === 257, opens, nothingLogged: db.logWrites.length === 0 };
+      const same = after.every((a) => JSON.stringify(a) === JSON.stringify(before));
+      return { same, isTheBack: before.size === '180x257' && /deck-card-back/.test(before.art) && !before.text, nothingLogged: db.logWrites.length === 0, _: { before, after } };
+    });
+
+    check(`deck-collected-${size}`, 'completing a card for the first time shows CARD COLLECTED once, from MARK COMPLETE and from LOG RESULTS, never again on another device, with a story sized image to share', async (open) => {
+      const done = ['A', '2', '3', '4', '6', '7', '8', '9', '10', 'J', 'Q', 'K'].map((r) => `${r}-spade`).concat('A-heart', '2-heart', '3-heart', '4-heart');
+      const db = Object.assign(createBackend(), ONLINE, { badge_celebrations: [...ALL_BADGES], deck_completions: done.map((c, i) => deckRow(c, c, weekday(-1 - i))) });
+      const start = async (p) => {
+        await startClock(TEST_MONDAY)(p);
+        await p.addInitScript(() => {
+          navigator.canShare = () => true;
+          navigator.share = async ({ files }) => {
+            const url = await new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.readAsDataURL(files[0]); });
+            const img = new Image();
+            await new Promise((resolve) => { img.onload = resolve; img.src = url; });
+            window.shared = { url, name: files[0].name, size: `${img.width}x${img.height}` };
+          };
+        });
+      };
+      const page = await open(db, MEMBER, viewport, start);
+      const party = page.getByTestId('card-collected');
+      const browse = async (p) => {
+        await p.getByRole('tab', { name: /THE DECK/ }).click();
+        await p.getByText('BROWSE DECK', { exact: true }).click();
+        await p.getByTestId('browse-card-joker-red').waitFor();
+        await p.waitForTimeout(600);
+      };
+      const openCard = async (p, id) => { await p.getByTestId(`browse-card-${id}`).click(); await p.getByTestId('deck-card-log-results').waitFor(); };
+      const markDone = async (p, id) => { await openCard(p, id); await p.getByTestId('deck-card-complete-toggle').click(); };
+      const look = async () => {
+        await party.waitFor();
+        await page.waitForTimeout(500);
+        return page.evaluate(() => {
+          const box = (id) => document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect();
+          const text = (id) => document.querySelector(`[data-testid="${id}"]`).innerText;
+          const [panel, card, count, falling, share] = ['card-collected', 'card-collected-card', 'card-collected-count', 'card-collected-confetti', 'card-collected-share'].map(box);
+          return {
+            title: text('card-collected-title'), count: text('card-collected-count'), done: text('card-collected-card').includes('DONE'),
+            onScreen: panel.top >= 0 && panel.bottom <= innerHeight && panel.left >= 0 && panel.right <= innerWidth,
+            clear: falling.top >= count.bottom && card.top >= count.bottom && card.bottom <= share.top, card: Math.round(card.width),
+            pieces: document.querySelectorAll('.card-confetti i').length,
+          };
+        });
+      };
+      const share = async (name) => {
+        await page.evaluate(() => { window.shared = null; });
+        await page.getByTestId('card-collected-share').click();
+        await page.waitForFunction(() => window.shared);
+        const { url, ...rest } = await page.evaluate(() => window.shared);
+        if (screenshotDir) require('fs').writeFileSync(path.join(screenshotDir, `uxround25-card-collected-image-${name}-${size}.png`), Buffer.from(url.split(',')[1], 'base64'));
+        return rest;
+      };
+      const gone = () => party.waitFor({ state: 'detached' });
+
+      await browse(page);
+      await markDone(page, '5-spade');
+      const number = await look();
+      await shot(page, `card-collected-${size}`);
+      const image = await share('number');
+      await page.getByTestId('card-collected-done').click();
+      await gone();
+      const noShareCard = (await page.getByTestId('completion-share-card').count()) === 0;
+      const upsell = page.getByText('NOT YET', { exact: true });
+      if (await upsell.count()) await upsell.click();
+      await page.waitForTimeout(300);
+      await page.getByTestId('deck-card-close').click();
+
+      await markDone(page, 'Q-diamond');
+      const queen = await look();
+      await shot(page, `card-collected-long-${size}`);
+      await share('queen');
+      await page.getByTestId('card-collected-close').click();
+      await gone();
+      await page.getByTestId('deck-card-close').click();
+
+      await openCard(page, 'joker-black');
+      await page.getByTestId('deck-card-log-results').click();
+      await page.locator('#log-results-notes-input').fill('Got the joker');
+      await page.getByTestId('save-results').click();
+      const joker = await look();
+      await shot(page, `card-collected-joker-${size}`);
+      await share('joker');
+      await page.mouse.click(4, 4);
+      await gone();
+      const stillLogging = await page.locator('#log-results-notes-input').isVisible();
+
+      // The 5 of spades is taken off again, and completed once more elsewhere.
+      db.deck_completions = db.deck_completions.filter((r) => r.card_id !== '5-spade');
+      const other = await open(db, MEMBER, viewport, start);
+      await browse(other);
+      await markDone(other, '5-spade');
+      await other.getByTestId('completion-share-card').waitFor();
+      const notTwice = (await other.getByTestId('card-collected').count()) === 0;
+      const good = (l, title, count) => l.title === title && l.count === `${count} OF 54 IN YOUR DECK` && l.done && l.onScreen && l.clear && l.pieces > 30;
+      return {
+        number: good(number, '5 OF SPADES', 17), queen: good(queen, 'QUEEN OF DIAMONDS', 18), joker: good(joker, 'BLACK JOKER', 19),
+        image: image.size === '1080x1920', noShareCard, stillLogging, notTwice,
+        remembered: ['5-spade', 'Q-diamond', 'joker-black', 'A-spade'].every((c) => db.badge_celebrations.includes(`card:${c}`)),
+        _: { number, queen, joker, image, saved: db.badge_celebrations.length },
+      };
     });
 
     check(`deck-video-${size}`, 'every card shows the same video cover, the one the weekly workouts use, at the same size and shape, on suits and Jokers', async (open) => {

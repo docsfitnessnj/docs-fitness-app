@@ -9,6 +9,7 @@ import { useMembership } from '../context/MembershipContext';
 import { useDisplayName } from '../context/ProfileContext';
 import { BADGE_MAP, BadgeId, badgeEarnedLine } from '../data/badges';
 import { isAlertOpen } from '../lib/alert';
+import { isCardCollectedOpen } from '../lib/cardCollected';
 import { isCheckoutRedirectPending } from '../lib/checkoutRedirectGate';
 import { isCompletionShareCardOpen, openCompletionShareCard } from '../lib/completionShareCard';
 import { canShowInterruption, claimInterruption, releaseInterruption, useInterruptionOwner } from '../lib/interruptionGate';
@@ -83,14 +84,14 @@ export function BadgeCelebrationOverlay() {
     const timer = setInterval(async () => {
       const typing = typeof document !== 'undefined' && /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName ?? '');
       const clear =
-        !typing && !purchasedRef.current && !isCheckoutRedirectPending() && !isAlertOpen() && !isCompletionShareCardOpen() && canShowInterruption('badge');
+        !typing && !purchasedRef.current && !isCheckoutRedirectPending() && !isAlertOpen() && !isCompletionShareCardOpen() && !isCardCollectedOpen() && canShowInterruption('badge');
       clearFor = clear ? clearFor + 1 : 0;
       if (clearFor < 2 || checking) return;
       checking = true;
       const latest = await read();
       checking = false;
       const id = nextRef.current;
-      if (!latest || !id || latest.has(id) || isAlertOpen() || isCompletionShareCardOpen() || !canShowInterruption('badge')) {
+      if (!latest || !id || latest.has(id) || isAlertOpen() || isCompletionShareCardOpen() || isCardCollectedOpen() || !canShowInterruption('badge')) {
         // No answer from the server: ask again in a while, not in a moment.
         clearFor = latest ? 0 : -30;
         return;
