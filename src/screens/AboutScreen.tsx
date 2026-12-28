@@ -131,7 +131,7 @@ const FAQS: FaqItem[] = [
     key: 'founding-50',
     question: 'WHAT IS THE FOUNDING 50?',
     answer:
-      'The first 50 online members lock in $17 a month for life, as long as they stay active. 50 spots, ever. A canceled spot never reopens.',
+      "The first 50 Online Monthly members lock in $17 a month for as long as they stay a member. It's for online members only, not in person plans. There is no free trial with this rate: you're charged $17 when you join, then monthly after that. 50 spots, ever. A canceled spot never reopens.",
   },
   {
     key: 'whats-cow',
@@ -156,12 +156,16 @@ const FAQS: FaqItem[] = [
   },
 ];
 
-// Drops the Founding 50 question entirely while the launch window is off
-// -- never a locked/teaser row, the question itself simply isn't in the
-// list, same treatment every other founding-gated surface in this app
-// already gives a visitor who can't claim the rate right now.
+// There is no free trial while the Founding 50 is on, so the trial answer
+// says so until it ends.
+const FOUNDING_FREE_TRIAL_ANSWER =
+  'Not during the Founding 50. Right now the first 50 online members get $17 a month locked in instead. Once the Founding 50 is over, Online Monthly starts with 2 weeks free.';
+
+// While the launch window is off, the Founding 50 question is not in the list
+// at all.
 function buildFaqs(foundingLive: boolean): FaqItem[] {
-  return foundingLive ? FAQS : FAQS.filter((item) => item.key !== 'founding-50');
+  if (!foundingLive) return FAQS.filter((item) => item.key !== 'founding-50');
+  return FAQS.map((item) => (item.key === 'free-trial' ? { ...item, answer: FOUNDING_FREE_TRIAL_ANSWER } : item));
 }
 
 // Shown under WHO'S DOC only. The hero has its own, smaller gold line.
