@@ -3071,7 +3071,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
           fits: texts.every((d) => ink(d).every((r) => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom)),
           overlaps: words.filter((d) => ink(d).some((r) => edges.some((e) => touch(r, e)))).map((d) => d.textContent),
           corners: corner.textContent === turned.textContent && getComputedStyle(turned).transform.startsWith('matrix(-1') && getComputedStyle(corner).color === getComputedStyle(turned).color,
-          color: getComputedStyle(corner).color, art: n.querySelectorAll('svg path').length === ({ A: 1, J: 2, Q: 2, K: 2 }[corner.textContent] || Number(corner.textContent) || 1),
+          color: getComputedStyle(corner).color, art: n.querySelectorAll('svg path').length === ({ A: 1, J: 1, Q: 1, K: 1 }[corner.textContent] || Number(corner.textContent) || 1),
           format: (() => { const f = words.find((d, i) => i > 0 && d !== ladder); const c = f && getComputedStyle(f); return f && { font: c.fontFamily, color: c.color, align: c.textAlign }; })(),
           ladder: ladder ? { text: ladder.textContent, oneLine: ladder.getBoundingClientRect().height < 25 && ink(ladder).length === 1, size: getComputedStyle(ladder).fontSize } : null,
         };

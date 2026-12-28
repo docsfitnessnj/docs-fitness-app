@@ -43,9 +43,9 @@ const LETTER_SHAPES: Record<string, { width: number; d: string }> = {
 const STAR = '<path d="M12 1 14.7 9H23L16.4 14 18.8 22 12 17.2 5.2 22 7.6 14 1 9H9.3Z"/>';
 
 // Where the pips sit on a 250 by 350 card, the way real cards lay them out.
-const [LEFT, MIDDLE, RIGHT] = [76, 125, 174];
-const [TOP, CENTER, BOTTOM] = [58, 175, 292];
-const [UPPER, LOWER] = [136, 214];
+const [LEFT, MIDDLE, RIGHT] = [84, 125, 166];
+const [TOP, CENTER, BOTTOM] = [70, 175, 280];
+const [UPPER, LOWER] = [140, 210];
 const pair = (y: number) => [[LEFT, y], [RIGHT, y]];
 const CORNERS = [...pair(TOP), ...pair(BOTTOM)];
 const PIPS: Record<string, number[][]> = {
@@ -54,10 +54,10 @@ const PIPS: Record<string, number[][]> = {
   '4': CORNERS,
   '5': [...CORNERS, [MIDDLE, CENTER]],
   '6': [...CORNERS, ...pair(CENTER)],
-  '7': [...CORNERS, ...pair(CENTER), [MIDDLE, 116]],
-  '8': [...CORNERS, ...pair(CENTER), [MIDDLE, 116], [MIDDLE, 234]],
+  '7': [...CORNERS, ...pair(CENTER), [MIDDLE, 120]],
+  '8': [...CORNERS, ...pair(CENTER), [MIDDLE, 120], [MIDDLE, 230]],
   '9': [...CORNERS, ...pair(UPPER), ...pair(LOWER), [MIDDLE, CENTER]],
-  '10': [...CORNERS, ...pair(UPPER), ...pair(LOWER), [MIDDLE, 97], [MIDDLE, 253]],
+  '10': [...CORNERS, ...pair(UPPER), ...pair(LOWER), [MIDDLE, 105], [MIDDLE, 245]],
 };
 
 // One 24 by 24 shape, centered at x and y, `size` wide.
@@ -70,10 +70,11 @@ function ghostArt(card: DeckCardData): string {
   if (card.rank === 'A') return place(suit, 125, 175, 245);
   const letter = LETTER_SHAPES[card.rank];
   if (letter) {
-    const scale = 0.29;
-    return `<path transform="translate(${125 - (letter.width * scale) / 2} 28) scale(${scale})" d="${letter.d}"/>${place(suit, 125, 291, 84)}`;
+    // The letters are 700 tall, so 350 is their middle.
+    const scale = 0.33;
+    return `<path transform="translate(${125 - (letter.width * scale) / 2} ${175 - 350 * scale}) scale(${scale})" d="${letter.d}"/>`;
   }
-  return PIPS[card.rank].map(([x, y]) => place(suit, x, y, 62, y > CENTER)).join('');
+  return PIPS[card.rank].map(([x, y]) => place(suit, x, y, 44, y > CENTER)).join('');
 }
 
 // The same art as a picture, for the share image. See deckFaceCanvas.ts.
