@@ -7,7 +7,6 @@ import { CircularProgressRing } from './CircularProgressRing';
 import { useMembership } from '../context/MembershipContext';
 import { useCanModerate } from '../context/ProfileContext';
 import { useStories } from '../context/StoriesContext';
-import { useTour } from '../context/TourContext';
 import { useMediaPicker } from '../lib/useMediaPicker';
 import { colors } from '../theme';
 
@@ -31,7 +30,6 @@ export function useHasStoryRing(): boolean {
 // posts another.
 export function StoryRing() {
   const { activeStories, hasUnviewed, posting, uploadProgress, postStory } = useStories();
-  const { registerTarget } = useTour();
   const { storiesAccess } = useMembership();
   const canPost = useCanModerate();
   const [open, setOpen] = useState<'viewer' | 'locked' | null>(null);
@@ -45,7 +43,6 @@ export function StoryRing() {
   return (
     <View>
       <Pressable
-        ref={live ? registerTarget('story-ring') : undefined}
         onPress={live ? () => setOpen(storiesAccess ? 'viewer' : 'locked') : pick}
         disabled={!live && posting}
         accessibilityRole="button"

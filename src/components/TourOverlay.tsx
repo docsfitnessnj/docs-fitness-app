@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { MeasurableNode, TourTargetKey, useTour } from '../context/TourContext';
-import { openMemberships } from '../lib/membershipsModal';
 import { navigateToTab } from '../lib/navigationRef';
 import { useIsDesktop } from '../lib/responsive';
 import { colors, fonts } from '../theme';
@@ -36,131 +35,79 @@ const measureRealTabRowBand = (): { top: number; bottom: number } | null => {
 };
 
 // Cropped from the real app at phone size, with the thing to tap ringed in
-// gold like the pictures in the Add To Home Screen guide. If one of these
-// screens is redesigned, its picture has to be taken again.
-type Picture = { source: number; ratio: number; label: string };
-const PICTURES = {
-  week: { source: require('../../assets/tour/week.png'), ratio: 900 / 459, label: 'The week on the Your Workouts tab with a day picked and its workout under it' },
-  logAndPost: { source: require('../../assets/tour/log-and-post.png'), ratio: 900 / 407, label: 'The Log it Post it bar with a posted workout under it' },
-  yourWorkouts: { source: require('../../assets/tour/your-workouts.png'), ratio: 900 / 459, label: 'The Your Workouts tab with this week locked' },
+// gold. If the post bar is redesigned, its picture has to be taken again.
+const LOG_AND_POST = {
+  source: require('../../assets/tour/log-and-post.png'),
+  ratio: 900 / 407,
+  label: 'The Log it Post it bar with a posted workout under it',
 };
 const PICTURE_GAP = 14;
 // Smaller than this it stops being readable, so a very short screen goes
 // without rather than covering what the stop points at.
 const MIN_PICTURE_HEIGHT = 80;
 
-const TABS_STOP: Stop = {
-  key: 'tabs',
-  title: 'YOUR FOUR TABS',
-  body: "COMMUNITY is where the crew posts and talks, and YOUR WORKOUTS is this week's plan. DOC'S COWS is the Challenge of the Week and leaderboard, and THE DECK is the Deck of WODs.",
-  radius: 20,
-};
-
 type Stop = {
   key: TourTargetKey;
+  // A second ring, on the tab button this room is opened from.
+  alsoRing?: TourTargetKey;
+  tab: string;
   title: string;
-  body: React.ReactNode;
-  // 'circle' hugs a round element (the story ring); a number is a fixed
-  // corner radius for rectangular targets.
-  radius: number | 'circle';
+  body: string;
+  // Opens with a membership, so members without one are told so.
+  members?: boolean;
+  radius: number;
 };
 
-// Full access members: word for word, the original 4-stop tour.
-const FULL_STOPS: Stop[] = [
-  {
-    key: 'story-ring',
-    title: "DOC'S DAILY STORY",
-    body: 'Tap the gold ring any day for a quick video from Doc. New ring, new story.',
-    radius: 'circle',
-  },
-  {
-    key: 'date-strip',
-    title: 'YOUR WEEK LIVES HERE',
-    body: "Tap any day to see that day's workout and how the crew did.",
-    radius: 16,
-  },
-  {
-    key: 'composer-bar',
-    title: 'LOG IT. POST IT.',
-    body: 'Every win posted here gets celebrated. PRs, first workouts, all of it. This community board runs on your wins.',
-    radius: 18,
-  },
-  TABS_STOP,
+const UNLOCKS = 'Unlocks with a membership.';
+
+const TOUR_STOPS: Stop[] = [
   {
     key: 'tab-bar',
+    tab: 'Community',
     title: 'THE FOUR ROOMS',
-    body: (
-      <>
-        {"Community, Your Workouts, Doc's COWS + Leaderboard and The Deck "}
-        <Text style={{ color: colors.playingCardRed }}>♦</Text>
-        <Text style={{ color: colors.text }}>♠</Text>
-        <Text style={{ color: colors.playingCardRed }}>♥</Text>
-        <Text style={{ color: colors.text }}>♣</Text>
-        {'. Go explore.'}
-      </>
-    ),
-    radius: 20,
-  },
-];
-
-// Round 27: booking tier and online free members (anyone without
-// fullContentAccess) get this variant instead -- pointed at what's
-// actually theirs (booking, posting), never at COWs/Deck/stories/the full
-// WOD week, which stay locked exactly as before. ACCESS ROUND: Dockside no
-// longer has any free weekly WOD at all, so the wods-tab stop's own copy
-// now points at the real, locked reality rather than a taste of it.
-//
-// Round 28: dropped the 4th stop ("THE COMMUNITY", the posts feed) by
-// owner decision -- its spirit folded into this composer stop's own
-// body copy instead. Stops 1 and 2 are untouched.
-const LIMITED_STOPS: Stop[] = [
-  {
-    key: 'date-strip',
-    title: 'YOUR WEEK LIVES HERE',
-    body: "Tap any day to see which workout the crew is doing.",
+    body: "The app has four rooms, right down here: Community, Your Workouts, Doc's COWS and The Deck. Here's a quick walk through each one.",
     radius: 16,
   },
-  {
-    key: 'wods-tab',
-    title: "DOC'S WODS",
-    body: 'Every workout lives here, locked until you join the crew.',
-    radius: 16,
-  },
-  TABS_STOP,
   {
     key: 'composer-bar',
-    title: 'LOG IT. POST IT.',
-    body: "Did one of Doc's workouts? Post it. This crew celebrates every win and shows up for each other.",
+    alsoRing: 'community-tab',
+    tab: 'Community',
+    title: 'COMMUNITY',
+    body: 'This is where the crew lives. Tap LOG IT. POST IT. to share your workouts, PRs and wins, and cheer everyone else on.',
     radius: 18,
   },
-];
-
-// Members who only book classes: no workout they cannot open, just their
-// classes and what joining adds. The last stop is the full tour's own.
-const BOOKING_STOPS: Stop[] = [
   {
-    key: 'todays-classes',
-    title: 'YOUR CLASSES',
-    body: 'Tap SIGN UP to grab a spot in class.',
-    radius: 20,
-  },
-  {
-    key: 'full-schedule',
-    title: 'BOOK ANY DAY',
-    body: 'See every class this week and next, and book ahead.',
+    key: 'date-strip',
+    alsoRing: 'wods-tab',
+    tab: 'DocsWods',
+    title: 'YOUR WORKOUTS',
+    body: "Your week of Doc's workouts lives here. Tap a day to see the workout, the video breakdown, and how the crew did. A new week drops every Sunday at 6 PM ET.",
+    members: true,
     radius: 16,
   },
   {
-    key: 'join-crew',
-    title: 'WANT MORE THAN CLASSES?',
-    body: "Join the crew for Doc's weekly workouts, the Deck of WODs, COWs and the whole community.",
-    radius: 16,
+    key: 'cows-tab',
+    tab: 'DocsCows',
+    title: "DOC'S COWS",
+    body: "Doc's Challenge of the Week. Take on the COW, post your score, and see where you land on the leaderboard.",
+    members: true,
+    radius: 14,
   },
-  FULL_STOPS[FULL_STOPS.length - 1],
+  {
+    key: 'deck-tab',
+    tab: 'Deck',
+    title: 'THE DECK',
+    body: "Doc's Digital Deck of WODs. 54 workouts, one bell, about 30 minutes each. Tap THE DECK, then shuffle for a random card or browse them all. Finish a card to collect it.",
+    members: true,
+    radius: 14,
+  },
 ];
-const STOPS_BY_VARIANT = { full: FULL_STOPS, limited: LIMITED_STOPS, booking: BOOKING_STOPS };
+const isTabKey = (key: TourTargetKey) => key === 'tab-bar' || key.endsWith('-tab');
 
 const SPOTLIGHT_PADDING = 10;
+// How far a tab's ring stays from the edge of the screen, and its corners.
+const TAB_RING_EDGE = 5;
+const TAB_RING_RADIUS = 14;
 const CARD_GAP = 16;
 const CARD_MARGIN = 16;
 const SCREEN_EDGE_MARGIN = 20;
@@ -177,14 +124,14 @@ const MAX_CARD_WIDTH_DESKTOP = 460;
 // blur radius so the card's edge never visually touches the glow.
 const GLOW_BLEED = 30;
 const TRANSITION_MS = 400;
-const CSS_TRANSITION = `left ${TRANSITION_MS}ms ease, top ${TRANSITION_MS}ms ease, width ${TRANSITION_MS}ms ease, height ${TRANSITION_MS}ms ease`;
-const CSS_RADIUS_TRANSITION = `border-radius ${TRANSITION_MS}ms ease`;
 
 export function TourOverlay() {
   const tour = useTour();
   const isDesktop = useIsDesktop();
   const { width: winWidth, height: winHeight } = useWindowDimensions();
-  const [rect, setRect] = useState<Rect | null>(null);
+  // The stop's own ring, then its second one if it has one. Kept with the stop
+  // they were measured for, so one stop is never drawn with another's rings.
+  const [measured, setMeasured] = useState<{ key: TourTargetKey; rects: Rect[] } | null>(null);
   const [rootSize, setRootSize] = useState<{ width: number; height: number } | null>(null);
   const [mounted, setMounted] = useState(false);
   const [textHeight, setTextHeight] = useState(100);
@@ -192,26 +139,13 @@ export function TourOverlay() {
   const pulse = useRef(new Animated.Value(0)).current;
   const rootRef = useRef<View>(null);
 
-  // tour.stops is already skip-filtered to only the anchors this run found
-  // actually present (see TourContext.buildStops) -- mapping it onto the
-  // variant's own content array (never the other way around) is what
-  // makes a skipped stop simply not exist here: it was never in
-  // tour.stops to begin with, so it never gets a dot, a number, or a
-  // position in this array.
-  const variantStops = STOPS_BY_VARIANT[tour.variant];
+  // tour.stops is already filtered down to the anchors this run found, so a
+  // skipped stop gets no dot, no number and no place in this list.
   const STOPS = tour.stops
-    .map((key) => variantStops.find((s) => s.key === key))
+    .map((key) => TOUR_STOPS.find((s) => s.key === key))
     .filter((s): s is Stop => s !== undefined);
   const stop = STOPS[tour.stepIndex];
-
-  const picture: Picture | null =
-    stop?.key === 'date-strip'
-      ? PICTURES.week
-      : stop?.key === 'composer-bar'
-        ? PICTURES.logAndPost
-        : stop?.key === 'wods-tab'
-          ? PICTURES.yourWorkouts
-          : null;
+  const picture = stop?.key === 'composer-bar' ? LOG_AND_POST : null;
 
   useEffect(() => {
     if (tour.active) {
@@ -235,19 +169,14 @@ export function TourOverlay() {
     return () => loop.stop();
   }, [tour.active, pulse]);
 
-  // Each stop shows on the tab its target lives on. The tab bar stops stay on
-  // whichever tab is open, and the tour ends back on Community.
-  const stopTab = !tour.active ? null : stop?.key === 'date-strip' ? 'DocsWods' : stop?.key === 'story-ring' || stop?.key === 'composer-bar' ? 'Community' : null;
-  const movedTab = useRef(false);
+  // Each stop opens the tab it is about, and the tour ends back on Community.
+  const stopTab = tour.active ? stop?.tab ?? null : null;
+  const openedTab = useRef<string | null>(null);
   useEffect(() => {
-    if (stopTab === 'DocsWods') {
-      movedTab.current = true;
-      navigateToTab('DocsWods');
-    } else if (movedTab.current && (stopTab === 'Community' || !tour.active)) {
-      movedTab.current = false;
-      navigateToTab('Community');
-    }
-  }, [stopTab, tour.active]);
+    const tab = stopTab ?? (openedTab.current ? 'Community' : null);
+    if (tab && tab !== openedTab.current) navigateToTab(tab);
+    openedTab.current = stopTab;
+  }, [stopTab]);
 
   useEffect(() => {
     // The root only exists once `mounted` has flipped true and this
@@ -264,10 +193,10 @@ export function TourOverlay() {
     // filtering) left the PRIOR stop's stale rect on screen under the
     // wrong card. Clearing here means every stop genuinely starts from
     // nothing until it has its own real measurement.
-    setRect(null);
+    setMeasured(null);
     let cancelled = false;
     let frameId: number | null = null;
-    let lastMeasured: Rect | null = null;
+    let lastMeasured: Rect[] | null = null;
     let attempt = 0;
     // Generous — the fonts.ready wait below already absorbs most of the
     // real settling time, so this budget only needs to cover ordinary
@@ -277,60 +206,50 @@ export function TourOverlay() {
     let waited = 0;
     let scrolledIntoView = false;
 
-    const measureNode = (node: MeasurableNode, rx: number, ry: number, onDone: (rect: Rect) => void) => {
-      node.measureInWindow((x, y, width, height) => {
-        if (cancelled) return;
-        onDone({ x: x - rx, y: y - ry, width, height });
-      });
-    };
+    const ringKeys = [stop.key, ...(stop.alsoRing ? [stop.alsoRing] : [])];
 
-    const measureOnce = (onDone: (next: Rect | null) => void) => {
-      const node = tour.getTargetNode(stop.key);
+    const measureOnce = (onDone: (next: Rect[] | null) => void) => {
       const root: MeasurableNode | null = rootRef.current;
-      if (!node || !root || typeof node.measureInWindow !== 'function' || typeof root.measureInWindow !== 'function') {
+      const main = tour.getTargetNode(stop.key);
+      if (!root || !main) {
         onDone(null);
         return;
       }
-      // Both measurements are window-relative, but the spotlight/card are
-      // positioned absolute *within this overlay's own root* — which on
-      // desktop's centered, narrower main column doesn't start at the
-      // window's left edge. Measuring the root too and subtracting its
-      // offset converts the target into root-relative coordinates, so the
-      // ring lands on the real element instead of drifting by however far
-      // the root itself is inset from the window (a no-op on phone, where
-      // the root already fills the window).
+      const nodes = ringKeys
+        .map((key) => ({ key, node: tour.getTargetNode(key) }))
+        .filter((n): n is { key: TourTargetKey; node: MeasurableNode } => n.node !== null);
+      const found: Rect[] = [];
+      // Both measurements are window-relative, but the rings and card are
+      // positioned inside this overlay's own root, which on desktop's
+      // centered column does not start at the window's left edge. Taking the
+      // root's own place away lands the ring on the real element.
       root.measureInWindow((rx, ry) => {
-        if (cancelled) return;
-        measureNode(node, rx, ry, (rect) => {
-          if (cancelled) return;
-          // tab-bar/wods-tab: keep the marker's own x/width (the real
-          // horizontal slice is already correct) but replace y/height with
-          // the real tab row's own rendered band -- see
-          // measureRealTabRowBand's own comment for why the marker's box
-          // alone is never trustworthy here.
-          let finalRect = rect;
-          if (stop.key === 'tab-bar' || stop.key === 'tabs' || stop.key === 'wods-tab') {
-            const band = measureRealTabRowBand();
-            if (band) {
-              finalRect = { ...rect, y: band.top - ry, height: band.bottom - band.top };
-            }
-          }
-          onDone(finalRect);
-        });
+        nodes.forEach(({ key, node }, i) =>
+          node.measureInWindow((x, y, width, height) => {
+            if (cancelled) return;
+            // Tab markers: their own x and width, but the real tab row's top
+            // and height (see measureRealTabRowBand).
+            const band = isTabKey(key) ? measureRealTabRowBand() : null;
+            found[i] = band
+              ? { x: x - rx, y: band.top - ry, width, height: band.bottom - band.top }
+              : { x: x - rx, y: y - ry, width, height };
+            if (Object.keys(found).length === nodes.length) onDone(found);
+          })
+        );
       });
     };
 
-    const sameRect = (a: Rect | null, b: Rect | null) =>
-      !!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+    const sameRects = (a: Rect[], b: Rect[] | null) => JSON.stringify(a) === JSON.stringify(b);
 
     const tick = () => {
       if (cancelled) return;
-      measureOnce((next) => {
+      measureOnce((all) => {
         if (cancelled) return;
+        const next = all?.[0] ?? null;
         // Its tab is still opening. Hidden tabs sit off to the side, so a
         // place outside the screen is not where it will end up.
         const middle = next ? next.x + next.width / 2 : -1;
-        if (!next || next.width === 0 || middle < 0 || middle > winWidth) {
+        if (!all || !next || next.width === 0 || middle < 0 || middle > winWidth) {
           waited += 1;
           if (waited < MAX_WAIT_FRAMES) frameId = requestAnimationFrame(tick);
           return;
@@ -343,7 +262,7 @@ export function TourOverlay() {
           if (typeof scrollable?.scrollIntoView === 'function') {
             // The post bar goes near the top, so its picture fits underneath
             // even on a small phone with a class card above it.
-            const nearTop = stop.key === 'composer-bar' || stop.key === 'todays-classes';
+            const nearTop = stop.key === 'composer-bar';
             if (nearTop) (scrollable as unknown as HTMLElement).style.scrollMarginTop = '24px';
             scrollable.scrollIntoView({ block: nearTop ? 'start' : 'center', inline: 'nearest', behavior: 'instant' });
             frameId = requestAnimationFrame(tick);
@@ -351,16 +270,16 @@ export function TourOverlay() {
           }
         }
         attempt += 1;
-        const settled = next.height > 0 && sameRect(next, lastMeasured);
+        const settled = next.height > 0 && sameRects(all, lastMeasured);
         if (settled) {
-          setRect(next);
+          setMeasured({ key: stop.key, rects: all });
           return;
         }
-        lastMeasured = next;
+        lastMeasured = all;
         if (attempt >= MAX_ATTEMPTS) {
           // Never got two frames in a row to agree (rare) — still show the
           // last real reading instead of leaving the ring undrawn forever.
-          setRect(next);
+          setMeasured({ key: stop.key, rects: all });
           return;
         }
         frameId = requestAnimationFrame(tick);
@@ -401,37 +320,41 @@ export function TourOverlay() {
 
   if (!mounted) return null;
 
-  let content: React.ReactNode = null;
-  if (rect) {
-    const spotPadding = isDesktop ? SPOTLIGHT_PADDING + 2 : SPOTLIGHT_PADDING;
-    const spotLeft = rect.x - spotPadding;
-    const spotTop = rect.y - spotPadding;
-    const spotWidth = rect.width + spotPadding * 2;
-    const fullSpotHeight = rect.height + spotPadding * 2;
-    const radius = stop.radius === 'circle' ? Math.min(spotWidth, fullSpotHeight) / 2 : stop.radius;
+  // The root (this overlay) is sized to whatever it's nested inside: the full
+  // window on phone, but only the main column on desktop. Everything below
+  // stays inside the root's own measured size, not the window's.
+  const containerWidth = rootSize?.width ?? winWidth;
+  const containerHeight = rootSize?.height ?? winHeight;
+  // Tabs sit against the edges of the screen and each other, so their rings
+  // hug them and stop just short of the edge, where all of it can be seen.
+  const rects = stop && measured?.key === stop.key ? measured.rects : null;
+  const rings = (rects ?? []).map((r, i): Rect => {
+    const isTab = isTabKey(i === 0 ? stop.key : stop.alsoRing!);
+    const padding = isTab ? 0 : isDesktop ? SPOTLIGHT_PADDING + 2 : SPOTLIGHT_PADDING;
+    const edge = isTab ? TAB_RING_EDGE : 0;
+    const left = Math.max(r.x - padding, edge);
+    const top = Math.max(r.y - padding, 0);
+    return {
+      x: left,
+      y: top,
+      width: Math.min(r.x + r.width + padding, containerWidth - edge) - left,
+      height: Math.min(r.y + r.height + padding, containerHeight - edge) - top,
+    };
+  });
+  // The dark behind the tour, with a hole for each ring.
+  const holes = rings.map((r, i) => {
+    const q = Math.min(i === 0 ? stop.radius : TAB_RING_RADIUS, r.height / 2);
+    return `M${r.x + q} ${r.y}h${r.width - 2 * q}a${q} ${q} 0 0 1 ${q} ${q}v${r.height - 2 * q}a${q} ${q} 0 0 1 ${-q} ${q}h${2 * q - r.width}a${q} ${q} 0 0 1 ${-q} ${-q}v${2 * q - r.height}a${q} ${q} 0 0 1 ${q} ${-q}z`;
+  });
 
-    // The root (this overlay) is sized to whatever it's nested inside —
-    // the full window on phone, but only the main content column on
-    // desktop, which is narrower than the window and doesn't start at its
-    // left edge. Clamping the card to the root's own measured size (not
-    // the window's) keeps it from spilling past the column into the
-    // sidebar, or being sized for a width it doesn't actually have.
-    const containerWidth = rootSize?.width ?? winWidth;
-    const containerHeight = rootSize?.height ?? winHeight;
+  let content: React.ReactNode = null;
+  if (rects && rings.length > 0) {
+    const [rect] = rects;
+    const { y: spotTop, height: spotHeight } = rings[0];
     const maxCardWidth = isDesktop ? MAX_CARD_WIDTH_DESKTOP : MAX_CARD_WIDTH;
     const cardWidth = Math.min(containerWidth - CARD_MARGIN * 2, maxCardWidth);
     const pad = isDesktop ? 24 : 18;
     const wordsHeight = pad * 2 + textHeight + NAV_BUTTON_HEIGHT;
-    // A day with three classes can be taller than a small phone has room for
-    // with the card under it. The ring then stops where the card needs to
-    // start, still around the first classes.
-    const spotHeight =
-      stop.key === 'todays-classes'
-        ? Math.min(
-            fullSpotHeight,
-            containerHeight - spotTop - GLOW_BLEED - CARD_GAP - SCREEN_EDGE_MARGIN - wordsHeight
-          )
-        : fullSpotHeight;
     const targetCenterX = rect.x + rect.width / 2;
     const cardLeft = Math.min(
       Math.max(targetCenterX - cardWidth / 2, CARD_MARGIN),
@@ -441,7 +364,9 @@ export function TourOverlay() {
     // GLOW_BLEED keeps the card clear of the spotlight's own blur, not just
     // its hard edge — without it the card can read as touching or covering
     // the target even though their boxes technically don't overlap.
-    const roomBelow = containerHeight - (spotTop + spotHeight + GLOW_BLEED);
+    // The second ring is always on the tab bar, so the card stops above it.
+    const floor = rings[1] ? rings[1].y - GLOW_BLEED + SCREEN_EDGE_MARGIN : containerHeight;
+    const roomBelow = floor - (spotTop + spotHeight + GLOW_BLEED);
     // The card goes where its words fit, below if it can. Its picture takes
     // the room left there, or moves the card above when only that side has
     // enough for one.
@@ -465,64 +390,39 @@ export function TourOverlay() {
 
     content = (
       <>
-        <View
-          pointerEvents="none"
-          testID="tour-spotlight"
-          style={
-            {
-              position: 'absolute',
-              left: spotLeft,
-              top: spotTop,
-              width: spotWidth,
-              height: spotHeight,
-              transitionProperty: 'left, top, width, height',
-              transitionDuration: `${TRANSITION_MS}ms`,
-              transitionTimingFunction: 'ease',
-            } as any
-          }
-        >
-          <View
-            style={
-              [
-                StyleSheet.absoluteFill,
-                {
-                  borderRadius: radius,
-                  boxShadow: `0 0 0 3px ${colors.goldBright}, 0 0 22px 5px rgba(255,213,32,0.55), 0 0 0 9999px rgba(0,0,0,0.78)`,
-                  transitionProperty: 'border-radius',
-                  transitionDuration: `${TRANSITION_MS}ms`,
-                  transitionTimingFunction: 'ease',
-                },
-              ] as any
-            }
-          />
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              {
-                borderRadius: radius,
-                borderWidth: 2,
-                borderColor: colors.goldBright,
-                transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.045] }) }],
-                opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] }),
-              },
-            ]}
-          />
-        </View>
-
-        {/* The ringed button works, like it does without the tour. It ends the
-            tour, so nothing covers the screen it opens. */}
-        {stop.key === 'join-crew' && (
-          <Pressable
-            style={{ position: 'absolute', left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
-            onPress={() => {
-              tour.skip();
-              openMemberships('unlock');
-            }}
-            accessibilityLabel="Join the crew"
-            testID="tour-join-crew"
-          />
-        )}
+        {rings.map((ring, i) => {
+          const radius = i === 0 ? stop.radius : TAB_RING_RADIUS;
+          return (
+            <View
+              key={i}
+              pointerEvents="none"
+              testID={i === 0 ? 'tour-spotlight' : 'tour-spotlight-tab'}
+              style={{ position: 'absolute', left: ring.x, top: ring.y, width: ring.width, height: ring.height }}
+            >
+              <View
+                style={
+                  [
+                    StyleSheet.absoluteFill,
+                    { borderRadius: radius, boxShadow: `0 0 0 3px ${colors.goldBright}, 0 0 22px 5px rgba(255,213,32,0.55)` },
+                  ] as any
+                }
+              />
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    borderRadius: radius,
+                    borderWidth: 2,
+                    borderColor: colors.goldBright,
+                    transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.045] }) }],
+                    opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1] }),
+                  },
+                ]}
+              />
+            </View>
+          );
+        })}
 
         <View
           style={
@@ -553,7 +453,9 @@ export function TourOverlay() {
             </View>
 
             <Text style={[styles.title, isDesktop && styles.titleDesktop]}>{stop.title}</Text>
-            <Text style={[styles.body, isDesktop && styles.bodyDesktop]}>{stop.body}</Text>
+            <Text style={[styles.body, isDesktop && styles.bodyDesktop]}>
+              {tour.locked && stop.members ? `${stop.body} ${UNLOCKS}` : stop.body}
+            </Text>
           </View>
 
           {showPicture && (
@@ -598,12 +500,24 @@ export function TourOverlay() {
       onLayout={(e) => setRootSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
       testID="tour-overlay"
     >
-      {/* Loads every picture up front, so none pops in late on its stop. */}
+      {/* Loads the picture up front, so it does not pop in late on its stop. */}
       <View style={styles.preload} pointerEvents="none" aria-hidden>
-        {Object.values(PICTURES).map((p) => (
-          <Image key={p.label} source={p.source} style={styles.preloadImage} />
-        ))}
+        <Image source={LOG_AND_POST.source} style={styles.preloadImage} />
       </View>
+      <View
+        pointerEvents="none"
+        style={
+          {
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            width: containerWidth,
+            height: containerHeight,
+            backgroundColor: 'rgba(0,0,0,0.78)',
+            clipPath: `path(evenodd, "M0 0H${containerWidth}V${containerHeight}H0z${holes.join('')}")`,
+          } as any
+        }
+      />
       {content}
     </Animated.View>
   );

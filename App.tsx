@@ -613,32 +613,38 @@ function TabBarTourMarker() {
   );
 }
 
-// Round 27's limited tour variant points its own stop 2 at just the DOC'S
-// WODS tab specifically, not the whole bar -- same "bottom-tabs exposes no
-// ref of its own" limitation as TabBarTourMarker above, so this is the
-// identical invisible-marker technique, sized to one tab's own horizontal
-// slice instead of the full bar width. React Navigation's bottom-tabs lays
-// out an even number of equal-width (flex: 1) tab buttons across the full
-// bar width, so WODS_TAB_LEFT_PCT/WODS_TAB_WIDTH_PCT (derived from TABS
-// itself, never a hardcoded "25%") land exactly on the real button
-// regardless of how many tabs this app ever has.
-const WODS_TAB_INDEX = TABS.findIndex((t) => t.name === 'DocsWods');
-const WODS_TAB_LEFT_PCT = `${(WODS_TAB_INDEX / TABS.length) * 100}%` as const;
-const WODS_TAB_WIDTH_PCT = `${(1 / TABS.length) * 100}%` as const;
+// The same invisible marker for each single tab, since bottom tabs gives no ref
+// to a button either. The buttons share the bar's width equally, so each
+// marker's place comes from TABS and stays right if a tab is added or moved.
+const TAB_TOUR_MARKERS = [
+  { tab: 'Community', target: 'community-tab' },
+  { tab: 'DocsWods', target: 'wods-tab' },
+  { tab: 'DocsCows', target: 'cows-tab' },
+  { tab: 'Deck', target: 'deck-tab' },
+] as const;
 
-function WodsTabTourMarker() {
+function TabTourMarkers() {
   const { registerTarget } = useTour();
   const tabBarHeight = useTabBarHeight();
   return (
-    <View
-      ref={registerTarget('wods-tab')}
-      pointerEvents="none"
-      nativeID="wods-tab-tour-marker"
-      style={[
-        styles.wodsTabTourMarker,
-        { height: tabBarHeight, left: WODS_TAB_LEFT_PCT, width: WODS_TAB_WIDTH_PCT },
-      ]}
-    />
+    <>
+      {TAB_TOUR_MARKERS.map(({ tab, target }) => (
+        <View
+          key={target}
+          ref={registerTarget(target)}
+          pointerEvents="none"
+          nativeID={`${target}-tour-marker`}
+          style={[
+            styles.tabTourMarker,
+            {
+              height: tabBarHeight,
+              left: `${(TABS.findIndex((t) => t.name === tab) / TABS.length) * 100}%`,
+              width: `${100 / TABS.length}%`,
+            },
+          ]}
+        />
+      ))}
+    </>
   );
 }
 
@@ -688,7 +694,7 @@ const StillCelebration = React.memo(PurchaseCelebrationOverlay);
 const StillMenu = React.memo(SidebarDrawer);
 const StillTopBar = React.memo(AppTopBar);
 const StillTabBarMarker = React.memo(TabBarTourMarker);
-const StillWodsMarker = React.memo(WodsTabTourMarker);
+const StillTabMarkers = React.memo(TabTourMarkers);
 
 type MainAppProps = {
   messagesOpen: boolean;
@@ -1273,7 +1279,7 @@ function MainApp({
           <SafeAreaBottomFill nativeID="tab-bar-safe-area-fill" backgroundColor={colors.card} />
         )}
         <StillTabBarMarker />
-        <StillWodsMarker />
+        <StillTabMarkers />
       </View>
       <DebugOverlay visible={debugOverlayOpen} onClose={() => setDebugOverlayOpen(false)} />
       {/* fullBleed is tied to `keyboardVisible`, not unconditional -- a real
@@ -2232,7 +2238,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
   },
-  wodsTabTourMarker: {
+  tabTourMarker: {
     position: 'absolute',
     bottom: 0,
   },

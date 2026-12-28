@@ -2,52 +2,27 @@ import React, { createContext, useContext, useMemo, useRef, useState } from 'rea
 import { isCheckoutRedirectPending } from '../lib/checkoutRedirectGate';
 import { isHomeScreenGuideBlockingTour } from '../lib/homeScreenGuideGate';
 import { claimTour, releaseInterruption } from '../lib/interruptionGate';
-import { useIsBookingOnly } from '../lib/useSeesClassCard';
 import { useMembership } from './MembershipContext';
 import { useProfile } from './ProfileContext';
 
-// Every anchor key any tour variant can point at. Components register
-// themselves under these keys via `registerTarget` so the overlay can
-// measure them by component reference instead of fixed coordinates.
+// Every anchor the tour can ring. Components register themselves under these
+// keys via `registerTarget`, so the overlay measures the real element instead
+// of using fixed coordinates. The tab ones are App.tsx's invisible markers.
 export const TOUR_TARGET_KEYS = [
-  'story-ring',
-  'date-strip',
-  'composer-bar',
   'tab-bar',
-  'tabs',
+  'community-tab',
   'wods-tab',
-  'posts-feed',
-  'todays-classes',
-  'full-schedule',
-  'join-crew',
+  'cows-tab',
+  'deck-tab',
+  'composer-bar',
+  'date-strip',
 ] as const;
 export type TourTargetKey = (typeof TOUR_TARGET_KEYS)[number];
 
-// Round 27: full access members keep the original 4-stop tour (anchors:
-// story ring, date strip, composer, the whole tab bar). Booking tier and
-// online free members -- anyone without fullContentAccess -- get a
-// different variant pointed at what's actually theirs to use: the date
-// strip (booking), the YOUR WORKOUTS tab (ACCESS ROUND: locked for every
-// Dockside plan now, not just partly), and the composer (open to every
-// tier as of Round 27). TourOverlay owns the per-stop title/body copy for
-// each variant; this file only owns which ANCHORS each variant walks, in
-// order.
-//
-// Round 28: dropped the limited variant's own 4th stop (the posts feed,
-// "THE COMMUNITY") by owner decision -- its spirit folded into the
-// composer stop's own copy instead (see TourOverlay.tsx). Down to 3
-// anchors; the full-access variant is untouched.
-//
-// 'tabs' rings the same bar as 'tab-bar' and says what each tab is for. It
-// sits right before the last stop of both variants.
-const FULL_ACCESS_STOPS: TourTargetKey[] = ['story-ring', 'date-strip', 'composer-bar', 'tabs', 'tab-bar'];
-const LIMITED_ACCESS_STOPS: TourTargetKey[] = ['date-strip', 'wods-tab', 'tabs', 'composer-bar'];
-// Members who only book classes: their classes, then the same last stop as the
-// full tour.
-const BOOKING_STOPS: TourTargetKey[] = ['todays-classes', 'full-schedule', 'join-crew', 'tab-bar'];
-const STOPS_BY_VARIANT = { full: FULL_ACCESS_STOPS, limited: LIMITED_ACCESS_STOPS, booking: BOOKING_STOPS };
-
-export type TourVariant = keyof typeof STOPS_BY_VARIANT;
+// The tour walks the app room by room: the four tabs, then each one in turn.
+// Every member gets this same list. TourOverlay owns the words, the tab each
+// stop opens, and the second ring two of them have.
+const TOUR_STOPS: TourTargetKey[] = ['tab-bar', 'composer-bar', 'date-strip', 'cows-tab', 'deck-tab'];
 
 // Minimal shape we rely on from the registered node — Pressable/View both
 // forward a ref exposing this on every RN platform including web.
@@ -57,7 +32,7 @@ export type MeasurableNode = { measureInWindow: (cb: (x: number, y: number, w: n
 // rendered" for a specific key, so the real skip-filtering logic below can
 // be exercised end to end against a genuinely missing anchor -- there is
 // no way to organically force a structural element missing from a real
-// signed-in build (every anchor in both variants is, by design, always
+// signed-in build (every anchor is, by design, always
 // present for every tier after this round's access changes), the same
 // category of gap as every other "can't force the real failure mode"
 // case this app's test suite already works around (FORCE_INSET_CSS,
@@ -80,7 +55,8 @@ if (typeof window !== 'undefined') {
 type TourContextValue = {
   active: boolean;
   stepIndex: number;
-  variant: TourVariant;
+  // Without full access, the rooms a membership opens say so.
+  locked: boolean;
   // The ACTIVE run's own ordered anchor list -- already filtered down to
   // only the anchors that were actually present (registered) the moment
   // this run started. stepIndex always indexes into THIS array, never the
@@ -108,27 +84,21 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
   // own fetch has resolved), `tourCompletedAt` already reflects the real,
   // loaded value, never a stale default.
   const { tourCompletedAt, markTourCompleted, loading: profileLoading, refetching: profileRefetching } = useProfile();
-  // Tier decides which of the two tour variants to build (see
-  // FULL_ACCESS_STOPS/LIMITED_ACCESS_STOPS above) — read here, at the one
-  // place that decides what a tour run actually walks, rather than
-  // threading tier into TourOverlay itself.
   const {
     fullContentAccess,
     stateLoading: membershipLoading,
     stateRefetching: membershipRefetching,
   } = useMembership();
-  const bookingOnly = useIsBookingOnly();
   const completed = tourCompletedAt !== null;
   const memberStateSettled = !profileLoading && !profileRefetching && !membershipLoading && !membershipRefetching;
   const [active, setActive] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
-  const [variant, setVariant] = useState<TourVariant>('full');
-  const [stops, setStops] = useState<TourTargetKey[]>(FULL_ACCESS_STOPS);
+  const [stops, setStops] = useState<TourTargetKey[]>(TOUR_STOPS);
   const targets = useRef<Partial<Record<TourTargetKey, MeasurableNode | null>>>({});
   const refCallbacks = useRef<Partial<Record<TourTargetKey, (node: MeasurableNode | null) => void>>>({});
 
   const getTargetNode = (key: TourTargetKey): MeasurableNode | null =>
-    testForceMissing.has(key) ? null : targets.current[key === 'tabs' ? 'tab-bar' : key] ?? null;
+    testForceMissing.has(key) ? null : targets.current[key] ?? null;
 
   const finish = () => {
     setActive(false);
@@ -136,8 +106,7 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
     markTourCompleted(true);
   };
 
-  // Builds this run's real stop list: the candidate anchors for whichever
-  // variant this tier gets, filtered down to only the ones actually
+  // Builds this run's real stop list: every stop above, filtered down to only the ones actually
   // registered right now. By the time this runs (always from inside
   // start()/resetForTesting(), themselves only ever called after
   // CommunityScreen has mounted and settled), every sibling on that screen
@@ -145,22 +114,18 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
   // attach before effects run, and effects run children-before-parents, so
   // there is no render/measure race here to wait out, only a genuine
   // "does this element exist in this signed-in session at all" check.
-  const buildStops = (): { variant: TourVariant; stops: TourTargetKey[] } => {
-    const nextVariant: TourVariant = fullContentAccess ? 'full' : bookingOnly ? 'booking' : 'limited';
-    const candidates = STOPS_BY_VARIANT[nextVariant];
-    const present = candidates.filter((key) =>
+  const buildStops = (): TourTargetKey[] =>
+    TOUR_STOPS.filter((key) =>
       // The week is on YOUR WORKOUTS, which may not be built yet. The overlay
       // opens that tab for its stop and waits for it.
       key === 'date-strip' ? !testForceMissing.has(key) : getTargetNode(key) !== null
     );
-    return { variant: nextVariant, stops: present };
-  };
 
   const value = useMemo<TourContextValue>(
     () => ({
       active,
       stepIndex,
-      variant,
+      locked: !fullContentAccess,
       stops,
       // The tour's ONE entry point — every call site (CommunityScreen's own
       // mount, and the purchase celebration's GET STARTED) funnels through
@@ -229,13 +194,13 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
         // later chance for the tour to run, never a silently consumed one.
         if (blockedByHomeScreenGuide) return;
         const built = buildStops();
-        // No anchor at all for this tier's whole variant -- an extremely
-        // unlikely, almost certainly broken state (every anchor in both
-        // variants is otherwise always present by construction). Bail
+        // No anchor at all at all -- an extremely
+        // unlikely, almost certainly broken state (every anchor is
+        // otherwise always present by construction). Bail
         // WITHOUT burning the once-ever flag, so a real fix (or just a
         // slower render next time) still gets a genuine first attempt
         // later, rather than silently consuming it on nothing.
-        if (built.stops.length === 0) return;
+        if (built.length === 0) return;
         // Claims the shared interruption slot (interruptionGate.ts) BEFORE
         // flipping React state — the tour has top priority and claims it
         // outright, pre-empting anything else. This happens synchronously,
@@ -245,8 +210,7 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
         // comment) reliably sees the tour already owns the slot, never a
         // stale "nothing's showing yet."
         claimTour();
-        setVariant(built.variant);
-        setStops(built.stops);
+        setStops(built);
         setStepIndex(0);
         setActive(true);
       },
@@ -274,15 +238,12 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
       // shot — admin dev-preview only (see SidebarDrawer's "RESET SPOTLIGHT
       // TOUR (DEV)" control). Writes false to the DB, same as `completed`
       // itself now does everywhere else. Rebuilds the stop list fresh each
-      // time, same as a real start() — a dev previewing a different tier
-      // between resets must see that tier's own variant, not whatever the
-      // first preview happened to build.
+      // time, same as a real start().
       resetForTesting: () => {
         const built = buildStops();
         claimTour();
         markTourCompleted(false);
-        setVariant(built.variant);
-        setStops(built.stops);
+        setStops(built);
         setStepIndex(0);
         setActive(true);
       },
@@ -291,7 +252,6 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
     [
       active,
       stepIndex,
-      variant,
       stops,
       completed,
       markTourCompleted,
@@ -301,7 +261,6 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
       membershipLoading,
       membershipRefetching,
       fullContentAccess,
-      bookingOnly,
     ]
   );
 

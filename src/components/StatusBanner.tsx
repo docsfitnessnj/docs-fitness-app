@@ -6,7 +6,6 @@ import { StoryRing, useHasStoryRing } from './StoryRing';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { useMembership } from '../context/MembershipContext';
 import { useDisplayName, useProfile } from '../context/ProfileContext';
-import { useTour } from '../context/TourContext';
 import { useSeesClassCard } from '../lib/useSeesClassCard';
 import { openFullSchedule } from '../lib/scheduleModal';
 import { openMemberships } from '../lib/membershipsModal';
@@ -68,7 +67,6 @@ export function StatusBanner() {
   const displayName = useDisplayName();
   const docksideVariant = useDocksideVariant();
   const seesClassCard = useSeesClassCard();
-  const { registerTarget } = useTour();
   // The story ring sits beside the card, outside its border. The card gives
   // up some padding, and on a small phone a little type size, so it all stays
   // on one line.
@@ -126,7 +124,6 @@ export function StatusBanner() {
         </Pressable>
       ) : (
         <Pressable
-          ref={registerTarget('join-crew')}
           style={styles.joinButton}
           onPress={() => openMemberships('unlock')}
           testID="status-banner-join-crew"
