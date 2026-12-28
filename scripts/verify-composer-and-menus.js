@@ -616,7 +616,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -2399,6 +2399,98 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         await shot(page, `fixes-faq-${name}-${size}`);
       }
       return { inOrder: y.every((v, i) => !i || v > y[i - 1]), oldGone: !(await page.getByText('HOW MUCH IS THE APP?').count()), ...answers, _: { keys, y } };
+    });
+
+    check(`founding-faq-${size}`, 'with the Founding 50 on, both answers match it; with it off, the Founding question is gone and the trial answer is the usual one', async (open) => {
+      const read = async (enabled) => {
+        const page = await open(createBackend(), null, viewport, (p, json) => p.route('**/rpc/founding_fifty_public_status*', (route) =>
+          json(route, { starts_at: ago(1440), ends_at: ago(-14400), claimed_count: 4, enabled })));
+        const answer = async (key) => {
+          const row = page.getByTestId(`about-faq-${key}`);
+          if (!(await row.count())) return null;
+          await row.click();
+          await page.waitForTimeout(250);
+          await row.evaluate((n) => n.scrollIntoView({ block: 'center' }));
+          await shot(page, `founding-faq-${enabled ? 'on' : 'off'}-${key}-${size}`);
+          return page.getByTestId(`about-faq-${key}-answer`).innerText();
+        };
+        return { trial: await answer('free-trial'), founding: await answer('founding-50') };
+      };
+      const on = await read(true);
+      const off = await read(false);
+      return {
+        onTrial: on.trial === 'Not during the Founding 50. Right now the first 50 online members get $17 a month locked in instead. Once the Founding 50 is over, Online Monthly starts with 2 weeks free.',
+        onFounding: on.founding === "The first 50 Online Monthly members lock in $17 a month for as long as they stay a member. It's for online members only, not in person plans. There is no free trial with this rate: you're charged $17 when you join, then monthly after that. 50 spots, ever. A canceled spot never reopens.",
+        offTrial: off.trial === 'Yes. Online Monthly starts with 2 weeks free. Your card goes in up front and you will not be charged until the trial ends. Cancel anytime before then and you pay nothing. One free trial per account.',
+        offFounding: off.founding === null, _: { on, off },
+      };
+    });
+
+    const pinnedDb = () => {
+      const post = (id, min, over) => makePost(id, 0, { created_at: ago(min), ...over });
+      const byDoc = { author_id: DOC, profiles: { display_name: 'Doc', avatar_url: null }, pinned: true };
+      return Object.assign(createBackend(), { posts: [
+        post('week', 600, { ...byDoc, title: '', is_weekly_release: true, body: 'THE NEW WEEK IS HERE\n\nYOUR WORKOUTS' }),
+        post('rules', 900, { ...byDoc, title: 'Welcome to the crew, read this one first please', body: 'Say hey.\nPost your results.\nCheer somebody on.', media_url: 'https://qooezwnskaqvmquydijg.supabase.co/storage/v1/object/public/community-media/a.jpg', media_type: 'image' }),
+        post('mine', 1, { author_id: MEMBER, profiles: { display_name: 'Test Member', avatar_url: null }, title: 'Swing Ladder', body: 'That one was tough. Went up to the 20.' }),
+        post('other', 30),
+      ] });
+    };
+    const openPins = (page) => page.locator('[data-testid^="post-pin-close-"]').count();
+    const closedPins = (page) => page.locator('[data-testid^="post-pin-open-"]').count();
+    const again = async (page) => {
+      await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+      await page.getByTestId('post-card-mine').waitFor();
+      await page.waitForTimeout(700);
+    };
+
+    check(`pinned-${size}`, 'pinned posts are open on the very first visit and slim rows after it, each opens and closes, and only the open one opens the post', async (open) => {
+      const page = await open(pinnedDb(), MEMBER, viewport);
+      await page.getByTestId('post-card-mine').waitFor();
+      const first = [await openPins(page), await closedPins(page)].join();
+      await shot(page, `pinned-first-visit-${size}`);
+      await again(page);
+      const later = [await openPins(page), await closedPins(page)].join();
+      const rows = await page.evaluate(() => ['week', 'rules', 'mine'].map((id) => {
+        const n = document.querySelector(`[data-testid="post-card-${id}"]`);
+        const r = n.getBoundingClientRect();
+        return { top: r.top, height: r.height, text: n.innerText.replace(/[^\x20-\x7e]+/g, '|') };
+      }));
+      await shot(page, `pinned-closed-${size}`);
+      const rules = page.getByTestId('post-card-rules');
+      await rules.click({ position: { x: 90, y: 20 } });
+      await page.waitForTimeout(500);
+      const opened = [await openPins(page), await closedPins(page), await rules.getByText('PINNED').count(), await rules.getByText('Doc', { exact: true }).count(), await page.locator('#post-detail-comment-input-field').count()].join();
+      await shot(page, `pinned-one-open-${size}`);
+      await rules.getByText(/Say hey/).click();
+      await page.locator('#post-detail-comment-input-field').waitFor();
+      await page.getByTestId('close-post-detail').click();
+      const stillOpen = await openPins(page) === 1;
+      await page.getByTestId('post-pin-close-rules').click();
+      await page.waitForTimeout(300);
+      const closedAgain = await openPins(page) === 0 && await page.locator('#post-detail-comment-input-field').count() === 0;
+      await page.getByTestId('post-pin-open-week').click();
+      const plusOpens = await page.getByTestId('post-pin-close-week').isVisible();
+      return {
+        first: first === '2,0', later: later === '0,2', slim: rows[0].height < 66 && rows[1].height < 66,
+        memberPostInView: rows[2].top < viewport.height - 120, titles: /THE NEW WEEK IS HERE/.test(rows[0].text) && /Welcome to the crew/.test(rows[1].text),
+        noRest: !/Doc|comment|Say hey/.test(rows[0].text + rows[1].text), opened: opened === '1,1,1,1,0', stillOpen, closedAgain, plusOpens, _: { first, later, rows, opened },
+      };
+    });
+
+    check(`pinned-admin-storage-${size}`, 'Doc still pins and unpins from the menu, and with no device storage pinned posts start closed', async (open) => {
+      const page = await open(pinnedDb(), DOC, viewport);
+      await page.getByTestId('post-card-mine').waitFor();
+      await page.getByTestId('post-menu-rules').click();
+      await page.getByText('Unpin', { exact: true }).click();
+      await page.waitForTimeout(700);
+      const unpinned = await openPins(page) === 1 && await page.getByTestId('post-menu-rules').count() === 1;
+      const blocked = await open(pinnedDb(), MEMBER, viewport, (p) => p.addInitScript(() => {
+        const real = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (k, v) { if (k.startsWith('communityVisited')) throw new Error('full'); return real.call(this, k, v); };
+      }));
+      await blocked.getByTestId('post-card-mine').waitFor();
+      return { unpinned, startsClosed: await openPins(blocked) === 0 && await closedPins(blocked) === 2 };
     });
 
     check(`fixes-screens-${size}`, 'WEDNESDAY · COW, PROFILE from Settings and back, one line per bell, the menu quote on two lines, a centered top bar, and the Memberships jump buttons', async (open) => {

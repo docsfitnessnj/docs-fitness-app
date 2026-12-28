@@ -35,11 +35,15 @@ export const PostCard = React.memo(function PostCard({
   canInteract,
   onEdit,
   onOpenDetail,
+  pins,
 }: {
   post: Post;
   canInteract: boolean;
   onEdit: (post: Post) => void;
   onOpenDetail: (post: Post) => void;
+  // Community only: a pinned post can close to one slim row, and starts this
+  // way. Left out, a pinned post is always shown in full.
+  pins?: 'closed' | 'open';
 }) {
   const { addReaction, togglePin, deletePost, markRead } = useCommunityActions();
   const isAdmin = useCanModerate();
@@ -57,6 +61,10 @@ export const PostCard = React.memo(function PostCard({
   // the card's own padded box directly, which would include that padding
   // in the measurement) -- see FeedMediaThumbnail above.
   const [cardWidth, setCardWidth] = useState(0);
+
+  // What this member tapped, until the feed is next loaded.
+  const [pinTapped, setPinTapped] = useState<'closed' | 'open' | null>(null);
+  const collapsible = post.pinned && !!pins;
 
   const interactionBlockedNudge = () =>
     showAlert('Join to Participate', 'Sign up to like, comment, and post in the community.');
@@ -105,6 +113,34 @@ export const PostCard = React.memo(function PostCard({
     : 'NO COMMENTS YET';
   const footerRightGold = post.unread && !!lastComment;
 
+  // Doc's automatic posts have no title, so their first line stands in.
+  const pinTitle = post.title || post.text.trim().split('\n')[0] || post.author;
+
+  if (collapsible && (pinTapped ?? pins) === 'closed') {
+    return (
+      <AppPressable
+        style={[styles.post, isDesktop && styles.postDesktop, styles.postPinned, styles.pinRow]}
+        onPress={() => setPinTapped('open')}
+        accessibilityRole="button"
+        accessibilityLabel={`Open pinned post: ${pinTitle}`}
+        testID={`post-card-${post.id}`}
+      >
+        <View style={styles.pinCircle}>
+          <Ionicons name="pin" size={15} color={colors.greenDeep} />
+        </View>
+        <View style={styles.pinRowText}>
+          <Text style={styles.pinRowLabel}>PINNED</Text>
+          <Text style={[styles.pinRowTitle, isDesktop && styles.pinRowTitleDesktop]} numberOfLines={1}>
+            {pinTitle}
+          </Text>
+        </View>
+        <View style={styles.pinToggle} testID={`post-pin-open-${post.id}`}>
+          <Ionicons name="add" size={18} color={colors.greenDeep} />
+        </View>
+      </AppPressable>
+    );
+  }
+
   return (
     <AppPressable
       style={[styles.post, isDesktop && styles.postDesktop, post.pinned && styles.postPinned]}
@@ -116,6 +152,22 @@ export const PostCard = React.memo(function PostCard({
           <Ionicons name="pin" size={11} color={colors.greenDeep} />
           <Text style={styles.pinnedBadgeText}>PINNED</Text>
         </View>
+      )}
+      {collapsible && (
+        <AppPressable
+          style={[styles.pinClose, isDesktop && styles.pinCloseDesktop]}
+          onPress={(e) => {
+            e.stopPropagation();
+            setPinTapped('closed');
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={`Close pinned post: ${pinTitle}`}
+          testID={`post-pin-close-${post.id}`}
+        >
+          <View style={styles.pinToggle}>
+            <Ionicons name="remove" size={18} color={colors.greenDeep} />
+          </View>
+        </AppPressable>
       )}
 
       <View style={styles.postHeader}>
@@ -326,6 +378,65 @@ const styles = StyleSheet.create({
   postPinned: {
     borderWidth: 1.5,
     borderColor: colors.gold,
+  },
+  pinRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+  },
+  pinCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.gold,
+  },
+  pinRowText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  pinRowLabel: {
+    color: colors.goldDeep,
+    fontFamily: fonts.labelBold,
+    fontSize: 10,
+    letterSpacing: 1,
+  },
+  pinRowTitle: {
+    color: colors.text,
+    fontFamily: fonts.headline,
+    fontSize: 19,
+    letterSpacing: 0.3,
+  },
+  pinRowTitleDesktop: {
+    fontSize: 23,
+  },
+  pinToggle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: colors.gold,
+    backgroundColor: colors.background,
+  },
+  // Sits where the closed row's + was, with a full size tap area around it.
+  pinClose: {
+    position: 'absolute',
+    top: 2,
+    right: 4,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1,
+  },
+  pinCloseDesktop: {
+    top: 6,
+    right: 10,
   },
   pinnedBadge: {
     flexDirection: 'row',

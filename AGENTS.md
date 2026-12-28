@@ -4804,3 +4804,14 @@ No migration.
 **One player at a time.** While the viewer is open the inline player is taken away, or both would be heard. So a video expanded halfway starts from the beginning, there and again after closing.
 
 **Checks.** `expand-video-` and `vertical-short-` in `verify-composer-and-menus.js`, in WebKit; `expand-video-` also at 1440x900. The full older suite was not run.
+
+## Round 162: CHECKPOINT 8 UX ROUND 27, Founding 50 answers, pinned posts that close
+
+No migration.
+
+**About FAQ.** While the Founding 50 is on, IS THERE A FREE TRIAL? says there is none (`FOUNDING_FREE_TRIAL_ANSWER`). While it is off, the usual answer shows and the Founding question is gone.
+
+**Pinned posts** on Community start as one slim row; + opens one and the minus closes it. Only Community passes `pins` to `PostCard`, so a pinned result on YOUR WORKOUTS is always shown in full. What a member opened stays open until the app is opened again; a pull to refresh does not close it. Doc's automatic posts have no title, so the row shows their first line.
+- The first visit, when they start open, is kept per account in `communityFirstVisit.ts`. **Its key must not start with `docsfitness.`**, or signing out would make the next visit a first one. A check in a fresh browser is always a first visit.
+
+**Checks.** `founding-faq-` and `pinned-` in `verify-composer-and-menus.js`, with `community-` and `home-results-`, pass at both sizes in WebKit. The full older suite was not run.
