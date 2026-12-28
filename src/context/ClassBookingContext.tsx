@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import { useAuth } from './AuthContext';
 import { formatDateKey } from '../data/content';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
+import { keepSame } from '../lib/keepSame';
 
 // Real, server-backed class booking (migration_023) — replaces the old
 // device-local ClassSignUpContext, whose Record<string, ClassSignUp> lived
@@ -56,7 +57,6 @@ type BookResult = { ok: true } | { ok: false; code: string; message: string };
 
 type ClassBookingContextValue = {
   loading: boolean;
-  refetching: boolean;
   error: string | null;
   sessions: ClassSession[];
   // Every booking this account currently holds with status='booked' — no
@@ -143,7 +143,6 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
   const [firstClassUsed, setFirstClassUsed] = useState<boolean | null>(null);
   const [hasBookedDropInBefore, setHasBookedDropInBefore] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [refetching, setRefetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hasLoadedOnce = useRef(false);
   const lastUserId = useRef<string | null>(null);
@@ -206,7 +205,7 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
     if (!everBookedRes.error) setHasEverBooked((everBookedRes.count ?? 0) > 0);
     if (!everDropInRes.error) setHasBookedDropInBefore((everDropInRes.count ?? 0) > 0);
     setError(null);
-    setSessions(
+    setSessions(keepSame(
       ((sessionsRes.data as SessionRow[] | null) ?? []).map((row) => ({
         id: row.id,
         classKey: row.class_key,
@@ -222,8 +221,8 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
         bookedCount: row.booked_count,
         canceled: !!row.canceled,
       }))
-    );
-    setMyBookings(
+    ));
+    setMyBookings(keepSame(
       (
         (bookingsRes.data as
           | {
@@ -247,7 +246,7 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
           startAt: session ? new Date(session.start_at).getTime() : 0,
         };
       })
-    );
+    ));
     hasLoadedOnce.current = true;
   };
 
@@ -263,18 +262,14 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
       setFirstClassUsed(null);
       setHasBookedDropInBefore(false);
       setError(null);
-      setRefetching(false);
       setLoading(true);
     }
     if (!user) return;
     let cancelled = false;
-    const isRefetch = hasLoadedOnce.current;
-    if (isRefetch) setRefetching(true);
-    else setLoading(true);
+    if (!hasLoadedOnce.current) setLoading(true);
     refetch().finally(() => {
       if (cancelled) return;
-      if (isRefetch) setRefetching(false);
-      else setLoading(false);
+      setLoading(false);
     });
     return () => {
       cancelled = true;
@@ -342,7 +337,6 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
   const value = useMemo<ClassBookingContextValue>(
     () => ({
       loading,
-      refetching,
       error,
       sessions,
       myBookings,
@@ -384,7 +378,7 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
         return rpcErrorToResult(rpcError);
       },
     }),
-    [loading, refetching, error, sessions, myBookings, sessionsByKey, bookingsBySessionId, hasEverBooked, firstClassUsed, hasBookedDropInBefore]
+    [loading, error, sessions, myBookings, sessionsByKey, bookingsBySessionId, hasEverBooked, firstClassUsed, hasBookedDropInBefore]
   );
 
   return <ClassBookingContext.Provider value={value}>{children}</ClassBookingContext.Provider>;

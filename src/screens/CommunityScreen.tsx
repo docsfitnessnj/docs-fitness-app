@@ -20,7 +20,6 @@ import { useHomeScreenGuideBlockingTour } from '../lib/homeScreenGuideGate';
 import { useDisplayName, useProfile } from '../context/ProfileContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
 import { useStories } from '../context/StoriesContext';
-import { isFirstCommunityVisit, markCommunityVisited } from '../lib/communityFirstVisit';
 import { useSeesClassCard } from '../lib/useSeesClassCard';
 import { useTour } from '../context/TourContext';
 import { useClassBooking } from '../lib/useClassBooking';
@@ -79,8 +78,6 @@ const CommunityFeed = React.memo(function CommunityFeed({
   communityAccess: 'full';
 }) {
   const { posts, error, loading } = useCommunity();
-  const { user } = useAuth();
-  const [pins] = useState<'open' | 'closed'>(() => (isFirstCommunityVisit(user?.id) ? 'open' : 'closed'));
   const canInteract = communityAccess === 'full';
   // CHECKPOINT 8 TUNE UP 5, item 1 -- an empty community board used to
   // render nothing at all here, which read as a frozen or broken screen on
@@ -90,7 +87,7 @@ const CommunityFeed = React.memo(function CommunityFeed({
   // it first -- the same "don't show empty before you know it's empty"
   // guard every other list-style empty state in this app already follows.
   const showEmptyState = !error && !loading && posts.length === 0;
-  const rowsToDraw = useRowsToDraw(posts.length, 6, 6);
+  const rowsToDraw = useRowsToDraw(posts.length, 6, 6, undefined, 3000);
   return (
     <View>
       <ComposerBar onOpen={onOpenComposer} />
@@ -103,7 +100,7 @@ const CommunityFeed = React.memo(function CommunityFeed({
           </View>
         ) : (
           posts.slice(0, rowsToDraw).map((post) => (
-            <PostCard key={post.id} post={post} canInteract={canInteract} onEdit={onEditPost} onOpenDetail={onOpenDetail} pins={pins} />
+            <PostCard key={post.id} post={post} canInteract={canInteract} onEdit={onEditPost} onOpenDetail={onOpenDetail} pinsClose />
           ))
         )}
       </View>
@@ -117,9 +114,8 @@ function OnCommunityFocus() {
   const {
     fullContentAccess,
     stateLoading: membershipLoading,
-    stateRefetching: membershipRefetching,
   } = useMembership();
-  const { loading: profileLoading, refetching: profileRefetching } = useProfile();
+  const { loading: profileLoading } = useProfile();
   const { sessions, loading: sessionsLoading } = useClassBookingData();
   const tour = useTour();
 
@@ -144,9 +140,6 @@ function OnCommunityFocus() {
   useEffect(() => {
     if (isFocused && fullContentAccess && groupChatPrefetchUser) prefetchGroupChat(groupChatPrefetchUser.id);
   }, [isFocused, fullContentAccess, groupChatPrefetchUser]);
-  useEffect(() => {
-    if (isFocused) markCommunityVisited(groupChatPrefetchUser?.id);
-  }, [isFocused, groupChatPrefetchUser]);
   const tourStarted = useRef(false);
   // Deliberately gated on member state being settled, not just focus — a
   // background refetch (tab refocus, token refresh) racing this screen's
@@ -156,7 +149,7 @@ function OnCommunityFocus() {
   // resolves, instead of silently losing the only chance to show the tour
   // this mount — see TourContext.start() for the matching defense-in-depth
   // check.
-  const memberStateSettled = !membershipLoading && !membershipRefetching && !profileLoading && !profileRefetching;
+  const memberStateSettled = !membershipLoading && !profileLoading;
   // CHECKPOINT 2: the Add To Home Screen guide's own real first-sign-in
   // appearance, see homeScreenGuideGate.ts -- a THIRD thing this one
   // attempt waits on, same discipline as memberStateSettled: while it's

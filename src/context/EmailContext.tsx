@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 
@@ -25,12 +25,20 @@ const EmailContext = createContext<EmailContextValue | undefined>(undefined);
 export function EmailProvider({ children }: { children: React.ReactNode }) {
   const { user, authReady } = useAuth();
   const [loading, setLoading] = useState(true);
+  // Reading it all again on the way back into the app is not loading.
+  const loadedFor = useRef<string | null>(null);
   const [mode, setModeState] = useState<EmailMode>('test');
 
   useEffect(() => {
-    if (!authReady || !user) return;
+    if (!authReady || !user) {
+      loadedFor.current = null;
+      return;
+    }
+    if (loadedFor.current !== user.id) {
+      loadedFor.current = user.id;
+      setLoading(true);
+    }
     let cancelled = false;
-    setLoading(true);
 
     supabase
       .from('email_settings')

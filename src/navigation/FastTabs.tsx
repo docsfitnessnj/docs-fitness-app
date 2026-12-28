@@ -18,6 +18,7 @@ import type {
   createBottomTabNavigator,
 } from '@react-navigation/bottom-tabs';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import { whenQuiet } from '../lib/quiet';
 
 // SPEED ROUND: the four bottom tabs, on react-navigation's own router and its
 // own tab bar. Only the part that shows and hides the screens is ours,
@@ -40,18 +41,6 @@ const plainTabs = () => Platform.OS !== 'web' || !!(globalThis as { __plainTabs?
 type Descriptors = BottomTabBarProps['descriptors'];
 
 const BUILD_AFTER_QUIET_MS = 1200;
-
-// Added once, before anything is on screen. Adding a touch listener later
-// makes Safari style everything under it again.
-let lastTouched = 0;
-if (Platform.OS === 'web' && typeof window !== 'undefined') {
-  const touched = () => {
-    lastTouched = Date.now();
-  };
-  ['touchstart', 'touchmove', 'touchend', 'scroll', 'keydown'].forEach((name) =>
-    window.addEventListener(name, touched, { capture: true, passive: true })
-  );
-}
 
 const Scene = React.memo(
   function Scene({ focused, descriptor }: { focused: boolean; route: unknown; descriptor: Descriptors[string] }) {
@@ -100,16 +89,7 @@ function FastTabNavigator({ children, screenOptions, screenListeners, tabBar }: 
   const next = state.routes.find((route) => !built.includes(route.key))?.key;
   useEffect(() => {
     if (!next || plainTabs()) return;
-    let timer: ReturnType<typeof setTimeout>;
-    const wait = (ms: number) => {
-      timer = setTimeout(() => {
-        const left = lastTouched + BUILD_AFTER_QUIET_MS - Date.now();
-        if (left > 0) return wait(left);
-        startTransition(() => setBuilt((list) => (list.includes(next) ? list : [...list, next])));
-      }, ms);
-    };
-    wait(BUILD_AFTER_QUIET_MS);
-    return () => clearTimeout(timer);
+    return whenQuiet(() => startTransition(() => setBuilt((list) => (list.includes(next) ? list : [...list, next]))), BUILD_AFTER_QUIET_MS);
   }, [next]);
 
   return (

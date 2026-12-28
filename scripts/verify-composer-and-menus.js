@@ -2444,7 +2444,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.waitForTimeout(700);
     };
 
-    check(`pinned-${size}`, 'pinned posts are open on the very first visit and slim rows after it, each opens and closes, and only the open one opens the post', async (open) => {
+    check(`pinned-${size}`, 'pinned posts are slim rows on the very first visit and every visit after it, each opens and closes, and only the open one opens the post', async (open) => {
       const page = await open(pinnedDb(), MEMBER, viewport);
       await page.getByTestId('post-card-mine').waitFor();
       const first = [await openPins(page), await closedPins(page)].join();
@@ -2475,7 +2475,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const plusOpens = await page.getByTestId('post-pin-close-week').isVisible();
       await shot(page, `pinned-release-open-${size}`);
       return {
-        first: first === '2,0', later: later === '0,2', slim: rows[0].height < 66 && rows[1].height < 66,
+        first: first === '0,2', later: later === '0,2', slim: rows[0].height < 66 && rows[1].height < 66,
         memberPostInView: rows[2].top < viewport.height - 120, titles: /YOUR NEW WEEK OF WORKOUTS IS HERE/.test(rows[0].text) && /Welcome to the crew/.test(rows[1].text),
         weekTitleFits, noRest: !/Doc|comment|Say hey/.test(rows[0].text + rows[1].text), opened: opened === '1,1,1,1,0', stillOpen, closedAgain, plusOpens, _: { first, later, rows, opened },
       };
@@ -2508,19 +2508,33 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       return out;
     });
 
-    check(`pinned-admin-storage-${size}`, 'Doc still pins and unpins from the menu, and with no device storage pinned posts start closed', async (open) => {
+    check(`pinned-admin-${size}`, 'Doc still pins and unpins from the menu', async (open) => {
       const page = await open(pinnedDb(), DOC, viewport);
-      await page.getByTestId('post-card-mine').waitFor();
+      await page.getByTestId('post-pin-open-rules').click();
       await page.getByTestId('post-menu-rules').click();
       await page.getByText('Unpin', { exact: true }).click();
       await page.waitForTimeout(700);
-      const unpinned = await openPins(page) === 1 && await page.getByTestId('post-menu-rules').count() === 1;
-      const blocked = await open(pinnedDb(), MEMBER, viewport, (p) => p.addInitScript(() => {
-        const real = Storage.prototype.setItem;
-        Storage.prototype.setItem = function (k, v) { if (k.startsWith('communityVisited')) throw new Error('full'); return real.call(this, k, v); };
-      }));
-      await blocked.getByTestId('post-card-mine').waitFor();
-      return { unpinned, startsClosed: await openPins(blocked) === 0 && await closedPins(blocked) === 2 };
+      const unpinned = await closedPins(page) === 1 && await page.getByTestId('post-menu-rules').count() === 1;
+      return { unpinned };
+    });
+
+    check(`comes-back-${size}`, 'coming back to the app shows what changed while it was away, a tap right after coming back works the first time, and every post is there to scroll to', async (open) => {
+      const db = Object.assign(createBackend(), { posts: Array.from({ length: 14 }, (_, i) => makePost(`p${i}`, 60 + i)) }, ONLINE);
+      const page = await open(db, MEMBER, viewport);
+      await page.waitForTimeout(6000);
+      const everyPost = await page.evaluate(() => [...document.querySelectorAll('[data-testid]')].filter((n) => /^post-card-p\d+$/.test(n.dataset.testid)).length);
+      db.posts.unshift(makePost('new', 0));
+      await page.evaluate(() => {
+        for (const state of ['hidden', 'visible']) {
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+          document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+        }
+      });
+      await page.getByTestId('open-sidebar').click();
+      const opened = await page.getByTestId('close-sidebar').waitFor({ timeout: 2000 }).then(() => true, () => false);
+      await page.getByTestId('close-sidebar').click();
+      const refreshed = await page.getByTestId('post-card-new').waitFor({ timeout: 9000 }).then(() => true, () => false);
+      return { everyPost: everyPost === 14, opened, refreshed };
     });
 
     check(`fixes-screens-${size}`, 'WEDNESDAY · COW, PROFILE from Settings and back, one line per bell, the menu quote on two lines, a centered top bar, and the Memberships jump buttons', async (open) => {

@@ -83,14 +83,13 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
   // alongside this — MainApp doesn't render at all until ProfileContext's
   // own fetch has resolved), `tourCompletedAt` already reflects the real,
   // loaded value, never a stale default.
-  const { tourCompletedAt, markTourCompleted, loading: profileLoading, refetching: profileRefetching } = useProfile();
+  const { tourCompletedAt, markTourCompleted, loading: profileLoading } = useProfile();
   const {
     fullContentAccess,
     stateLoading: membershipLoading,
-    stateRefetching: membershipRefetching,
   } = useMembership();
   const completed = tourCompletedAt !== null;
-  const memberStateSettled = !profileLoading && !profileRefetching && !membershipLoading && !membershipRefetching;
+  const memberStateSettled = !profileLoading && !membershipLoading;
   const [active, setActive] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
   const [stops, setStops] = useState<TourTargetKey[]>(TOUR_STOPS);
@@ -165,15 +164,13 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
           memberStateSettled,
           blockedByHomeScreenGuide,
           profileLoading,
-          profileRefetching,
           membershipLoading,
-          membershipRefetching,
           decision: completed
             ? 'BLOCKED (already completed/skipped)'
             : checkoutPending
               ? 'BLOCKED (checkout pending)'
               : !memberStateSettled
-                ? 'BLOCKED (member state loading/refetching)'
+                ? 'BLOCKED (member state loading)'
                 : blockedByHomeScreenGuide
                   ? 'BLOCKED (home screen guide still showing)'
                   : 'ALLOWED',
@@ -257,9 +254,7 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
       markTourCompleted,
       memberStateSettled,
       profileLoading,
-      profileRefetching,
       membershipLoading,
-      membershipRefetching,
       fullContentAccess,
     ]
   );

@@ -355,10 +355,11 @@ function cachedPost(
 
 function keepUnchanged(before: PostRow[], after: PostRow[]): PostRow[] {
   const byId = new Map(before.map((row) => [row.id, row]));
-  return after.map((row) => {
+  const rows = after.map((row) => {
     const old = byId.get(row.id);
     return old && JSON.stringify(old) === JSON.stringify(row) ? old : row;
   });
+  return rows.length === before.length && rows.every((row, i) => row === before[i]) ? before : rows;
 }
 
 export function CommunityProvider({ children }: { children: React.ReactNode }) {
@@ -366,6 +367,8 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
   const [rows, setRows] = useState<PostRow[]>([]);
   const [lastViewedAt, setLastViewedAt] = useState<Record<string, number>>(() => loadJSON(LAST_VIEWED_STORAGE_KEY, {}));
   const [loading, setLoading] = useState(true);
+  // Reading it all again on the way back into the app is not loading.
+  const loadedFor = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refetch = () => {
@@ -386,10 +389,14 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!authReady || !user) {
+      loadedFor.current = null;
       if (authReady) setLoading(false);
       return;
     }
-    setLoading(true);
+    if (loadedFor.current !== user.id) {
+      loadedFor.current = user.id;
+      setLoading(true);
+    }
     refetch().then(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, user]);

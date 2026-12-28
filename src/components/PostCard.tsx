@@ -35,15 +35,15 @@ export const PostCard = React.memo(function PostCard({
   canInteract,
   onEdit,
   onOpenDetail,
-  pins,
+  pinsClose,
 }: {
   post: Post;
   canInteract: boolean;
   onEdit: (post: Post) => void;
   onOpenDetail: (post: Post) => void;
-  // Community only: a pinned post can close to one slim row, and starts this
-  // way. Left out, a pinned post is always shown in full.
-  pins?: 'closed' | 'open';
+  // Community only: a pinned post can close to one slim row, and always starts
+  // closed. Left out, a pinned post is always shown in full.
+  pinsClose?: boolean;
 }) {
   const { addReaction, togglePin, deletePost, markRead } = useCommunityActions();
   const isAdmin = useCanModerate();
@@ -63,8 +63,8 @@ export const PostCard = React.memo(function PostCard({
   const [cardWidth, setCardWidth] = useState(0);
 
   // What this member tapped, until the feed is next loaded.
-  const [pinTapped, setPinTapped] = useState<'closed' | 'open' | null>(null);
-  const collapsible = post.pinned && !!pins;
+  const [pinOpen, setPinOpen] = useState(false);
+  const collapsible = post.pinned && !!pinsClose;
 
   const interactionBlockedNudge = () =>
     showAlert('Join to Participate', 'Sign up to like, comment, and post in the community.');
@@ -116,11 +116,11 @@ export const PostCard = React.memo(function PostCard({
   // Doc's automatic posts have no title, so their first line stands in.
   const pinTitle = post.title || post.text.trim().split('\n')[0] || post.author;
 
-  if (collapsible && (pinTapped ?? pins) === 'closed') {
+  if (collapsible && !pinOpen) {
     return (
       <AppPressable
         style={[styles.post, isDesktop && styles.postDesktop, styles.postPinned, styles.pinRow]}
-        onPress={() => setPinTapped('open')}
+        onPress={() => setPinOpen(true)}
         accessibilityRole="button"
         accessibilityLabel={`Open pinned post: ${pinTitle}`}
         testID={`post-card-${post.id}`}
@@ -158,7 +158,7 @@ export const PostCard = React.memo(function PostCard({
           style={[styles.pinClose, isDesktop && styles.pinCloseDesktop]}
           onPress={(e) => {
             e.stopPropagation();
-            setPinTapped('closed');
+            setPinOpen(false);
           }}
           accessibilityRole="button"
           accessibilityLabel={`Close pinned post: ${pinTitle}`}

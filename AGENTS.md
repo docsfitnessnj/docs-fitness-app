@@ -4849,3 +4849,19 @@ No migration.
 **Picture.** Only `log-and-post.png` is left, on COMMUNITY. It is left out where there is no room, as on a small phone with a nearly empty feed.
 
 **Checks.** `tour-` and `visit-` in `verify-composer-and-menus.js`, at both sizes in WebKit. The full older suite was not run, and its `tour/` checks will need updating.
+
+## Round 167: CHECKPOINT 8 UX ROUND 32, pinned posts always closed, first taps after signing in or coming back
+
+No migration.
+
+**Pinned posts** start closed for everyone, every time the app opens. The first visit exception from Round 162 and its storage key are gone.
+
+**First taps.** Nothing invisible was catching them. The phone was busy: every start and every return made the sign in library hand over a new copy of the same member, and that redrew the whole app several times and read everything again.
+- `AuthContext` keeps the held member while nothing about it changed. Coming back to the app still rereads everything, but only after 1.5 seconds without a touch (6 at the latest), as one low priority redraw. **Rule: to reread on return, depend on `user` as before. Never add another `visibilitychange` reread.**
+- `keepSame` around a setter keeps the held value when the server's answer is the same. Use it for anything read again and again.
+- A context sets `loading` only for an account it has not loaded yet. The `refetching` flags are gone.
+- Posts past the first six wait for a scroll or 3 still seconds.
+
+**Measuring.** `scripts/measure-resume.js` times the first tap after signing in, a reload and a return. WebKit here paints without a graphics chip, so even a completely idle app takes over a second to paint the menu; compare with `ONLY=idle`.
+
+**Checks.** `comes-back-` (new), `pinned-`, `community-`, `badge-`, `landing-`, `booked-`, `story-` and `visit-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The full older suite was not run.

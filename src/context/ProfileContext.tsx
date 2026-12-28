@@ -4,6 +4,7 @@ import { useMembership } from './MembershipContext';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { DEFAULT_PUSH_PREFS, mergeLegacyLocalPrefs, PushPrefKey, PushPrefs } from '../lib/pushGate';
+import { keepSame } from '../lib/keepSame';
 
 export type HowTrain = 'online' | 'boathouse';
 
@@ -87,17 +88,10 @@ export type UpdateProfileInput = {
 type ProfileContextValue = {
   // True ONLY until the profile has been fetched successfully for the very
   // first time ever — never flips true again for a later background
-  // refetch (token refresh, tab refocus, a manual `retry()` call). See
-  // `refetching` below for that case. Every field below keeps reporting its
+  // refetch (token refresh, tab refocus, a manual `retry()` call). Every field below keeps reporting its
   // last successfully-loaded value for the whole time a refetch is in
   // flight; none of them ever reset to DEFAULT_PROFILE mid-refetch.
   loading: boolean;
-  // True only while a refetch (a fetch AFTER the first successful load) is
-  // in flight. Purely informational — nothing should fail closed or fall
-  // back to a default on this. Anything that fires a one-time,
-  // non-retracting effect off profile state (the tour gate) must treat
-  // this exactly like `loading`: don't evaluate while either is true.
-  refetching: boolean;
   // Non-null only when the INITIAL fetch failed — the backend is genuinely
   // unreachable / the schema hasn't been created yet — see
   // isBackendUnavailableError. The profile screen shows this instead of
@@ -165,7 +159,6 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
   const { user, authReady } = useAuth();
   const [profile, setProfile] = useState<ProfileRow>(DEFAULT_PROFILE);
   const [loading, setLoading] = useState(true);
-  const [refetching, setRefetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
   // Same first-load-vs-refetch distinction as SubscriptionContext's
@@ -196,7 +189,6 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
       lastUserId.current = currentUserId;
       hasLoadedOnce.current = false;
       setProfile(DEFAULT_PROFILE);
-      setRefetching(false);
       setError(null);
       setLoading(true);
     }
@@ -205,7 +197,6 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     const isRefetch = hasLoadedOnce.current;
     if (isRefetch) {
-      setRefetching(true);
       console.log('[memberState:profile] refetch start', {
         userId: user.id,
         heldIsAdmin: profile.isAdmin,
@@ -239,7 +230,6 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
               heldIsAdmin: profile.isAdmin,
               heldTourCompletedAt: profile.tourCompletedAt ? profile.tourCompletedAt.toISOString() : null,
             });
-            setRefetching(false);
             return;
           }
           // Was previously silent past this point except for the Profile
@@ -308,7 +298,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        setProfile({
+        setProfile(keepSame<ProfileRow>({
           photoUri: data?.avatar_url ?? null,
           name: data?.display_name ?? '',
           instagramHandle: data?.instagram_handle ?? '',
@@ -321,13 +311,9 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
           weeklyEmailOptIn: data?.weekly_email_opt_in ?? true,
           hasUsedTrial: data?.has_used_trial ?? false,
           pushPrefs: effectivePushPrefs,
-        });
+        }));
         hasLoadedOnce.current = true;
-        if (isRefetch) {
-          setRefetching(false);
-        } else {
-          setLoading(false);
-        }
+        if (!isRefetch) setLoading(false);
       });
 
     return () => {
@@ -339,7 +325,6 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<ProfileContextValue>(
     () => ({
       loading,
-      refetching,
       error,
       photoUri: profile.photoUri,
       name: profile.name,
@@ -481,7 +466,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
       },
       retry: () => setRetryTick((t) => t + 1),
     }),
-    [loading, refetching, error, profile, user]
+    [loading, error, profile, user]
   );
 
   return <ProfileContext.Provider value={value}>{children}</ProfileContext.Provider>;
