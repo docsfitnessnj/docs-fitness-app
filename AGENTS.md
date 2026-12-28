@@ -4815,3 +4815,11 @@ No migration.
 - The first visit, when they start open, is kept per account in `communityFirstVisit.ts`. **Its key must not start with `docsfitness.`**, or signing out would make the next visit a first one. A check in a fresh browser is always a first visit.
 
 **Checks.** `founding-faq-` and `pinned-` in `verify-composer-and-menus.js`, with `community-` and `home-results-`, pass at both sizes in WebKit. The full older suite was not run.
+
+## Round 163: CHECKPOINT 8 UX ROUND 28, quieter art on Deck cards
+
+No migration. All in `ghostArt` and the pip positions in `DeckCardFace.tsx`, which also feed the CARD COLLECTED share image.
+
+**Number cards** have smaller pips (44, were 62), pulled in toward the center and still evenly spaced. **J, Q and K** show only the big letter, centered, with no suit under it. The Q is centered by its round part, so its tail hangs a little lower. Aces and Jokers are unchanged. The workout name must stay the main thing on a card.
+
+**Checks.** `deck-browse-` and `deck-collected-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The full older suite was not run.
