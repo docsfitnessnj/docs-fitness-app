@@ -8,6 +8,10 @@ type Props = {
   video: MovementVideoSource | null;
   // The shape of the player, for a vertical workout video. 16:9 without it.
   frame?: ViewStyle;
+  // For the full screen viewer: start by itself, inside its own frame, and
+  // leave the right corner to the X.
+  autoPlay?: boolean;
+  reloadOnLeft?: boolean;
 };
 
 function youtubeEmbedUrl(youtubeId: string): string {
@@ -44,7 +48,7 @@ const MAX_AUTO_RETRIES = 2;
 // interferes with this component's own render or mount lifecycle -- the
 // black box is the YouTube embed itself failing silently, not an access
 // gate (this video has never had one, and still doesn't).
-function WebVideoEmbed({ youtubeId, frame }: { youtubeId: string; frame?: ViewStyle }) {
+function WebVideoEmbed({ youtubeId, frame, autoPlay, reloadOnLeft }: { youtubeId: string } & Omit<Props, 'video'>) {
   const [attempt, setAttempt] = useState(0);
   const [exhausted, setExhausted] = useState(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -89,9 +93,9 @@ function WebVideoEmbed({ youtubeId, frame }: { youtubeId: string; frame?: ViewSt
         // real fresh request every retry, never served from whatever state
         // the previous failed attempt left behind.
         key: attempt,
-        src: youtubeEmbedUrl(youtubeId),
+        src: youtubeEmbedUrl(youtubeId) + (autoPlay ? '?autoplay=1&playsinline=1' : ''),
         style: { width: '100%', height: '100%', border: 0 },
-        allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture',
+        allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen',
         allowFullScreen: true,
         onLoad: () => {
           if (timeoutRef.current) clearTimeout(timeoutRef.current);
@@ -103,7 +107,7 @@ function WebVideoEmbed({ youtubeId, frame }: { youtubeId: string; frame?: ViewSt
           this is the member's own way to recover from it rather than
           waiting on a timeout that will never fire. */}
       <Pressable
-        style={styles.reloadButton}
+        style={[styles.reloadButton, reloadOnLeft && styles.reloadLeft]}
         onPress={retryNow}
         hitSlop={8}
         testID="movement-video-reload"
@@ -126,7 +130,8 @@ function WebVideoEmbed({ youtubeId, frame }: { youtubeId: string; frame?: ViewSt
 // EVERY tier that can reach a movement detail screen at all -- no overlay,
 // no lock, no tier check here, ever. This component takes no membership
 // prop and never will.
-export function MovementVideoPlayer({ video, frame }: Props) {
+export function MovementVideoPlayer({ video, ...rest }: Props) {
+  const { frame } = rest;
   if (!video) {
     return (
       <View style={[styles.placeholder, frame]} testID="movement-video-placeholder">
@@ -139,7 +144,7 @@ export function MovementVideoPlayer({ video, frame }: Props) {
   }
 
   if (Platform.OS === 'web') {
-    return <WebVideoEmbed youtubeId={video.youtubeId} frame={frame} />;
+    return <WebVideoEmbed youtubeId={video.youtubeId} {...rest} />;
   }
 
   return (
@@ -174,6 +179,10 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.55)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  reloadLeft: {
+    right: undefined,
+    left: 8,
   },
   placeholder: {
     width: '100%',
