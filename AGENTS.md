@@ -4831,3 +4831,9 @@ No migration. All in `ghostArt` and the pip positions in `DeckCardFace.tsx`, whi
 **The closed pinned row** sets this title at 17 (`pinRowTitleRelease`), or it is cut off at 375 wide. **Rule: a longer release title needs that size checked again.**
 
 **Checks.** `pinned-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The migration was run twice on a local Postgres. The full older suite was not run, and its `copy/no-live-sunday-drop-post` check uses its own copy of the old title.
+
+## Round 165 (migration_071): CHECKPOINT 8 UX ROUND 30, no YOUR WORKOUTS line on the weekly release post
+
+**The Sunday post** now goes from its title straight to the workout lines. `migration_071.sql` recreates `release_scheduled_weeks_if_due` with only the YOUR WORKOUTS line and its blank line gone, and takes the same line out of every published release post, retitled ones too. No app code changed: `WeeklyReleasePostBody` reads the post line by line, so posts with and without that line both render. The Sunday email keeps its own YOUR WORKOUTS heading.
+
+**Checks.** `pinned-` in `verify-composer-and-menus.js` (new: `pinned-release-formats-`) passes at both sizes in WebKit. The migration was run twice on a local Postgres. The full older suite was not run.
