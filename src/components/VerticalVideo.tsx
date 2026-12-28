@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Image, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { ExpandedVideo } from './ExpandedVideo';
 import { MovementVideoPlayer } from './movement/MovementVideoPlayer';
 import { PLAY_CIRCLE_SIZE, PLAY_ICON_SIZE } from '../lib/videoThumbnailShared';
 import { colors, fonts } from '../theme';
@@ -75,37 +76,69 @@ type Props = {
 // The cover and the player for a workout video from a Shorts link.
 export function VerticalVideo({ youtubeId, roomAround, gradient, circleColor, iconColor, tagColor, style, testID, playTestID, playingTestID, accessibilityLabel }: Props) {
   const [playing, setPlaying] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const frame = useVerticalFrame(roomAround);
   const circle = Math.min(PLAY_CIRCLE_SIZE, Math.round((frame.width as number) * 0.4));
   const cover = useVerticalCover(youtubeId);
 
-  if (playing) {
-    return (
-      <View style={style} testID={playingTestID}>
-        <MovementVideoPlayer video={youtubeId ? { type: 'youtube', youtubeId } : null} frame={frame} />
-      </View>
-    );
-  }
-
   return (
-    <View style={style}>
-      <Pressable style={[styles.cover, frame, gradient]} onPress={() => setPlaying(true)} testID={testID} accessibilityLabel={accessibilityLabel}>
-        {!!cover && <Image source={{ uri: cover }} style={StyleSheet.absoluteFill} resizeMode="cover" testID="vertical-video-picture" />}
-        <View style={[styles.playCircle, { width: circle, height: circle, borderRadius: circle / 2, backgroundColor: circleColor }]} testID={playTestID}>
-          <Ionicons name="play" size={Math.round((PLAY_ICON_SIZE * circle) / PLAY_CIRCLE_SIZE)} color={iconColor} />
-        </View>
-        <View style={[styles.tag, { backgroundColor: tagColor }]}>
-          <Text style={styles.tagText}>WATCH THE BREAKDOWN</Text>
-        </View>
-      </Pressable>
+    <View style={style} testID={playing ? playingTestID : undefined}>
+      <View style={frame}>
+        {!playing ? (
+          <Pressable style={[styles.cover, gradient]} onPress={() => setPlaying(true)} testID={testID} accessibilityLabel={accessibilityLabel}>
+            {!!cover && <Image source={{ uri: cover }} style={StyleSheet.absoluteFill} resizeMode="cover" testID="vertical-video-picture" />}
+            <View style={[styles.playCircle, { width: circle, height: circle, borderRadius: circle / 2, backgroundColor: circleColor }]} testID={playTestID}>
+              <Ionicons name="play" size={Math.round((PLAY_ICON_SIZE * circle) / PLAY_CIRCLE_SIZE)} color={iconColor} />
+            </View>
+            <View style={[styles.tag, { backgroundColor: tagColor }]}>
+              <Text style={styles.tagText}>WATCH THE BREAKDOWN</Text>
+            </View>
+          </Pressable>
+        ) : expanded ? (
+          // Holds the place, so the small player is not also heard behind
+          // the big one.
+          <View style={[styles.cover, styles.black]} />
+        ) : (
+          <MovementVideoPlayer video={youtubeId ? { type: 'youtube', youtubeId } : null} frame={frame} />
+        )}
+        {!!youtubeId && Platform.OS === 'web' && (
+          <Pressable style={styles.expandTouch} onPress={() => setExpanded(true)} testID="vertical-video-expand" accessibilityRole="button" accessibilityLabel="Make video bigger">
+            <View style={styles.expandButton}>
+              <Ionicons name="expand" size={16} color={colors.white} />
+            </View>
+          </Pressable>
+        )}
+      </View>
+      {expanded && !!youtubeId && <ExpandedVideo youtubeId={youtubeId} onClose={() => setExpanded(false)} />}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   cover: {
+    width: '100%',
+    height: '100%',
     borderRadius: 14,
     overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  black: { backgroundColor: '#000' },
+  // The circle matches the reload button in the other top corner, inside a
+  // bigger area a thumb can hit.
+  expandTouch: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: 44,
+    height: 44,
+    padding: 8,
+  },
+  expandButton: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(0,0,0,0.55)',
     alignItems: 'center',
     justifyContent: 'center',
   },

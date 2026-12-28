@@ -3950,16 +3950,108 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         await page.getByTestId('deck-watch-video-breakdown').click();
         await page.waitForTimeout(500);
         out.deckPlaying = await look('movement-video-player');
+        // Closing the big viewer leaves the Deck card under it open.
+        let deckStays = true;
+        for (const id of vertical ? ['expanded-video-close', 'expanded-video-backdrop'] : []) {
+          await page.getByTestId('vertical-video-expand').filter({ visible: true }).last().click();
+          await page.getByTestId('expanded-video').locator('iframe').waitFor();
+          await page.getByTestId(id).evaluate((n) => n.click());
+          await page.waitForTimeout(400);
+          deckStays = deckStays && await page.getByTestId('expanded-video').count() === 0 && await page.getByTestId('deck-card-move-line-0').isVisible();
+        }
         return {
           shapes: Object.values(out).every(right),
           picture: vertical ? picture > 0 : picture === 0,
           movesBelow: !vertical || (below.format < tabsTop && below.move < tabsTop && deckMove < viewport.height - 62),
           player: embed.src.endsWith('/embed/Cn5hq_s52QM') && embed.full,
           scrolls: scrolled,
+          deckStays,
           _: { ...out, below, deckMove, embed },
         };
       });
     }
+    check(`expand-video-${size}`, 'a Shorts video has an expand button on its cover and while playing, and the big viewer fills the window and closes back to the same screen', async (open) => {
+      const week = scheduledWeek(0);
+      week.scheduled_wods[1].video_url = 'https://youtube.com/shorts/Cn5hq_s52QM';
+      const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [week] }, ONLINE);
+      const page = await open(db, MEMBER, viewport, async (p) => {
+        await startClock('2026-12-29T09:00:00')(p);
+        await stubYoutube(p);
+      });
+      const seen = (id) => page.getByTestId(id).filter({ visible: true }).last();
+      const box = (locator) => locator.evaluate((n) => {
+        const r = n.getBoundingClientRect();
+        return [r.left, r.top, r.width, r.height].map(Math.round).join();
+      });
+      const onTop = (id) => seen(id).evaluate((n) => {
+        const r = n.getBoundingClientRect();
+        return n.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      });
+      const gone = async () => {
+        await page.waitForTimeout(400);
+        return await page.getByTestId('expanded-video').count() === 0;
+      };
+      await page.getByRole('tab', { name: /YOUR WORKOUTS/ }).click();
+      await seen('this-week-row-tue').click();
+      await seen('watch-video-breakdown').waitFor();
+      await page.waitForTimeout(900);
+      const cover = await box(seen('watch-video-breakdown'));
+      const coverButton = await onTop('vertical-video-expand');
+      await shot(page, `expand-video-inline-${size}`);
+      const path = page.url();
+      await seen('vertical-video-expand').click();
+      await page.waitForTimeout(900);
+      const viewer = await page.getByTestId('expanded-video').locator('iframe').evaluate((n) => {
+        const r = n.getBoundingClientRect();
+        return { w: r.width, h: r.height, left: r.left, right: innerWidth - r.right, top: r.top, bottom: innerHeight - r.bottom, src: n.src, allow: n.allow };
+      });
+      const xOnTop = await onTop('expanded-video-close');
+      const xRight = await seen('expanded-video-close').evaluate((n) => innerWidth - n.getBoundingClientRect().right);
+      await shot(page, `expand-video-viewer-${size}`);
+      // With a notch and a home bar, the video and the X keep clear of both.
+      const insets = (top, bottom) => page.evaluate(([t, b]) => {
+        document.documentElement.style.setProperty('--real-safe-top', t);
+        document.documentElement.style.setProperty('--real-safe-bottom', b);
+      }, [top, bottom]);
+      const settles = async (test) => {
+        for (let i = 0; i < 30; i++) {
+          if (await page.evaluate(test)) return true;
+          await page.waitForTimeout(100);
+        }
+        return false;
+      };
+      await insets('59px', '34px');
+      const notch = await settles(() => {
+        const v = document.querySelector('[data-testid="expanded-video"] iframe').getBoundingClientRect();
+        const x = document.querySelector('[data-testid="expanded-video-close"]').getBoundingClientRect();
+        return v.top >= 58 && v.bottom <= innerHeight - 33 && x.top >= 59;
+      });
+      await insets('0px', '0px');
+      await seen('expanded-video-close').click();
+      const xCloses = await gone();
+      const coverAfter = await box(seen('watch-video-breakdown'));
+      await seen('watch-video-breakdown').click();
+      await page.waitForTimeout(700);
+      const playing = await box(seen('movement-video-player'));
+      const playingButton = await onTop('vertical-video-expand') && await onTop('movement-video-reload');
+      await shot(page, `expand-video-playing-${size}`);
+      await seen('vertical-video-expand').click();
+      await page.waitForTimeout(500);
+      const onePlayer = await page.locator('iframe').count() === 1;
+      // Beside the video on a laptop, above it on a phone where there is room.
+      if (viewer.left > 20 || viewer.top > 20) {
+        await page.mouse.click(viewer.left > 20 ? 10 : 100, viewer.left > 20 ? 300 : 10);
+      } else await seen('expanded-video-close').click();
+      const backdropCloses = await gone();
+      const fits = Math.abs(viewer.w / viewer.h - 9 / 16) < 0.01 && Math.abs(viewer.left - viewer.right) < 2 && Math.abs(viewer.top - viewer.bottom) < 2 && viewer.left >= -1 && viewer.top >= -1 && (viewer.top < 3 || viewer.left < 3);
+      return {
+        coverButton, playingButton, fits, xOnTop, notch, xCloses, backdropCloses, onePlayer,
+        xCorner: xRight < 10,
+        plays: viewer.src.includes('/embed/Cn5hq_s52QM?autoplay=1') && viewer.allow.includes('fullscreen'),
+        sameScreen: page.url() === path && cover === coverAfter && playing === cover && await box(seen('movement-video-player')) === playing,
+        _: { viewer, cover, coverAfter, playing, xRight },
+      };
+    });
     check(`admin-locks-${size}`, 'Doc sees no tab locks, unless a plan preview is on, and locks match what opens', async (open) => {
       const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek()] });
       // A tier left behind by signing up a test account in this browser.

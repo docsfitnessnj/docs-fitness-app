@@ -1656,6 +1656,15 @@
       #welcome-back-safe-top {
         top: calc(60px + var(--real-safe-top, 0px)) !important;
       }
+
+      /* The full screen viewer for a vertical workout video. */
+      #expanded-video-stage {
+        padding-top: var(--real-safe-top, 0px) !important;
+        padding-bottom: var(--real-safe-bottom, 0px) !important;
+      }
+      #expanded-video-close {
+        top: calc(4px + var(--real-safe-top, 0px)) !important;
+      }
       /* CHECKPOINT 2: the small Add To Home Screen reminder banner (see
          AddToHomeScreenGuide.tsx) -- a fixed, top anchored pill that has
          to clear the real top bar (its own flat `top: 68` RN style,

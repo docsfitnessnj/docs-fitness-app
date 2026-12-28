@@ -4794,3 +4794,13 @@ No migration.
 **Share images.** `drawAppFooter` in `shareCardRender.ts` is the one footer, and **every image the app makes to share must end with it.** White and gold need a dark ground, so on the yellow and playing card images it sits on deep green below the card. `cardCollectedImage.ts` draws the story image; its card is a canvas copy of `DeckCardFace`, and both take their sizes from `faceSizes`.
 
 **Checks.** `deck-shuffle-`, `deck-collected-`, `deck-browse-`, `share-post-`, `badge-celebrates-` and `again-deck-` in `verify-composer-and-menus.js`, at both sizes in WebKit. The full older suite was not run, and its `share-card/` checks that complete a Deck card will need updating.
+
+## Round 161: CHECKPOINT 8 UX ROUND 26, expand button on vertical videos
+
+No migration.
+
+**Every vertical video** has an expand button in its top left corner, on the cover and while playing (`VerticalVideo.tsx`). It opens `ExpandedVideo`: the video at 9:16, as tall as the window and never wider, with an X and a tap beside it to close. It uses `ViewportFixedOverlay`, because on a laptop `AppModal` would keep it inside the app's own column. The small player is taken out while the big one is open, so only one is ever heard; closing puts it back ready to play from the start. The inline size is unchanged.
+
+**`expanded` on `MovementVideoPlayer`** starts the video by itself and moves the reload button to the left, clear of the X. An iPhone may still ask for one tap on play, which is Safari's own rule for sound.
+
+**Checks.** `expand-video-` in `verify-composer-and-menus.js` passes in WebKit at 375x667, 430x932 and 1440x900, and `vertical-` still passes at both phone sizes, with YouTube stubbed. The full older suite was not run.
