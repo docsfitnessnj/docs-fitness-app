@@ -130,7 +130,7 @@ export const PostCard = React.memo(function PostCard({
         </View>
         <View style={styles.pinRowText}>
           <Text style={styles.pinRowLabel}>PINNED</Text>
-          <Text style={[styles.pinRowTitle, isDesktop && styles.pinRowTitleDesktop]} numberOfLines={1}>
+          <Text style={[styles.pinRowTitle, post.isWeeklyRelease && styles.pinRowTitleRelease, isDesktop && styles.pinRowTitleDesktop]} numberOfLines={1}>
             {pinTitle}
           </Text>
         </View>
@@ -409,6 +409,11 @@ const styles = StyleSheet.create({
     fontFamily: fonts.headline,
     fontSize: 19,
     letterSpacing: 0.3,
+  },
+  // Sized so YOUR NEW WEEK OF WORKOUTS IS HERE is never cut off on a small phone.
+  pinRowTitleRelease: {
+    fontSize: 17,
+    letterSpacing: 0,
   },
   pinRowTitleDesktop: {
     fontSize: 23,

@@ -4823,3 +4823,11 @@ No migration. All in `ghostArt` and the pip positions in `DeckCardFace.tsx`, whi
 **Number cards** have smaller pips (44, were 62), pulled in toward the center and still evenly spaced. **J, Q and K** show only the big letter, centered, with no suit under it. The Q is centered by its round part, so its tail hangs a little lower. Aces and Jokers are unchanged. The workout name must stay the main thing on a card.
 
 **Checks.** `deck-browse-` and `deck-collected-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The full older suite was not run.
+
+## Round 164 (migration_070): CHECKPOINT 8 UX ROUND 29, new title on the weekly release post
+
+**The Sunday post** opens with YOUR NEW WEEK OF WORKOUTS IS HERE. `migration_070.sql` recreates `release_scheduled_weeks_if_due` with only that line changed, and gives already published release posts the same first line. A release post Doc retitled by hand is left alone. App code never matches on the title: `is_weekly_release` marks these posts, so the older wordings still render. The pushes and the Sunday email have their own titles and never showed this one.
+
+**The closed pinned row** sets this title at 17 (`pinRowTitleRelease`), or it is cut off at 375 wide. **Rule: a longer release title needs that size checked again.**
+
+**Checks.** `pinned-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The migration was run twice on a local Postgres. The full older suite was not run, and its `copy/no-live-sunday-drop-post` check uses its own copy of the old title.

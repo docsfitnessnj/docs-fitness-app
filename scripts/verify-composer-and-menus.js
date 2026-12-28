@@ -2430,7 +2430,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const post = (id, min, over) => makePost(id, 0, { created_at: ago(min), ...over });
       const byDoc = { author_id: DOC, profiles: { display_name: 'Doc', avatar_url: null }, pinned: true };
       return Object.assign(createBackend(), { posts: [
-        post('week', 600, { ...byDoc, title: '', is_weekly_release: true, body: 'THE NEW WEEK IS HERE\n\nYOUR WORKOUTS' }),
+        post('week', 600, { ...byDoc, title: '', is_weekly_release: true, body: 'YOUR NEW WEEK OF WORKOUTS IS HERE\n\nYOUR WORKOUTS\n\nMONDAY 1/4/27: [[Full Body Basics]]|wod:2027-01-04\nWEDNESDAY 1/6/27: DOC\'S COW · [[Opening Bell]] (THE CHALLENGE OF THE WEEK)|cow\n\nNever miss a Monday.' }),
         post('rules', 900, { ...byDoc, title: 'Welcome to the crew, read this one first please', body: 'Say hey.\nPost your results.\nCheer somebody on.', media_url: 'https://qooezwnskaqvmquydijg.supabase.co/storage/v1/object/public/community-media/a.jpg', media_type: 'image' }),
         post('mine', 1, { author_id: MEMBER, profiles: { display_name: 'Test Member', avatar_url: null }, title: 'Swing Ladder', body: 'That one was tough. Went up to the 20.' }),
         post('other', 30),
@@ -2456,6 +2456,8 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         const r = n.getBoundingClientRect();
         return { top: r.top, height: r.height, text: n.innerText.replace(/[^\x20-\x7e]+/g, '|') };
       }));
+      // The release title is long: the slim row must show all of it.
+      const weekTitleFits = await page.getByTestId('post-card-week').getByText('YOUR NEW WEEK OF WORKOUTS IS HERE').evaluate((n) => n.scrollWidth <= n.clientWidth);
       await shot(page, `pinned-closed-${size}`);
       const rules = page.getByTestId('post-card-rules');
       await rules.click({ position: { x: 90, y: 20 } });
@@ -2471,10 +2473,11 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const closedAgain = await openPins(page) === 0 && await page.locator('#post-detail-comment-input-field').count() === 0;
       await page.getByTestId('post-pin-open-week').click();
       const plusOpens = await page.getByTestId('post-pin-close-week').isVisible();
+      await shot(page, `pinned-release-open-${size}`);
       return {
         first: first === '2,0', later: later === '0,2', slim: rows[0].height < 66 && rows[1].height < 66,
-        memberPostInView: rows[2].top < viewport.height - 120, titles: /THE NEW WEEK IS HERE/.test(rows[0].text) && /Welcome to the crew/.test(rows[1].text),
-        noRest: !/Doc|comment|Say hey/.test(rows[0].text + rows[1].text), opened: opened === '1,1,1,1,0', stillOpen, closedAgain, plusOpens, _: { first, later, rows, opened },
+        memberPostInView: rows[2].top < viewport.height - 120, titles: /YOUR NEW WEEK OF WORKOUTS IS HERE/.test(rows[0].text) && /Welcome to the crew/.test(rows[1].text),
+        weekTitleFits, noRest: !/Doc|comment|Say hey/.test(rows[0].text + rows[1].text), opened: opened === '1,1,1,1,0', stillOpen, closedAgain, plusOpens, _: { first, later, rows, opened },
       };
     });
 
