@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { AppPressable } from '../components/AppPressable';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,6 +20,7 @@ import { useHomeScreenGuideBlockingTour } from '../lib/homeScreenGuideGate';
 import { useDisplayName, useProfile } from '../context/ProfileContext';
 import { useScheduledContent } from '../context/ScheduledContentContext';
 import { useStories } from '../context/StoriesContext';
+import { isFirstCommunityVisit, markCommunityVisited } from '../lib/communityFirstVisit';
 import { useSeesClassCard } from '../lib/useSeesClassCard';
 import { useTour } from '../context/TourContext';
 import { useClassBooking } from '../lib/useClassBooking';
@@ -78,6 +79,8 @@ const CommunityFeed = React.memo(function CommunityFeed({
   communityAccess: 'full';
 }) {
   const { posts, error, loading } = useCommunity();
+  const { user } = useAuth();
+  const [pins] = useState<'open' | 'closed'>(() => (isFirstCommunityVisit(user?.id) ? 'open' : 'closed'));
   const { registerTarget } = useTour();
   const canInteract = communityAccess === 'full';
   // CHECKPOINT 8 TUNE UP 5, item 1 -- an empty community board used to
@@ -105,7 +108,7 @@ const CommunityFeed = React.memo(function CommunityFeed({
           </View>
         ) : (
           posts.slice(0, rowsToDraw).map((post) => (
-            <PostCard key={post.id} post={post} canInteract={canInteract} onEdit={onEditPost} onOpenDetail={onOpenDetail} />
+            <PostCard key={post.id} post={post} canInteract={canInteract} onEdit={onEditPost} onOpenDetail={onOpenDetail} pins={pins} />
           ))
         )}
       </View>
@@ -146,6 +149,9 @@ function OnCommunityFocus() {
   useEffect(() => {
     if (isFocused && fullContentAccess && groupChatPrefetchUser) prefetchGroupChat(groupChatPrefetchUser.id);
   }, [isFocused, fullContentAccess, groupChatPrefetchUser]);
+  useEffect(() => {
+    if (isFocused) markCommunityVisited(groupChatPrefetchUser?.id);
+  }, [isFocused, groupChatPrefetchUser]);
   const tourStarted = useRef(false);
   // Deliberately gated on member state being settled, not just focus — a
   // background refetch (tab refocus, token refresh) racing this screen's
