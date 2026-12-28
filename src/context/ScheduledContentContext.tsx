@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useState } from '
 import { useAuth } from './AuthContext';
 import { ContentCowScoringType } from './ContentLibraryContext';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
+import { keepSame } from '../lib/keepSame';
 
 // Round 46: a genuinely server-side scheduling system for a week's 4 real
 // WODs (Mon/Tue/Thu/Fri) and its one Challenge of the Week — invisible to
@@ -338,7 +339,7 @@ export function ScheduledContentProvider({ children }: { children: React.ReactNo
       const mapped = ((weeksRes.data as unknown as ScheduledWeekRow[]) ?? []).map(rowToWeek);
       const safeWods = (safeWodsRes.data as unknown as SafeWodName[]) ?? [];
       const safeCows = (safeCowsRes.data as unknown as SafeCowName[]) ?? [];
-      setWeeks(overlaySafeNames(mapped, safeWods, safeCows));
+      setWeeks(keepSame(overlaySafeNames(mapped, safeWods, safeCows)));
       setNextReleaseAt(nextRes.data ? new Date(nextRes.data as string).getTime() : null);
       setLoading(false);
     });

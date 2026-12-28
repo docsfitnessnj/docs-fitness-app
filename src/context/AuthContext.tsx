@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, startTransition, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { dismissAlert } from '../lib/alert';
 import { releaseAllInterruptions } from '../lib/interruptionGate';
@@ -6,6 +6,7 @@ import { resetScreenUrlToHome } from '../lib/screenUrlSync';
 import { restartHomeScreenGuideForNewAccount } from '../lib/homeScreenGuideGate';
 import { markSignedUpThisSession } from '../lib/signupSessionFlag';
 import { supabase } from '../lib/supabaseClient';
+import { whenQuiet } from '../lib/quiet';
 
 export type AuthResult = {
   error: string | null;
@@ -84,10 +85,44 @@ function friendlyAuthError(message: string): string {
 // MembershipContext reads `session` from here for its own `signedUp` flag
 // instead of tracking that itself, and every Supabase-backed context below
 // it in the tree waits for `authReady` before doing anything.
+// The auth library hands over a fresh copy of the same member on every start,
+// token refresh and return to the app. Every screen reads the member from
+// here, so taking each copy redrew the whole app and reread everything, in the
+// very moment somebody taps. The held copy stays unless something changed.
+const sameMember = (next: Session | null) => (held: Session | null) =>
+  held && next && JSON.stringify(held.user) === JSON.stringify(next.user) ? held : next;
+
+// Coming back to the app still rereads everything and redraws what depends on
+// the time of day, but only once nobody is touching the screen, and as one
+// redraw that steps aside for a tap.
+const REREAD_AFTER_QUIET_MS = 1500;
+const REREAD_AT_LATEST_MS = 6000;
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [passwordRecovery, setPasswordRecovery] = useState(false);
+  const rereadRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    let cancel = () => {};
+    const reread = () => {
+      cancel();
+      cancel = whenQuiet(
+        () => startTransition(() => setSession((held) => held && { ...held, user: { ...held.user } })),
+        REREAD_AFTER_QUIET_MS,
+        REREAD_AT_LATEST_MS
+      );
+    };
+    rereadRef.current = reread;
+    const onVisibility = () => document.visibilityState === 'visible' && reread();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancel();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -96,7 +131,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .getSession()
       .then(({ data }) => {
         if (cancelled) return;
-        setSession(data.session);
+        setSession(sameMember(data.session));
         setAuthReady(true);
       })
       .catch(() => {
@@ -107,7 +142,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
-      setSession(nextSession);
+      setSession(sameMember(nextSession));
+      if (event === 'TOKEN_REFRESHED') rereadRef.current();
       setAuthReady(true);
       // Fires when the member lands back in the app via the emailed reset
       // link — Supabase has already signed them into a temporary session

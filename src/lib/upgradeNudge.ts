@@ -39,8 +39,8 @@ const MIN_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 //    next natural session gets a real, fresh attempt instead.
 export function useWeeklyUpgradeNudge() {
   const { user } = useAuth();
-  const { tier, stateLoading, stateRefetching } = useMembership();
-  const { howTrain, loading: profileLoading, refetching: profileRefetching } = useProfile();
+  const { tier, stateLoading } = useMembership();
+  const { howTrain, loading: profileLoading } = useProfile();
   const checkoutGatePhase = useCheckoutGatePhase();
   const { hasEverBooked } = useClassBookingData();
   const firedThisMount = useRef(false);
@@ -50,7 +50,7 @@ export function useWeeklyUpgradeNudge() {
   // brand-new online signup reads as 'online_free' for the brief window
   // before a real subscription confirms, exactly the window a checkout
   // redirect can be in progress.
-  const memberStateSettled = !stateLoading && !stateRefetching && !profileLoading && !profileRefetching;
+  const memberStateSettled = !stateLoading && !profileLoading;
   const active = tier === 'online_free' && !checkoutGatePhase && memberStateSettled;
 
   useEffect(() => {

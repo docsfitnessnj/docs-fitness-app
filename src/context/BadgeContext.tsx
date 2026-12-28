@@ -11,6 +11,7 @@ import { BadgeId, sortBadgeIds } from '../data/badges';
 import { getCurrentWeek, getWeekStart, isThisWeek } from '../data/content';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
+import { keepSame } from '../lib/keepSame';
 
 export const HUNDRED_DOWN_TARGET = 100;
 const REGULAR_TARGET = 3;
@@ -193,6 +194,8 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
 
   const [grants, setGrants] = useState<GrantRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // Reading it all again on the way back into the app is not loading.
+  const loadedFor = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // LEGACY (Round 45) — this account's own admin-set starting count
   // (profiles.legacy_starting_count), fetched directly rather than through
@@ -236,10 +239,14 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!authReady || !user) {
+      loadedFor.current = null;
       if (authReady) setLoading(false);
       return;
     }
-    setLoading(true);
+    if (loadedFor.current !== user.id) {
+      loadedFor.current = user.id;
+      setLoading(true);
+    }
     refetchGrants();
     supabase
       .from('profiles')
@@ -260,27 +267,14 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
       .then(({ data }) => {
         if (data) {
           setFoundingFiftyMembers(
-            Object.fromEntries((data as { id: string; joined_at: string }[]).map((row) => [row.id, new Date(row.joined_at).getTime()]))
+            keepSame<Record<string, number>>(
+              Object.fromEntries((data as { id: string; joined_at: string }[]).map((row) => [row.id, new Date(row.joined_at).getTime()]))
+            )
           );
         }
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, user]);
-
-  // An installed app is put away and brought back, not reopened, so a badge
-  // given meanwhile (COW CHAMP, THE JOKER) is looked for on the way back in.
-  useEffect(() => {
-    if (!user || typeof document === 'undefined') return;
-    let last = Date.now();
-    const onVisible = () => {
-      if (document.visibilityState !== 'visible' || Date.now() - last < 60000) return;
-      last = Date.now();
-      refetchGrants();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
 
   useEffect(() => {
     saveJSON(FOUNDING_FIFTY_STORAGE_KEY, foundingFiftyGrants);

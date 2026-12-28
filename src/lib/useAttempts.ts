@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { clearDraft, DraftSource, dropSavedDrafts, LogDraft } from './logDrafts';
 import { ViewableMedia } from './media';
 import { describeChatFailure, isBackendUnavailableError, supabase } from './supabaseClient';
 import { showUndoToast } from './undoToast';
 import { uploadMedia } from './uploadMedia';
+import { keepSame } from './keepSame';
 
 // Every saved log is its own row in `wod_completions` or `deck_completions`
 // (CHECKPOINT 8 TUNE UP 17). A row is only ever changed or deleted by its own
@@ -64,18 +65,24 @@ export function useAttempts(source: DraftSource, words: { load: string; save: st
   const { user, authReady } = useAuth();
   const [rows, setRows] = useState<AttemptRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // Reading it all again on the way back into the app is not loading.
+  const loadedFor = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [writeError, setWriteError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!authReady) return;
     if (!user) {
+      loadedFor.current = null;
       setRows([]);
       setLoading(false);
       return;
     }
+    if (loadedFor.current !== user.id) {
+      loadedFor.current = user.id;
+      setLoading(true);
+    }
     let cancelled = false;
-    setLoading(true);
     supabase
       .from(table.name)
       .select(`${table.key}, ${table.extra}${RESULT_COLUMNS}`)
@@ -91,7 +98,7 @@ export function useAttempts(source: DraftSource, words: { load: string; save: st
           (r) => ({ ...r, key: plainKey(String(r[table.key])) }) as unknown as AttemptRow
         );
         dropSavedDrafts(source, loaded);
-        setRows(loaded);
+        setRows(keepSame(loaded));
       });
     return () => {
       cancelled = true;

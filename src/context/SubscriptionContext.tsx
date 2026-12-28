@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { supabase } from '../lib/supabaseClient';
+import { keepSame } from '../lib/keepSame';
 
 export type SubscriptionStatus =
   | 'trialing'
@@ -19,8 +20,8 @@ type SubscriptionContextValue = {
   // "loading" as "no access yet," the safe direction to be wrong in for a
   // moment (same convention FoundingFiftyContext uses). Deliberately does
   // NOT flip true again for a later background refetch of the SAME account
-  // (token refresh, tab refocus, a manual `refetch()` call) — see
-  // `refetching` below for that; a refetch holds `status`/`plan`/etc at
+  // (token refresh, tab refocus, a manual `refetch()` call): a
+  // refetch holds `status`/`plan`/etc at
   // their last successfully-loaded values the whole time it's in flight,
   // never resetting them to a default. It DOES reset back to `true` on
   // sign-out and stays `true` through the next sign-in's own first load —
@@ -28,11 +29,6 @@ type SubscriptionContextValue = {
   // treated exactly like a fresh page load, never like a refetch of
   // whatever the previous account (or no account) last held.
   loading: boolean;
-  // True only while a refetch (a fetch AFTER the first successful load) is
-  // in flight. `status`/`plan`/etc keep reporting the last known good value
-  // throughout — this is purely informational for a caller that wants to
-  // know a refresh is happening, not a signal to fall back to anything.
-  refetching: boolean;
   // Non-null when the INITIAL fetch failed (network, RLS, a genuinely
   // missing/misconfigured column, anything) — see ResponsiveShell in
   // App.tsx, which now checks this before ever trusting `status`/`plan`.
@@ -99,13 +95,12 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
   const { user, authReady } = useAuth();
   const [row, setRow] = useState<Row | null>(null);
   const [loading, setLoading] = useState(true);
-  const [refetching, setRefetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
   // Whether a value has EVER loaded successfully — the first-load-vs-refetch
   // distinction PR #108 hinges on. A ref, not state: it must be readable
   // synchronously inside the same effect run that flips it, and it never
-  // itself needs to trigger a re-render (loading/refetching already do).
+  // itself needs to trigger a re-render (loading already does).
   const hasLoadedOnce = useRef(false);
   // The id of whichever account this context last loaded (or attempted to
   // load) for — null while signed out. Lets the effect below tell "this is
@@ -159,7 +154,7 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       console.log(LOG_TAG, 'fetch success', { status: data?.status ?? null, plan: data?.plan ?? null });
     }
     setError(null);
-    setRow((data as Row | null) ?? null);
+    setRow(keepSame((data as Row | null) ?? null));
     hasLoadedOnce.current = true;
   };
 
@@ -193,24 +188,14 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       hasLoadedOnce.current = false;
       setRow(null);
       setError(null);
-      setRefetching(false);
       setLoading(true);
     }
     if (!user) return;
     let cancelled = false;
-    const isRefetch = hasLoadedOnce.current;
-    if (isRefetch) {
-      setRefetching(true);
-    } else {
-      setLoading(true);
-    }
+    if (!hasLoadedOnce.current) setLoading(true);
     refetch().finally(() => {
       if (cancelled) return;
-      if (isRefetch) {
-        setRefetching(false);
-      } else {
-        setLoading(false);
-      }
+      setLoading(false);
     });
     return () => {
       cancelled = true;
@@ -221,7 +206,6 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
   const value = useMemo<SubscriptionContextValue>(
     () => ({
       loading,
-      refetching,
       error,
       status: (row?.status as SubscriptionStatus) ?? null,
       plan: (row?.plan as SubscriptionPlan) ?? null,
@@ -233,7 +217,7 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       refetch,
       retry: () => setRetryTick((t) => t + 1),
     }),
-    [loading, refetching, error, row, refetch]
+    [loading, error, row, user]
   );
 
   return <SubscriptionContext.Provider value={value}>{children}</SubscriptionContext.Provider>;

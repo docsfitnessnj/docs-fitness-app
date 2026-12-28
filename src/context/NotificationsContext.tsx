@@ -1,8 +1,9 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { fastRemoveChannel } from '../lib/deferredRealtimeChannel';
 import { syncAppBadge } from '../lib/webPushClient';
 import { supabase } from '../lib/supabaseClient';
+import { keepSame } from '../lib/keepSame';
 
 // CHECKPOINT 3 TUNE UP 3: the real notification inbox -- every item this
 // member was ever sent, regardless of their own push_prefs for that type
@@ -89,6 +90,8 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
 
   const [notifications, setNotifications] = useState<NotificationRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // Reading it all again on the way back into the app is not loading.
+  const loadedFor = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refetchTick, setRefetchTick] = useState(0);
 
@@ -96,13 +99,17 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
 
   useEffect(() => {
     if (!active || !userId) {
+      loadedFor.current = null;
       setNotifications([]);
       setLoading(false);
       setError(null);
       return;
     }
     let cancelled = false;
-    setLoading(true);
+    if (loadedFor.current !== userId) {
+      loadedFor.current = userId;
+      setLoading(true);
+    }
     (async () => {
       try {
         // No pagination -- "a list of every notification this member was
@@ -121,7 +128,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
           setLoading(false);
           return;
         }
-        setNotifications(((data ?? []) as NotificationRpcRow[]).map(fromRpcRow));
+        setNotifications(keepSame(((data ?? []) as NotificationRpcRow[]).map(fromRpcRow)));
         setError(null);
         setLoading(false);
       } catch (err) {

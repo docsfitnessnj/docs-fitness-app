@@ -1,13 +1,13 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { supabase } from '../lib/supabaseClient';
+import { keepSame } from '../lib/keepSame';
 
 type ClassPackContextValue = {
   // Same "safe direction to be wrong in" convention as SubscriptionContext's
   // own `loading` — while true, `active`/`creditsRemaining` may still be
   // their no-pack defaults regardless of the real account.
   loading: boolean;
-  refetching: boolean;
   error: string | null;
   // True while the member has at least one pack that isn't expired and
   // still has credit left — this (not a raw row count) is what
@@ -56,7 +56,6 @@ export function ClassPackProvider({ children }: { children: React.ReactNode }) {
   const { user, authReady } = useAuth();
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
-  const [refetching, setRefetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
   const hasLoadedOnce = useRef(false);
@@ -79,7 +78,7 @@ export function ClassPackProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     setError(null);
-    setRows((data as Row[] | null) ?? []);
+    setRows(keepSame((data as Row[] | null) ?? []));
     hasLoadedOnce.current = true;
   };
 
@@ -91,24 +90,14 @@ export function ClassPackProvider({ children }: { children: React.ReactNode }) {
       hasLoadedOnce.current = false;
       setRows([]);
       setError(null);
-      setRefetching(false);
       setLoading(true);
     }
     if (!user) return;
     let cancelled = false;
-    const isRefetch = hasLoadedOnce.current;
-    if (isRefetch) {
-      setRefetching(true);
-    } else {
-      setLoading(true);
-    }
+    if (!hasLoadedOnce.current) setLoading(true);
     refetch().finally(() => {
       if (cancelled) return;
-      if (isRefetch) {
-        setRefetching(false);
-      } else {
-        setLoading(false);
-      }
+      setLoading(false);
     });
     return () => {
       cancelled = true;
@@ -121,7 +110,6 @@ export function ClassPackProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<ClassPackContextValue>(
     () => ({
       loading,
-      refetching,
       error,
       active: activePack !== null,
       creditsRemaining: activePack?.credits_remaining ?? null,
@@ -160,7 +148,7 @@ export function ClassPackProvider({ children }: { children: React.ReactNode }) {
         });
       },
     }),
-    [loading, refetching, error, activePack, rows]
+    [loading, error, activePack, rows]
   );
 
   return <ClassPackContext.Provider value={value}>{children}</ClassPackContext.Provider>;

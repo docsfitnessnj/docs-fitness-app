@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { ContentCowScoringType, KettlebellLevels } from './ContentLibraryContext';
 import { ScheduledCow, ScheduledWeek, useScheduledContent } from './ScheduledContentContext';
@@ -6,6 +6,7 @@ import { getChallengeCycle } from '../lib/challengeSchedule';
 import { checkPersonalBest } from '../lib/personalBest';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 import { showUndoToast } from '../lib/undoToast';
+import { keepSame } from '../lib/keepSame';
 
 // The label next to a member's name on the leaderboard — computed live from
 // their own profile's "how do you train" answer, never stored on the entry
@@ -258,12 +259,20 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
   const { user, authReady } = useAuth();
   const [entries, setEntries] = useState<ChallengeEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  // Reading it all again on the way back into the app is not loading.
+  const loadedFor = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!authReady || !user) return;
+    if (!authReady || !user) {
+      loadedFor.current = null;
+      return;
+    }
+    if (loadedFor.current !== user.id) {
+      loadedFor.current = user.id;
+      setLoading(true);
+    }
     let cancelled = false;
-    setLoading(true);
     supabase
       .from('challenge_entries')
       .select(ENTRY_SELECT)
@@ -275,7 +284,7 @@ export function ChallengeProvider({ children }: { children: React.ReactNode }) {
           setLoading(false);
           return;
         }
-        setEntries(((data as unknown as ChallengeEntryRow[]) ?? []).map(rowToEntry));
+        setEntries(keepSame(((data as unknown as ChallengeEntryRow[]) ?? []).map(rowToEntry)));
         setLoading(false);
       });
     return () => {

@@ -7,6 +7,7 @@ import { getVideoDuration } from '../lib/videoDuration';
 import { showAlert } from '../lib/alert';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { showUndoToast } from '../lib/undoToast';
+import { keepSame } from '../lib/keepSame';
 
 // Round 66: Doc's Stories go real -- server-backed (migration_036.sql),
 // replacing the device-local seed array this context ran on since it was
@@ -156,7 +157,7 @@ export function StoriesProvider({ children }: { children: React.ReactNode }) {
       setStories([]);
       return;
     }
-    setStories((data as StoryRow[]).map(rowToStory));
+    setStories(keepSame((data as StoryRow[]).map(rowToStory)));
   }, [user]);
 
   useEffect(() => {

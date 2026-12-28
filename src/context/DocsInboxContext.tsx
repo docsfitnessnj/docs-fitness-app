@@ -4,6 +4,7 @@ import { useCanModerate } from './ProfileContext';
 import { fastRemoveChannel } from '../lib/deferredRealtimeChannel';
 import { DocThreadSummary, getThreadSummariesMemoryCache, prefetchThreadSummaries } from '../lib/docsInboxCache';
 import { supabase } from '../lib/supabaseClient';
+import { keepSame } from '../lib/keepSame';
 
 export type { DocMessage, DocThreadSummary, SendMessageInput, VoiceNote } from '../lib/docsInboxCache';
 
@@ -68,7 +69,7 @@ export function DocsInboxProvider({ children }: { children: React.ReactNode }) {
     prefetchThreadSummaries().then((fresh) => {
       if (cancelled) return;
       if (fresh) {
-        setThreads(fresh);
+        setThreads(keepSame(fresh));
         setError(null);
       } else if (!initialThreads) {
         setError("Can't load messages right now.");

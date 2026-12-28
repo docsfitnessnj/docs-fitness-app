@@ -87,7 +87,7 @@ const CommunityFeed = React.memo(function CommunityFeed({
   // it first -- the same "don't show empty before you know it's empty"
   // guard every other list-style empty state in this app already follows.
   const showEmptyState = !error && !loading && posts.length === 0;
-  const rowsToDraw = useRowsToDraw(posts.length, 6, 6);
+  const rowsToDraw = useRowsToDraw(posts.length, 6, 6, undefined, 3000);
   return (
     <View>
       <ComposerBar onOpen={onOpenComposer} />
@@ -114,9 +114,8 @@ function OnCommunityFocus() {
   const {
     fullContentAccess,
     stateLoading: membershipLoading,
-    stateRefetching: membershipRefetching,
   } = useMembership();
-  const { loading: profileLoading, refetching: profileRefetching } = useProfile();
+  const { loading: profileLoading } = useProfile();
   const { sessions, loading: sessionsLoading } = useClassBookingData();
   const tour = useTour();
 
@@ -150,7 +149,7 @@ function OnCommunityFocus() {
   // resolves, instead of silently losing the only chance to show the tour
   // this mount — see TourContext.start() for the matching defense-in-depth
   // check.
-  const memberStateSettled = !membershipLoading && !membershipRefetching && !profileLoading && !profileRefetching;
+  const memberStateSettled = !membershipLoading && !profileLoading;
   // CHECKPOINT 2: the Add To Home Screen guide's own real first-sign-in
   // appearance, see homeScreenGuideGate.ts -- a THIRD thing this one
   // attempt waits on, same discipline as memberStateSettled: while it's

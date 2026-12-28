@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { etWallTimeToUTC } from '../lib/challengeSchedule';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
+import { keepSame } from '../lib/keepSame';
 
 export const FOUNDING_FIFTY_CAPACITY = 50;
 // Round 65: repriced from $37 to $17/month -- final, authoritative. The
@@ -73,6 +74,8 @@ function nameOf(row: MemberRow): string {
 export function FoundingFiftyProvider({ children }: { children: React.ReactNode }) {
   const { user, authReady } = useAuth();
   const [loading, setLoading] = useState(true);
+  // Reading it all again on the way back into the app is not loading.
+  const loadedFor = useRef<string | null>(null);
   const [startsAt, setStartsAt] = useState<number | null>(null);
   const [endsAt, setEndsAt] = useState<number | null>(null);
   // Defaults to false (OFF) before the first fetch resolves — same reason
@@ -89,9 +92,15 @@ export function FoundingFiftyProvider({ children }: { children: React.ReactNode 
   };
 
   useEffect(() => {
-    if (!authReady || !user) return;
+    if (!authReady || !user) {
+      loadedFor.current = null;
+      return;
+    }
+    if (loadedFor.current !== user.id) {
+      loadedFor.current = user.id;
+      setLoading(true);
+    }
     let cancelled = false;
-    setLoading(true);
 
     Promise.all([
       supabase.from('founding_fifty_settings').select('starts_at, ends_at, enabled').eq('id', 1).maybeSingle(),
@@ -104,7 +113,7 @@ export function FoundingFiftyProvider({ children }: { children: React.ReactNode 
         setEnabledState(!!settingsRes.data.enabled);
       }
       if (!membersRes.error) {
-        setMembers(((membersRes.data as unknown as MemberRow[]) ?? []).map((row) => ({ name: nameOf(row), joinedAt: new Date(row.joined_at).getTime() })));
+        setMembers(keepSame(((membersRes.data as unknown as MemberRow[]) ?? []).map((row) => ({ name: nameOf(row), joinedAt: new Date(row.joined_at).getTime() }))));
       }
       setLoading(false);
     });

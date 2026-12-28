@@ -101,14 +101,6 @@ type MembershipContextValue = {
   // should wait for this to clear rather than trust those defaults. See
   // ResponsiveShell in App.tsx, which is where that's actually enforced.
   stateLoading: boolean;
-  // True only while a background refetch (subscription or admin-flag,
-  // AFTER each has already loaded once) is in flight — `tier`/`isAdmin`
-  // keep reporting their last known good values throughout, never a
-  // default. Purely informational; nothing should fail closed on this.
-  // Anything that fires a one-time, non-retracting effect off member state
-  // (the upgrade nudge, the tour gate) must treat this exactly like
-  // stateLoading: don't evaluate while either is true.
-  stateRefetching: boolean;
   // Non-null when the subscription fetch OR the admin-flag fetch failed —
   // set alongside stateLoading clearing, never silently swallowed. See
   // ResponsiveShell: this must be checked BEFORE stateLoading, since a
@@ -281,10 +273,6 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
   // this flag shows.
   const [realAdmin, setRealAdmin] = useState(false);
   const [realAdminLoading, setRealAdminLoading] = useState(true);
-  // True only while a background refetch of the admin flag (AFTER it has
-  // already loaded once) is in flight — see SubscriptionContext's identical
-  // `refetching` for the same reasoning.
-  const [realAdminRefetching, setRealAdminRefetching] = useState(false);
   // Non-null only when the INITIAL fetch failed — previously this discarded
   // `error` entirely (`.then(({ data }) => ...)`), so a real failure against
   // production Supabase read as "loaded, not admin" instead of "failed to
@@ -320,14 +308,12 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
       realAdminHasLoadedOnce.current = false;
       setRealAdmin(false);
       setRealAdminError(null);
-      setRealAdminRefetching(false);
       setRealAdminLoading(true);
     }
     if (!user) return;
     let cancelled = false;
     const isRefetch = realAdminHasLoadedOnce.current;
     if (isRefetch) {
-      setRealAdminRefetching(true);
       console.log('[memberState:adminFlag] refetch start', { userId: user.id, heldIsAdmin: realAdmin });
     } else {
       setRealAdminLoading(true);
@@ -345,7 +331,6 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
             console.error('[memberState:adminFlag] refetch error — keeping last known good state', fetchError, {
               heldIsAdmin: realAdmin,
             });
-            setRealAdminRefetching(false);
             return;
           }
           console.error('[memberState:adminFlag] fetch error', fetchError);
@@ -361,11 +346,7 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
         setRealAdminError(null);
         setRealAdmin(data?.is_admin ?? false);
         realAdminHasLoadedOnce.current = true;
-        if (isRefetch) {
-          setRealAdminRefetching(false);
-        } else {
-          setRealAdminLoading(false);
-        }
+        if (!isRefetch) setRealAdminLoading(false);
       });
     return () => {
       cancelled = true;
@@ -498,19 +479,15 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
     const communityAccess: 'full' | 'none' = 'full';
 
     const computedStateLoading = subscription.loading || classPack.loading || realAdminLoading;
-    const computedStateRefetching = subscription.refetching || classPack.refetching || realAdminRefetching;
     const computedStateError = subscription.error ?? classPack.error ?? realAdminError ?? null;
     if (signedUp) {
       console.log('[memberState:membership] tier computed', {
         tier,
         stateLoading: computedStateLoading,
-        stateRefetching: computedStateRefetching,
         stateError: computedStateError,
         subscriptionLoading: subscription.loading,
-        subscriptionRefetching: subscription.refetching,
         subscriptionError: subscription.error,
         realAdminLoading,
-        realAdminRefetching,
         realAdminError,
       });
     }
@@ -525,7 +502,6 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
       // of these reads, but this doesn't special-case it — one simple rule
       // for every account is safer than a second one to keep in sync.
       stateLoading: computedStateLoading,
-      stateRefetching: computedStateRefetching,
       stateError: computedStateError,
       retryState: () => {
         subscription.retry();
@@ -632,12 +608,10 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
   }, [
     realAdmin,
     realAdminLoading,
-    realAdminRefetching,
     realAdminError,
     simulatedTier,
     simulatedPreviewing,
     subscription.loading,
-    subscription.refetching,
     subscription.error,
     subscription.status,
     subscription.plan,
@@ -646,7 +620,6 @@ export function MembershipProvider({ children }: { children: React.ReactNode }) 
     subscription.cancelAtPeriodEnd,
     subscription.retry,
     classPack.loading,
-    classPack.refetching,
     classPack.error,
     classPack.active,
     classPack.creditsRemaining,

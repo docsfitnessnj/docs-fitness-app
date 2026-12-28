@@ -1,4 +1,5 @@
 import { startTransition, useEffect, useRef, useState } from 'react';
+import { whenScrolledOrQuiet } from './quiet';
 
 // SPEED ROUND. Runs `work` once the screen the member just asked for is
 // actually on the glass, so nothing that can wait ever holds a tap up. The
@@ -22,17 +23,24 @@ export function afterPaint(work: () => void): () => void {
 // How many rows of a list to draw. A screenful comes with the tap, and the
 // rest arrive a few at a time right after, below what the member can see.
 // `list` says which list this is, for a screen that shows one after another.
-export function useRowsToDraw(total: number, first: number, step = 10, list?: string): number {
+// `waitMs` is for the screen the app opens on: the rest wait for a scroll or a
+// still moment, so they never meet the first taps of a visit.
+export function useRowsToDraw(total: number, first: number, step = 10, list?: string, waitMs = 0): number {
   const [count, setCount] = useState(first);
   const [drawing, setDrawing] = useState(list);
   if (drawing !== list) {
     setDrawing(list);
     setCount(first);
   }
+  const [waiting, setWaiting] = useState(waitMs > 0);
+  const more = count < total;
   useEffect(() => {
-    if (count >= total) return;
+    if (waiting && more) return whenScrolledOrQuiet(() => setWaiting(false), waitMs);
+  }, [waiting, more, waitMs]);
+  useEffect(() => {
+    if (waiting || count >= total) return;
     return afterPaint(() => startTransition(() => setCount(count + step)));
-  }, [count, total, step]);
+  }, [waiting, count, total, step]);
   return Math.min(count, total);
 }
 

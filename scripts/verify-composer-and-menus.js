@@ -2518,6 +2518,25 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       return { unpinned };
     });
 
+    check(`comes-back-${size}`, 'coming back to the app shows what changed while it was away, a tap right after coming back works the first time, and every post is there to scroll to', async (open) => {
+      const db = Object.assign(createBackend(), { posts: Array.from({ length: 14 }, (_, i) => makePost(`p${i}`, 60 + i)) }, ONLINE);
+      const page = await open(db, MEMBER, viewport);
+      await page.waitForTimeout(6000);
+      const everyPost = await page.evaluate(() => [...document.querySelectorAll('[data-testid]')].filter((n) => /^post-card-p\d+$/.test(n.dataset.testid)).length);
+      db.posts.unshift(makePost('new', 0));
+      await page.evaluate(() => {
+        for (const state of ['hidden', 'visible']) {
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+          document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+        }
+      });
+      await page.getByTestId('open-sidebar').click();
+      const opened = await page.getByTestId('close-sidebar').waitFor({ timeout: 2000 }).then(() => true, () => false);
+      await page.getByTestId('close-sidebar').click();
+      const refreshed = await page.getByTestId('post-card-new').waitFor({ timeout: 9000 }).then(() => true, () => false);
+      return { everyPost: everyPost === 14, opened, refreshed };
+    });
+
     check(`fixes-screens-${size}`, 'WEDNESDAY · COW, PROFILE from Settings and back, one line per bell, the menu quote on two lines, a centered top bar, and the Memberships jump buttons', async (open) => {
       const week = scheduledWeek();
       week.scheduled_cows.kettlebells = 'Dudes: 24kg Rx / 20kg Scaled / 16kg Modified. Females: 16kg Rx / 14kg Scaled / 12kg Modified';

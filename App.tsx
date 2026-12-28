@@ -1546,11 +1546,10 @@ function ResponsiveShell({ onLayoutRootView }: ResponsiveShellProps) {
     signedUp,
     justPurchased,
     stateLoading,
-    stateRefetching,
     stateError,
     retryState,
   } = useMembership();
-  const { loading: profileLoading, refetching: profileRefetching, error: profileError, retry: retryProfile } = useProfile();
+  const { loading: profileLoading, error: profileError, retry: retryProfile } = useProfile();
   const { width } = useWindowDimensions();
   const [messagesOpen, setMessagesOpen] = useState(false);
   const [groupChatOpen, setGroupChatOpen] = useState(false);
@@ -1579,8 +1578,7 @@ function ResponsiveShell({ onLayoutRootView }: ResponsiveShellProps) {
   // `stateLoading`/`profileLoading` are now scoped (as of this round's fix,
   // in MembershipContext/SubscriptionContext/ProfileContext) to ONLY the
   // very first load ever — a later background refetch (token refresh, tab
-  // refocus) flips `stateRefetching`/`profileRefetching` instead, which
-  // this gate deliberately does NOT check. That's the fix for the previous
+  // refocus) leaves both false and the held values in place. That's the fix for the previous
   // round's gate only covering initial load: before this round, every one
   // of those contexts set its `loading` flag back to true on every refetch
   // too, which both re-showed this takeover mid-session AND (in
@@ -1588,9 +1586,7 @@ function ResponsiveShell({ onLayoutRootView }: ResponsiveShellProps) {
   // while subscription.loading was true — long enough for a one-shot
   // upsell alert to fire and never retract once the refetch resolved and
   // the real tier came back. See SubscriptionContext/ProfileContext for the
-  // held-last-value mechanics, and MainApp/TourContext for the other half
-  // of the fix: one-shot effects off member state also checking
-  // `stateRefetching`/`profileRefetching` before ever evaluating.
+  // held-last-value mechanics.
   const memberStateLoading = signedUp && (stateLoading || profileLoading);
   // FAIL CLOSED: a fetch erroring also makes its own `loading` flag go
   // false — an error and a real success are NOT distinguishable by
@@ -1700,9 +1696,7 @@ function ResponsiveShell({ onLayoutRootView }: ResponsiveShellProps) {
     console.log('[memberState:gate] decision', {
       signedUp,
       stateLoading,
-      stateRefetching,
       profileLoading,
-      profileRefetching,
       memberStateLoading,
       stateError,
       profileError,
@@ -1711,9 +1705,7 @@ function ResponsiveShell({ onLayoutRootView }: ResponsiveShellProps) {
   }, [
     signedUp,
     stateLoading,
-    stateRefetching,
     profileLoading,
-    profileRefetching,
     memberStateLoading,
     stateError,
     profileError,
