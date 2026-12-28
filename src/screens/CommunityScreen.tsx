@@ -81,7 +81,6 @@ const CommunityFeed = React.memo(function CommunityFeed({
   const { posts, error, loading } = useCommunity();
   const { user } = useAuth();
   const [pins] = useState<'open' | 'closed'>(() => (isFirstCommunityVisit(user?.id) ? 'open' : 'closed'));
-  const { registerTarget } = useTour();
   const canInteract = communityAccess === 'full';
   // CHECKPOINT 8 TUNE UP 5, item 1 -- an empty community board used to
   // render nothing at all here, which read as a frozen or broken screen on
@@ -95,11 +94,7 @@ const CommunityFeed = React.memo(function CommunityFeed({
   return (
     <View>
       <ComposerBar onOpen={onOpenComposer} />
-      {/* The limited tour variant's own stop 4 ("THE COMMUNITY") spotlights
-          the feed itself, not the composer above it -- a dedicated wrapper
-          around just the posts, same registerTarget pattern as every other
-          tour anchor in this app. */}
-      <View ref={registerTarget('posts-feed')} testID="posts-feed">
+      <View testID="posts-feed">
         {error ? (
           <BackendErrorNotice message={error} />
         ) : showEmptyState ? (

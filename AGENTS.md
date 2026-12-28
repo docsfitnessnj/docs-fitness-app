@@ -4837,3 +4837,15 @@ No migration. All in `ghostArt` and the pip positions in `DeckCardFace.tsx`, whi
 **The Sunday post** now goes from its title straight to the workout lines. `migration_071.sql` recreates `release_scheduled_weeks_if_due` with only the YOUR WORKOUTS line and its blank line gone, and takes the same line out of every published release post, retitled ones too. No app code changed: `WeeklyReleasePostBody` reads the post line by line, so posts with and without that line both render. The Sunday email keeps its own YOUR WORKOUTS heading.
 
 **Checks.** `pinned-` in `verify-composer-and-menus.js` (new: `pinned-release-formats-`) passes at both sizes in WebKit. The migration was run twice on a local Postgres. The full older suite was not run.
+
+## Round 166: CHECKPOINT 8 UX ROUND 31, the tour walks the four rooms
+
+No migration.
+
+**One tour for every member**, five stops: THE FOUR ROOMS, COMMUNITY, YOUR WORKOUTS, DOC'S COWS, THE DECK. The full, limited and booking lists from Rounds 27, 138 and 143 are gone, with their anchors. `TourContext` has the order; `TOUR_STOPS` in `TourOverlay` has the words, the tab each stop opens (`tab`) and a second ring (`alsoRing`). `members: true` adds "Unlocks with a membership." without full access. The tour still ends on Community.
+
+**Rings.** The dark is its own layer with a hole cut for each ring (`clip-path`), so a stop can have two. Measured rings are kept with the stop they belong to; **never draw one stop with another's rings.** `TabTourMarkers` in `App.tsx` puts a marker on every tab, placed from `TABS`. A new one also needs its id in the marker rule in `index.html`.
+
+**Picture.** Only `log-and-post.png` is left, on COMMUNITY. It is left out where there is no room, as on a small phone with a nearly empty feed.
+
+**Checks.** `tour-` and `visit-` in `verify-composer-and-menus.js`, at both sizes in WebKit. The full older suite was not run, and its `tour/` checks will need updating.

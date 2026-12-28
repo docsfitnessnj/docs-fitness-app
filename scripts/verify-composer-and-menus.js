@@ -2872,48 +2872,80 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       return { opened: (await wod.innerText()) === 'Swing Ladder', tab: await page.getByTestId('date-strip').isVisible() };
     });
 
-    for (const [kind, over, titles, pictures] of [
-      ['online', ONLINE, ["DOC'S DAILY STORY", 'YOUR WEEK LIVES HERE', 'LOG IT. POST IT.', 'YOUR FOUR TABS', 'THE FOUR ROOMS'], [null, 'week', 'log-and-post', null, null]],
-      ['in-person', { profile: {} }, ["DOC'S DAILY STORY", 'YOUR WEEK LIVES HERE', 'LOG IT. POST IT.', 'YOUR FOUR TABS', 'THE FOUR ROOMS'], [null, 'week', 'log-and-post', null, null]],
-      ['locked', LOCKED, ['YOUR WEEK LIVES HERE', "DOC'S WODS", 'YOUR FOUR TABS', 'LOG IT. POST IT.'], ['week', 'your-workouts', null, 'log-and-post']],
-    ]) {
-      check(`tour-${kind}-${size}`, 'every stop shows its own picture, the week stop rings the week on YOUR WORKOUTS, the tab stop rings the whole tab bar, and no card covers its ring or leaves the screen', async (open) => {
-        const db = Object.assign(createBackend(), { posts: ['a', 'b', 'c'].map((id, i) => makePost(id, 10 * (i + 1))), scheduled_weeks: [scheduledWeek()], stories_feed: [{ id: 's1', media_url: 'https://x.supabase.co/storage/v1/object/public/a.jpg', media_type: 'photo', created_at: TEST_MONDAY, created_by: DOC }] }, over, { profile: { ...over.profile, tour_completed_at: null } });
-        const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
-        const card = page.getByTestId('tour-card');
-        const seen = [];
-        let clear = true;
-        let ringsBar = false;
-        let ringsWeek = false;
-        const onTab = async (p) => (await p.locator('[role="tab"][aria-selected="true"]').innerText()).split('\n').pop();
-        for (let i = 0; i < titles.length; i++) {
-          await card.waitFor();
-          await page.waitForTimeout(900);
-          const [c, ring] = [await card.boundingBox(), await page.getByTestId('tour-spotlight').boundingBox()];
-          const text = await card.innerText();
-          const src = (await page.getByTestId('tour-picture').count()) ? await page.getByTestId('tour-picture').locator('img').getAttribute('src') : null;
-          const drawn = !src || (await page.getByTestId('tour-picture').locator('img').evaluate((n) => n.naturalWidth === 900));
-          seen.push([titles.find((t) => text.includes(t)), text.includes(`${i + 1} OF ${titles.length}`), src && drawn ? src.match(/tour\/([a-z-]+)/)[1] : null]);
-          clear = clear && c.y >= 0 && c.y + c.height <= viewport.height && (c.y >= ring.y + ring.height || c.y + c.height <= ring.y);
-          if (titles[i] === 'YOUR FOUR TABS') {
-            const tabs = await page.getByRole('tab').evaluateAll((all) => all.map((n) => n.getBoundingClientRect()).map((r) => [r.left, r.top, r.right, r.bottom]));
-            ringsBar = tabs.length === 4 && tabs.every(([l, t, r, b]) => l >= ring.x && r <= ring.x + ring.width && t >= ring.y && b <= ring.y + ring.height);
-          }
-          if (titles[i] === 'YOUR WEEK LIVES HERE') {
-            const strip = await page.getByTestId('date-strip').boundingBox();
-            ringsWeek = strip.x >= ring.x && strip.x + strip.width <= ring.x + ring.width && strip.y >= ring.y && strip.y + strip.height <= ring.y + ring.height && (await onTab(page)) === 'YOUR WORKOUTS';
-          }
-          await shot(page, `tour-${kind}-${i + 1}-${size}`);
-          await page.getByTestId('tour-next').click();
-        }
-        await page.waitForTimeout(600);
-        return {
-          order: seen.map((s) => s[0]).join() === titles.join() && seen.every((s) => s[1]),
-          pictures: JSON.stringify(seen.map((s) => s[2])) === JSON.stringify(pictures),
-          clear, ringsBar, ringsWeek, ended: (await card.count()) === 0 && (await onTab(page)) === 'COMMUNITY', _: { seen },
+    // Word for word: title, body, the tab it opens, and what each ring holds.
+    const TOUR = [
+      ['THE FOUR ROOMS', "The app has four rooms, right down here: Community, Your Workouts, Doc's COWS and The Deck. Here's a quick walk through each one.", 0, 'all'],
+      ['COMMUNITY', 'This is where the crew lives. Tap LOG IT. POST IT. to share your workouts, PRs and wins, and cheer everyone else on.', 0, 'composer-bar'],
+      ['YOUR WORKOUTS', "Your week of Doc's workouts lives here. Tap a day to see the workout, the video breakdown, and how the crew did. A new week drops every Sunday at 6 PM ET.", 1, 'date-strip'],
+      ["DOC'S COWS", "Doc's Challenge of the Week. Take on the COW, post your score, and see where you land on the leaderboard.", 2, 'tab'],
+      ['THE DECK', "Doc's Digital Deck of WODs. 54 workouts, one bell, about 30 minutes each. Tap THE DECK, then shuffle for a random card or browse them all. Finish a card to collect it.", 3, 'tab'],
+    ];
+    const walkTour = async (page, prefix, locked) => {
+      const card = page.getByTestId('tour-card');
+      const bad = [];
+      for (const [i, [title, body, tab, target]] of TOUR.entries()) {
+        await card.waitFor();
+        await page.waitForTimeout(900);
+        const text = (await card.innerText()).split('\n').map((l) => l.trim()).filter(Boolean);
+        const says = locked && i > 1 ? `${body} Unlocks with a membership.` : body;
+        const tabs = await page.getByRole('tab').evaluateAll((all) => all.map((n) => {
+          const words = document.createRange();
+          words.selectNodeContents(n);
+          const [r, w] = [n.getBoundingClientRect(), words.getBoundingClientRect()];
+          return { x: r.x, width: r.width, selected: n.getAttribute('aria-selected') === 'true', words: { x: w.x, y: w.y, width: w.width, height: w.height } };
+        }));
+        const boxes = { c: await card.boundingBox(), ring: await page.getByTestId('tour-spotlight').boundingBox() };
+        const second = page.getByTestId('tour-spotlight-tab');
+        const tabRing = target === 'tab' ? boxes.ring : target === 'all' ? null : await second.boundingBox();
+        const inside = (o, b) => b.x >= o.x - 0.6 && b.y >= o.y - 0.6 && b.x + b.width <= o.x + o.width + 0.6 && b.y + b.height <= o.y + o.height + 0.6;
+        const facts = {
+          text: text[0] === `${i + 1} OF 5` && text.includes(title) && text.includes(says),
+          noEmoji: !/[\p{Extended_Pictographic}\u2660-\u2667]/u.test(text.join(' ')),
+          dots: (await page.getByTestId('tour-dots').locator('> *').count()) === 5,
+          tab: tabs[tab].selected,
+          ring: target === 'all' ? tabs.every((t) => inside(boxes.ring, t.words)) : target === 'tab' || inside(boxes.ring, await page.getByTestId(target).boundingBox()),
+          // Around its own tab's icon and words, and never onto the next tab.
+          tabRing: !tabRing ? (await second.count()) === 0 : inside(tabRing, tabs[tab].words) && inside({ ...tabRing, x: tabs[tab].x, width: tabs[tab].width }, tabRing),
+          onScreen: boxes.c.y >= 0 && boxes.c.y + boxes.c.height <= viewport.height,
+          clear: [boxes.ring, tabRing].every((r) => !r || boxes.c.y >= r.y + r.height || boxes.c.y + boxes.c.height <= r.y),
+          // A new account's feed can be too short to make room for it.
+          picture: (await page.getByTestId('tour-picture').count()) === (i === 1 ? 1 : 0) || (i === 1 && prefix.startsWith('visit')),
         };
-      });
+        Object.entries(facts).forEach(([k, ok]) => ok || bad.push(`${i + 1} ${k}`));
+        if (Object.values(facts).includes(false)) bad.push({ text, tabs, boxes, tabRing });
+        await shot(page, `${prefix}-${i + 1}-${size}`);
+        await page.getByTestId('tour-next').click();
+      }
+      await page.waitForTimeout(600);
+      const ended = (await card.count()) === 0 && (await page.getByRole('tab').first().getAttribute('aria-selected')) === 'true';
+      return { stops: bad.length === 0, ended, _: { bad } };
+    };
+    const tourDb = (over) => Object.assign(createBackend(), { posts: ['a', 'b', 'c'].map((id, i) => makePost(id, 10 * (i + 1))), scheduled_weeks: [scheduledWeek()], stories_feed: STORY }, over, { profile: { ...over.profile, tour_completed_at: null } });
+    for (const [kind, over, locked] of [['online', ONLINE, false], ['in-person', { profile: {} }, false], ['locked', LOCKED, true]]) {
+      check(`tour-${kind}-${size}`, 'five stops walk the rooms in order, each on its own tab with its rings on the right things, and it ends on Community', async (open) =>
+        walkTour(await open(tourDb(over), MEMBER, viewport, startClock(TEST_MONDAY)), `tour-${kind}`, locked)
+      );
     }
+
+    check(`tour-skips-${size}`, 'a stop whose place is missing is left out of the dots and the count, and SKIP partway ends on Community', async (open) => {
+      const page = await open(tourDb(ONLINE), MEMBER, viewport, async (page) => {
+        await startClock(TEST_MONDAY)(page);
+        await page.addInitScript(() => { window.__tourTestForceMissing = ['cows-tab']; });
+      });
+      const card = page.getByTestId('tour-card');
+      const titles = [];
+      for (let i = 0; i < 4; i++) {
+        await card.waitFor();
+        await page.waitForTimeout(700);
+        const text = (await card.innerText()).split('\n').map((l) => l.trim());
+        titles.push(text[0], TOUR.find((t) => text.includes(t[0]))[0]);
+        if (i < 3) await page.getByTestId('tour-next').click();
+      }
+      const dots = await page.getByTestId('tour-dots').locator('> *').count();
+      await page.getByTestId('tour-skip').click();
+      await page.waitForTimeout(600);
+      return { dots: dots === 4, order: titles.join() === '1 OF 4,THE FOUR ROOMS,2 OF 4,COMMUNITY,3 OF 4,YOUR WORKOUTS,4 OF 4,THE DECK', ended: (await card.count()) === 0 && (await page.getByRole('tab').first().getAttribute('aria-selected')) === 'true', _: { titles } };
+    });
 
     // A real sign up in a Safari tab, on a phone where an earlier account had
     // tapped REMIND ME LATER.
@@ -2935,66 +2967,25 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.waitForTimeout(700);
       return page;
     };
-    const holds = (ring, box) => box.x >= ring.x && box.y >= ring.y && box.x + box.width <= ring.x + ring.width && box.y + box.height <= ring.y + ring.height;
     const NO_PLAN = { subscription: { plan: null, status: null } };
     const PACK = { ...NO_PLAN, class_packs: [{ credits_remaining: 10, expires_at: '2027-12-01T00:00:00Z' }] };
-    const BOOKING_TOUR = ['YOUR CLASSES', 'BOOK ANY DAY', 'WANT MORE THAN CLASSES?', 'THE FOUR ROOMS'];
-    const RINGS = ['todays-classes-card', 'see-full-schedule', 'status-banner-join-crew'];
-    for (const [kind, over, titles] of [
-      ['pack', PACK, BOOKING_TOUR],
-      ['guest', NO_PLAN, BOOKING_TOUR],
-      ['full', {}, ["DOC'S DAILY STORY", 'YOUR WEEK LIVES HERE', 'LOG IT. POST IT.', 'YOUR FOUR TABS', 'THE FOUR ROOMS']],
-    ]) {
-      check(`visit-${kind}-${size}`, 'a new account gets the home screen guide and then its own tour, and Community has one schedule button', async (open) => {
+    for (const [kind, over, locked] of [['pack', PACK, true], ['guest', NO_PLAN, true], ['full', {}, false]]) {
+      check(`visit-${kind}-${size}`, 'a new account gets the home screen guide and then the tour, and Community has one schedule button', async (open) => {
         const page = await signUp(open, over);
-        const booking = kind !== 'full';
-        const card = page.getByTestId('tour-card');
-        const waits = (await card.count()) === 0;
+        const waits = (await page.getByTestId('tour-card').count()) === 0;
         await shot(page, `visit-${kind}-guide-${size}`);
         await page.getByTestId('add-to-home-screen-remind-later').click();
-        const seen = [];
-        let clear = true;
-        for (let i = 0; i < titles.length; i++) {
-          await card.waitFor();
-          await page.waitForTimeout(900);
-          const [c, ring, text] = [await card.boundingBox(), await page.getByTestId('tour-spotlight').boundingBox(), await card.innerText()];
-          seen.push(text.includes(titles[i]) && (!booking || i > 0 || text.includes('Tap SIGN UP to grab a spot in class.')) && text.includes(`${i + 1} OF ${titles.length}`));
-          clear = clear && c.y >= 0 && c.y + c.height <= viewport.height && (c.y >= ring.y + ring.height || c.y + c.height <= ring.y);
-          if (booking && RINGS[i]) seen.push(holds(ring, await page.getByTestId(RINGS[i]).boundingBox()));
-          await shot(page, `visit-${kind}-tour-${i + 1}-${size}`);
-          if (i < titles.length - 1) await page.getByTestId('tour-next').click();
-        }
-        await page.getByTestId('tour-next').click();
-        await page.waitForTimeout(600);
-        const ended = (await card.count()) === 0;
+        const tour = await walkTour(page, `visit-${kind}-tour`, locked);
         await shot(page, `visit-${kind}-community-${size}`);
         const oneButton = (await page.getByText(/SEE (FULL WEEKLY )?SCHEDULE/).count()) === 1;
         let joins = true;
-        if (booking) {
+        if (locked) {
           await page.getByTestId('status-banner-join-crew').click();
           joins = await page.getByText('UNLOCK EVERYTHING').first().waitFor().then(() => true);
         }
-        return { waits, order: seen.every(Boolean), clear, ended, oneButton, joins, _: { seen } };
+        return { waits, ...tour, oneButton, joins };
       });
     }
-
-    check(`visit-join-during-tour-${size}`, 'the ringed JOIN THE CREW button works during the tour, and a day with three classes still leaves room for the card', async (open) => {
-      const wednesday = '2026-12-30';
-      const page = await signUp(open, PACK, `${wednesday}T09:00:00`, [{ id: 'pil', class_key: 'pilates-wed-830a', session_date: wednesday, start_at: `${wednesday}T13:30:00Z`, class_name: 'Downbeach Pilates with Marina', class_type: 'Group Mat Pilates', location_name: 'Boathouse', capacity: null, is_guest_class: true, price_cents: 2000, stripe_price_id: null, booked_count: 3 }]);
-      await page.getByTestId('add-to-home-screen-remind-later').click();
-      const card = page.getByTestId('tour-card');
-      await card.waitFor();
-      await page.waitForTimeout(900);
-      const [c, ring, first] = [await card.boundingBox(), await page.getByTestId('tour-spotlight').boundingBox(), await page.getByTestId('sign-up-mwf-530a').boundingBox()];
-      await shot(page, `visit-three-classes-${size}`);
-      await page.getByTestId('tour-next').click();
-      await page.getByTestId('tour-next').click();
-      await page.getByTestId('tour-join-crew').click();
-      await page.getByText('UNLOCK EVERYTHING').first().waitFor();
-      await page.waitForTimeout(500);
-      await shot(page, `visit-join-${size}`);
-      return { clear: c.y >= ring.y + ring.height && c.y + c.height <= viewport.height, signUpInRing: holds(ring, first), tourGone: (await card.count()) === 0, _: { c, ring } };
-    });
 
     // One phone and browser each: only its own steps, never a second way.
     const IOS = (os, rest) => `Mozilla/5.0 (iPhone; CPU iPhone OS ${os} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ${rest}`;
