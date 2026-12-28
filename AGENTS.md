@@ -4794,3 +4794,13 @@ No migration.
 **Share images.** `drawAppFooter` in `shareCardRender.ts` is the one footer, and **every image the app makes to share must end with it.** White and gold need a dark ground, so on the yellow and playing card images it sits on deep green below the card. `cardCollectedImage.ts` draws the story image; its card is a canvas copy of `DeckCardFace`, and both take their sizes from `faceSizes`.
 
 **Checks.** `deck-shuffle-`, `deck-collected-`, `deck-browse-`, `share-post-`, `badge-celebrates-` and `again-deck-` in `verify-composer-and-menus.js`, at both sizes in WebKit. The full older suite was not run, and its `share-card/` checks that complete a Deck card will need updating.
+
+## Round 161: CHECKPOINT 8 UX ROUND 26, EXPAND on vertical videos
+
+No migration.
+
+**Expand.** Every vertical video has an expand button in its top left corner, on the cover and while playing. It opens `VerticalVideoViewer`, a 9:16 frame as tall as the window, over everything including the menu and tabs. It is drawn on `document.body` through `ViewportFixedOverlay`; its safe edges are the `#video-viewer` rules in `index.html`. The inline video's size is unchanged.
+
+**One player at a time.** While the viewer is open the inline player is taken away, or both would be heard. So a video expanded halfway starts from the beginning, there and again after closing.
+
+**Checks.** `expand-video-` and `vertical-short-` in `verify-composer-and-menus.js`, in WebKit; `expand-video-` also at 1440x900. The full older suite was not run.

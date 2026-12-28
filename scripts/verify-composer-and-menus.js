@@ -616,7 +616,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -3960,6 +3960,102 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         };
       });
     }
+    check(`expand-video-${size}`, 'a Shorts video opens full height from its cover and while playing, on a workout, a COW and a Deck card, and X or a tap outside closes it back to the same place', async (open) => {
+      const link = 'https://youtube.com/shorts/Cn5hq_s52QM';
+      const week = scheduledWeek(0);
+      week.scheduled_wods[1].video_url = link;
+      week.scheduled_cows.video_url = link;
+      const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [week] }, ONLINE);
+      const page = await open(db, MEMBER, viewport, async (p) => {
+        await startClock('2026-12-29T09:00:00')(p);
+        await stubYoutube(p);
+        await p.route('**/*.js', async (route) => {
+          const response = await route.fetch();
+          await route.fulfill({ response, body: (await response.text()).replace(/https:[^'"]*328xQCWQJlo/, link) });
+        });
+      });
+      const seen = (testID) => page.getByTestId(testID).filter({ visible: true }).last();
+      const rect = (locator) => locator.evaluate((n) => { const r = n.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); });
+      // Hidden tabs stay drawn off to the side, with an expand button of their own.
+      const onScreen = async (testID) => {
+        const all = await page.getByTestId(testID).all();
+        for (const one of all.reverse()) {
+          if (await one.evaluate((n) => { const r = n.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= window.innerWidth; })) return one;
+        }
+        throw new Error(`${testID} is not on screen, of ${all.length}`);
+      };
+      const expand = async () => { await (await onScreen('vertical-video-expand')).click({ timeout: 5000 }); await page.getByTestId('video-viewer-frame').waitFor(); await page.waitForTimeout(500); };
+      const closed = async () => (await page.getByTestId('video-viewer').count()) === 0;
+      const topmost = (testID) => page.getByTestId(testID).evaluate((n) => { const r = n.getBoundingClientRect(); return n.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
+      const safe = (top, bottom) => page.evaluate(([t, b]) => { document.documentElement.style.setProperty('--real-safe-top', t); document.documentElement.style.setProperty('--real-safe-bottom', b); }, [top, bottom]);
+      const fits = ([x, y, w, h], top = 0, bottom = 0) => {
+        const tall = viewport.height - top - bottom;
+        const wide = Math.min(viewport.width, (tall * 9) / 16);
+        return Math.abs(w - wide) < 2 && Math.abs(h - (wide * 16) / 9) < 3 && Math.abs(x + w / 2 - viewport.width / 2) < 2 && y >= top - 1 && y + h <= viewport.height - bottom + 1;
+      };
+
+      await page.getByRole('tab', { name: /YOUR WORKOUTS/ }).click();
+      await seen('this-week-row-tue').click();
+      await seen('watch-video-breakdown').waitFor();
+      await page.waitForTimeout(900);
+      // The other tabs are built quietly in the background. Let them finish, so
+      // the text before and after can be compared.
+      await page.getByTestId('challenge-video-cover').first().waitFor({ state: 'attached' });
+      await page.getByText('BROWSE DECK', { exact: true }).waitFor({ state: 'attached' });
+      await page.waitForTimeout(800);
+      const cover = await rect(seen('watch-video-breakdown'));
+      const text = await bodyText(page);
+      await shot(page, `expand-inline-${size}`);
+      await expand();
+      const frame = await rect(page.getByTestId('video-viewer-frame'));
+      const iframes = await page.locator('iframe').filter({ visible: true }).evaluateAll((all) => all.map((n) => ({ src: n.src, allow: n.allow })));
+      const xOnTop = await topmost('video-viewer-close');
+      const reloadFree = await page.getByTestId('video-viewer').getByTestId('movement-video-reload').evaluate((n) => { const r = n.getBoundingClientRect(); return n.contains(document.elementFromPoint(r.left + 14, r.top + 14)); });
+      await shot(page, `expand-open-${size}`);
+      await safe('47px', '34px');
+      await page.waitForTimeout(300);
+      const safeFrame = await rect(page.getByTestId('video-viewer-frame'));
+      const safeX = await rect(page.getByTestId('video-viewer-close'));
+      await safe('0px', '0px');
+      await page.getByTestId('video-viewer-close').click();
+      const xCloses = await closed();
+      const after = await bodyText(page);
+      const back = JSON.stringify(await rect(seen('watch-video-breakdown'))) === JSON.stringify(cover) && after === text;
+
+      await seen('watch-video-breakdown').click();
+      await seen('movement-video-player').waitFor();
+      const inline = await rect(seen('movement-video-player'));
+      await shot(page, `expand-playing-${size}`);
+      await expand();
+      const onePlayer = (await page.locator('iframe').filter({ visible: true }).count()) === 1;
+      // The strip beside a tall frame, or above one as wide as the phone.
+      const beside = viewport.width - frame[2] > 40 ? [10, viewport.height / 2] : frame[1] > 20 ? [viewport.width / 2, frame[1] / 2] : null;
+      if (beside) await page.mouse.click(...beside);
+      else await page.getByTestId('video-viewer-close').click();
+      const outsideCloses = await closed();
+      const playingBack = JSON.stringify(await rect(seen('movement-video-player'))) === JSON.stringify(inline);
+
+      await page.getByRole('tab', { name: /DOC'?S COWS/ }).click();
+      await seen('challenge-video-cover').waitFor();
+      await expand();
+      await page.getByTestId('video-viewer-close').click();
+      const cow = (await closed()) && (await seen('challenge-video-cover').isVisible());
+
+      await page.getByRole('tab', { name: /THE DECK/ }).click();
+      await page.getByText('BROWSE DECK', { exact: true }).click();
+      await page.getByTestId('browse-card-A-spade').click();
+      await seen('deck-watch-video-breakdown').waitFor();
+      await expand();
+      await page.getByTestId('video-viewer-close').click();
+      const deck = (await closed()) && (await seen('deck-watch-video-breakdown').isVisible());
+      return {
+        fits: fits(frame),
+        fitsSafe: fits(safeFrame, 47, 34) && safeX[1] === 57,
+        player: iframes.length === 1 && iframes[0].src.includes('/embed/Cn5hq_s52QM?autoplay=1') && iframes[0].allow.includes('fullscreen'),
+        xOnTop, reloadFree, xCloses, back, onePlayer, outsideCloses, playingBack, cow, deck,
+        _: { cover, frame, safeFrame, safeX, inline, iframes },
+      };
+    });
     check(`admin-locks-${size}`, 'Doc sees no tab locks, unless a plan preview is on, and locks match what opens', async (open) => {
       const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek()] });
       // A tier left behind by signing up a test account in this browser.
