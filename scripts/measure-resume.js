@@ -60,15 +60,17 @@ const inPage = () => {
   beat();
   // Resolves with the real times `sel` was there, on top, and then painted.
   window.__shows = (sel) => new Promise((resolve) => {
-    const end = now() + 6000;
     const there = () => {
       const el = document.querySelector(sel);
       const r = el && el.getBoundingClientRect();
       const hit = r && r.width && document.elementFromPoint(Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 2), Math.min(Math.max(r.top + Math.min(r.height / 2, 60), 1), innerHeight - 2));
       return hit && (el.contains(hit) || hit.contains(el));
     };
+    // The moment the page changes, not a timer: a timer can come after painting.
     const look = () => {
-      if (!there()) return now() > end ? resolve(null) : setTimeout(look, 0);
+      if (!there()) return;
+      watch.disconnect();
+      clearTimeout(giveUp);
       const ready = now();
       requestAnimationFrame(() => {
         const { port1, port2 } = new MessageChannel();
@@ -76,7 +78,12 @@ const inPage = () => {
         port2.postMessage(0);
       });
     };
-    addEventListener('touchend', look, { capture: true, once: true });
+    const watch = new MutationObserver(look);
+    let giveUp;
+    addEventListener('touchend', () => {
+      giveUp = setTimeout(() => { watch.disconnect(); resolve(null); }, 6000);
+      watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+    }, { capture: true, once: true });
   });
 };
 
