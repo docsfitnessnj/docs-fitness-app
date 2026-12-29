@@ -498,7 +498,7 @@ async function pickMidText(page, inputId) {
 async function pickFile(page, file) {
   await page.getByTestId('media-add').click();
   const chooser = page.waitForEvent('filechooser', { timeout: 5000 });
-  await page.getByText('Photo Library', { exact: true }).click();
+  await page.getByLabel('Photo Library', { exact: true }).click();
   await (await chooser).setFiles(file);
   await page.getByTestId('media-preview').waitFor();
 }
@@ -1606,6 +1606,55 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       }
       return result;
     });
+
+    // One tap on the button itself, ten times running, each with the message
+    // box focused first so its keyboard is open when the popup comes up.
+    for (const [screen, box, add] of [
+      ['message-doc', 'message-draft-input', 'attach-media-button'],
+      ['chat', 'group-chat-input-field', 'group-chat-attach-photo'],
+      ['composer', 'compose-post-body-input', 'media-add'],
+      ['log', 'log-results-notes-input', 'media-add'],
+    ]) {
+      check(`picker-${screen}-${size}`, 'Photo Library and Take Photo open the picker on the first tap, ten times in a row', async (open) => {
+        const page = await open(Object.assign(createBackend(), { scheduled_weeks: [scheduledWeek()] }), MEMBER, viewport, startClock(TEST_MONDAY));
+        if (screen === 'log') await openWorkoutLog(page);
+        else if (screen === 'composer') await page.getByTestId('composer-bar').click();
+        else await openScreen(page, screen);
+        const popup = page.getByTestId('alert-backdrop');
+        const opened = {};
+        const same = [];
+        for (const [label, capture] of [['Photo Library', null], ['Take Photo', 'environment']]) {
+          opened[label] = 0;
+          for (let i = 0; i < 10; i++) {
+            await page.locator(`#${box}`).tap();
+            await page.getByTestId(add).tap();
+            await popup.waitFor();
+            if (i === 0) await shot(page, `picker-${screen}-${size}`);
+            const button = page.getByLabel(label, { exact: true });
+            const chooser = page.waitForEvent('filechooser', { timeout: 1500 }).then(() => 1, () => 0);
+            await button.tap();
+            opened[label] += await chooser;
+            same.push(await button.evaluate((el, c) => el.accept === 'image/*,video/mp4' && el.getAttribute('capture') === c && !el.multiple && document.activeElement?.tagName !== 'TEXTAREA', capture));
+            // Backing out of the picker closes the popup too.
+            await button.evaluate((el) => el.dispatchEvent(new Event('cancel')));
+            await popup.waitFor({ state: 'hidden' });
+          }
+        }
+        await page.getByTestId(add).tap();
+        await popup.getByText('Cancel', { exact: true }).tap();
+        await popup.waitFor({ state: 'hidden' });
+        await page.getByTestId(add).tap();
+        await page.getByTestId('alert-close').tap();
+        await popup.waitFor({ state: 'hidden' });
+        await page.getByTestId(add).tap();
+        const chooser = page.waitForEvent('filechooser', { timeout: 3000 });
+        await page.getByLabel('Photo Library', { exact: true }).tap();
+        await (await chooser).setFiles(PHOTO);
+        await popup.waitFor({ state: 'hidden' });
+        await page.locator('img[src^="blob:"]').first().waitFor({ state: 'attached' });
+        return { library: opened['Photo Library'] === 10, camera: opened['Take Photo'] === 10, same: same.every(Boolean), attached: true, _: opened };
+      });
+    }
 
     check(`story-doc-${size}`, 'Doc taps the ring to add a story when there is none and to watch and delete it when there is, and the plus always adds', async (open) => {
       const picker = async (page, id) => {

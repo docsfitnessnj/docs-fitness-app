@@ -1,8 +1,8 @@
-import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppModal } from './AppModal';
-import { useAlertState } from '../lib/alert';
+import { AlertButton, useAlertState } from '../lib/alert';
 import { colors, fonts } from '../theme';
 import { noTextSelect } from '../lib/noTextSelect';
 
@@ -38,7 +38,12 @@ export function AlertHost() {
           <Text style={[styles.title, noTextSelect]}>{state.title}</Text>
           {state.message ? <Text style={[styles.message, noTextSelect]}>{state.message}</Text> : null}
           <View style={styles.buttonRow}>
-            {state.buttons.map((button, index) => (
+            {state.buttons.map((button, index) => Platform.OS === 'web' && button.fileInput ? (
+              <View key={index} style={styles.button}>
+                <Text style={[styles.buttonText, noTextSelect]}>{button.text}</Text>
+                <FileInput label={button.text} {...button.fileInput} onDone={close} />
+              </View>
+            ) : (
               <Pressable
                 key={index}
                 style={[styles.button, button.style === 'cancel' && styles.buttonCancel]}
@@ -59,6 +64,37 @@ export function AlertHost() {
       </Pressable>
     </AppModal>
   );
+}
+
+// An invisible file input over the whole button. It stays on the page, and
+// the popup with it, until the picker is done: taking it away while the
+// picker is open can lose the chosen file.
+function FileInput({ label, accept, capture, onFile, onDone }: NonNullable<AlertButton['fileInput']> & { label: string; onDone: () => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    // React has no prop for a file input's cancel event.
+    const input = ref.current;
+    const cancel = () => done.current();
+    input?.addEventListener('cancel', cancel);
+    return () => input?.removeEventListener('cancel', cancel);
+  }, []);
+  return React.createElement('input', {
+    ref,
+    type: 'file',
+    accept,
+    capture,
+    'aria-label': label,
+    'data-testid': 'file-input',
+    style: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', margin: 0, opacity: 0, cursor: 'pointer' },
+    onClick: (e: React.MouseEvent) => e.stopPropagation(),
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      onDone();
+      if (file) onFile(file);
+    },
+  });
 }
 
 const styles = StyleSheet.create({

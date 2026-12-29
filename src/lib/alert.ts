@@ -7,6 +7,8 @@ export type AlertButton = {
   text: string;
   style?: 'default' | 'cancel' | 'destructive';
   onPress?: () => void;
+  // Web only: the button is a real file input, used instead of onPress.
+  fileInput?: { accept: string; capture?: 'user' | 'environment'; onFile: (file: File) => void };
 };
 
 type AlertState = { title: string; message?: string; buttons: AlertButton[] } | null;

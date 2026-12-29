@@ -159,7 +159,7 @@ export function MediaAttachmentPicker({ media, onChange, compact, uploading, onA
         )}
         <View style={styles.previewActions}>
           {media.type !== 'gif' && (
-            <Pressable style={styles.previewActionBtn} onPress={pick} testID="media-replace">
+            <Pressable {...preventBlurOnPress} style={styles.previewActionBtn} onPress={pick} testID="media-replace">
               <Text style={styles.previewActionText}>REPLACE</Text>
             </Pressable>
           )}
@@ -185,7 +185,7 @@ export function MediaAttachmentPicker({ media, onChange, compact, uploading, onA
   if (choiceButtons) return choiceButtons;
 
   return (
-    <Pressable style={compact ? styles.addButtonCompact : styles.addButton} onPress={pick} testID="media-add">
+    <Pressable {...preventBlurOnPress} style={compact ? styles.addButtonCompact : styles.addButton} onPress={pick} testID="media-add">
       <Ionicons name="camera-outline" size={compact ? 20 : 18} color={colors.green} />
       <Text style={compact ? styles.addButtonTextCompact : styles.addButtonText}>ADD PHOTO / VIDEO</Text>
     </Pressable>
