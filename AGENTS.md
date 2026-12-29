@@ -4919,3 +4919,11 @@ No migration.
 **Seen, left alone:** the Movement Vault's APPEARS IN still lists the built in `WEEKDAY_WODS`, and there, in My Completed Workouts and on an opened Deck card, suits are still typed (`deckCardLabel`).
 
 **Checks.** `search-` and `home-locked-` in `verify-composer-and-menus.js`, with `home-past-` and `library-search-`, pass at both sizes in WebKit. The full older suite was not run.
+
+## Round 173: CHECKPOINT 8 UX ROUND 38, REAL RESULTS on the About page
+
+No migration.
+
+**REAL RESULTS** sits between the testimonials and the FAQ in `AboutScreen.tsx`: two before and after pictures, stacked on a phone, side by side on desktop, not tappable. They were cut from one piece of artwork at each card's gold edge, and saved as JPG to keep the page light. The files have square corners; the rounding in the app hides them, so keep `RESULTS_CORNER` matched to the picture. Their width comes from `contentWidth`, the padded width, never the page width.
+
+**Checks.** `results-` in `verify-composer-and-menus.js` passes at 375x667, 430x932 and 1440x900 in WebKit. The full older suite was not run.
