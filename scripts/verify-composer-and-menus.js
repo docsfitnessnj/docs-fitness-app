@@ -622,7 +622,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -3116,7 +3116,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
     });
 
-    check(`home-locked-${size}`, 'without full access there is this week only, the strip marks a locked day and its row gives the join card, and a past week address lands on the list', async (open) => {
+    check(`home-locked-${size}`, 'without full access there is this week only, the strip marks a locked day and its row gives the join card, and a past week address gives the join card too', async (open) => {
       const { page, cell, wod } = await openHome(open, LOCKED);
       const noPast = (await page.getByTestId('past-weeks').count()) === 0;
       await cell(1).click();
@@ -3127,10 +3127,9 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await shot(page, `home-locked-${size}`);
       const joinCard = (await page.locator('body').innerText()).includes('TUESDAY · Swing Ladder') && (await wod.count()) === 0;
       await page.goto(`${base}/?/your-workouts/2026-12-21-tue`, { waitUntil: 'networkidle' });
-      await page.getByTestId('this-week-card').waitFor();
-      await page.waitForTimeout(400);
-      const list = (await wod.count()) === 0 && (await page.getByTestId('docs-cows-back').count()) === 0;
-      return { noPast, marksOnly, joinCard, list };
+      await page.getByTestId('week-day-detail-locked-card').waitFor();
+      const pastLocked = (await wod.count()) === 0 && (await page.getByTestId('docs-cows-back').count()) === 1;
+      return { noPast, marksOnly, joinCard, pastLocked };
     });
 
     check(`home-old-address-${size}`, 'an address saved when workouts were on Community opens the same workout here', async (open) => {
@@ -3638,7 +3637,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
     });
 
-    check(`search-starts-with-${size}`, 'titles, cards and posts match from their first letter only, names from the first or last name, each group in order', async (open) => {
+    check(`search-words-${size}`, 'everything matches from the start of any word, never the middle of one, each group in order', async (open) => {
       const db = createBackend();
       db.extraMembers = [['x1', 'AJ Holland'], ['x2', 'Charlie Dunn'], ['x3', 'Bo Oakley']];
       db.deck_completions = ['A-spade', '3-club', '4-spade', '5-spade', 'Q-heart', '2-club', 'J-heart', '6-diamond', '3-heart', '9-heart'].map((c, i) => deckRow(c, c, weekday(-1 - i)));
@@ -3654,10 +3653,10 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         await box.fill(q);
         await page.waitForTimeout(400);
         const text = await page.locator('[data-testid^="search-result-"]').allInnerTexts();
-        return text.map((t) => t.split('\n')[0].replace(/^\S+ · /, (m) => (/[♠♥♦♣]|JOKER/.test(m) ? '' : m)));
+        return text.map((t) => t.split('\n')[0].replace(/^([AJQK]|\d+|JOKER) · /, ''));
       };
       const found = {};
-      for (const q of ['o', 'c', 'h', 'a', 'man', 'holl', 'aj h']) {
+      for (const q of ['o', 'c', 'h', 'a', 'man', 'holl', 'aj h', 'olland']) {
         found[q] = await find(q);
         if (q.length === 1) await shot(page, `search-${q}-${size}`);
       }
@@ -3665,17 +3664,85 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await find('c');
       const [deck, posts, people] = [await ids('deck'), await ids('post'), await ids('member')];
       const inOrder = (list) => list.join() === [...list].sort((x, y) => x.localeCompare(y, 'en', { numeric: true })).join();
-      const starts = (list, q) => list.every((t) => t.replace(/^[^A-Za-z0-9]+/, '').toLowerCase().startsWith(q) || t.toLowerCase().split(' ').pop().startsWith(q));
+      const starts = (list, q) => list.length > 0 && list.every((t) => t.toLowerCase().split(/[^a-z0-9']+/).some((w) => w.startsWith(q)));
       return {
         oFindsOddManOut: found.o.includes('Odd Man Out') && found.o.includes('“One more round” she said') && found.o.includes('Bo Oakley'),
-        manDoesNot: !found.man.some((t) => /Odd Man Out/.test(t)),
-        noIronGrip: !found.c.includes('IRON GRIP') && !found.c.some((t) => /chimney/.test(t)),
+        laterWord: found.man.includes('Odd Man Out') && found.c.includes('Big chimney climb'), notInside: found.olland.length === 0,
+        noPlaceholder: !found.c.includes('IRON GRIP'),
         holland: ['a', 'h', 'holl', 'aj h'].every((q) => found[q].includes('AJ Holland')),
-        postFirstWords: found.h.includes('Held on for ten rounds') && found.c.includes('Check this out') && !found.c.includes('Morning crew'),
+        postFirstWords: found.h.includes('Held on for ten rounds') && found.o.includes('Check this out') && found.c.includes('Morning crew'),
         onlyBeginnings: starts(found.c, 'c') && starts(found.h, 'h'),
-        order: inOrder(deck.map((t) => t.split('\n')[0].split(' · ')[1])) && inOrder(posts) && inOrder(people) && deck.length >= 4,
+        order: inOrder(deck.map((t) => t.split('\n')[0].split(' · ').pop())) && inOrder(posts) && inOrder(people) && deck.length >= 4,
         _: found,
       };
+    });
+
+    // This week, one before it, and one that is not out yet.
+    const searchBackend = () => {
+      const named = (n, wods, over) => {
+        const w = scheduledWeek(n);
+        w.scheduled_wods.forEach((row) => { row.name = wods[row.day_of_week] ?? row.name; });
+        return Object.assign(w, over);
+      };
+      return Object.assign(createBackend(), {
+        extraMembers: [['x1', 'AJ Holland']],
+        deck_completions: ['A-spade', '3-club', '3-heart', '6-diamond', '5-heart'].map((c, i) => deckRow(c, c, weekday(-1 - i))),
+        scheduled_weeks: [
+          named(0, { mon: 'The Long Way Home', fri: 'BOATHOUSE 100' }),
+          named(-1, { tue: 'THE GRINDER', thu: 'THE REAL GAUNTLET' }),
+          named(1, { mon: 'THE GRINDER RETURNS', tue: 'BOATHOUSE 200' }, { release_at: weekday(1, -1).toISOString(), released_at: null }),
+        ],
+      });
+    };
+    for (const access of ['crew', 'locked']) check(`search-schedule-${access}-${size}`, 'workouts and COWs in search are the released ones with their dates, and each opens its own day, or its join card without access', async (open) => {
+      const page = await open(Object.assign(searchBackend(), access === 'locked' ? LOCKED : ONLINE), MEMBER, viewport, startClock(TEST_MONDAY));
+      const box = page.locator('#app-search-input');
+      const find = async (q) => {
+        if (!(await box.count())) await page.getByTestId('open-search').click();
+        await box.fill(q);
+        await page.waitForTimeout(400);
+        await shot(page, `search-${access}-${q.replace(/ /g, '-')}-${size}`);
+        return (await page.locator('[data-testid^="search-result-"]').allInnerTexts()).map((t) => t.split('\n')[0]);
+      };
+      const the = await find('the');
+      const all = { the, grinder: await find('grinder'), aunt: await find('aunt'), boathouse: await find('boathouse'), bell: await find('bell'), holland: await find('holland') };
+      const member = await page.locator('[data-testid^="search-result-member-"]').count();
+      const goes = {};
+      const tap = async (q, id, look) => {
+        await find(q);
+        await page.getByTestId(`search-result-${id}`).tap();
+        await page.waitForTimeout(700);
+        await shot(page, `search-${access}-open-${id}-${size}`);
+        goes[id] = look ? await look() : (await page.locator('body').innerText());
+      };
+      await tap('grinder', 'wod-tue-1');
+      await tap('boathouse', 'wod-fri0');
+      await tap('closing', 'cow-c-1');
+      const cowTab = async () => `${await page.getByRole('tab', { name: /DOC'S COWS/ }).getAttribute('aria-selected')} ${await page.locator('body').innerText()}`;
+      await tap('opening', 'cow-c0', cowTab);
+      const crew = access === 'crew';
+      const shows = (id, open, locked) => { const t = goes[id].toUpperCase(); return crew ? t.includes(open) : t.includes('JOIN THE CREW') && t.includes(locked) && !t.includes('GOBLET SQUATS') && !t.includes('COUNT EVERY ROUND'); };
+      return {
+        the: the.filter((t) => / · (MON|TUE|WED|THU|FRI) /.test(t)).join() === 'The Long Way Home · MON DEC 28,THE GRINDER · TUE DEC 22,THE REAL GAUNTLET · THU DEC 24'.split(',').sort((a, b) => a.localeCompare(b, 'en')).join(),
+        grinder: all.grinder.join() === 'THE GRINDER · TUE DEC 22', aunt: all.aunt.length === 0, boathouse: all.boathouse.join() === 'BOATHOUSE 100 · FRI JAN 1',
+        cows: all.bell.filter((t) => / · WED /.test(t)).join() === 'Closing Bell 1 · WED DEC 23,Opening Bell · WED DEC 30', member: member === 1 && all.holland.includes('AJ Holland'),
+        past: shows('wod-tue-1', 'TUESDAY, DECEMBER 22', 'TUESDAY · THE GRINDER'), now: shows('wod-fri0', 'FRIDAY, JANUARY 1', 'FRIDAY · BOATHOUSE 100'),
+        pastCow: shows('cow-c-1', 'CLOSING BELL 1', "WEDNESDAY · DOC'S COW"), cow: goes['cow-c0'].startsWith('true') && shows('cow-c0', 'OPENING BELL', "WEDNESDAY · DOC'S COW"),
+        _: all,
+      };
+    });
+
+    check(`search-suits-${size}`, 'Deck cards in search draw their suit, with no typed suit or emoji', async (open) => {
+      const page = await open(searchBackend(), MEMBER, viewport, startClock(TEST_MONDAY));
+      await page.getByTestId('open-search').click();
+      const rows = [];
+      for (const q of ['jen', 'the', 'odd', 'one', 'green']) {
+        await page.locator('#app-search-input').fill(q);
+        await page.waitForTimeout(400);
+        rows.push(...(await page.locator('[data-testid^="search-result-deck-"]').evaluateAll((n) => n.map((x) => ({ text: x.innerText, drawn: [...x.querySelectorAll('div,span')].filter((d) => (d.style.backgroundImage || getComputedStyle(d).backgroundImage).includes('svg')).map((d) => Math.round(d.getBoundingClientRect().width)).join() })))));
+        await shot(page, `search-suits-${q}-${size}`);
+      }
+      return { found: rows.length >= 5, drawn: rows.every((x) => x.drawn === '14'), noEmoji: rows.every((x) => !/[♠♥♦♣]|\p{Extended_Pictographic}/u.test(x.text)), _: rows };
     });
 
     check(`attempts-old-local-import-${size}`, 'logs still on the phone from before accounts are added as rows, never over one already saved, and never twice', async (open) => {

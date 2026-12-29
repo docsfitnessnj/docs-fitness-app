@@ -48,15 +48,14 @@ export default function DocsWodsScreen() {
   const mondayTime = monday.getTime();
   const week = useMemo(() => getWeekFromMonday(monday), [mondayTime]);
   // Every released week before the one on screen, newest first. Only a member
-  // with full access has them; for anyone else there is nothing to show.
+  // with full access has them listed. Anyone else can still land on one of
+  // their days, from search or a link, and gets its join card.
   const pastWeeks = useMemo(
     () =>
-      fullContentAccess
-        ? scheduledWeeks
-            .filter((w) => w.weekStartDate < mondayTime && w.releaseAt <= Date.now())
-            .sort((a, b) => b.weekStartDate - a.weekStartDate)
-        : [],
-    [fullContentAccess, scheduledWeeks, mondayTime]
+      scheduledWeeks
+        .filter((w) => w.weekStartDate < mondayTime && w.releaseAt <= Date.now())
+        .sort((a, b) => b.weekStartDate - a.weekStartDate),
+    [scheduledWeeks, mondayTime]
   );
   const [openedWeeks, setOpenedWeeks] = useState<number[]>([]);
   const todayIndex = week.findIndex((d) => d.isToday);
@@ -126,8 +125,7 @@ export default function DocsWodsScreen() {
   const open = openDayKey ? parseWorkoutDay(openDayKey) : null;
   const openPast = open?.week ? pastWeeks.find((w) => w.weekStartDate === open.week) ?? null : null;
   const openIndex = open && !open.week ? WEEKDAY_KEYS.indexOf(open.key) : -1;
-  // An address for a past week this member cannot see, or one that does not
-  // exist, is the list.
+  // An address for a past week that does not exist is the list.
   const nowhere = !!open?.week && !openPast && !scheduledLoading;
   useEffect(() => {
     if (nowhere) closeDocsWodsDay();
@@ -194,7 +192,7 @@ export default function DocsWodsScreen() {
         <WeekDayDetail
           key={openDayKey}
           day={getWeekFromMonday(new Date(openPast.weekStartDate))[WEEKDAY_KEYS.indexOf(open.key)]}
-          wodUnlocked
+          wodUnlocked={fullContentAccess}
           pastWeek={openPast}
         />
       ) : openIndex >= 0 ? (
@@ -203,7 +201,7 @@ export default function DocsWodsScreen() {
         <>
           <ThisWeekCard highlightedKey={highlightedKey} onOpenDay={handleOpenDay} />
           <PastWeeks
-            weeks={pastWeeks}
+            weeks={fullContentAccess ? pastWeeks : []}
             opened={openedWeeks}
             onToggle={(w) => setOpenedWeeks((now) => (now.includes(w) ? now.filter((x) => x !== w) : [...now, w]))}
             onOpenDay={openWorkout}

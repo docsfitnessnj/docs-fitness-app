@@ -1047,7 +1047,17 @@ export function PastCowContent({ week }: { week: ScheduledWeek }) {
   const { entries, updateEntry, deleteEntry, error } = useChallenge();
   const { user } = useAuth();
   const isAdmin = useCanModerate();
+  const { cowsAccess } = useMembership();
   if (!week.cow) return null;
+  if (!cowsAccess) {
+    return (
+      <LockedDayCard
+        line="WEDNESDAY · DOC'S COW"
+        body="One challenge. One leaderboard. Every week."
+        testIDPrefix="past-cow-locked"
+      />
+    );
+  }
   return (
     <View testID="past-cow">
       <ChallengeHero past current={{ ...scheduledCowBody(week.cow), sourceId: week.cow.id, closeAt: 0, nextRevealAt: 0, isClosed: true }} />

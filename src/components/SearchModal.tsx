@@ -6,9 +6,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useCommunity } from '../context/CommunityContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { useMembership } from '../context/MembershipContext';
-import { useScheduledContent } from '../context/ScheduledContentContext';
-import { WEEKDAY_WODS } from '../data/content';
-import { DECK_CARDS, deckCardLabel } from '../data/deckCards';
+import { useCurrentChallenge } from '../context/ChallengeContext';
+import { dateForScheduledDay, useScheduledContent } from '../context/ScheduledContentContext';
+import { DECK_CARDS, DeckCardData, deckCardWords } from '../data/deckCards';
 import { MOVEMENTS } from '../data/movements';
 import { openDeckCard } from '../lib/deckCardModal';
 import { openMemberProfile } from '../lib/memberProfileModal';
@@ -16,9 +16,10 @@ import { openMovementVault } from '../lib/movementVaultModal';
 import { navigateToTab } from '../lib/navigationRef';
 import { openPostDetail } from '../lib/postDetailModal';
 import { useFocusRing } from '../lib/useFocusRing';
-import { isCowDayFor, useReleasedWeek } from '../lib/weekendContent';
+import { dateFormatter } from '../lib/dateFormat';
+import { CornerSuit } from './DeckCardFace';
 import { loadMemberDirectory, useMemberDirectory } from '../lib/memberDirectory';
-import { alphabetically, nameStartsWithQuery, startsWithQuery } from '../lib/searchMatch';
+import { alphabetically, wordStartsWithQuery } from '../lib/searchMatch';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -35,62 +36,66 @@ type Props = {
 };
 
 type Result =
-  | { id: string; section: 'WORKOUTS'; title: string; subtitle?: string; wodKey: string }
-  | { id: string; section: 'DECK CARDS'; title: string; subtitle?: string; cardId: string }
+  | { id: string; section: 'WORKOUTS'; title: string; subtitle?: string; date: Date }
+  | { id: string; section: 'COWS'; title: string; date: Date; current: boolean }
+  | { id: string; section: 'DECK CARDS'; title: string; subtitle?: string; card: DeckCardData }
   | { id: string; section: 'COMMUNITY'; title: string; subtitle?: string; postId: string }
   | { id: string; section: 'MEMBERS'; title: string; memberId: string }
   | { id: string; section: 'MOVEMENTS'; title: string; movementId: string };
 
-const SECTION_ORDER: Result['section'][] = ['WORKOUTS', 'DECK CARDS', 'COMMUNITY', 'MEMBERS', 'MOVEMENTS'];
+const SECTION_ORDER: Result['section'][] = ['WORKOUTS', 'COWS', 'DECK CARDS', 'COMMUNITY', 'MEMBERS', 'MOVEMENTS'];
+
+// "FRI JAN 1"
+const shortDay = (d: Date) =>
+  dateFormatter({ weekday: 'short', month: 'short', day: 'numeric' }).format(d).replace(/,/g, '').toUpperCase();
 
 export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
   const focusRing = useFocusRing();
   const { posts } = useCommunity();
   const { isComplete } = useDeckProgress();
   const { fullContentAccess } = useMembership();
-  const { currentWeek: scheduledCurrentWeek } = useScheduledContent();
+  const { weeks } = useScheduledContent();
+  const { sourceId: currentCowId } = useCurrentChallenge();
   const members = useMemberDirectory();
   useEffect(loadMemberDirectory, []);
-
-  // Round 46: Wednesday no longer has a real WOD at all once a scheduled
-  // week covers the current calendar week -- it's COW day now (see
-  // DocsWodsScreen/DayPanel) -- so its old static WEEKDAY_WODS entry
-  // ("THE GRINDER") must not show up as a confusing WORKOUTS result during
-  // a covered week. An unreleased week's own real content was never wired
-  // into this search index at all (it's drawn purely from the fixed
-  // WEEKDAY_WODS constant and the current week's own day keys, never from
-  // scheduled_wods/scheduled_weeks), so there's nothing further to hide --
-  // the one new piece needed is just this exclusion.
-  //
-  // FIX ROUND: built from the released scheduled week's own Monday
-  // (useReleasedWeek), not the literal calendar week -- otherwise, right
-  // after a real Sunday 6pm ET release, a WORKOUTS result would still
-  // resolve its `wodKey` against the week that just ended (whose Mon/Tue/
-  // Thu/Fri dates are all in the past now), landing the deep link on a day
-  // before today instead of the real, newly-current week.
-  const coveredWeek = useReleasedWeek();
-  const wednesdayIsCowDay = isCowDayFor(coveredWeek[2], scheduledCurrentWeek);
 
   const results = useMemo<Result[]>(() => {
     const q = query.trim();
     if (!q) return [];
 
-    // Everything matches from its very beginning only (see searchMatch.ts),
-    // and every group is in alphabetical order.
-    // ACCESS ROUND: the workout NAME stays visible for a search result
-    // regardless of tier (per this round's own "workout names stay
-    // visible, content never shows" rule) -- but the subtitle is a real
-    // piece of the workout's own content (its first movement), so it's
-    // blanked for Dockside, same as every other surface this round locks.
-    const wodResults: Result[] = WEEKDAY_WODS.filter(
-      (w) => (w.key !== 'wed' || !wednesdayIsCowDay) && startsWithQuery(w.title, q)
-    ).sort((a, b) => alphabetically(a.title, b.title)).map((w) => ({
-      id: `wod-${w.key}`,
-      section: 'WORKOUTS',
-      title: w.title,
-      subtitle: fullContentAccess ? w.moves[0] : undefined,
-      wodKey: w.key,
-    }));
+    // Everything matches from the start of any word (see searchMatch.ts), and
+    // every group is in alphabetical order.
+    // Workouts and COWs are the release schedule itself, this week and every
+    // week before it. Doc's account can also read weeks that are not out yet,
+    // so those are left out here. The name shows for everyone; the format is
+    // the workout's own content, so only with access.
+    const released = weeks.filter((w) => w.releaseAt <= Date.now());
+    const byNameThenNewest = (a: { title: string; date: Date }, b: { title: string; date: Date }) =>
+      alphabetically(a.title, b.title) || b.date.getTime() - a.date.getTime();
+    const dated = <T extends { title: string; date: Date }>(r: T): T => ({ ...r, title: `${r.title} · ${shortDay(r.date)}` });
+    const wodResults: Result[] = released
+      .flatMap((week) =>
+        week.wods
+          .filter((w) => wordStartsWithQuery(w.name, q))
+          .map((w) => ({
+            id: `wod-${w.id}`,
+            section: 'WORKOUTS' as const,
+            title: w.name.trim(),
+            subtitle: fullContentAccess ? w.format : undefined,
+            date: dateForScheduledDay(week.weekStartDate, w.dayOfWeek),
+          }))
+      )
+      .sort(byNameThenNewest)
+      .map(dated);
+    const cowResults: Result[] = released
+      .flatMap(({ cow, weekStartDate }) => {
+        if (!cow || !wordStartsWithQuery(cow.name, q)) return [];
+        const date = new Date(weekStartDate);
+        date.setDate(date.getDate() + 2);
+        return [{ id: `cow-${cow.id}`, section: 'COWS' as const, title: cow.name.trim(), date, current: cow.id === currentCowId }];
+      })
+      .sort(byNameThenNewest)
+      .map(dated);
 
     // Round 31, owner decision: deck cards do not appear in search results
     // for a limited-access tier at all -- consistent with APPEARS IN being
@@ -108,16 +113,17 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
     // the app (the shuffle/mystery mechanic); a search result naming one
     // would leak its identity and spoil the shuffle.
     const deckResults: Result[] = fullContentAccess
-      ? DECK_CARDS.filter((c) => isComplete(c.id) && startsWithQuery(c.title, q))
+      ? DECK_CARDS.filter((c) => isComplete(c.id) && wordStartsWithQuery(c.title, q))
           .sort((a, b) => alphabetically(a.title, b.title))
-          .map((c) => ({ id: `deck-${c.id}`, section: 'DECK CARDS', title: `${deckCardLabel(c)} · ${c.title}`, subtitle: c.format, cardId: c.id }))
+          .map((c) => ({ id: `deck-${c.id}`, section: 'DECK CARDS', title: c.title, subtitle: c.format, card: c }))
       : [];
 
     // A post is known by its title, or its first words when it has none. That
     // is the line shown big, with whoever wrote it underneath.
     const communityResults: Result[] = posts
       .flatMap((p): Result[] => {
-        const match = [p.title, p.meta?.workoutTitle, p.text].find((t) => startsWithQuery(t, q));
+        const firstWords = p.text.trim().split('\n')[0].slice(0, 60);
+        const match = [p.title, p.meta?.workoutTitle, firstWords].find((t) => wordStartsWithQuery(t, q));
         return match ? [{ id: `post-${p.id}`, section: 'COMMUNITY', title: match.trim(), subtitle: p.author, postId: p.id }] : [];
       })
       .sort((a, b) => alphabetically(a.title, b.title));
@@ -126,16 +132,16 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
     // list has not loaded.
     const names = new Map([...posts.map((p): [string, string] => [p.authorId, p.author]), ...members.map((m): [string, string] => [m.id, m.name])]);
     const memberResults: Result[] = [...names]
-      .filter(([, name]) => nameStartsWithQuery(name, q))
+      .filter(([, name]) => wordStartsWithQuery(name, q))
       .map(([id, name]): Result => ({ id: `member-${id}`, section: 'MEMBERS', title: name, memberId: id }))
       .sort((a, b) => alphabetically(a.title, b.title));
 
-    const movementResults: Result[] = MOVEMENTS.filter((m) => startsWithQuery(m.name, q))
+    const movementResults: Result[] = MOVEMENTS.filter((m) => wordStartsWithQuery(m.name, q))
       .map((m): Result => ({ id: `movement-${m.id}`, section: 'MOVEMENTS', title: m.name, movementId: m.id }))
       .sort((a, b) => alphabetically(a.title, b.title));
 
-    return [...wodResults, ...deckResults, ...communityResults, ...memberResults, ...movementResults];
-  }, [query, posts, members, isComplete, fullContentAccess, wednesdayIsCowDay]);
+    return [...wodResults, ...cowResults, ...deckResults, ...communityResults, ...memberResults, ...movementResults];
+  }, [query, posts, members, isComplete, fullContentAccess, weeks, currentCowId]);
 
   // Every result opens its exact destination, never just the tab it lives
   // in. Deck card / post / member / movement destinations are their own
@@ -145,23 +151,22 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
   // unclosed, directly underneath it (both share ScreenOverlay's zIndex;
   // AppModal's own portal renders above that regardless), so closing the
   // destination lands back on these exact results with the query intact,
-  // no extra state needed. A WORKOUTS result is the one exception: the
-  // WODs tab has no overlay of its own to stack on top of, so reaching it
+  // no extra state needed. WORKOUTS and COWS results are the exception: those
+  // tabs have no overlay of its own to stack on top of, so reaching it
   // means closing this overlay to reveal the real tab underneath -- the
   // lifted `query` prop (see Props above) is what still makes reopening
   // search land back on the same results afterward.
   const handleSelect = (result: Result) => {
-    if (result.section === 'WORKOUTS') {
-      // Reuse `coveredWeek` (above) rather than recomputing it -- the same
-      // released week the result list itself was built against, so the
-      // day this lands on is guaranteed consistent with what was shown.
-      const day = coveredWeek.find((d) => d.wod?.key === result.wodKey);
+    if (result.section === 'WORKOUTS' || result.section === 'COWS') {
       onClose();
-      if (day) navigateToTab('DocsWods', { jumpToDate: day.date.getTime() });
+      // DOC'S COWS only ever has the one that is on now. An earlier one is
+      // under its own week on YOUR WORKOUTS.
+      if (result.section === 'COWS' && result.current) navigateToTab('DocsCows');
+      else navigateToTab('DocsWods', { jumpToDate: result.date.getTime() });
       return;
     }
     if (result.section === 'DECK CARDS') {
-      openDeckCard(result.cardId);
+      openDeckCard(result.card.id);
     } else if (result.section === 'COMMUNITY') {
       openPostDetail(result.postId);
     } else if (result.section === 'MEMBERS') {
@@ -223,7 +228,16 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
                 <Text style={styles.sectionLabel}>{section}</Text>
                 {sectionResults.map((r) => (
                   <AppPressable key={r.id} style={styles.resultRow} onPress={() => handleSelect(r)} testID={`search-result-${r.id}`}>
-                    <Text style={styles.resultTitle} numberOfLines={2}>{r.title}</Text>
+                    <Text style={styles.resultTitle} numberOfLines={2}>
+                      {r.section === 'DECK CARDS' && (
+                        <Text aria-label={deckCardWords(r.card)}>
+                          {r.card.joker || !r.card.suit ? 'JOKER' : r.card.rank}
+                          {!r.card.joker && r.card.suit && <CornerSuit suit={r.card.suit} style={styles.suit} />}
+                          {' · '}
+                        </Text>
+                      )}
+                      {r.title}
+                    </Text>
                     {'subtitle' in r && r.subtitle && <Text style={styles.resultSubtitle}>{r.subtitle}</Text>}
                   </AppPressable>
                 ))}
@@ -311,6 +325,13 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontFamily: fonts.bodySemiBold,
     fontSize: 15,
+  },
+  // Drawn, never typed: an iPhone turns a typed suit into an emoji.
+  suit: {
+    width: 14,
+    height: 14,
+    marginLeft: 2,
+    marginBottom: -2,
   },
   resultSubtitle: {
     color: colors.textMuted,

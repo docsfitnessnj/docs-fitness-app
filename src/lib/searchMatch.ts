@@ -1,26 +1,18 @@
-// Search only ever matches from the very beginning, never the middle of a
-// word or a later word. iPhone keyboards type curly quotes, so those read the
-// same as straight ones, and a title in quotes or after an emoji still counts
-// from its first letter.
+// Search matches the start of any word, never the middle of one. iPhone
+// keyboards type curly quotes, so those read the same as straight ones.
 const plain = (text: string) =>
-  text.toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
+  text.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim();
 const fromFirstLetter = (text: string) => plain(text).replace(/^[^\p{L}\p{N}]+/u, '');
 
-export function startsWithQuery(text: string | undefined, query: string): boolean {
-  const q = plain(query);
-  return !!q && !!text && (fromFirstLetter(text).startsWith(q) || plain(text).startsWith(q));
-}
-
-// The beginning of the first name or of the last name.
-export function nameStartsWithQuery(name: string, query: string): boolean {
-  const [, ...rest] = plain(name).split(' ');
-  return [name, rest.join(' '), rest[rest.length - 1]].some((part) => startsWithQuery(part, query));
-}
-
-// The beginning of any word. Only the admin Content Library searches this way.
-export function wordStartsWithQuery(text: string, query: string): boolean {
-  const words = plain(text).split(' ');
-  return words.some((_, i) => startsWithQuery(words.slice(i).join(' '), query));
+export function wordStartsWithQuery(text: string | undefined, query: string): boolean {
+  const q = fromFirstLetter(query);
+  if (!q || !text) return false;
+  const name = plain(text);
+  for (let at = name.indexOf(q); at >= 0; at = name.indexOf(q, at + 1)) {
+    // An apostrophe is part of its word: "s" does not find DOC'S.
+    if (at === 0 || !/[\p{L}\p{N}'\p{M}]/u.test(name[at - 1]) || /(^|[^\p{L}\p{N}])'$/u.test(name.slice(0, at))) return true;
+  }
+  return false;
 }
 
 export const alphabetically = (a: string, b: string) =>
