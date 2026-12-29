@@ -4889,3 +4889,17 @@ No migration.
 **Story ring.** The kettlewave on green, as on the app icon, for every account. `doc-face.jpg` is no longer used by any screen but is still in the folder.
 
 **Checks.** `comment-`, `post-follows-` and `story-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. Whether a real iPhone opens its keyboard can only be seen on one. The full older suite was not run.
+
+## Round 171: CHECKPOINT 8 UX ROUND 36, a posted workout always finds its post
+
+No migration.
+
+**The cause.** Until Round 134, saving from LOG RESULTS stored the moment of logging as `workout_timestamp`, while the post was filed under the workout's own day (`wod:mon:2026-12-14`). Reopened, the log looked under Dec 23. Only the row's `date_label` still has the real day. **Rule: ask `workoutDay()` which day a weekly workout was for, never `workout_timestamp`.**
+
+**`attemptPost.ts`** is the one place that matches a saved workout to its post: by attempt id or old dated key, then, for a post with no key or a dateless one, by name and being made between this attempt and the next. If there are two, the older one is the post. The dated key belongs only to the first attempt of that day, so doing a workout again still gets its own post.
+
+**LOG RESULTS.** POSTED stays whatever is changed, and tapping it does nothing: SAVE RESULTS updates the post, its title too. POST looks in the database first, and if that lookup or the write fails it says so instead of adding a second post.
+
+**Seen, left alone:** `workoutWeek()` still reads `workout_timestamp` first, so those same older rows count under the week they were logged in. Posts already doubled were not touched.
+
+**Checks.** `posted-stays-` in `verify-composer-and-menus.js`, with `post-follows-`, `logs-` and `attempts-workout`, at both sizes in WebKit. `logs-deck-notes-and-gif-` fails there on a popup, and fails the same way on the version before this round. The full older suite was not run, and its checks that expect POST TO COMMUNITY to come back after an edit will need updating.

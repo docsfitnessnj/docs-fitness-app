@@ -622,7 +622,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -1246,7 +1246,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       });
     }
 
-    check(`logs-old-numbers-kept-${size}`, 'a log and post already saved with numbers keep them, PB included, after the notes are edited and it is posted again', async (open) => {
+    check(`logs-old-numbers-kept-${size}`, 'a log and post already saved with numbers keep them, PB included, after the notes are edited', async (open) => {
       const db = createBackend();
       const page = await open(db, MEMBER, viewport);
       await openWorkoutLog(page);
@@ -1263,7 +1263,8 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.locator('[data-testid^="my-workout-wod-"]').first().click();
       await page.getByTestId('detail-panel-edit').click();
       await page.locator('#log-results-notes-input').fill('First try, edited');
-      await postIt(page);
+      await page.getByTestId('save-results').click();
+      await page.waitForTimeout(1500);
       const row = db.wod_completions[0];
       const post = db.posts[0];
       const cardText = await page.getByTestId(`post-card-${post.id}`).textContent();
@@ -1745,6 +1746,83 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         staysGone: db.posts.length === 0 && db[kind === 'deck' ? 'deck_completions' : 'wod_completions'][0].notes === 'And one more round',
         _: { posted, row, feed },
       };
+    });
+
+    // How one saved workout's post can be filed: by the app as it is now, and
+    // by each older version. `late` is the row LOG RESULTS saved until Round
+    // 134: the moment it was logged as its workout day, and the real day only
+    // in the written date.
+    const lateRow = () => wodRow('late', 'mon', new Date('2026-12-23T18:30:00'), { workout_title: 'FULL BODY BASICS 6.0', date_label: 'Monday, December 14', completed_at: new Date('2026-12-23T18:30:00').toISOString(), notes: 'Used the 16kg' });
+    const latePost = (id, key, over) => ({ id, author_id: MEMBER, kind: 'wod', category: 'Workout', title: 'FULL BODY BASICS 6.0 · DEC 14, 2026', body: '', workout_title: 'FULL BODY BASICS 6.0', workout_notes: 'Used the 16kg', workout_results_line: null, linked_workout_day_key: key, media_url: null, media_type: null, is_pb: false, pinned: false, created_at: new Date('2026-12-23T18:32:00').toISOString(), edited_at: null, profiles: { display_name: NAMES[MEMBER], avatar_url: null }, community_comments: [], community_reactions: [], ...over });
+    for (const how of ['wod', 'deck', 'older-key', 'no-key', 'already-twice']) check(`posted-stays-${how}-${size}`, 'a posted workout reopened from My Completed Workouts says POSTED, and saving new notes changes that same post and never adds one', async (open) => {
+      const kind = how === 'deck' ? 'deck' : 'wod';
+      const db = Object.assign(createBackend(), { scheduled_weeks: [scheduledWeek()] });
+      const byHand = how === 'wod' || how === 'deck';
+      if (!byHand) {
+        db.wod_completions = [lateRow()];
+        db.posts = [latePost('original', how === 'no-key' ? null : 'wod:mon:2026-12-14')];
+        // What the app added when it could not find the first one.
+        if (how === 'already-twice') db.posts.unshift(latePost('second', 'attempt:late@mon:2026-12-21', { title: 'FULL BODY BASICS 6.0 · DEC 23, 2026', created_at: new Date('2026-12-27T12:00:00').toISOString() }));
+      }
+      const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      if (byHand) {
+        await (kind === 'deck' ? openDeckLog : openWorkoutLog)(page);
+        await page.locator('#log-results-notes-input').fill('Used the 16kg');
+        await postIt(page);
+        // A first card brings its own popups, so that one starts over instead.
+        if (kind === 'deck') await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+        else await page.getByTestId('close-log-results').click();
+      }
+      const count = db.posts.length;
+      const target = db.posts[db.posts.length - 1];
+      const button = page.getByTestId('post-to-community');
+      const says = [];
+      const look = async () => says.push(await button.innerText());
+      await openMyWorkouts(page, kind);
+      await page.locator(`[data-testid^="my-workout-${kind}-"]`).first().click();
+      await page.getByTestId('detail-panel-edit').click();
+      await look();
+      await shot(page, `posted-stays-${how}-reopened-${size}`);
+      const title = await page.getByTestId('log-results-title').inputValue();
+      await page.locator('#log-results-notes-input').fill('Went up to the 20kg');
+      await look();
+      await page.getByTestId('save-results').click();
+      await page.waitForTimeout(1500);
+      await look();
+      await button.scrollIntoViewIfNeeded();
+      await shot(page, `posted-stays-${how}-saved-${size}`);
+      // Tapping POSTED offers nothing.
+      await button.click({ force: true });
+      await page.waitForTimeout(300);
+      const offered = await page.getByText('POST IT', { exact: true }).count();
+      const notes = target.workout_notes;
+      await page.getByTestId('log-results-title').fill('My new title');
+      await page.getByTestId('save-results').click();
+      await page.waitForTimeout(1500);
+      await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+      const card = page.getByTestId(`post-card-${target.id}`);
+      await card.scrollIntoViewIfNeeded();
+      const feed = await card.innerText();
+      await shot(page, `posted-stays-${how}-feed-${size}`);
+      return {
+        alwaysPosted: says.length === 3 && says.every((t) => t.startsWith('POSTED')), nothingOffered: offered === 0,
+        samePost: notes === 'Went up to the 20kg' && !!target.edited_at, title: title === (byHand ? title : latePost().title) && target.title === 'My new title',
+        none: db.posts.length === count, feed: feed.includes('Went up to the 20kg') && feed.includes('My new title'),
+        _: { says, title, feed, key: target.linked_workout_day_key },
+      };
+    });
+
+    check(`posted-stays-again-${size}`, 'the same workout done again has its own post, and never takes over the first one', async (open) => {
+      const again = { ...lateRow(), id: 'again', completed_at: new Date('2026-12-26T10:00:00').toISOString(), notes: 'Second time' };
+      const db = Object.assign(createBackend(), { wod_completions: [lateRow(), again], posts: [latePost('original', 'wod:mon:2026-12-14')] });
+      const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      await openMyWorkouts(page, 'wod');
+      await page.getByTestId('my-workout-attempt-again').click();
+      await page.getByTestId('detail-panel-edit').click();
+      const says = await page.getByTestId('post-to-community').innerText();
+      const which = await page.locator('#log-results-notes-input').inputValue();
+      await postIt(page);
+      return { open: says === 'POST TO COMMUNITY' && which === 'Second time', two: db.posts.length === 2 && db.posts[0].linked_workout_day_key === 'attempt:again@mon:2026-12-14' && db.posts[1].workout_notes === 'Used the 16kg', _: { says, which, posts: db.posts } };
     });
 
     // One tap on the button itself, ten times running, each with the message
