@@ -4903,3 +4903,19 @@ No migration.
 **Seen, left alone:** `workoutWeek()` still reads `workout_timestamp` first, so those same older rows count under the week they were logged in. Posts already doubled were not touched.
 
 **Checks.** `posted-stays-` in `verify-composer-and-menus.js`, with `post-follows-`, `logs-` and `attempts-workout`, at both sizes in WebKit. `logs-deck-notes-and-gif-` fails there on a popup, and fails the same way on the version before this round. The full older suite was not run, and its checks that expect POST TO COMMUNITY to come back after an edit will need updating.
+
+## Round 172: CHECKPOINT 8 UX ROUND 37, search matches any word, from Doc's real schedule
+
+No migration.
+
+**One rule for every search:** the start of any word, never the middle of one (`wordStartsWithQuery` in `searchMatch.ts`). The first letter only rules from Rounds 136 and 158 are gone. A post matches on its title, its workout, or its first line.
+
+**WORKOUTS and COWS** come from `useScheduledContent`, released weeks only, and each result carries its date. Doc's own account is sent weeks that are not out yet, so `SearchModal` filters by `releaseAt` itself; **keep that filter.** This week's COW opens DOC'S COWS; an earlier one opens on YOUR WORKOUTS.
+
+**No access.** A past day used to fall back to the list. It now opens with the join card, workout or COW. Past weeks are still never listed for these members.
+
+**Suits** in search are drawn (`CornerSuit` in `DeckCardFace.tsx`), never typed, because phones turn typed ones into emoji.
+
+**Seen, left alone:** the Movement Vault's APPEARS IN still lists the built in `WEEKDAY_WODS`, and there, in My Completed Workouts and on an opened Deck card, suits are still typed (`deckCardLabel`).
+
+**Checks.** `search-` and `home-locked-` in `verify-composer-and-menus.js`, with `home-past-` and `library-search-`, pass at both sizes in WebKit. The full older suite was not run.
