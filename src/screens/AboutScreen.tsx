@@ -84,9 +84,9 @@ const FAQS: FaqItem[] = [
   },
   {
     key: 'why-doc',
-    question: "WHY DO PEOPLE LOVE DOC'S?",
+    question: "WHY DO PEOPLE SHOW UP AT DOC'S?",
     answer:
-      'The crew. Post your results, see how you stack up against everyone else, and cheer each other on. The older we get, the fewer chances we have to compete. This gives you one, every single week.',
+      'They come for the workouts and stay for the crew. Doc\'s specialized variety programming keeps every week fresh while pushing you to become a stronger version of you. It\'s simple: do more with less, turn your brain off, and just show up. And you train alongside people who hold each other accountable and share in Doc\'s "healthy suffering."',
   },
   {
     key: 'how-much-online',
