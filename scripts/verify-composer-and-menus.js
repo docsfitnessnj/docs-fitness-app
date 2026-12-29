@@ -622,7 +622,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -4014,6 +4014,42 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     await page.waitForTimeout(500);
   };
   for (const [size, viewport] of [...SIZES, ['1440x900', { width: 1440, height: 900 }]]) {
+    check(`results-${size}`, 'the About page shows REAL RESULTS between the testimonials and the FAQ, whole images, stacked on a phone and side by side on desktop, with no sideways scroll', async (open) => {
+      const page = await open(createBackend(), null, viewport);
+      const section = page.getByTestId('about-results');
+      await section.evaluate((n) => n.scrollIntoView({ block: 'start' }));
+      await page.waitForTimeout(500);
+      const top = (locator) => locator.evaluate((n) => n.getBoundingClientRect().top + window.scrollY);
+      const heading = page.getByText('REAL RESULTS', { exact: true });
+      const order = [await top(page.getByText('FROM THE CREW', { exact: true })), await top(heading), await top(section), await top(page.getByText('FREQUENTLY ASKED QUESTIONS', { exact: true }))];
+      const images = [];
+      for (const key of ['jill', 'jimbo']) images.push(await page.getByTestId(`about-results-${key}`).evaluate((n) => {
+        const r = n.getBoundingClientRect();
+        const img = n.querySelector('img');
+        return { x: r.x, y: r.y, w: r.width, h: r.height, real: img.naturalWidth / img.naturalHeight, label: n.getAttribute('aria-label') || img.alt, tappable: !!n.closest('[role="button"],a,button,[tabindex="0"]') };
+      }));
+      const wrap = await section.evaluate((n) => n.getBoundingClientRect().width);
+      const [a, b] = images;
+      await heading.evaluate((n) => window.scrollTo(0, n.getBoundingClientRect().top + window.scrollY - 60));
+      await page.waitForTimeout(300);
+      await shot(page, `results-top-${size}`);
+      if (viewport.width < 1000) {
+        await page.getByTestId('about-results-jimbo').evaluate((n) => n.scrollIntoView({ block: 'end' }));
+        await page.evaluate(() => window.scrollBy(0, 90));
+        await page.waitForTimeout(300);
+        await shot(page, `results-end-${size}`);
+      }
+      return {
+        inOrder: order.every((v, i) => !i || v > order[i - 1]),
+        wholeImage: images.every((i) => Math.abs(i.w / i.h - i.real) < 0.01),
+        placed: viewport.width > 1000 ? a.y === b.y && b.x > a.x + a.w : a.x === b.x && b.y > a.y + a.h && Math.abs(a.w - wrap) < 1,
+        labels: images.every((i) => i.label === "Before and after with a quote from a Doc's Fitness member"),
+        notTappable: images.every((i) => !i.tappable),
+        noSideways: await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) <= window.innerWidth),
+        _: { order, images, wrap },
+      };
+    });
+
     check(`import-weeks-${size}`, 'Doc\'s spreadsheet is previewed, saved to the schedule, and reaches a member', async (open) => {
       const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek(-1), scheduledWeek(1)] });
       const page = await open(db, DOC, viewport, startClock(TEST_MONDAY));

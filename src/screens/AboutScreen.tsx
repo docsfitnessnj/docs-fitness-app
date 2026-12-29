@@ -29,6 +29,17 @@ const WHOS_DOC_PHOTO_RATIO = 1206 / 2040;
 const WHOS_DOC_PHOTO_WIDTH = 220;
 const WHOS_DOC_PHOTO_WIDTH_DESKTOP = 260;
 
+// Cut from Doc's own artwork right at each card's gold edge. The corners of
+// the files are square; resultsImage's rounding is what cleans them off, so
+// it has to stay in step with the rounding drawn in the picture.
+const RESULTS_IMAGES = [
+  { key: 'jill', source: require('../../assets/brand/about-results-jill.jpg') },
+  { key: 'jimbo', source: require('../../assets/brand/about-results-jimbo.jpg') },
+];
+const RESULTS_IMAGE_RATIO = 1196 / 1328;
+const RESULTS_CORNER = 45 / 1196;
+const RESULTS_GAP = 24;
+
 const DESKTOP_CONTENT_WIDTH = 1100;
 const CAROUSEL_WIDTH_DESKTOP = 640;
 
@@ -233,6 +244,9 @@ export function AboutScreen({ variant, onBack, onStartFree, onBookClass, onSignI
   const Scroller = variant === 'inApp' ? ScrollView : WebScrollScreen;
 
   const whosDocPhotoWidth = isDesktop ? WHOS_DOC_PHOTO_WIDTH_DESKTOP : WHOS_DOC_PHOTO_WIDTH;
+  // contentWidth is the padded width (see the note above the carousel), so
+  // these can never be wider than the page.
+  const resultsWidth = isDesktop ? (contentWidth - RESULTS_GAP) / 2 : contentWidth;
   const carouselWidth = isDesktop ? Math.min(CAROUSEL_WIDTH_DESKTOP, contentWidth || CAROUSEL_WIDTH_DESKTOP) : contentWidth;
 
   return (
@@ -410,6 +424,24 @@ export function AboutScreen({ variant, onBack, onStartFree, onBookClass, onSignI
               width instead. */}
           <View style={{ width: '100%' }} onLayout={(e) => setContentWidth(e.nativeEvent.layout.width)}>
             <TestimonialCarousel testimonials={TESTIMONIALS} width={carouselWidth} isDesktop={isDesktop} />
+          </View>
+
+          <Text style={styles.faqHeading}>REAL RESULTS</Text>
+          <View style={[styles.results, isDesktop && styles.resultsDesktop]} testID="about-results">
+            {contentWidth > 0 &&
+              RESULTS_IMAGES.map(({ key, source }) => (
+                <Image
+                  key={key}
+                  source={source}
+                  accessibilityLabel="Before and after with a quote from a Doc's Fitness member"
+                  style={{
+                    width: resultsWidth,
+                    height: resultsWidth / RESULTS_IMAGE_RATIO,
+                    borderRadius: resultsWidth * RESULTS_CORNER,
+                  }}
+                  testID={`about-results-${key}`}
+                />
+              ))}
           </View>
 
           <Text style={styles.faqHeading}>FREQUENTLY ASKED QUESTIONS</Text>
@@ -816,6 +848,12 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 44,
     marginBottom: 18,
+  },
+  results: {
+    gap: RESULTS_GAP,
+  },
+  resultsDesktop: {
+    flexDirection: 'row',
   },
   whosDocRow: {
     alignItems: 'center',
