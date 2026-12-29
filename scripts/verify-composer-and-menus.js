@@ -1769,9 +1769,9 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         await (kind === 'deck' ? openDeckLog : openWorkoutLog)(page);
         await page.locator('#log-results-notes-input').fill('Used the 16kg');
         await postIt(page);
-        if (kind === 'deck') await page.getByTestId('deck-upsell-close').click();
-        await page.getByTestId('close-log-results').click();
-        if (kind === 'deck') await page.getByTestId('deck-card-close').last().click();
+        // A first card brings its own popups, so that one starts over instead.
+        if (kind === 'deck') await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+        else await page.getByTestId('close-log-results').click();
       }
       const count = db.posts.length;
       const target = db.posts[db.posts.length - 1];
@@ -1817,8 +1817,8 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const db = Object.assign(createBackend(), { wod_completions: [lateRow(), again], posts: [latePost('original', 'wod:mon:2026-12-14')] });
       const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
       await openMyWorkouts(page, 'wod');
-      await page.locator('[data-testid^="my-workout-wod-"]').first().click();
-      await page.getByTestId('detail-panel-edit').last().click();
+      await page.getByTestId('my-workout-attempt-again').click();
+      await page.getByTestId('detail-panel-edit').click();
       const says = await page.getByTestId('post-to-community').innerText();
       const which = await page.locator('#log-results-notes-input').inputValue();
       await postIt(page);
