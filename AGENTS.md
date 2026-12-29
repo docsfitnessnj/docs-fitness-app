@@ -4873,3 +4873,19 @@ No migration.
 **Seen, left alone:** the two admin import screens still use a scripted click.
 
 **Checks.** `picker-` in `verify-composer-and-menus.js` taps each button ten times in Message Doc, the group chat, the composer and LOG RESULTS, at both sizes in WebKit. Tap these buttons with `getByLabel`, not by their text. The older suite still taps by text and will need that change. It was not run. Whether iOS itself always obeys needs a real iPhone.
+
+## Round 170: CHECKPOINT 8 UX ROUND 35, comments that always open the keyboard, posts that follow their workout, kettlewave story ring
+
+No migration.
+
+**Comment box.** Only the 21 pixel line of text inside the pill was the text box; the pill's own padding, half of what looks like the box, ignored taps. It was also the only message box without room for the home bar, so in the installed app that line sat partly in the strip the phone keeps for itself. The padding now belongs to the `TextInput`, and `#post-detail-composer-safe-area-fill` keeps it clear. **Rule: a text box's padding goes on the `TextInput`, never on the view around it.** The group chat and Message Doc have their home bar room but were not changed.
+
+**One post, one state.** `PostDetailModal` is a thin wrapper that gives every post its own `PostDetail` by key, so reply, edit, text, GIF and mentions can never be left over.
+
+**Sending.** `addComment` puts the comment in `rows` first, with an id made on the device and `pending` (the group chat's clock), then inserts it and reloads only that post's comments. `keepPending` stops any reload from dropping one still on its way. Refused: it comes off, the alert shows, and the text waits in `unsentComments` until it is back in the box, even if the post was closed. **Test mocks must keep the `id` a comment is sent with.**
+
+**Editing a logged workout.** `updatePost` in `LogResultsModal` changes the member's own post through `updateWodPostFor`, found by the same keys posting uses (`postKeys`). It sends only what was changed in this edit, so words changed on the post itself survive a photo change. No post, or a deleted one: only the workout is saved.
+
+**Story ring.** The kettlewave on green, as on the app icon, for every account. `doc-face.jpg` is no longer used by any screen but is still in the folder.
+
+**Checks.** `comment-`, `post-follows-` and `story-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. Whether a real iPhone opens its keyboard can only be seen on one. The full older suite was not run.

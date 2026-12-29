@@ -1707,11 +1707,12 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await postIt(page);
       const posted = db.posts.map((p) => p.workout_notes).join();
       await page.goto(`${base}/`, { waitUntil: 'networkidle' });
-      const edit = async (text) => {
+      const edit = async (text, photo) => {
         await openMyWorkouts(page, kind);
         await page.locator(`[data-testid^="my-workout-${kind}-"]`).first().click();
         await page.getByText('EDIT NOTES OR PHOTO', { exact: true }).click();
-        await page.locator('#log-results-notes-input').fill(text);
+        if (photo) await pickFile(page, PHOTO);
+        else await page.locator('#log-results-notes-input').fill(text);
         await page.getByTestId('save-results').click();
         await page.waitForTimeout(1500);
       };
@@ -1730,10 +1731,16 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.waitForTimeout(400);
       await shot(page, `post-follows-${kind}-detail-${size}`);
       await page.getByTestId('close-post-detail').click();
+      // Only the photo: the post keeps the words the member gave it since.
+      row.workout_notes = 'Reworded on the post';
+      await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+      await edit(null, true);
+      const photo = /^http/.test(row.media_url || '') && row.media_type === 'image' && row.workout_notes === 'Reworded on the post';
+      await page.goto(`${base}/`, { waitUntil: 'networkidle' });
       db.posts = [];
       await edit('And one more round');
       return {
-        posted: posted === 'Used the 16kg', once,
+        posted: posted === 'Used the 16kg', once, photo,
         feed: feed.includes('Went up to the 20kg') && feed.includes('EDITED'), detail: detail.includes('Went up to the 20kg'),
         staysGone: db.posts.length === 0 && db[kind === 'deck' ? 'deck_completions' : 'wod_completions'][0].notes === 'And one more round',
         _: { posted, row, feed },
