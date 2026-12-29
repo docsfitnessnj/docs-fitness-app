@@ -2379,15 +2379,15 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       return [...new Set([...range.getClientRects()].map((r) => Math.round(r.top)))].length;
     });
 
-    check(`fixes-faq-${size}`, 'the About page has WHY DO PEOPLE LOVE DOC\'S? and the two split price questions, in order', async (open) => {
+    check(`fixes-faq-${size}`, 'the About page has WHY DO PEOPLE SHOW UP AT DOC\'S? and the two split price questions, in order', async (open) => {
       const page = await open(createBackend(), null, viewport);
       const keys = await page.locator('[data-testid^="about-faq-"]').evaluateAll((all) => all.map((n) => n.dataset.testid));
       const q = async (text) => page.getByText(text, { exact: true });
       const y = [];
-      for (const text of ["WHAT IS THE DOC'S FITNESS APP?", "WHY DO PEOPLE LOVE DOC'S?", 'HOW MUCH IS ONLINE TRAINING?', 'HOW MUCH ARE IN PERSON CLASSES?', 'HOW LONG ARE THE WORKOUTS?']) y.push((await (await q(text)).boundingBox()).y);
+      for (const text of ["WHAT IS THE DOC'S FITNESS APP?", "WHY DO PEOPLE SHOW UP AT DOC'S?", 'HOW MUCH IS ONLINE TRAINING?', 'HOW MUCH ARE IN PERSON CLASSES?', 'HOW LONG ARE THE WORKOUTS?']) y.push((await (await q(text)).boundingBox()).y);
       const answers = {};
       for (const [name, text, answer] of [
-        ['why', "WHY DO PEOPLE LOVE DOC'S?", 'The crew. Post your results, see how you stack up against everyone else, and cheer each other on. The older we get, the fewer chances we have to compete. This gives you one, every single week.'],
+        ['why', "WHY DO PEOPLE SHOW UP AT DOC'S?", 'They come for the workouts and stay for the crew. Doc\'s specialized variety programming keeps every week fresh while pushing you to become a stronger version of you. It\'s simple: do more with less, turn your brain off, and just show up. And you train alongside people who hold each other accountable and share in Doc\'s "healthy suffering."'],
         ['online', 'HOW MUCH IS ONLINE TRAINING?', 'Online Monthly is $27 a month and starts with 2 weeks free. Online Annual is $243 a year, which works out to 3 months free.'],
         ['in-person', 'HOW MUCH ARE IN PERSON CLASSES?', 'Monthly Unlimited (in person) is $120 a month and includes the full app. A 10 Class Pack is $200 and a Drop In is $25. Those two book classes at the Boathouse but do not include the workouts in the app. Downbeach Pilates with Marina is $20 a class for everyone.'],
       ]) {
@@ -2398,7 +2398,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         answers[name] = await page.getByText(answer, { exact: true }).isVisible();
         await shot(page, `fixes-faq-${name}-${size}`);
       }
-      return { inOrder: y.every((v, i) => !i || v > y[i - 1]), oldGone: !(await page.getByText('HOW MUCH IS THE APP?').count()), ...answers, _: { keys, y } };
+      return { inOrder: y.every((v, i) => !i || v > y[i - 1]), oldGone: !(await page.getByText('HOW MUCH IS THE APP?').count()) && !(await page.getByText("WHY DO PEOPLE LOVE DOC'S?").count()), ...answers, _: { keys, y } };
     });
 
     check(`founding-faq-${size}`, 'with the Founding 50 on, both answers match it; with it off, the Founding question is gone and the trial answer is the usual one', async (open) => {

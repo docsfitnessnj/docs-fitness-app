@@ -4849,3 +4849,9 @@ No migration.
 **Picture.** Only `log-and-post.png` is left, on COMMUNITY. It is left out where there is no room, as on a small phone with a nearly empty feed.
 
 **Checks.** `tour-` and `visit-` in `verify-composer-and-menus.js`, at both sizes in WebKit. The full older suite was not run, and its `tour/` checks will need updating.
+
+## Round 167: CHECKPOINT 8 UX ROUND 32, new why question on the About FAQ
+
+No migration. Copy only. WHY DO PEOPLE LOVE DOC'S? is now WHY DO PEOPLE SHOW UP AT DOC'S?, with a new answer, in the same place (`why-doc` in `AboutScreen.tsx`).
+
+**Checks.** `fixes-faq-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The full older suite was not run.
