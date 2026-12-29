@@ -1,5 +1,5 @@
 import React from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { DeckCardData, DeckSuit, isRedSuit } from '../data/deckCards';
 import { colors, fonts } from '../theme';
 
@@ -107,6 +107,9 @@ const CORNER_SUITS: Record<DeckSuit, object> = {
   '♣': cornerSuit('♣'),
   '♦': cornerSuit('♦'),
 };
+
+// The same small suit for a line of text.
+export const CornerSuit = ({ suit, style }: { suit: DeckSuit; style: ViewStyle }) => <View style={[style, CORNER_SUITS[suit]]} />;
 
 // A rep ladder at the end of the format gets its own line.
 export const splitLadder = (format: string): [string, string] => {
