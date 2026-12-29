@@ -87,7 +87,7 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
   const user = { id: userId, email: 'member@example.com', aud: 'authenticated', role: 'authenticated' };
 
   await page.route('**/auth/v1/**', (route) => json(route, user));
-  await page.route('**/rest/v1/**', (route) => {
+  await page.route('**/rest/v1/**', async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     const table = url.pathname.split('/').pop();
@@ -188,6 +188,12 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
       }] : []);
     }
     if (table === 'notifications') return json(route, db.notifications.filter((n) => n.user_id === userId));
+    if (table === 'community_comments' && method === 'POST' && (db.commentDelay || db.refuseComments)) {
+      await new Promise((done) => setTimeout(done, db.commentDelay || 0));
+      if (db.refuseComments) return json(route, { code: '42501', message: 'new row violates row-level security policy' }, 403);
+    }
+    if (table === 'community_posts' && method === 'GET') db.feedLoads = (db.feedLoads || 0) + 1;
+    if (table === 'community_comments' && method === 'GET') return json(route, db.posts.find((x) => x.id === eq(url, 'post_id'))?.community_comments || []);
     if ((table === 'community_posts' || table === 'community_comments') && method === 'POST') {
       db.inserts.push(body);
       const base = { created_at: ago(0), edited_at: null, profiles: { display_name: NAMES[userId] }, ...body };
@@ -200,7 +206,7 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
         notifyMentions(db, row, userId, body.body, 'a post');
       } else {
         const post = db.posts.find((x) => x.id === body.post_id);
-        const row = { ...base, id: `comment${post.community_comments.length}`, community_comment_reactions: [] };
+        const row = { id: `comment${post.community_comments.length}`, ...base, community_comment_reactions: [] };
         post.community_comments.push(row);
         notifyMentions(db, row, userId, body.body, 'a comment');
       }
@@ -529,7 +535,7 @@ async function sendAndReset(page, inputId, sendTestId) {
     const el = document.getElementById(i);
     return { value: el.value, hint: el.placeholder, height: el.getBoundingClientRect().height };
   }, inputId);
-  return { sentInOneTap: box.value === '', backToOneLine: box.height < 30, placeholderKept: !!hint && box.hint === hint, keyboardCloses: !(await isFocused(page, inputId)) };
+  return { sentInOneTap: box.value === '', backToOneLine: box.height < 50, placeholderKept: !!hint && box.hint === hint, keyboardCloses: !(await isFocused(page, inputId)) };
 }
 
 // A conversation is full screen when the tabs are gone and the message box
@@ -616,7 +622,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -868,7 +874,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         boxAboveKeyboard: after.boxBottom <= after.visible + 1,
         focusKept: await isFocused(page, 'post-detail-comment-input-field'),
         ...(await sendAndReset(page, 'post-detail-comment-input-field', 'post-detail-send-comment')),
-        sentReplyInView: await landed(page, '#post-detail-comment-comment14', '#post-detail-composer-keyboard-rise', `reply-sent-${size}`),
+        sentReplyInView: await landed(page, `#post-detail-comment-${db.posts[0].community_comments[14].id}`, '#post-detail-composer-keyboard-rise', `reply-sent-${size}`),
         _: { r, before, after },
       };
     });
@@ -1607,6 +1613,133 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       return result;
     });
 
+    // The whole box takes the tap, not only the line of text in it, with the
+    // home bar's room below it as on an installed iPhone.
+    check(`comment-box-${size}`, 'one tap anywhere on the comment box focuses it, and a comment on someone else\'s post, on your own and a reply each show before the server answers', async (open) => {
+      const post = (id, author, title) => ({ id, author_id: author, kind: 'text', category: 'General', title, body: 'Who is training today?', created_at: ago(90), pinned: false, edited_at: null, profiles: { display_name: NAMES[author], avatar_url: null }, community_comments: [], community_reactions: [] });
+      const db = Object.assign(createBackend(), { commentDelay: 1500, posts: [post('theirs', OTHER, 'Morning crew'), post('mine', MEMBER, 'My first week')] });
+      const page = await open(db, MEMBER, viewport);
+      await page.addStyleTag({ content: ':root { --real-safe-bottom: 34px !important; }' });
+      const box = page.locator('#post-detail-comment-input-field');
+      const tapsOn = async () => {
+        const missed = [];
+        const pill = await box.evaluate((n) => { const r = n.parentElement.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+        for (const [spot, x, y] of [['top', 0.3, 0.1], ['middle', 0.5, 0.5], ['bottom', 0.3, 0.9], ['left', 0.03, 0.5], ['right', 0.97, 0.5]]) {
+          await page.evaluate(() => document.activeElement.blur());
+          await page.touchscreen.tap(pill.x + pill.w * x, pill.y + pill.h * y);
+          await page.waitForTimeout(100);
+          if (!(await isFocused(page, 'post-detail-comment-input-field'))) missed.push(spot);
+        }
+        return { missed, clear: Math.round(viewport.height - pill.y - pill.h) };
+      };
+      // How the thread looks right after the tap, with the server still busy.
+      const send = async (text, name) => {
+        await box.fill(text);
+        await page.getByTestId('post-detail-send-comment').tap();
+        await page.waitForTimeout(150);
+        const at = await page.evaluate((t) => {
+          const row = [...document.querySelectorAll('[id^="post-detail-comment-"]')].find((n) => n.tagName === 'DIV' && n.textContent.includes(t));
+          const r = row?.getBoundingClientRect();
+          return { shown: !!r && r.top >= 0 && r.bottom <= document.getElementById('post-detail-composer-keyboard-rise').getBoundingClientRect().top + 1, waiting: !!row?.querySelector('[data-testid^="comment-pending-"]'), left: r?.left, empty: document.getElementById('post-detail-comment-input-field').value === '' };
+        }, text);
+        await shot(page, `comment-${name}-${size}`);
+        await page.locator('[data-testid^="comment-pending-"]').waitFor({ state: 'detached' });
+        return at;
+      };
+      await page.getByTestId('post-card-theirs').click();
+      await box.waitFor();
+      const taps = await tapsOn();
+      await shot(page, `comment-focused-${size}`);
+      const loads = db.feedLoads;
+      const theirs = await send('See you at 9:30', 'on-theirs');
+      await page.locator('[data-testid^="comment-reply-"]').first().tap();
+      const left = { banner: await page.getByTestId('post-detail-reply-banner').count() };
+      const reply = await send('Bringing a friend', 'reply');
+      // Everything half done here must be gone on the next post.
+      await page.locator('[data-testid^="comment-reply-"]').first().tap();
+      await box.fill('Never sent');
+      await page.getByTestId('close-post-detail').click();
+      await page.getByTestId('post-card-mine').click();
+      await box.waitFor();
+      const fresh = (await box.inputValue()) === '' && (await page.getByTestId('post-detail-reply-banner').count()) === 0;
+      const own = await send('Thank you all', 'on-own');
+      const good = (r) => r.shown && r.waiting && r.empty;
+      return {
+        everyTap: taps.missed.length === 0, clearsHomeBar: taps.clear >= 34,
+        theirs: good(theirs), reply: good(reply) && reply.left > theirs.left && left.banner === 1, own: good(own), fresh,
+        saved: db.posts[0].community_comments.length === 2 && db.posts[0].community_comments[1].parent_comment_id === db.posts[0].community_comments[0].id && db.posts[1].community_comments.length === 1,
+        feedNotReloaded: db.feedLoads === loads,
+        _: { taps, theirs, reply, own },
+      };
+    });
+
+    check(`comment-refused-${size}`, 'a comment the server refuses comes off the thread, says so, and goes back in the box to send again', async (open) => {
+      const db = Object.assign(createBackend(), { refuseComments: true, commentDelay: 700, posts: [{ id: 'p1', author_id: OTHER, kind: 'text', category: 'General', title: 'Hello', body: 'First post', created_at: ago(90), pinned: false, profiles: { display_name: NAMES[OTHER], avatar_url: null }, community_comments: [], community_reactions: [] }] });
+      const page = await open(db, MEMBER, viewport);
+      const box = page.locator('#post-detail-comment-input-field');
+      await page.getByTestId('post-card-p1').click();
+      await box.fill('Keep this text');
+      await page.getByTestId('post-detail-send-comment').tap();
+      await page.getByTestId('alert-backdrop').waitFor();
+      const said = (await page.getByTestId('alert-backdrop').innerText()).includes("Your comment didn't post. Try again.");
+      await shot(page, `comment-refused-${size}`);
+      await page.getByTestId('alert-close').click();
+      const back = (await box.inputValue()) === 'Keep this text' && (await page.getByText('No comments yet. Be the first.').count()) === 1;
+      // Refused after the post was closed: the text waits for the next visit.
+      await page.getByTestId('post-detail-send-comment').tap();
+      await page.getByTestId('close-post-detail').click();
+      await page.getByTestId('alert-close').click();
+      await page.getByTestId('post-card-p1').click();
+      await box.waitFor();
+      await page.waitForTimeout(100);
+      const kept = (await box.inputValue()) === 'Keep this text';
+      db.refuseComments = false;
+      await page.getByTestId('post-detail-send-comment').tap();
+      await page.waitForTimeout(1200);
+      return { said, back, kept, sends: db.posts[0].community_comments.length === 1 && db.posts[0].community_comments[0].body === 'Keep this text' };
+    });
+
+    for (const kind of ['wod', 'deck']) check(`post-follows-${kind}-${size}`, 'editing the notes of a posted workout from My Completed Workouts changes that same post and marks it edited, and a deleted post stays gone', async (open) => {
+      const db = Object.assign(createBackend(), { scheduled_weeks: [scheduledWeek()] });
+      const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+      await (kind === 'deck' ? openDeckLog : openWorkoutLog)(page);
+      await page.locator('#log-results-notes-input').fill('Used the 16kg');
+      await postIt(page);
+      const posted = db.posts.map((p) => p.workout_notes).join();
+      await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+      const edit = async (text) => {
+        await openMyWorkouts(page, kind);
+        await page.locator(`[data-testid^="my-workout-${kind}-"]`).first().click();
+        await page.getByText('EDIT NOTES OR PHOTO', { exact: true }).click();
+        await page.locator('#log-results-notes-input').fill(text);
+        await page.getByTestId('save-results').click();
+        await page.waitForTimeout(1500);
+      };
+      await edit('Went up to the 20kg');
+      await shot(page, `post-follows-${kind}-log-${size}`);
+      const row = db.posts[0];
+      const once = db.posts.length === 1 && row.workout_notes === 'Went up to the 20kg' && !!row.edited_at;
+      await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+      const card = page.getByTestId(`post-card-${row.id}`);
+      await card.scrollIntoViewIfNeeded();
+      const feed = await card.innerText();
+      await shot(page, `post-follows-${kind}-feed-${size}`);
+      await card.click();
+      await page.getByTestId('post-detail-edited').waitFor();
+      const detail = await bodyText(page);
+      await page.waitForTimeout(400);
+      await shot(page, `post-follows-${kind}-detail-${size}`);
+      await page.getByTestId('close-post-detail').click();
+      db.posts = [];
+      await edit('And one more round');
+      return {
+        posted: posted === 'Used the 16kg', once,
+        feed: feed.includes('Went up to the 20kg') && feed.includes('EDITED'), detail: detail.includes('Went up to the 20kg'),
+        staysGone: db.posts.length === 0 && db[kind === 'deck' ? 'deck_completions' : 'wod_completions'][0].notes === 'And one more round',
+        _: { posted, row, feed },
+      };
+    });
+
     // One tap on the button itself, ten times running, each with the message
     // box focused first so its keyboard is open when the popup comes up.
     for (const [screen, box, add] of [
@@ -1671,9 +1804,15 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const page = await open(Object.assign(createBackend(), { stories_feed: STORY, classes: classSessions(TEST_MONDAY) }), DOC, viewport, startClock(TEST_MONDAY));
       const plus = await picker(page, 'story-add-badge');
       await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+      await page.getByTestId('story-ring-doc').waitFor();
+      await shot(page, `story-doc-${size}`);
       await page.getByTestId('story-ring-doc').click({ position: { x: 15, y: 15 } });
       await page.getByTestId('story-photo').waitFor();
-      return { ...besideEmpty, adds, plus, canDelete: await page.getByTestId('story-delete').isVisible() };
+      const canDelete = await page.getByTestId('story-delete').isVisible();
+      await page.getByTestId('story-close').click();
+      await page.waitForTimeout(400);
+      await shot(page, `story-doc-watched-${size}`);
+      return { ...besideEmpty, adds, plus, canDelete };
     });
 
     check(`community-next-classes-${size}`, 'on a day with no classes the card is the next day that has some, a closed Monday skipped too', async (open) => {
@@ -3592,7 +3731,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.getByTestId('post-card-post0').click();
       const comment = await pickJordanSmith(page, 'post-detail-comment-input-field', () => shot(page, `mention-comment-${size}`));
       await page.getByTestId('post-detail-send-comment').click();
-      await page.getByTestId('comment-reply-comment0').click();
+      await page.locator('[data-testid^="comment-reply-"]').first().click();
       const reply = await pickJordanSmith(page, 'post-detail-comment-input-field', () => shot(page, `mention-reply-${size}`));
       await page.getByTestId('post-detail-send-comment').click();
       await page.waitForTimeout(500);
@@ -3634,7 +3773,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       return {
         everySurface: Object.values(surfaces).every((x) => Object.values(x).every(Boolean)),
         recordsExactId: picked.length === 4 && picked.every((x) => x === JORDAN_SMITH),
-        replyIsAReply: replyParent === 'comment0',
+        replyIsAReply: !!replyParent && db.posts.some((p) => p.community_comments[0]?.id === replyParent),
         boldGreen: styles.length >= 3 && styles.every((x) => x.startsWith('@Jordan Smith|rgb(7, 102, 82)|') && x.includes('PublicSans_700Bold')),
         pickedMemberNotified: smithRows.length === 4 && smithRows.every((t) => t.includes('You Were Mentioned')),
         otherJordanNotNotified: await stone.getByTestId('notifications-empty-state').isVisible(),

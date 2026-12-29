@@ -24,7 +24,7 @@ export function useHasStoryRing(): boolean {
   return canPost || activeStories.length > 0;
 }
 
-// Doc's Daily Story: his photo in a ring, gold until the member has watched
+// Doc's Daily Story: the app icon in a ring, gold until the member has watched
 // it and gray after. Members tap it to watch. Doc taps it to watch the
 // current story, or to post one when there is none, and the plus always
 // posts another.
@@ -50,7 +50,9 @@ export function StoryRing() {
         testID={live ? 'story-ring-doc' : 'story-add-empty'}
         style={[styles.ring, live && hasUnviewed && styles.ringUnwatched]}
       >
-        <Image source={require('../../assets/brand/doc-face.jpg')} style={styles.photo} />
+        <View style={styles.photo}>
+          <Image source={require('../../assets/brand/kettlewave-green.png')} style={styles.mark} resizeMode="contain" testID="story-ring-mark" />
+        </View>
       </Pressable>
       {canPost && (
         <Pressable
@@ -103,6 +105,16 @@ const styles = StyleSheet.create({
     width: PHOTO_SIZE,
     height: PHOTO_SIZE,
     borderRadius: PHOTO_SIZE / 2,
+    backgroundColor: colors.green,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // As big in the circle as it is on the app icon, and turned white: the file
+  // itself is green ink on nothing.
+  mark: {
+    width: PHOTO_SIZE * 0.55,
+    height: PHOTO_SIZE * 0.78,
+    filter: 'brightness(0) invert(1)',
   },
   plusTap: {
     position: 'absolute',

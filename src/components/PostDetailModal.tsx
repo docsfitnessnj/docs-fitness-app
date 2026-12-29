@@ -89,7 +89,7 @@ const CommentRow = React.memo(function CommentRow({
             <Text style={styles.commentAuthor}>{comment.author}</Text>
             <PostAuthorBadges author={comment.author} authorId={comment.authorId} />
           </View>
-          {canManage && (
+          {canManage && !comment.pending && (
             <AppPressable
               onPress={() => onMenu(comment)}
               hitSlop={8}
@@ -116,6 +116,7 @@ const CommentRow = React.memo(function CommentRow({
                 key={emoji}
                 style={[styles.commentReactionPill, mine && styles.commentReactionPillActive]}
                 onPress={() => onReact(comment, emoji)}
+                disabled={comment.pending}
                 hitSlop={4}
                 testID={`comment-reaction-${comment.id}-${emoji}`}
               >
@@ -130,7 +131,11 @@ const CommentRow = React.memo(function CommentRow({
           })}
         </View>
         <View style={styles.commentMetaRow}>
-          <Text style={styles.commentMeta}>{comment.timeLabel}</Text>
+          {comment.pending ? (
+            <Ionicons name="time-outline" size={12} color={colors.textMuted} testID={`comment-pending-${comment.id}`} />
+          ) : (
+            <Text style={styles.commentMeta}>{comment.timeLabel}</Text>
+          )}
           {comment.edited && (
             <>
               <Text style={styles.commentMeta}>·</Text>
@@ -143,6 +148,7 @@ const CommentRow = React.memo(function CommentRow({
           <AppPressable
             {...preventBlurOnPress}
             onPress={() => onReply(comment)}
+            disabled={comment.pending}
             hitSlop={8}
             testID={`comment-reply-${comment.id}`}
           >
@@ -153,6 +159,10 @@ const CommentRow = React.memo(function CommentRow({
     </View>
   );
 });
+
+// Comments the server refused, by post, until they are back in the box.
+type Unsent = { text: string; gifUrl: string | null; reply: Comment | null };
+const unsentComments = new Map<string, Unsent>();
 
 // The full-post view: complete (untruncated) text, full-size media, reactions,
 // and the comment thread — this is where comments are actually read and
@@ -228,6 +238,29 @@ function PostDetail({ post, onClose, canInteract, scrollToCommentId }: Props & {
     return () => observer.disconnect();
   }, []);
 
+  // A refused comment goes back in the box, ahead of anything typed since.
+  // One that failed after the post was closed is there when it is next opened.
+  const restoreUnsent = () => {
+    const unsent = unsentComments.get(post.id);
+    if (!unsent) return;
+    unsentComments.delete(post.id);
+    setCommentText((now) => [unsent.text, now].filter(Boolean).join('\n'));
+    setCommentGifUrl((now) => now ?? unsent.gifUrl);
+    setReplyTarget((now) => now ?? unsent.reply);
+    requestAnimationFrame(growCommentInput);
+  };
+  // What a send that is still under way does if it is refused, or nothing
+  // once this post is closed.
+  const onRefused = useRef<(() => void) | null>(null);
+  onRefused.current = editingComment ? null : restoreUnsent;
+  useEffect(() => {
+    restoreUnsent();
+    return () => {
+      onRefused.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Set to the comment count at the moment of sending, until the comment
   // just sent shows up and is brought into view.
   const sentAtCountRef = useRef<number | null>(null);
@@ -235,6 +268,9 @@ function PostDetail({ post, onClose, canInteract, scrollToCommentId }: Props & {
   useEffect(() => {
     if (sentAtCountRef.current === null || commentCount <= sentAtCountRef.current) return;
     sentAtCountRef.current = null;
+    // In view at once, and again once the closing keyboard has made room.
+    const sent = post.comments[commentCount - 1];
+    if (typeof document !== 'undefined') document.getElementById(`post-detail-comment-${sent.id}`)?.scrollIntoView({ block: 'end' });
     repinRef.current();
   }, [commentCount]);
 
@@ -290,6 +326,7 @@ function PostDetail({ post, onClose, canInteract, scrollToCommentId }: Props & {
     setEditingComment(null);
     setCommentText('');
     setCommentContentHeight(MIN_COMMENT_HEIGHT);
+    restoreUnsent();
   };
 
   // Item 9 -- the reply target is whichever comment's own REPLY button was
@@ -316,8 +353,23 @@ function PostDetail({ post, onClose, canInteract, scrollToCommentId }: Props & {
       return;
     }
     sentAtCountRef.current = post.comments.length;
-    addComment(post.id, displayName, commentText.trim(), commentGifUrl ?? undefined, replyTarget?.id, mentions.mentionedIds(commentText));
-    mentions.reset();
+    const unsent = { text: commentText.trim(), gifUrl: commentGifUrl, reply: replyTarget };
+    addComment(
+      post.id,
+      { name: displayName, avatarUrl: photoUri },
+      unsent.text,
+      unsent.gifUrl ?? undefined,
+      unsent.reply?.id,
+      mentions.mentionedIds(commentText)
+    ).then((posted) => {
+      if (posted) return;
+      const earlier = unsentComments.get(post.id)?.text;
+      unsentComments.set(post.id, { ...unsent, text: [earlier, unsent.text].filter(Boolean).join('\n') });
+      onRefused.current?.();
+      showAlert('Comment Not Posted', "Your comment didn't post. Try again.");
+    });
+    // Closed, not reset: who was picked still counts if this is sent again.
+    mentions.close();
     setCommentText('');
     setCommentGifUrl(null);
     setCommentContentHeight(MIN_COMMENT_HEIGHT);
