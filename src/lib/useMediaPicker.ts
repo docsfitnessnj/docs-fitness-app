@@ -2,6 +2,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { Linking, Platform } from 'react-native';
 import { MediaAttachment } from './media';
 import { showAlert } from './alert';
+import { closeKeyboard } from './closeKeyboard';
 import { detectVideoCodecFromFile } from './videoCodec';
 
 function denied(source: 'photo library' | 'camera') {
@@ -35,32 +36,7 @@ function denied(source: 'photo library' | 'camera') {
 // file-input quirk, not a native picker concern.
 const WEB_ACCEPT = 'image/*,video/mp4';
 
-function pickWebFile(capture?: 'user' | 'environment'): Promise<File | null> {
-  return new Promise((resolve) => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = WEB_ACCEPT;
-    input.style.display = 'none';
-    input.setAttribute('data-testid', 'file-input');
-    if (capture) input.setAttribute('capture', capture);
-    document.body.appendChild(input);
-
-    const finish = (file: File | null) => {
-      input.remove();
-      resolve(file);
-    };
-    input.addEventListener('change', () => finish(input.files?.[0] ?? null), { once: true });
-    // Not every browser fires 'change' on a canceled picker; the native
-    // 'cancel' event (supported in current Chromium/WebKit) covers that
-    // gap, same pattern expo-image-picker's own web code uses for this.
-    input.addEventListener('cancel', () => finish(null), { once: true });
-    input.click();
-  });
-}
-
-async function pickWebMedia(capture?: 'user' | 'environment'): Promise<MediaAttachment | null> {
-  const file = await pickWebFile(capture);
-  if (!file) return null;
+async function webFileToMedia(file: File): Promise<MediaAttachment> {
   const type = file.type.startsWith('video/') ? 'video' : 'image';
   // Informational only (see videoCodec.ts / MediaAttachment.videoCodec) — never
   // blocks the send, since an iPhone plays its own HEVC video natively either way.
@@ -74,11 +50,6 @@ async function pickWebMedia(capture?: 'user' | 'environment'): Promise<MediaAtta
 // Take Photo / Photo Library action sheet either way.
 export function useMediaPicker(onChange: (media: MediaAttachment | null) => void) {
   const pickFromLibrary = async () => {
-    if (Platform.OS === 'web') {
-      const media = await pickWebMedia();
-      if (media) onChange(media);
-      return;
-    }
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       denied('photo library');
@@ -95,11 +66,6 @@ export function useMediaPicker(onChange: (media: MediaAttachment | null) => void
   };
 
   const takePhoto = async () => {
-    if (Platform.OS === 'web') {
-      const media = await pickWebMedia('environment');
-      if (media) onChange(media);
-      return;
-    }
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) {
       denied('camera');
@@ -119,13 +85,19 @@ export function useMediaPicker(onChange: (media: MediaAttachment | null) => void
     }
   };
 
+  // On web each button is itself a file input (see AlertHost), so the
+  // member's own tap opens the picker. iOS often ignores a scripted click.
+  const onFile = async (file: File) => onChange(await webFileToMedia(file));
+
   const pick = () => {
+    // An open keyboard closing under the popup would move it and lose the tap.
+    if (Platform.OS === 'web') closeKeyboard();
     showAlert('Add Photo or Video', undefined, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Take Photo', onPress: takePhoto },
-      { text: 'Photo Library', onPress: pickFromLibrary },
+      { text: 'Take Photo', onPress: takePhoto, fileInput: { accept: WEB_ACCEPT, capture: 'environment', onFile } },
+      { text: 'Photo Library', onPress: pickFromLibrary, fileInput: { accept: WEB_ACCEPT, onFile } },
     ]);
   };
 
-  return { pick, takePhoto, pickFromLibrary };
+  return { pick };
 }

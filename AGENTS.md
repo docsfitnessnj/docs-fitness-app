@@ -4863,3 +4863,13 @@ No migration.
 **Pinned posts** on Community start closed for everyone, every time the app opens, brand new accounts too. The first visit exception from Round 162, `communityFirstVisit.ts` and its storage key are gone. Only Community passes `pinsClose` to `PostCard`. PR #310 holds this same change plus speed work, kept open for after launch.
 
 **Checks.** `pinned-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The full older suite was not run.
+
+## Round 169: CHECKPOINT 8 UX ROUND 34, the photo picker opens on the first tap
+
+No migration.
+
+**Take Photo and Photo Library** in the ADD PHOTO OR VIDEO popup are real file inputs on web, invisible over each button (`fileInput` on an alert button, drawn by `AlertHost`). **Rule: never open a file picker with a scripted `click()`.** iOS ignores many of those. The popup stays until a file is chosen or the picker is cancelled, because removing the input while the picker is open can lose the file. Opening the popup closes the keyboard, so it cannot move under the finger. Every screen that uses `useMediaPicker` gets this.
+
+**Seen, left alone:** the two admin import screens still use a scripted click.
+
+**Checks.** `picker-` in `verify-composer-and-menus.js` taps each button ten times in Message Doc, the group chat, the composer and LOG RESULTS, at both sizes in WebKit. Tap these buttons with `getByLabel`, not by their text. The older suite still taps by text and will need that change. It was not run. Whether iOS itself always obeys needs a real iPhone.
