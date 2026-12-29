@@ -9,6 +9,7 @@ import { GifPicker } from './GifPicker';
 import { LoadingImage } from './LoadingImage';
 import { MediaViewer } from './MediaViewer';
 import { ModalHeader } from './ModalHeader';
+import { SafeAreaBottomFill } from './SafeAreaBottomFill';
 import { PostAuthorBadges } from './PostAuthorBadges';
 import { renderWeeklyReleaseBody } from './WeeklyReleasePostBody';
 import { Comment, Post, REACTION_EMOJIS, useCommunity } from '../context/CommunityContext';
@@ -25,6 +26,7 @@ import { closeKeyboard } from '../lib/closeKeyboard';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { useRowsToDraw, useStable } from '../lib/afterPaint';
 import { useFocusRing } from '../lib/useFocusRing';
+import { useKeyboardVisible } from '../lib/useKeyboardVisible';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -40,8 +42,12 @@ type Props = {
 // One line at rest, grows with content up to ~5 lines then scrolls
 // internally — same measured-content-box pattern as DocsGroupChatScreen's
 // Composer and DocThreadView's MESSAGE DOC DIRECTLY composer.
-const MIN_COMMENT_HEIGHT = 21;
-const MAX_COMMENT_HEIGHT = 105; // 5 lines at 21px
+// The padding is the text box's own, not the pill's around it: a tap on the
+// pill's padding never reached the box, so half of what looks like the
+// comment box did nothing.
+const COMMENT_PADDING = 10;
+const MIN_COMMENT_HEIGHT = 21 + COMMENT_PADDING * 2;
+const MAX_COMMENT_HEIGHT = 21 * 5 + COMMENT_PADDING * 2;
 // A scroll area losing more than this at once is the keyboard opening, not
 // the comment box growing a line.
 const KEYBOARD_RESIZE_THRESHOLD = 100;
@@ -83,7 +89,7 @@ const CommentRow = React.memo(function CommentRow({
             <Text style={styles.commentAuthor}>{comment.author}</Text>
             <PostAuthorBadges author={comment.author} authorId={comment.authorId} />
           </View>
-          {canManage && (
+          {canManage && !comment.pending && (
             <AppPressable
               onPress={() => onMenu(comment)}
               hitSlop={8}
@@ -110,6 +116,7 @@ const CommentRow = React.memo(function CommentRow({
                 key={emoji}
                 style={[styles.commentReactionPill, mine && styles.commentReactionPillActive]}
                 onPress={() => onReact(comment, emoji)}
+                disabled={comment.pending}
                 hitSlop={4}
                 testID={`comment-reaction-${comment.id}-${emoji}`}
               >
@@ -124,7 +131,11 @@ const CommentRow = React.memo(function CommentRow({
           })}
         </View>
         <View style={styles.commentMetaRow}>
-          <Text style={styles.commentMeta}>{comment.timeLabel}</Text>
+          {comment.pending ? (
+            <Ionicons name="time-outline" size={12} color={colors.textMuted} testID={`comment-pending-${comment.id}`} />
+          ) : (
+            <Text style={styles.commentMeta}>{comment.timeLabel}</Text>
+          )}
           {comment.edited && (
             <>
               <Text style={styles.commentMeta}>·</Text>
@@ -137,6 +148,7 @@ const CommentRow = React.memo(function CommentRow({
           <AppPressable
             {...preventBlurOnPress}
             onPress={() => onReply(comment)}
+            disabled={comment.pending}
             hitSlop={8}
             testID={`comment-reply-${comment.id}`}
           >
@@ -148,10 +160,21 @@ const CommentRow = React.memo(function CommentRow({
   );
 });
 
+// Comments the server refused, by post, until they are back in the box.
+type Unsent = { text: string; gifUrl: string | null; reply: Comment | null };
+const unsentComments = new Map<string, Unsent>();
+
 // The full-post view: complete (untruncated) text, full-size media, reactions,
 // and the comment thread — this is where comments are actually read and
 // written, reached by tapping anywhere on a PostCard in the feed.
-export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId }: Props) {
+//
+// Each post gets its own copy (the key), so a reply, edit, GIF or half typed
+// comment can never be left over from another post or an earlier visit.
+export function PostDetailModal({ post, ...props }: Props) {
+  return post ? <PostDetail key={post.id} post={post} {...props} /> : null;
+}
+
+function PostDetail({ post, onClose, canInteract, scrollToCommentId }: Props & { post: Post }) {
   const { addReaction, addComment, updateComment, deleteComment, addCommentReaction } = useCommunity();
   const isAdmin = useCanModerate();
   const displayName = useDisplayName();
@@ -166,6 +189,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const [replyTarget, setReplyTarget] = useState<Comment | null>(null);
   const commentFocusRing = useFocusRing();
+  const keyboardVisible = useKeyboardVisible();
   const commentInputRef = useRef<TextInput>(null);
   const growCommentInput = () =>
     syncAutoGrowHeight('post-detail-comment-input-field', MIN_COMMENT_HEIGHT, MAX_COMMENT_HEIGHT, setCommentContentHeight);
@@ -180,7 +204,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
   // startReply()/scrollCommentIntoView() below already use, just fired
   // once on mount here instead of on a focus/keystroke.
   useEffect(() => {
-    if (!post || !scrollToCommentId || typeof document === 'undefined') return;
+    if (!scrollToCommentId || typeof document === 'undefined') return;
     const timer = setTimeout(() => {
       const node = document.getElementById(`post-detail-comment-${scrollToCommentId}`);
       if (node && typeof node.scrollIntoView === 'function') {
@@ -188,7 +212,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
       }
     }, 350);
     return () => clearTimeout(timer);
-  }, [post?.id, scrollToCommentId]);
+  }, [scrollToCommentId]);
 
   // CHECKPOINT 8 TUNE UP 14, item 3 -- keeps the pinned comment directly
   // above the composer without touching the scroll on ordinary keystrokes.
@@ -212,15 +236,41 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [post?.id]);
+  }, []);
+
+  // A refused comment goes back in the box, ahead of anything typed since.
+  // One that failed after the post was closed is there when it is next opened.
+  const restoreUnsent = () => {
+    const unsent = unsentComments.get(post.id);
+    if (!unsent) return;
+    unsentComments.delete(post.id);
+    setCommentText((now) => [unsent.text, now].filter(Boolean).join('\n'));
+    setCommentGifUrl((now) => now ?? unsent.gifUrl);
+    setReplyTarget((now) => now ?? unsent.reply);
+    requestAnimationFrame(growCommentInput);
+  };
+  // What a send that is still under way does if it is refused, or nothing
+  // once this post is closed.
+  const onRefused = useRef<(() => void) | null>(null);
+  onRefused.current = editingComment ? null : restoreUnsent;
+  useEffect(() => {
+    restoreUnsent();
+    return () => {
+      onRefused.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Set to the comment count at the moment of sending, until the comment
   // just sent shows up and is brought into view.
   const sentAtCountRef = useRef<number | null>(null);
-  const commentCount = post?.comments.length ?? 0;
+  const commentCount = post.comments.length;
   useEffect(() => {
     if (sentAtCountRef.current === null || commentCount <= sentAtCountRef.current) return;
     sentAtCountRef.current = null;
+    // In view at once, and again once the closing keyboard has made room.
+    const sent = post.comments[commentCount - 1];
+    if (typeof document !== 'undefined') document.getElementById(`post-detail-comment-${sent.id}`)?.scrollIntoView({ block: 'end' });
     repinRef.current();
   }, [commentCount]);
 
@@ -229,23 +279,21 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
   // parent, in the order it was posted. A reply to a reply still attaches
   // here, since the server side flatten_comment_reply_depth() trigger already
   // rewrote its own parentCommentId to the top level ancestor.
-  const topLevel = (post?.comments ?? []).filter((c) => !c.parentCommentId);
+  const topLevel = post.comments.filter((c) => !c.parentCommentId);
   const repliesByParent: Record<string, Comment[]> = {};
-  post?.comments.forEach((c) => {
+  post.comments.forEach((c) => {
     if (c.parentCommentId) (repliesByParent[c.parentCommentId] ??= []).push(c);
   });
   // SPEED ROUND: a screenful of comments comes with the tap, the rest right
   // after. All of them at once when there is one to scroll straight to.
-  const rows = useRowsToDraw(topLevel.length, scrollToCommentId ? topLevel.length : 4, 10, post?.id);
+  const rows = useRowsToDraw(topLevel.length, scrollToCommentId ? topLevel.length : 4, 10, post.id);
   const onMenu = useStable((comment: Comment) => openCommentMenu(comment));
   const onReact = useStable((comment: Comment, emoji: (typeof REACTION_EMOJIS)[number]) =>
-    canInteract ? addCommentReaction(post!.id, comment.id, emoji) : interactionBlockedNudge()
+    canInteract ? addCommentReaction(post.id, comment.id, emoji) : interactionBlockedNudge()
   );
   const onReply = useStable((comment: Comment) => (canInteract ? startReply(comment) : interactionBlockedNudge()));
 
   const interactionBlockedNudge = () => showAlert('Join to Participate', 'Sign up to like, comment, and post in the community.');
-
-  if (!post) return null;
 
   // CHECKPOINT 8 TUNE UP 8, item 5 -- scroll so one specific comment sits
   // fully visible directly above the composer (scrollIntoView on the
@@ -278,6 +326,7 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
     setEditingComment(null);
     setCommentText('');
     setCommentContentHeight(MIN_COMMENT_HEIGHT);
+    restoreUnsent();
   };
 
   // Item 9 -- the reply target is whichever comment's own REPLY button was
@@ -304,8 +353,23 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
       return;
     }
     sentAtCountRef.current = post.comments.length;
-    addComment(post.id, displayName, commentText.trim(), commentGifUrl ?? undefined, replyTarget?.id, mentions.mentionedIds(commentText));
-    mentions.reset();
+    const unsent = { text: commentText.trim(), gifUrl: commentGifUrl, reply: replyTarget };
+    addComment(
+      post.id,
+      { name: displayName, avatarUrl: photoUri },
+      unsent.text,
+      unsent.gifUrl ?? undefined,
+      unsent.reply?.id,
+      mentions.mentionedIds(commentText)
+    ).then((posted) => {
+      if (posted) return;
+      const earlier = unsentComments.get(post.id)?.text;
+      unsentComments.set(post.id, { ...unsent, text: [earlier, unsent.text].filter(Boolean).join('\n') });
+      onRefused.current?.();
+      showAlert('Comment Not Posted', "Your comment didn't post. Try again.");
+    });
+    // Closed, not reset: who was picked still counts if this is sent again.
+    mentions.close();
     setCommentText('');
     setCommentGifUrl(null);
     setCommentContentHeight(MIN_COMMENT_HEIGHT);
@@ -557,6 +621,11 @@ export function PostDetailModal({ post, onClose, canInteract, scrollToCommentId 
           </AppPressable>
         </View>
         </View>
+        {/* Keeps the box above the home bar in the installed app, like every
+            other message box. */}
+        {!keyboardVisible && (
+          <SafeAreaBottomFill nativeID="post-detail-composer-safe-area-fill" backgroundColor={colors.card} />
+        )}
       </View>
 
       <MediaViewer
@@ -949,18 +1018,19 @@ const styles = StyleSheet.create({
   },
   // One rounded container only, modeled on the Skool composer — no nested
   // visible box inside it. The TextInput's own height is computed exactly
-  // from its content (see commentContentHeight above), so this pill always
-  // wraps tightly around it via its own padding.
+  // from its content (see commentContentHeight above). The padding belongs to
+  // the TextInput, so every bit of the pill is the text box.
   commentInputPill: {
     flex: 1,
     backgroundColor: colors.background,
     borderWidth: 1,
     borderColor: colors.hairline,
     borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    overflow: 'hidden',
   },
   commentInput: {
+    paddingHorizontal: 16,
+    paddingVertical: COMMENT_PADDING,
     color: colors.text,
     fontFamily: fonts.body,
     fontSize: 16,

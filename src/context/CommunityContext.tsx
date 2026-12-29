@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import { useAuth } from './AuthContext';
 import { ViewableMedia } from '../lib/media';
 import { uploadMedia } from '../lib/uploadMedia';
+import { newAttemptId } from '../lib/useAttempts';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 import { showAlert } from '../lib/alert';
@@ -38,6 +39,8 @@ export type Comment = {
   // flatten_comment_reply_depth() trigger (migration_060.sql) enforce one
   // level only, the same shape Instagram's own replies use.
   parentCommentId: string | null;
+  // Just sent and not confirmed by the server yet.
+  pending?: boolean;
 };
 
 export type WodPostMeta = {
@@ -128,6 +131,12 @@ type CommunityContextValue = {
   // never the structured resultsLine, which is a snapshot of the real
   // completion row, not something retyped here. Same media-upload handling
   // as updateTextPost.
+  // A saved workout was changed: the member's own post about it, if there is
+  // one, gets the same change. Throws if the post could not be updated.
+  updateWodPostFor: (
+    keys: string[],
+    change: { title?: string; notes?: string; media?: ViewableMedia | null }
+  ) => Promise<void>;
   updateWodPostNotes: (postId: string, title: string, notes: string, media?: ViewableMedia | null) => Promise<void>;
   // Immediate, local-only removal + the shared undo bar — the real DELETE
   // only runs if the bar's own window expires with no undo (see
@@ -143,7 +152,9 @@ type CommunityContextValue = {
   // reply-to-a-reply to its own top-level ancestor before calling this;
   // the database's own flatten_comment_reply_depth() trigger enforces the
   // identical rule server-side too, as defense in depth.
-  addComment: (postId: string, author: string, text: string, gifUrl?: string, parentCommentId?: string, mentionedIds?: string[]) => void;
+  // The comment shows at once, before the server has it. Resolves to false,
+  // with the comment taken back off the screen, if the server refused it.
+  addComment: (postId: string, author: { name: string; avatarUrl: string | null }, text: string, gifUrl?: string, parentCommentId?: string, mentionedIds?: string[]) => Promise<boolean>;
   updateComment: (postId: string, commentId: string, text: string) => void;
   // Same immediate-removal + shared undo bar shape as deletePost above.
   deleteComment: (postId: string, commentId: string) => void;
@@ -209,6 +220,8 @@ type CommentRow = {
   parent_comment_id: string | null;
   profiles: ProfileRef;
   community_comment_reactions: ReactionRow[];
+  // Only on this device: shown before the server has answered.
+  pending?: boolean;
 };
 
 // Shared by posts and comments (same shape: a row with an emoji + who
@@ -254,8 +267,10 @@ type PostRow = {
 // and parent_comment_id added to the comments embed (item 9) — the one
 // shared select string every read in this file goes through, so both
 // fixes land everywhere a post or comment renders at once.
+const COMMENT_SELECT =
+  'id, body, created_at, author_id, media_url, edited_at, parent_comment_id, profiles(display_name, avatar_url), community_comment_reactions(emoji, author_id)';
 const POST_SELECT =
-  'id, title, body, category, kind, media_url, media_type, workout_title, workout_notes, workout_results_line, is_pb, pinned, is_weekly_release, linked_workout_day_key, created_at, edited_at, author_id, profiles(display_name, avatar_url), community_comments(id, body, created_at, author_id, media_url, edited_at, parent_comment_id, profiles(display_name, avatar_url), community_comment_reactions(emoji, author_id)), community_reactions(emoji, author_id)';
+  `id, title, body, category, kind, media_url, media_type, workout_title, workout_notes, workout_results_line, is_pb, pinned, is_weekly_release, linked_workout_day_key, created_at, edited_at, author_id, profiles(display_name, avatar_url), community_comments(${COMMENT_SELECT}), community_reactions(emoji, author_id)`;
 
 function relativeTimeLabel(ms: number): string {
   const diffMs = Date.now() - ms;
@@ -272,7 +287,7 @@ function rowToPost(row: PostRow, userId: string | undefined, lastViewedAt: Recor
   const { reactions, myReactions } = reactionsOf(row.community_reactions, userId);
 
   const comments: Comment[] = [...row.community_comments]
-    .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+    .sort((a, b) => Number(!!a.pending) - Number(!!b.pending) || new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
     .map((c) => {
       const commentReactions = reactionsOf(c.community_comment_reactions, userId);
       return {
@@ -287,6 +302,7 @@ function rowToPost(row: PostRow, userId: string | undefined, lastViewedAt: Recor
         mediaUrl: c.media_url ?? null,
         edited: !!c.edited_at,
         parentCommentId: c.parent_comment_id ?? null,
+        pending: c.pending,
       };
     });
 
@@ -353,10 +369,18 @@ function cachedPost(
   return post;
 }
 
+// A comment still on its way to the server stays on screen when anything
+// reloads in the meantime.
+function keepPending(before: CommentRow[], after: CommentRow[]): CommentRow[] {
+  const waiting = before.filter((c) => c.pending && !after.some((a) => a.id === c.id));
+  return waiting.length > 0 ? [...after, ...waiting] : after;
+}
+
 function keepUnchanged(before: PostRow[], after: PostRow[]): PostRow[] {
   const byId = new Map(before.map((row) => [row.id, row]));
-  return after.map((row) => {
-    const old = byId.get(row.id);
+  return after.map((fresh) => {
+    const old = byId.get(fresh.id);
+    const row = old ? { ...fresh, community_comments: keepPending(old.community_comments, fresh.community_comments) } : fresh;
     return old && JSON.stringify(old) === JSON.stringify(row) ? old : row;
   });
 }
@@ -433,6 +457,23 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
       refetch();
     };
 
+    // The member's own post for one saved workout, by the first key that has one.
+    const findWodPost = async (keys: string[]): Promise<string | null> => {
+      for (const key of keys) {
+        const { data, error: findError } = await supabase
+          .from('community_posts')
+          .select('id')
+          .eq('author_id', user!.id)
+          .eq('kind', 'wod')
+          .eq('linked_workout_day_key', key)
+          .limit(1)
+          .maybeSingle();
+        if (findError) throw findError;
+        if (data?.id) return data.id;
+      }
+      return null;
+    };
+
     // CHECKPOINT 8 TUNE UP 10, item 1 — find-or-update for a logged-workout-
     // result post. `occurrenceKey`, when present, identifies the exact
     // completion this post came from (see WodPostMeta.occurrenceKey above)
@@ -446,27 +487,18 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
     // the behavior this function always had before this fix.
     const upsertWodPost = async (fields: NewPostFields, occurrenceKey: string | undefined, olderKeys: string[] = [], mentionedIds?: string[]) => {
       if (!user) return;
-      for (const key of occurrenceKey ? [occurrenceKey, ...olderKeys] : []) {
-        const { data: existing } = await supabase
+      const existing = occurrenceKey ? await findWodPost([occurrenceKey, ...olderKeys]).catch(() => null) : null;
+      if (existing) {
+        // body/category/kind are always the same fixed values for a wod
+        // post, so writing them again alongside the fields that actually
+        // change (title, media, workout_notes, workout_results_line,
+        // is_pb) is harmless -- simpler than destructuring them out.
+        await supabase
           .from('community_posts')
-          .select('id')
-          .eq('author_id', user.id)
-          .eq('kind', 'wod')
-          .eq('linked_workout_day_key', key)
-          .limit(1)
-          .maybeSingle();
-        if (existing?.id) {
-          // body/category/kind are always the same fixed values for a wod
-          // post, so writing them again alongside the fields that actually
-          // change (title, media, workout_notes, workout_results_line,
-          // is_pb) is harmless -- simpler than destructuring them out.
-          await supabase
-            .from('community_posts')
-            .update({ ...fields, linked_workout_day_key: occurrenceKey, edited_at: new Date().toISOString() })
-            .eq('id', existing.id);
-          refetch();
-          return;
-        }
+          .update({ ...fields, linked_workout_day_key: occurrenceKey, edited_at: new Date().toISOString() })
+          .eq('id', existing);
+        refetch();
+        return;
       }
       await supabase.from('community_posts').insert({ author_id: user.id, linked_workout_day_key: occurrenceKey ?? null, ...fields, ...mentionField(mentionedIds) });
       refetch();
@@ -538,6 +570,20 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
         await supabase.from('community_posts').update(patch).eq('id', postId);
         refetch();
       },
+      updateWodPostFor: async (keys, change) => {
+        if (!user) return;
+        const id = await findWodPost(keys);
+        if (!id) return;
+        const patch: Partial<PostRow> = {
+          edited_at: new Date().toISOString(),
+          ...(change.title !== undefined && { title: change.title }),
+          ...(change.notes !== undefined && { workout_notes: change.notes }),
+          ...(change.media !== undefined && { media_url: change.media?.uri ?? null, media_type: change.media?.type ?? null }),
+        };
+        const { error: updateError } = await supabase.from('community_posts').update(patch).eq('id', id);
+        if (updateError) throw updateError;
+        setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+      },
       updateWodPostNotes: async (postId, title, notes, media) => {
         if (!user) return;
         const patch: Record<string, unknown> = {
@@ -588,24 +634,54 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
         }
         refetch();
       },
-      addComment: async (postId, _author, text, gifUrl, parentCommentId, mentionedIds) => {
-        if (!user) return;
-        await supabase.from('community_comments').insert({
-          post_id: postId,
-          author_id: user.id,
+      addComment: async (postId, author, text, gifUrl, parentCommentId, mentionedIds) => {
+        if (!user) return false;
+        const comments = rows.find((r) => r.id === postId)?.community_comments ?? [];
+        const setComments = (change: (prev: CommentRow[]) => CommentRow[]) =>
+          setRows((prev) => prev.map((r) => (r.id === postId ? { ...r, community_comments: change(r.community_comments) } : r)));
+        // The id is made here, so the row on screen is the same one before
+        // and after the server confirms it.
+        const row = {
+          id: newAttemptId(),
           body: text,
+          author_id: user.id,
           media_url: gifUrl ?? null,
-          media_type: gifUrl ? 'gif' : null,
-          // CHECKPOINT 8 TUNE UP 8, item 9 — null for an ordinary top-level
-          // comment. The caller (PostDetailModal) already flattens a
-          // reply-to-a-reply to its own top-level ancestor before this is
-          // ever called; the database's own flatten_comment_reply_depth()
-          // trigger (migration_060.sql) re-enforces the same rule
-          // server-side regardless of what the client sends.
-          parent_comment_id: parentCommentId ?? null,
-          ...mentionField(mentionedIds),
-        });
-        refetch();
+          // CHECKPOINT 8 TUNE UP 8, item 9: one level deep. The database's own
+          // flatten_comment_reply_depth() trigger does the same.
+          parent_comment_id: comments.find((c) => c.id === parentCommentId)?.parent_comment_id ?? parentCommentId ?? null,
+        };
+        setComments((prev) => [
+          ...prev,
+          {
+            ...row,
+            created_at: new Date().toISOString(),
+            edited_at: null,
+            profiles: { display_name: author.name, avatar_url: author.avatarUrl },
+            community_comment_reactions: [],
+            pending: true,
+          },
+        ]);
+        const { error: insertError } = await supabase
+          .from('community_comments')
+          .insert({ ...row, post_id: postId, media_type: gifUrl ? 'gif' : null, ...mentionField(mentionedIds) });
+        if (insertError) {
+          setComments((prev) => prev.filter((c) => c.id !== row.id));
+          return false;
+        }
+        // Only this post's comments, never the whole feed.
+        supabase
+          .from('community_comments')
+          .select(COMMENT_SELECT)
+          .eq('post_id', postId)
+          .then(({ data }) => {
+            const fresh = (data ?? []) as unknown as CommentRow[];
+            setComments((prev) =>
+              fresh.some((c) => c.id === row.id)
+                ? keepPending(prev, fresh)
+                : prev.map((c) => (c.id === row.id ? { ...c, pending: undefined } : c))
+            );
+          });
+        return true;
       },
       updateComment: async (postId, commentId, text) => {
         await supabase.from('community_comments').update({ body: text, edited_at: new Date().toISOString() }).eq('id', commentId);

@@ -96,7 +96,7 @@ function LogResultsForm({
   const [howToOpen, setHowToOpen] = useState(false);
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const displayName = useDisplayName();
-  const { addWodResultPost } = useCommunity();
+  const { addWodResultPost, updateWodPostFor } = useCommunity();
   const wodSource = useWorkoutLog();
   const deckSource = useDeckProgress();
   const isDeck = logSource === 'deck';
@@ -140,7 +140,8 @@ function LogResultsForm({
 
   // Auto-fills as "WORKOUT NAME · DATE" but stays fully editable so the
   // member can append their own note before posting to the community.
-  const [title, setTitle] = useState(`${workoutTitle} · ${formatShortDate(date)}`);
+  const [autoTitle] = useState(`${workoutTitle} · ${formatShortDate(date)}`);
+  const [title, setTitle] = useState(autoTitle);
 
   // SAVED and POSTED stay on the buttons, and the member stays on this
   // screen, until something is changed.
@@ -173,6 +174,7 @@ function LogResultsForm({
           const draft = getDraft(logSource, lastTime.id, lastTime.log.media);
           const log = draft ?? { notes: lastTime.log.notes, media: lastTime.log.media };
           savedVersion.current = draft ? -1 : version.current;
+          onPost.current = lastTime.log;
           setEditing(lastTime);
           setCurrent(lastTime);
           setDraftKey(lastTime.id);
@@ -229,6 +231,30 @@ function LogResultsForm({
     return { occurrenceKey: key, olderKeys: [...plain, ...new Set(days.map((d) => `${logSource}:${dayKey}:${formatDateKey(d)}`))] };
   };
 
+  // The log as its community post last had it, so a save after that also
+  // changes the post, and only what was changed here. Nothing yet for a
+  // workout that is not saved.
+  const onPost = useRef(current?.log);
+  const updatePost = async (row: Attempt) => {
+    const before = onPost.current;
+    const notesChanged = !!before && before.notes !== row.log.notes;
+    const mediaChanged = !!before && before.media?.uri !== row.log.media?.uri;
+    if (notesChanged || mediaChanged) {
+      const { occurrenceKey, olderKeys } = postKeys(row);
+      try {
+        await updateWodPostFor([occurrenceKey, ...olderKeys], {
+          ...(notesChanged && { notes: row.log.notes.trim() }),
+          ...(mediaChanged && { media: row.log.media }),
+          ...(title !== autoTitle && title.trim() && { title: title.trim() }),
+        });
+      } catch (e) {
+        showAlert('Post Not Updated', 'Your workout is saved, but your community post still shows the old version. Try again.');
+        throw e;
+      }
+    }
+    onPost.current = row.log;
+  };
+
   // Sized from the text itself after every change, so a saved note, a picked
   // mention and ordinary typing all end up at the right height.
   const [notesHeight, setNotesHeight] = useState(NOTES_MIN_HEIGHT);
@@ -251,7 +277,7 @@ function LogResultsForm({
     }
     const savingVersion = version.current;
     runSave(async () => {
-      await saveLog();
+      await updatePost(await saveLog());
     }, () => {
       if (version.current === savingVersion) setSaved(true);
     });
@@ -288,6 +314,7 @@ function LogResultsForm({
                 row.log.media,
                 row.isPb
               );
+              onPost.current = row.log;
             }, () => {
               setPosted(true);
             });
