@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AttemptPostRef, findAttemptPost } from '../lib/attemptPost';
 import { useAuth } from './AuthContext';
 import { ViewableMedia } from '../lib/media';
 import { uploadMedia } from '../lib/uploadMedia';
@@ -54,12 +55,9 @@ export type WodPostMeta = {
   // because another member's feed has no way to recompute a PB from the
   // poster's own private completion history.
   isPb?: boolean;
-  // Which saved attempt this post is for ("attempt:<id>"), kept on the post's
-  // linked_workout_day_key column. Posting that attempt again updates its
-  // post instead of adding a second one. `olderKeys` are where a post for it
-  // could already be filed from before attempts had ids.
-  olderKeys?: string[];
-  occurrenceKey?: string;
+  // Which saved attempt this post is for (see lib/attemptPost.ts). Posting
+  // that attempt again updates its post instead of adding a second one.
+  attempt: AttemptPostRef;
   // TUNE UP 14, item 6 -- members picked from the @mention list in NOTES.
   mentionedIds?: string[];
 };
@@ -85,7 +83,7 @@ export type Post = {
   comments: Comment[];
   pinned: boolean;
   kind: 'text' | 'wod';
-  meta?: WodPostMeta;
+  meta?: Omit<WodPostMeta, 'attempt'>;
   // Unseen activity (new post or new comment) — shows the gold dot / "New comment" label.
   unread: boolean;
   // Round 47 — true only for the automatic Sunday-night "THE NEW WEEK IS
@@ -134,7 +132,7 @@ type CommunityContextValue = {
   // A saved workout was changed: the member's own post about it, if there is
   // one, gets the same change. Throws if the post could not be updated.
   updateWodPostFor: (
-    keys: string[],
+    attempt: AttemptPostRef,
     change: { title?: string; notes?: string; media?: ViewableMedia | null }
   ) => Promise<void>;
   updateWodPostNotes: (postId: string, title: string, notes: string, media?: ViewableMedia | null) => Promise<void>;
@@ -457,50 +455,42 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
       refetch();
     };
 
-    // The member's own post for one saved workout, by the first key that has one.
-    const findWodPost = async (keys: string[]): Promise<string | null> => {
-      for (const key of keys) {
-        const { data, error: findError } = await supabase
-          .from('community_posts')
-          .select('id')
-          .eq('author_id', user!.id)
-          .eq('kind', 'wod')
-          .eq('linked_workout_day_key', key)
-          .limit(1)
-          .maybeSingle();
-        if (findError) throw findError;
-        if (data?.id) return data.id;
-      }
-      return null;
+    // The post one saved workout already has, asked of the database so a feed
+    // that is still loading can never lead to a second post.
+    const findWodPost = async (attempt: AttemptPostRef): Promise<string | undefined> => {
+      const { data, error: findError } = await supabase
+        .from('community_posts')
+        .select('id, title, workout_title, linked_workout_day_key, created_at')
+        .eq('author_id', user!.id)
+        .eq('kind', 'wod')
+        .order('created_at', { ascending: false });
+      if (findError) throw findError;
+      const own = (data ?? []).map((p) => ({
+        id: p.id as string,
+        key: p.linked_workout_day_key as string | null,
+        title: p.title as string,
+        workoutTitle: (p.workout_title ?? p.title) as string,
+        createdAt: new Date(p.created_at).getTime(),
+      }));
+      return findAttemptPost(own, attempt)?.id;
     };
 
-    // CHECKPOINT 8 TUNE UP 10, item 1 — find-or-update for a logged-workout-
-    // result post. `occurrenceKey`, when present, identifies the exact
-    // completion this post came from (see WodPostMeta.occurrenceKey above)
-    // and is stored on the already-existing, previously-unused
-    // community_posts.linked_workout_day_key column. A real existing post
-    // for this author carrying that same key is updated in place (same id,
-    // same reactions, same comments, same feed position — created_at is
-    // never touched) rather than a second post being inserted. No
-    // occurrenceKey at all (shouldn't happen from the one real caller,
-    // LogResultsModal, but kept as a safe fallback) just inserts, matching
-    // the behavior this function always had before this fix.
-    const upsertWodPost = async (fields: NewPostFields, occurrenceKey: string | undefined, olderKeys: string[] = [], mentionedIds?: string[]) => {
+    // One saved workout has one post: found, it is updated in place (same id,
+    // reactions, comments and place in the feed); otherwise it is added.
+    // Throws if either the lookup or the write fails, so nothing is added on
+    // a guess and nothing says POSTED that is not.
+    const upsertWodPost = async (fields: NewPostFields, attempt: AttemptPostRef, mentionedIds?: string[]) => {
       if (!user) return;
-      const existing = occurrenceKey ? await findWodPost([occurrenceKey, ...olderKeys]).catch(() => null) : null;
-      if (existing) {
-        // body/category/kind are always the same fixed values for a wod
-        // post, so writing them again alongside the fields that actually
-        // change (title, media, workout_notes, workout_results_line,
-        // is_pb) is harmless -- simpler than destructuring them out.
-        await supabase
-          .from('community_posts')
-          .update({ ...fields, linked_workout_day_key: occurrenceKey, edited_at: new Date().toISOString() })
-          .eq('id', existing);
-        refetch();
-        return;
-      }
-      await supabase.from('community_posts').insert({ author_id: user.id, linked_workout_day_key: occurrenceKey ?? null, ...fields, ...mentionField(mentionedIds) });
+      const existing = await findWodPost(attempt);
+      const { error: writeError } = existing
+        ? await supabase
+            .from('community_posts')
+            .update({ ...fields, linked_workout_day_key: attempt.key, edited_at: new Date().toISOString() })
+            .eq('id', existing)
+        : await supabase
+            .from('community_posts')
+            .insert({ author_id: user.id, linked_workout_day_key: attempt.key, ...fields, ...mentionField(mentionedIds) });
+      if (writeError) throw writeError;
       refetch();
     };
 
@@ -550,8 +540,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
             workout_results_line: meta.resultsLine ?? null,
             is_pb: isPb,
           },
-          meta.occurrenceKey,
-          meta.olderKeys,
+          meta.attempt,
           meta.mentionedIds
         );
       },
@@ -570,9 +559,9 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
         await supabase.from('community_posts').update(patch).eq('id', postId);
         refetch();
       },
-      updateWodPostFor: async (keys, change) => {
+      updateWodPostFor: async (attempt, change) => {
         if (!user) return;
-        const id = await findWodPost(keys);
+        const id = await findWodPost(attempt);
         if (!id) return;
         const patch: Partial<PostRow> = {
           edited_at: new Date().toISOString(),

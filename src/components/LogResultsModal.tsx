@@ -1,5 +1,5 @@
-import { workoutSlotKey } from '../lib/workoutWeek';
-import React, { useEffect, useRef, useState } from 'react';
+import { attemptPostRef, findAttemptPost, workoutDay } from '../lib/attemptPost';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppPressable } from './AppPressable';
@@ -9,11 +9,12 @@ import { LastTimeBox } from './LastTimeBox';
 import { MediaAttachmentPicker } from './MediaAttachmentPicker';
 import { ModalHeader } from './ModalHeader';
 import { TappableMovementText } from './movement/TappableMovementText';
+import { useAuth } from '../context/AuthContext';
 import { useCommunity } from '../context/CommunityContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { useDisplayName } from '../context/ProfileContext';
 import { Attempt, formatResultsLine, hasLoggedResults, isSameOccurrence, isSameWorkout, useWorkoutLog } from '../context/WorkoutLogContext';
-import { formatDateKey, formatShortDate, isSameDay, parseMoveRow } from '../data/content';
+import { formatShortDate, isSameDay, parseMoveRow } from '../data/content';
 import { showAlert } from '../lib/alert';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { MentionPicker } from './MentionPicker';
@@ -96,7 +97,8 @@ function LogResultsForm({
   const [howToOpen, setHowToOpen] = useState(false);
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const displayName = useDisplayName();
-  const { addWodResultPost, updateWodPostFor } = useCommunity();
+  const { posts, addWodResultPost, updateWodPostFor } = useCommunity();
+  const { user } = useAuth();
   const wodSource = useWorkoutLog();
   const deckSource = useDeckProgress();
   const isDeck = logSource === 'deck';
@@ -140,18 +142,38 @@ function LogResultsForm({
 
   // Auto-fills as "WORKOUT NAME · DATE" but stays fully editable so the
   // member can append their own note before posting to the community.
-  const [autoTitle] = useState(`${workoutTitle} · ${formatShortDate(date)}`);
-  const [title, setTitle] = useState(autoTitle);
+  // A workout that already has a post shows that post's own title.
+  const [autoTitle] = useState(() => {
+    const saved = editingAtOpen && wodSource.completedWorkouts.find((w) => w.id === editingAtOpen.id);
+    return `${workoutTitle} · ${formatShortDate(saved ? workoutDay(saved) : date)}`;
+  });
+  const [typedTitle, setTypedTitle] = useState<string | null>(null);
 
-  // SAVED and POSTED stay on the buttons, and the member stays on this
-  // screen, until something is changed.
+  // The post this workout already has, wherever and however it was filed.
+  // While there is one the button says POSTED, and SAVE updates it.
+  const postRef = (row: Attempt) => {
+    const full = isDeck ? row : (wodSource.completedWorkouts.find((w) => w.id === row.id) ?? { ...row, dateLabel, timestamp: date.getTime() });
+    return attemptPostRef(full, workoutTitle, attempts);
+  };
+  const post = useMemo(() => {
+    if (!current) return undefined;
+    const own = posts
+      .filter((p) => p.kind === 'wod' && p.authorId === user?.id)
+      .map((p) => ({ id: p.id, key: p.workoutKey ?? null, title: p.title, workoutTitle: p.meta?.workoutTitle ?? p.title, createdAt: p.createdAt }));
+    return findAttemptPost(own, postRef(current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [posts, current, user, isDeck ? deckSource.attempts : wodSource.completedWorkouts]);
+  const title = typedTitle ?? post?.title ?? autoTitle;
+
+  // SAVED stays on its button, and the member stays on this screen, until
+  // something is changed. POSTED stays for good.
   const [saved, setSaved] = useState(false);
-  const [posted, setPosted] = useState(false);
+  const [justPosted, setJustPosted] = useState(false);
+  const posted = justPosted || !!post;
 
   const handleTitleChange = (value: string) => {
-    setTitle(value);
+    setTypedTitle(value);
     setSaved(false);
-    setPosted(false);
   };
 
   const changeLog = (next: { notes: string; media: ViewableMedia | null }) => {
@@ -160,7 +182,6 @@ function LogResultsForm({
     setMedia(next.media);
     setDraft(logSource, draftKey, next);
     setSaved(false);
-    setPosted(false);
   };
   const updateNotes = (value: string) => changeLog({ notes: value, media });
   const handleMediaChange = (value: ViewableMedia | null) => changeLog({ notes, media: value });
@@ -214,23 +235,6 @@ function LogResultsForm({
     return saving.current;
   };
 
-  // Every attempt gets its own post, and posting the same attempt again
-  // updates that post. Posts made before attempts had ids were filed under
-  // the workout and its date, so the first attempt of a day looks there too.
-  const postKeys = (row: Attempt) => {
-    const plainKey = `attempt:${row.id}`;
-    const day = new Date(row.completedAt);
-    const workoutDay = wodSource.completedWorkouts.find((w) => w.id === row.id)?.timestamp;
-    // A weekly workout's post also says which workout it is for, so it can be
-    // shown under that workout on YOUR WORKOUTS.
-    const key = isDeck ? plainKey : `${plainKey}@${workoutSlotKey(dayKey, workoutDay ? new Date(workoutDay) : date)}`;
-    const plain = isDeck ? [] : [plainKey];
-    const firstThatDay = !attempts.some((a) => a.completedAt < row.completedAt && isSameDay(new Date(a.completedAt), day));
-    if (row.completedAt >= openedAt || !firstThatDay) return { occurrenceKey: key, olderKeys: plain };
-    const days = isDeck ? [day] : [date, day, ...(workoutDay ? [new Date(workoutDay)] : [])];
-    return { occurrenceKey: key, olderKeys: [...plain, ...new Set(days.map((d) => `${logSource}:${dayKey}:${formatDateKey(d)}`))] };
-  };
-
   // The log as its community post last had it, so a save after that also
   // changes the post, and only what was changed here. Nothing yet for a
   // workout that is not saved.
@@ -239,13 +243,14 @@ function LogResultsForm({
     const before = onPost.current;
     const notesChanged = !!before && before.notes !== row.log.notes;
     const mediaChanged = !!before && before.media?.uri !== row.log.media?.uri;
-    if (notesChanged || mediaChanged) {
-      const { occurrenceKey, olderKeys } = postKeys(row);
+    const newTitle = typedTitle?.trim();
+    const titleChanged = !!newTitle && newTitle !== post?.title;
+    if (notesChanged || mediaChanged || titleChanged) {
       try {
-        await updateWodPostFor([occurrenceKey, ...olderKeys], {
+        await updateWodPostFor(postRef(row), {
           ...(notesChanged && { notes: row.log.notes.trim() }),
           ...(mediaChanged && { media: row.log.media }),
-          ...(title !== autoTitle && title.trim() && { title: title.trim() }),
+          ...(titleChanged && { title: newTitle }),
         });
       } catch (e) {
         showAlert('Post Not Updated', 'Your workout is saved, but your community post still shows the old version. Try again.');
@@ -298,25 +303,29 @@ function LogResultsForm({
               // The log is saved first, so the post uses the photo or video
               // that is already uploaded with it.
               const row = await saveLog();
-              await addWodResultPost(
-                displayName,
-                title,
-                {
-                  workoutTitle,
-                  dateLabel,
-                  notes: notes.trim(),
-                  // This screen asks for no numbers, so a post only carries
-                  // ones an older log was already saved with.
-                  resultsLine: formatResultsLine(row.log),
-                  ...postKeys(row),
-                  mentionedIds: mentions.mentionedIds(notes),
-                },
-                row.log.media,
-                row.isPb
-              );
+              try {
+                await addWodResultPost(
+                  displayName,
+                  title,
+                  {
+                    workoutTitle,
+                    dateLabel,
+                    notes: notes.trim(),
+                    // This screen asks for no numbers, so a post only carries
+                    // ones an older log was already saved with.
+                    resultsLine: formatResultsLine(row.log),
+                    attempt: postRef(row),
+                    mentionedIds: mentions.mentionedIds(notes),
+                  },
+                  row.log.media,
+                  row.isPb
+                );
+              } catch (e) {
+                showAlert("Didn't Post", 'Your workout is saved, but it did not post. Try again.');
+                throw e;
+              }
               onPost.current = row.log;
-            }, () => {
-              setPosted(true);
+              setJustPosted(true);
             });
           },
         },
@@ -444,6 +453,7 @@ function LogResultsForm({
               style={[styles.postButton, (postStatus === 'completed' || posted) && styles.postButtonDone]}
               pressedStyle={styles.postButtonPressed}
               onPress={handlePostToCommunity}
+              disabled={posted || postStatus === 'busy'}
               testID="post-to-community"
             >
               <Text style={[styles.postButtonText, (postStatus === 'completed' || posted) && styles.postButtonTextDone]}>
