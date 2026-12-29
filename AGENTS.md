@@ -4855,3 +4855,11 @@ No migration.
 No migration. Copy only. WHY DO PEOPLE LOVE DOC'S? is now WHY DO PEOPLE SHOW UP AT DOC'S?, with a new answer, in the same place (`why-doc` in `AboutScreen.tsx`).
 
 **Checks.** `fixes-faq-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The full older suite was not run.
+
+## Round 168: CHECKPOINT 8 UX ROUND 33, pinned posts always closed
+
+No migration.
+
+**Pinned posts** on Community start closed for everyone, every time the app opens, brand new accounts too. The first visit exception from Round 162, `communityFirstVisit.ts` and its storage key are gone. Only Community passes `pinsClose` to `PostCard`. PR #310 holds this same change plus speed work, kept open for after launch.
+
+**Checks.** `pinned-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The full older suite was not run.
