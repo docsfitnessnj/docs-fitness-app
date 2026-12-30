@@ -157,7 +157,7 @@ Deno.serve(async (req) => {
       if (classSessionId) {
         const { data: sessionRow, error: sessionError } = await admin
           .from('class_sessions')
-          .select('capacity, canceled')
+          .select('capacity, canceled, start_at')
           .eq('id', classSessionId)
           .maybeSingle();
         if (sessionError || !sessionRow) {
@@ -165,6 +165,9 @@ Deno.serve(async (req) => {
         }
         if (sessionRow.canceled) {
           return json({ error: 'That class was canceled.' }, 400);
+        }
+        if (new Date(sessionRow.start_at).getTime() <= Date.now()) {
+          return json({ error: 'That class has already started.' }, 400);
         }
         if (sessionRow.capacity !== null) {
           const { count: bookedCount, error: countError } = await admin
