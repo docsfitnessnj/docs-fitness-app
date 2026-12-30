@@ -5025,3 +5025,13 @@ No migration, no data deleted. All dates are in `src/lib/launchWeek.ts`.
 **Past weeks.** `FIRST_MEMBER_WEEK` is the oldest week a member can browse, open by link or search. An address or link to an older one lands on the list. The Content Library reads the schedule directly and is unchanged.
 
 **Checks.** `launch-` in `verify-composer-and-menus.js` passes at both sizes in WebKit, with `pinned-`. **The test clock in that file is launch week itself**, so older checks that open a week before it, or that week's COW, now fail and need later dates: `home-past-weeks-`, `home-how-to-`, `home-locked-` and `search-schedule-` do, and others not run may. The full older suite was not run.
+
+## Round 184: SWITCHOVER TRACKER, CREW badge in Member Manager
+
+No migration. Admin screens only, display only.
+
+**Switchover.** A count at the top, then MONTHLY UNLIMITED and 10 CLASS PACK, everyone still to do first, each by name (`SwitchoverScreen.tsx`). Only rows marked DONE count.
+
+**Member Manager.** CREW was grey for every member there, not only `trialing` ones. It is never a `badge_grants` row, and this screen looked badges up by name only, which cannot find it. **Rule: use `badgesOf(m)` in `MemberManagerScreen`.** It takes CREW from the server's `has_full_access` and passes the member's id, so FOUNDING 50 is right too. THE OG and LEGACY are saved badges and never had this problem.
+
+**Checks.** `admin-switchover-` in `verify-composer-and-menus.js` passes at 375x667, 430x932 and 1440x900 in WebKit. The full older suite was not run.
