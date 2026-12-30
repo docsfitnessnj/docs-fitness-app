@@ -24,7 +24,7 @@ export function ProfileBadgeCase({ authorName }: { authorName?: string } = {}) {
   const [selected, setSelected] = useState<BadgeId | null>(null);
   const earnedSet = new Set(authorName ? getBadgesForAuthor(authorName) : myBadgeIds);
   const nameForBadges = authorName ?? displayName;
-  const permanentIds = permanentDisplayOrder(founding50.isLive || earnedSet.has('founding_50'));
+  const permanentIds = permanentDisplayOrder(founding50.isLive || earnedSet.has('founding_50'), earnedSet.has('og'));
 
   return (
     <View style={styles.wrap}>

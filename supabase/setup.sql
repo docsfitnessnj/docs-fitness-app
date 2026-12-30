@@ -832,7 +832,7 @@ create table if not exists public.badge_grants (
   badge_id text not null check (
     badge_id in (
       'joker', 'on_fire', 'cow_killer', 'the_regular', 'day_one_doug', 'hundred_down', 'cow_champ',
-      'legacy', 'upstairs'
+      'legacy', 'upstairs', 'og'
     )
   ),
   period_key text not null default '',
@@ -6412,6 +6412,41 @@ create policy "members add their own badge celebrations"
   with check (user_id = auth.uid());
 
 grant select, insert on public.badge_celebrations to authenticated;
+
+-- ============================================================================
+-- THE OG badge (migration_075), granted with an in person Monthly Unlimited
+-- until Sunday, January 3, 2027 at 5:00 PM New York time. The app has the same
+-- cutoff in src/data/badges.ts.
+-- ============================================================================
+create or replace function public.grant_og_badge()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+set lock_timeout = '1s'
+as $$
+begin
+  if now() < timestamptz '2027-01-03 17:00:00 America/New_York' then
+    insert into public.badge_grants (user_id, badge_id)
+    values (new.user_id, 'og')
+    on conflict (user_id, badge_id, period_key) do nothing;
+  end if;
+  return null;
+exception when others then
+  -- A badge never gets in the way of a payment.
+  raise warning 'grant_og_badge failed for %: %', new.user_id, sqlerrm;
+  return null;
+end;
+$$;
+
+revoke all on function public.grant_og_badge() from public;
+
+drop trigger if exists grant_og_badge on public.subscriptions;
+create trigger grant_og_badge
+  after insert or update on public.subscriptions
+  for each row
+  when (new.plan = 'in_person_monthly' and new.status in ('active', 'trialing'))
+  execute function public.grant_og_badge();
 
 
 -- ============================================================================

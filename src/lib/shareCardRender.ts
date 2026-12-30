@@ -962,6 +962,9 @@ function drawBadge(ctx: CanvasRenderingContext2D, id: BadgeId, legacyMilestone: 
     case 'founding_50':
       mci('crown-outline', cx, cy - size * 0.32, size * 0.4);
       return drawMiddle(ctx, '50', cx, cy + size * 0.12, `${size * 0.5}px ${fonts.headline}`, ink);
+    case 'og':
+      drawMiddle(ctx, 'THE', cx, cy - size * 0.29, `${size * 0.24}px ${fonts.labelBold}`, ink);
+      return drawMiddle(ctx, 'OG', cx, cy + size * 0.16, `${size * 0.62}px ${fonts.headline}`, ink);
     case 'joker':
       return mci('cards-playing-outline');
     case 'cow_champ':

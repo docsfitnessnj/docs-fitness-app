@@ -170,7 +170,7 @@ export function MemberManagerScreen({ visible, onClose }: Props) {
 
           <Text style={[styles.planLabel, styles.badgesLabel]}>BADGES</Text>
           <View style={styles.badgeGrid}>
-            {visibleBadgeDefs(founding50.isLive || selected.founding || badges.getBadgesForAuthor(selected.displayName).includes('founding_50')).map(
+            {visibleBadgeDefs(founding50.isLive || selected.founding || badges.getBadgesForAuthor(selected.displayName).includes('founding_50'), badges.getBadgesForAuthor(selected.displayName).includes('og')).map(
               (def) => {
                 const earned = badges.getBadgesForAuthor(selected.displayName).includes(def.id);
                 return (
@@ -457,7 +457,7 @@ export function MemberManagerScreen({ visible, onClose }: Props) {
                           <Text style={[styles.memberStatus, { color: statusColor(m.statusKind) }]}>{m.statusLabel}</Text>
                         )}
                         <View style={styles.miniBadgeRow}>
-                          {visibleBadgeDefs(founding50.isLive || m.founding || earnedIds.has('founding_50')).map((def) => (
+                          {visibleBadgeDefs(founding50.isLive || m.founding || earnedIds.has('founding_50'), earnedIds.has('og')).map((def) => (
                             <BadgeIcon
                               key={def.id}
                               id={def.id}
