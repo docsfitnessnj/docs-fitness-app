@@ -4,7 +4,7 @@ import { ModalHeader } from '../components/ModalHeader';
 import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { BadgeIcon } from '../components/icons/BadgeIcon';
 import { SaveConfirmation } from '../components/SaveConfirmation';
-import { visibleBadgeDefs } from '../data/badges';
+import { BadgeId, visibleBadgeDefs } from '../data/badges';
 import { useBadges } from '../context/BadgeContext';
 import { useFoundingFifty } from '../context/FoundingFiftyContext';
 import { AdminMember, AdminMemberStatusKind, MEMBER_GROUPS, useAdminMembers } from '../lib/useAdminMembers';
@@ -58,6 +58,13 @@ export function MemberManagerScreen({ visible, onClose }: Props) {
   const [resyncState, setResyncState] = useState<ResyncState>('idle');
   const [resyncResult, setResyncResult] = useState('');
   const badges = useBadges();
+  // CREW is never a badge_grants row, and looking badges up by name alone
+  // cannot find it. The roster already carries the server's own answer.
+  const badgesOf = (m: AdminMember): Set<BadgeId> => {
+    const ids = new Set(badges.getBadgesForAuthor(m.displayName, m.id));
+    if (m.hasFullAccess) ids.add('crew');
+    return ids;
+  };
   const founding50 = useFoundingFifty();
   const jokerSaveConfirm = useSaveConfirmation();
   const muteSaveConfirm = useSaveConfirmation();
@@ -147,7 +154,8 @@ export function MemberManagerScreen({ visible, onClose }: Props) {
   }
 
   if (selected) {
-    const memberJoker = badges.getBadgesForAuthor(selected.displayName).includes('joker');
+    const selectedBadges = badgesOf(selected);
+    const memberJoker = selectedBadges.has('joker');
     const groupTitle = MEMBER_GROUPS.find((g) => g.key === selected.group)?.title ?? 'FREE ACCOUNTS';
     return (
       <View style={styles.container}>
@@ -170,9 +178,9 @@ export function MemberManagerScreen({ visible, onClose }: Props) {
 
           <Text style={[styles.planLabel, styles.badgesLabel]}>BADGES</Text>
           <View style={styles.badgeGrid}>
-            {visibleBadgeDefs(founding50.isLive || selected.founding || badges.getBadgesForAuthor(selected.displayName).includes('founding_50'), badges.getBadgesForAuthor(selected.displayName).includes('og')).map(
+            {visibleBadgeDefs(founding50.isLive || selected.founding || selectedBadges.has('founding_50'), selectedBadges.has('og')).map(
               (def) => {
-                const earned = badges.getBadgesForAuthor(selected.displayName).includes(def.id);
+                const earned = selectedBadges.has(def.id);
                 return (
                   <View key={def.id} style={styles.badgeCell}>
                     <BadgeIcon
@@ -430,7 +438,7 @@ export function MemberManagerScreen({ visible, onClose }: Props) {
                 <Text style={styles.emptySectionText}>No members in this group yet.</Text>
               ) : (
                 section.visibleMembers.map((m) => {
-                  const earnedIds = new Set(badges.getBadgesForAuthor(m.displayName));
+                  const earnedIds = badgesOf(m);
                   return (
                     <Pressable
                       key={m.id}
