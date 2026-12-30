@@ -40,3 +40,7 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# stress test leftovers and numbers
+stress-ledger.json
+stress-results.json
