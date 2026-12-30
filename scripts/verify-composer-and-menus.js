@@ -348,6 +348,8 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
   }, { ref: PROJECT_REF, u: user });
   if (beforeLoad) await beforeLoad(page, json);
   await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+  // Signed out, the installed app opens on Sign In. START HERE leads to About.
+  if (!userId && IPHONE && !db.tab) await page.getByTestId('sign-in-start-here').click();
   await page.getByTestId(userId ? 'open-sidebar' : 'about-start-free').waitFor({ timeout: 15000 });
   await page.waitForTimeout(700);
   const alert = page.getByTestId('alert-backdrop');
