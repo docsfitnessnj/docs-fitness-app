@@ -4927,3 +4927,17 @@ No migration.
 **REAL RESULTS** sits between the testimonials and the FAQ in `AboutScreen.tsx`: two before and after pictures, stacked on a phone, side by side on desktop, not tappable. They were cut from one piece of artwork at each card's gold edge, and saved as JPG to keep the page light. The files have square corners; the rounding in the app hides them, so keep `RESULTS_CORNER` matched to the picture. Their width comes from `contentWidth`, the padded width, never the page width.
 
 **Checks.** `results-` in `verify-composer-and-menus.js` passes at 375x667, 430x932 and 1440x900 in WebKit. The full older suite was not run.
+
+## Round 174: LAUNCH WIPE scripts, a clean app for launch
+
+No migration, no app code. Three scripts Doc runs by hand in the Supabase SQL editor: `launch_wipe_preview.sql`, `launch_wipe_delete.sql`, `launch_wipe_restore.sql` in `supabase/scripts/`. The clean slate scripts stay locked and unchanged, and `clean_slate_backup` is never touched. The backup is `launch_wipe_backup`.
+
+**What goes:** every account that is not an admin, and all activity by anyone, Doc included. **What stays:** the admin account, content and settings, and, on purpose, the admin's pinned posts, announcements, Doc's own phone in `push_subscriptions`, `switchover_list` and `lead_magnet_signups`.
+
+- The list of tables and rules is in both the preview and the delete. **Change both together, and add any new activity table to both.**
+- Delete and restore both refuse to run on or after January 2, 2027, New York time.
+- Restore turns triggers off for its own transaction, or putting back bookings and accounts would send real emails and pushes. It then checks every link itself.
+- `auth.identities` is backed up too, since removing an account takes it along.
+- Removing an account does not cancel anything in Stripe. A `switchover_list` row already done stays done, so that person gets no credits again.
+
+**Checks.** Rehearsed on a local Postgres 16 with rows in every table: preview counts matched the delete, restore left every table identical, and every lock and refusal changed nothing. Also run as a role that is not a superuser. The real Supabase project was not reached from here.
