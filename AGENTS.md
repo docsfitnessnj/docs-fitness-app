@@ -5005,3 +5005,13 @@ No migration.
 - `BadgeContext` reads the badges again when the plan arrives, so it celebrates right after signing up.
 
 **Checks.** `badge-` in `verify-composer-and-menus.js` (new: `badge-og-`) passes at both sizes in WebKit. The migration was run twice over an older database, and fresh, on a local Postgres. The full older suite was not run.
+
+## Round 182 (migration_076): LEGACY counts ready at sign up
+
+**`legacy_counts_pending`** holds lifetime class counts by email, loaded by Doc from a private script. **Rule: never put a real email or count in this repository, it is public.** Only admins can read it.
+- `start_with_legacy_count` puts the count on a new profile before it is saved, so it is there on the first read. `apply_legacy_count_pending` does it for somebody who already signed up. The larger number always wins, and neither can stop a sign up: every error is caught, and a lock is waited on for one second at most.
+- `enforce_legacy_starting_count_admin_only` undoes any change that is not an admin's, so the second one turns on a setting for its own update. Nothing a browser can call can turn it on.
+
+**The badge** needed no change. LEGACY is granted and celebrated on the first load, after the home screen guide, the tour and CREW.
+
+**Checks.** `legacy-first-load-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The migration was run twice over an older database, and `setup.sql` fresh, on a local Postgres. The full older suite was not run.

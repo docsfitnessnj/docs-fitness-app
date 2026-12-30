@@ -110,7 +110,7 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
     // would open over whatever is being checked.
     if (table === 'badge_celebrations') {
       if (db.badge_celebrations === 'missing') return json(route, { code: 'PGRST205', message: 'no such table' }, 404);
-      if (method === 'POST') db.badge_celebrations?.push(...[].concat(body).filter((r) => r.user_id === userId).map((r) => r.badge_id));
+      if (method === 'POST') db.badge_celebrations?.push(...[].concat(body).filter((r) => r.user_id === (userId || MEMBER)).map((r) => r.badge_id));
       return json(route, method === 'GET' ? (db.badge_celebrations || ALL_BADGES).map((badge_id) => ({ badge_id })) : []);
     }
     if (table === 'badge_grants') {
@@ -3369,7 +3369,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     // A real sign up in a Safari tab, on a phone where an earlier account had
     // tapped REMIND ME LATER.
     const signUp = async (open, over, at = TEST_MONDAY, extra = []) => {
-      const db = Object.assign(createBackend(), { tab: true, posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek()], stories_feed: STORY, classes: [...classSessions(TEST_MONDAY), ...extra] }, over, { profile: { tour_completed_at: null } });
+      const db = Object.assign(createBackend(), { tab: true, posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek()], stories_feed: STORY, classes: [...classSessions(TEST_MONDAY), ...extra] }, over, { profile: { ...over.profile, tour_completed_at: null } });
       const page = await open(db, null, viewport, async (page, json) => {
         await startClock(at)(page);
         await page.addInitScript((t) => localStorage.setItem('docsfitness.addToHomeScreenRemindAt.v1', String(t)), new Date(at).getTime() + 86400000);
@@ -3386,6 +3386,39 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.waitForTimeout(700);
       return page;
     };
+
+    // The count is put on the profile by the database at sign up (migration_076).
+    check(`legacy-first-load-${size}`, 'a new account that starts with 120 classes and has booked nothing gets LEGACY and its celebration on the very first load, and 49 gets nothing', async (open) => {
+      const first = async (count, name) => {
+        const over = { badge_grants: [], badge_celebrations: [], subscription: { plan: 'in_person_monthly', status: 'trialing' }, profile: { legacy_starting_count: count } };
+        const page = await signUp(open, over);
+        const party = page.getByTestId('badge-celebration');
+        const waits = (await party.count()) === 0;
+        await page.getByTestId('add-to-home-screen-remind-later').click();
+        await page.getByTestId('tour-skip').click();
+        const names = [];
+        let line = '';
+        for (let i = 0; i < 6; i++) {
+          const up = await party.waitFor({ timeout: 6000 }).then(() => true, () => false);
+          if (!up) break;
+          await page.waitForTimeout(900);
+          names.push(await page.getByTestId('badge-celebration-name').innerText());
+          if (names[i] === 'LEGACY') {
+            line = await page.getByTestId('badge-celebration-line').innerText();
+            await shot(page, name);
+          }
+          await page.getByTestId('badge-celebration-done').click();
+          await page.waitForTimeout(400);
+        }
+        return { waits, names, line, legacy: over.badge_grants.filter((g) => g.badge_id === 'legacy').map((g) => g.period_key).join(), saved: over.badge_celebrations.includes('legacy') };
+      };
+      const [at120, at49] = [await first(120, `legacy-first-load-${size}`), await first(49)];
+      return {
+        waits: at120.waits, once: at120.names.filter((n) => n === 'LEGACY').length === 1, line: at120.line === "You reached 100 classes at Doc's Fitness.",
+        granted: at120.legacy === '100', saved: at120.saved, notBefore50: !at49.names.includes('LEGACY') && at49.legacy === '', _: { at120, at49 },
+      };
+    });
+
     const NO_PLAN = { subscription: { plan: null, status: null } };
     const PACK = { ...NO_PLAN, class_packs: [{ credits_remaining: 10, expires_at: '2027-12-01T00:00:00Z' }] };
     for (const [kind, over, locked] of [['pack', PACK, true], ['guest', NO_PLAN, true], ['full', {}, false]]) {
