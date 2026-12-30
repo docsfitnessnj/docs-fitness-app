@@ -26,9 +26,11 @@ export async function deriveMemberPlanLabel(admin: SupabaseAdmin, userId: string
 
   const status = subscription?.status ?? null;
   const plan = subscription?.plan ?? null;
+  // Before the trial line: a member from Somble is trialing until their paid
+  // through date, and is a full Monthly Unlimited member all along.
+  if (plan === 'in_person_monthly' && (status === 'active' || status === 'trialing')) return 'Monthly Unlimited';
   if (status === 'trialing') return 'Online Trial';
   if (status === 'active' && plan === 'founding') return 'The Founding 50';
-  if (status === 'active' && plan === 'in_person_monthly') return 'Monthly Unlimited';
   if (status === 'active') return 'Online Member';
 
   const now = Date.now();

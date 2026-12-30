@@ -3464,7 +3464,7 @@ begin
       public.is_admin(effective_user_id)
       or exists (
         select 1 from public.subscriptions
-        where user_id = effective_user_id and plan = 'in_person_monthly' and status = 'active'
+        where user_id = effective_user_id and plan = 'in_person_monthly' and status in ('active', 'trialing')
       )
     ) then
       raise exception 'NOT_ELIGIBLE: no active Monthly Unlimited subscription.';
@@ -3721,7 +3721,7 @@ begin
   if p_payment_method = 'unlimited' then
     if not (
       public.is_admin(effective_user_id)
-      or exists (select 1 from public.subscriptions where user_id = effective_user_id and plan = 'in_person_monthly' and status = 'active')
+      or exists (select 1 from public.subscriptions where user_id = effective_user_id and plan = 'in_person_monthly' and status in ('active', 'trialing'))
     ) then
       raise exception 'NOT_ELIGIBLE: no active Monthly Unlimited subscription.';
     end if;
