@@ -81,7 +81,7 @@ export function WeekDayDetail({ day, wodUnlocked, pastWeek }: Props) {
     }
   };
 
-  if (isCowDay) {
+  if (isCowDay && (!pastWeek || pastWeek.cow)) {
     return pastWeek ? <PastCowContent week={pastWeek} /> : <DocsCowsContent />;
   }
 

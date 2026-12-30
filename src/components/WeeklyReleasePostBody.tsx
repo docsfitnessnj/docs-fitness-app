@@ -1,6 +1,7 @@
 import React from 'react';
 import { Text, StyleProp, TextStyle } from 'react-native';
 import { parseReleaseLineSegments } from '../lib/weeklyReleaseLinks';
+import { LAUNCH_WEEK_COW_DATE_LABEL } from '../lib/launchWeek';
 import { navigateToTab } from '../lib/navigationRef';
 import { colors, fonts } from '../theme';
 
@@ -21,7 +22,8 @@ import { colors, fonts } from '../theme';
 // post, or an older post format) comes back as one plain segment, so it
 // renders exactly as it always did before this mechanism existed.
 export function renderWeeklyReleaseBody(text: string, onCloseBeforeNavigate?: () => void): React.ReactNode[] {
-  const lines = text.split('\n');
+  // Launch week's COW was a test, so its line is left out.
+  const lines = text.split('\n').filter((l) => !(l.endsWith('|cow') && l.includes(` ${LAUNCH_WEEK_COW_DATE_LABEL}:`)));
   const nodes: React.ReactNode[] = [];
   lines.forEach((line, i) => {
     const segments = parseReleaseLineSegments(line);
