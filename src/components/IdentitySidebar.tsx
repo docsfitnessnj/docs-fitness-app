@@ -11,10 +11,11 @@ import { useClassBookingData } from '../context/ClassBookingContext';
 import { useMembership } from '../context/MembershipContext';
 import { BADGE_MAP, WEEKLY_DISPLAY_ORDER } from '../data/badges';
 import { formatDateKey, isSameDay } from '../data/content';
-import { findNextClass } from '../data/schedule';
+import { ClassRow, classStart, findNextClass } from '../data/schedule';
 import { formatChallengePrimaryScore } from '../lib/challengeResultsLine';
 import { formatEtTime } from '../lib/challengeSchedule';
 import { MERCH_STORE_URL, LOCATION_MAPS_URL } from '../lib/links';
+import { useRedrawAt } from '../lib/useRedrawAt';
 import { useClassBooking } from '../lib/useClassBooking';
 import { navigateToTab } from '../lib/navigationRef';
 import { openMemberships } from '../lib/membershipsModal';
@@ -70,7 +71,9 @@ function ChallengeModule() {
 function NextClassModule() {
   const { handleSignUp, isFull } = useClassBooking();
   const { getSession, getMyBooking } = useClassBookingData();
-  const next = findNextClass(new Date());
+  const startOf = (date: Date, row: ClassRow) => classStart(date, row, getSession(row.id, formatDateKey(date)));
+  const next = findNextClass(new Date(), startOf);
+  useRedrawAt(next ? startOf(next.date, next.row) : undefined);
   if (!next) return null;
 
   const { date, row } = next;

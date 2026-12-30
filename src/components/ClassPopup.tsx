@@ -5,8 +5,9 @@ import { AppModal } from './AppModal';
 import { AppPressable } from './AppPressable';
 import { SafeAreaBottomFill } from './SafeAreaBottomFill';
 import { useClassBookingData } from '../context/ClassBookingContext';
-import { CLASS_DESCRIPTIONS, ClassRow } from '../data/schedule';
+import { CLASS_DESCRIPTIONS, ClassRow, classStart } from '../data/schedule';
 import { formatDateKey, WeekDay } from '../data/content';
+import { useRedrawAt } from '../lib/useRedrawAt';
 import { useClassBooking } from '../lib/useClassBooking';
 import { colors, fonts } from '../theme';
 
@@ -30,7 +31,11 @@ export function ClassPopup({ day, row, onClose, onTop }: Props) {
   const weekdayName = day.date.toLocaleDateString('en-US', { weekday: 'long' });
   const monthDay = day.date.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
   const session = getSession(row.id, formatDateKey(day.date));
-  const inertLabel = !session
+  const startsAt = classStart(day.date, row, session);
+  useRedrawAt(startsAt);
+  const inertLabel = startsAt <= Date.now()
+    ? 'CLASS STARTED'
+    : !session
     ? 'NOT YET AVAILABLE'
     : session.canceled
       ? 'CLASS CANCELED'

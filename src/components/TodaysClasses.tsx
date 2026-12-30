@@ -6,19 +6,20 @@ import { Ionicons } from '@expo/vector-icons';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { useMembership } from '../context/MembershipContext';
 import { formatDateKey, formatFullDate } from '../data/content';
-import { LOCATION_NAME, rowsForDate } from '../data/schedule';
+import { classStart, LOCATION_NAME, rowsForDate } from '../data/schedule';
 import { LOCATION_MAPS_URL } from '../lib/links';
 import { ExternalLinkPressable } from './ExternalLinkPressable';
 import { useIsDesktop } from '../lib/responsive';
 import { openFullSchedule } from '../lib/scheduleModal';
+import { useRedrawAt } from '../lib/useRedrawAt';
 import { useClassBooking } from '../lib/useClassBooking';
 import { colors, fonts } from '../theme';
 
 const DAYS_TO_LOOK_AHEAD = 21;
 
 // Today's classes with their sign up buttons, for members who book in
-// person. On a day with none (a Sunday, a holiday) it is the next day that
-// has some. Any other day is booked from the full schedule.
+// person. A class leaves the card once it starts. With none left today (or on a
+// Sunday, a holiday) it is the next day that has some. Any other day is booked from the full schedule.
 export function TodaysClasses() {
   const { handleSignUp: signUpForClass, handleCancel: cancelClass, canCancel, isFull } = useClassBooking();
   const { sessions, loading, getSession, getMyBooking } = useClassBookingData();
@@ -28,16 +29,25 @@ export function TodaysClasses() {
   // Read from the real sessions, so a day the gym is closed is skipped. Until
   // they load, the weekly timetable says which day it will be.
   const today = new Date();
-  const hasClasses = (d: Date) =>
-    loading ? rowsForDate(d).length > 0 : sessions.some((s) => s.dateKey === formatDateKey(d));
+  const now = today.getTime();
+  const startsOn = (d: Date) =>
+    (loading
+      ? rowsForDate(d).map((row) => classStart(d, row))
+      : sessions.filter((s) => s.dateKey === formatDateKey(d)).map((s) => s.startAt)
+    ).filter((start) => start > now);
   let date: Date | null = null;
+  let daysAway = 0;
   for (let i = 0; i < DAYS_TO_LOOK_AHEAD; i++) {
     const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
-    if (hasClasses(d)) {
+    if (startsOn(d).length > 0) {
       date = d;
+      daysAway = i;
       break;
     }
   }
+  // At the next start, or at midnight, when TOMORROW becomes TODAY.
+  const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1).getTime();
+  useRedrawAt(Math.min(midnight, ...(date ? startsOn(date) : [])));
   const scheduleButton = (
     <AppPressable style={styles.scheduleButton} onPress={openFullSchedule} testID="see-full-schedule">
       <Ionicons name="calendar-outline" size={16} color={colors.green} />
@@ -47,17 +57,17 @@ export function TodaysClasses() {
   if (!date) return <View testID="todays-classes">{scheduleButton}</View>;
 
   const dateKey = formatDateKey(date);
-  const isToday = dateKey === formatDateKey(today);
   const weekdayName = dateFormatter({ weekday: 'long' }).format(date);
   const scheduleRows = rowsForDate(date);
-  const pilatesSession = sessions.find((s) => s.isGuestClass && s.dateKey === dateKey);
+  const pilatesSession = sessions.find((s) => s.isGuestClass && s.dateKey === dateKey && s.startAt > now);
   const pilatesCanceled = !!pilatesSession?.canceled;
   const pilatesBooked = !!pilatesSession && !pilatesCanceled && !!getMyBooking(pilatesSession.id);
 
   return (
     <View testID="todays-classes">
       <Text style={[styles.dateHeading, isDesktop && styles.dateHeadingDesktop]} testID="todays-classes-date">
-        {isToday ? 'TODAY' : 'NEXT CLASSES'} · {formatFullDate(date).toUpperCase()}
+        {daysAway === 0 ? 'TODAY · ' : daysAway === 1 ? 'TOMORROW · ' : ''}
+        {formatFullDate(date).toUpperCase()}
       </Text>
       <View style={styles.card} testID="todays-classes-card">
         <Text style={[styles.cardHeading, isDesktop && styles.cardHeadingDesktop]}>
@@ -71,7 +81,7 @@ export function TodaysClasses() {
         )}
         {scheduleRows.map((row) => {
           const session = getSession(row.id, dateKey);
-          if (!session) return null;
+          if (!session || session.startAt <= now) return null;
           const label = `${row.className} · ${weekdayName} · ${row.time}`;
           const canceled = session.canceled;
           const myBooking = canceled ? undefined : getMyBooking(session.id);
@@ -203,13 +213,15 @@ export function TodaysClasses() {
 const styles = StyleSheet.create({
   dateHeading: {
     color: colors.green,
-    fontFamily: fonts.labelSemiBold,
-    fontSize: 12,
-    letterSpacing: 1.2,
+    fontFamily: fonts.labelBold,
+    fontSize: 19,
+    lineHeight: 23,
+    letterSpacing: 0.5,
     marginBottom: 10,
   },
   dateHeadingDesktop: {
-    fontSize: 14,
+    fontSize: 22,
+    lineHeight: 26,
   },
   card: {
     backgroundColor: colors.card,

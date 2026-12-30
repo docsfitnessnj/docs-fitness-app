@@ -1907,7 +1907,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         dates.push(await page.getByTestId('todays-classes-date').innerText());
         if (!closed.length) await shot(page, `community-next-classes-${size}`);
       }
-      return { monday: /^NEXT CLASSES · MONDAY, DEC\w* 28/.test(dates[0]), tuesday: /^NEXT CLASSES · TUESDAY, DEC\w* 29/.test(dates[1]), _: dates };
+      return { monday: /^TOMORROW · MONDAY, DEC\w* 28/.test(dates[0]), tuesday: /^TUESDAY, DEC\w* 29/.test(dates[1]), _: dates };
     });
 
     check(`community-online-${size}`, 'an online member goes from the banner straight to LOG IT, POST IT and the posts', async (open) => {

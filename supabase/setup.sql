@@ -3448,6 +3448,12 @@ begin
     raise exception 'ALREADY_BOOKED';
   end if;
 
+  -- For every payment method, a paid one from stripe-webhook too, which then
+  -- refunds it.
+  if session_row.start_at <= now() then
+    raise exception 'CLASS_STARTED: this class has already started.';
+  end if;
+
   select count(*) into booked_count from public.class_bookings where session_id = p_session_id and status = 'booked';
   if session_row.capacity is not null and booked_count >= session_row.capacity then
     raise exception 'CLASS_FULL';

@@ -4961,3 +4961,15 @@ A run that stops early because the app got slow still ends green; the reason is 
 **Plan switching.** `BILLING_PORTAL_SUPPORTS_PLAN_SWITCH` is on. The live portal only offers Online Monthly and Online Annual, so an online member tapping Monthly Unlimited still reads "cancel your current one first" (`toInPersonBody`). **Rule: add a plan to the portal in Stripe before the app says it can be switched to.**
 
 **Checks.** `create-checkout` was run with a stand in for Stripe, the migration twice on small tables in a local Postgres, and Memberships with both pop ups at both sizes in WebKit. Live Stripe was not reached from here. The full older suite was not run; its `pricing/create-checkout-static` check looks for the sandbox ids, and `tune-up/online-monthly-taps-annual-sees-popup` for the old wording, so both will fail until updated.
+
+## Round 177 (migration_073): LAUNCH EVE FIXES, started classes, clearer class card, Log Results
+
+**A class that has started** cannot be booked. `book_class` refuses it (`CLASS_STARTED`) for every payment method, and `create-checkout` refuses to take a payment for it. Somebody who was still paying when it started is refunded by `stripe-webhook`, the way a canceled class already was. In the app, `classStart` in `schedule.ts` is the one place that says when a class starts. It falls back to the timetable, because the server stops sending today's classes at midnight UTC, about 7 PM here. `useRedrawAt` draws a screen again at the next start, so an app left open stops offering SIGN UP.
+
+**Community class card** shows only classes still ahead, then rolls to the next day that has some. Its label says TODAY, TOMORROW, or only the date. On the Boathouse Schedule, today's started classes are plain gray text.
+
+**LOG RESULTS.** Its moves are plain text; links everywhere else are unchanged. `focusOnTap` focuses a box from a tap anywhere in it. The missed taps never happened in WebKit here, so that fix needs a real iPhone to confirm.
+
+**Known, not fixed:** `book_class` only accepts an `active` Monthly Unlimited. A Somble member whose first charge is still ahead is `trialing`, so SIGN UP refuses them.
+
+**Checks.** The migration was run twice on small tables in a local Postgres with every payment method, and the screens at both sizes in WebKit, with `community-next-classes-` in `verify-composer-and-menus.js`. The full older suite was not run.

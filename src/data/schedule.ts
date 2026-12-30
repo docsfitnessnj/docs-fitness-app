@@ -106,19 +106,26 @@ function parseTimeToMinutes(time: string): number {
   return hours * 60 + minutes;
 }
 
+// When a class starts. The real class from the server says so exactly; until it
+// has loaded, the timetable does. Late in the evening the server no longer
+// sends today's classes, so this has to work without one.
+export function classStart(date: Date, row: ClassRow, session?: { startAt: number }): number {
+  if (session) return session.startAt;
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, parseTimeToMinutes(row.time)).getTime();
+}
+
 export type NextClass = { date: Date; row: ClassRow };
 
 // The next class starting from `from` — today's remaining classes first
 // (time-aware, so a class earlier today doesn't show as "next"), otherwise
 // the first class on the next day that has any. Sunday has none, so this
 // always resolves within a week.
-export function findNextClass(from: Date): NextClass | null {
-  const nowMinutes = from.getHours() * 60 + from.getMinutes();
+export function findNextClass(from: Date, startOf: (date: Date, row: ClassRow) => number): NextClass | null {
   for (let offset = 0; offset < 8; offset++) {
     const date = new Date(from);
     date.setDate(date.getDate() + offset);
     const rows = rowsForDate(date);
-    const candidates = offset === 0 ? rows.filter((row) => parseTimeToMinutes(row.time) >= nowMinutes) : rows;
+    const candidates = rows.filter((row) => startOf(date, row) > from.getTime());
     if (candidates.length > 0) {
       return { date, row: candidates[0] };
     }
