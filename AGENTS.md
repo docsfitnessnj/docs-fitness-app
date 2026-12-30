@@ -4941,3 +4941,13 @@ No migration, no app code. Three scripts Doc runs by hand in the Supabase SQL ed
 - Removing an account does not cancel anything in Stripe. A `switchover_list` row already done stays done, so that person gets no credits again.
 
 **Checks.** Rehearsed on a local Postgres 16 with rows in every table: preview counts matched the delete, restore left every table identical, and every lock and refusal changed nothing. Also run as a role that is not a superuser. The real Supabase project was not reached from here.
+
+## Round 175: STRESS TEST from GitHub Actions
+
+No migration, no app code. `scripts/stress-test.mjs` plays many members at once against the live app. `.github/workflows/stress-test.yml` runs it, started by hand only, with size small or full. **Never give that workflow a push, pull request or schedule trigger.** It always cleans up afterward and saves `stress-results.json` with the run.
+
+**Logins** come from the `STRESS_LOGINS` secret, one per line: an email, a space or comma, that account's password. When the variable is set nothing is asked. The repository is public, so its run logs are too: accounts are named by line number there, never by email. **Rule: never print an email or a password in a run.** Without the variable the typed prompt works as before.
+
+A run that stops early because the app got slow still ends green; the reason is near the end of the log. If something could not be removed, the clean up step fails and prints the ids.
+
+**Checks.** Run against a small stand in server: small run, interrupted run then clean up, empty secret, bad lines, and no email or password in the output or files. The workflow itself can only be started once it is on main, so it has not run on GitHub yet.
