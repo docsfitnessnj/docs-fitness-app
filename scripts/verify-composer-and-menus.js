@@ -22,7 +22,7 @@ const SIZES = [
 // Needs a WebKit build that matches the playwright package in PLAYWRIGHT_PKG.
 const playwright = () => require(process.env.PLAYWRIGHT_PKG || 'playwright');
 const IPHONE = process.env.ENGINE === 'webkit' ? playwright().devices['iPhone 15 Pro'] : null;
-const ALL_BADGES = ['crew', 'founding_50', 'joker', 'cow_champ', 'on_fire', 'cow_killer', 'the_regular', 'day_one_doug', 'hundred_down', 'legacy', 'upstairs'];
+const ALL_BADGES = ['crew', 'founding_50', 'og', 'joker', 'cow_champ', 'on_fire', 'cow_killer', 'the_regular', 'day_one_doug', 'hundred_down', 'legacy', 'upstairs'];
 const HEART = '\u2764\uFE0F';
 const LONG_REPLY = 'This reply is long enough to wrap onto a second line and then a third line of the box.';
 
@@ -2558,6 +2558,43 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         quietAtFirst, waitsForShareCard, first: first === 'DAY ONE DOUG', line: line === 'You logged your first workout.', confetti: confetti === 1,
         card: card.variant === 'badge' && card.title === 'DAY ONE DOUG' && card.memberName === NAMES[MEMBER], backToParty, notYetSaved, oneAtATime, goneThere, goneHere,
         neverAgain: (await party.count()) === 0, saved: [...new Set(db.badge_celebrations)].join() === 'crew,day_one_doug,joker', _: { first, line, card, saved: db.badge_celebrations },
+      };
+    });
+
+    check(`badge-og-${size}`, 'THE OG celebrates even when it lands just after the first read, shows earned in the Trophy Case, and after launch weekend only its holders still see it', async (open) => {
+      const og = { user_id: MEMBER, badge_id: 'og', period_key: '', granted_at: '2027-01-02T15:00:00Z', profiles: { display_name: NAMES[MEMBER] } };
+      const trophy = async (page) => {
+        await page.getByTestId('open-sidebar').click();
+        await page.getByTestId('sidebar-trophy-case').click();
+        await page.getByTestId('trophy-case-badge-day_one_doug').waitFor();
+        const card = page.getByTestId('trophy-case-badge-og');
+        return (await card.count()) ? card.innerText() : 'not listed';
+      };
+      const db = Object.assign(createBackend(), { badge_celebrations: ['crew'], subscription: { plan: 'in_person_monthly', status: 'trialing' } });
+      let reads = 0;
+      Object.defineProperty(db, 'badge_grants', { get: () => (reads++ ? [og] : []) });
+      const page = await open(db, MEMBER, viewport, startClock('2027-01-02T12:00:00'));
+      await page.getByTestId('badge-celebration').waitFor();
+      await page.waitForTimeout(900);
+      await shot(page, `og-celebration-${size}`);
+      const name = await page.getByTestId('badge-celebration-name').innerText();
+      const line = await page.getByTestId('badge-celebration-line').innerText();
+      await page.getByTestId('badge-celebration-share').click();
+      await page.getByTestId('completion-share-card-loading').waitFor({ state: 'hidden' });
+      await page.waitForTimeout(300);
+      await shot(page, `og-share-card-${size}`);
+      await page.getByTestId('completion-share-card-close').click();
+      await page.getByTestId('badge-celebration-done').click();
+      const held = await trophy(page);
+      await shot(page, `og-trophy-case-${size}`);
+      const seen = async (grants, at) =>
+        trophy(await open(Object.assign(createBackend(), { badge_celebrations: [...ALL_BADGES], badge_grants: grants }), MEMBER, viewport, startClock(at)));
+      const [before, after, afterHeld] = [await seen([], '2027-01-02T12:00:00'), await seen([], '2027-01-04T12:00:00'), await seen([og], '2027-01-04T12:00:00')];
+      return {
+        name: name === 'THE OG', line: line === "You are one of Doc's in person OG crew.",
+        held: /EARNED JAN 2, 2027/i.test(held), saved: db.badge_celebrations.includes('og'),
+        before: /NOT YET EARNED/.test(before), after: after === 'not listed', afterHeld: /EARNED JAN 2/i.test(afterHeld),
+        _: { name, line, held, before, after },
       };
     });
 

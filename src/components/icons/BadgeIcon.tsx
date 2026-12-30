@@ -115,11 +115,11 @@ function BadgeGlyph({
       return (
         <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
           <Text
-            style={{ position: 'absolute', top: 0, fontFamily: fonts.labelBold, fontSize: size * 0.24, lineHeight: size * 0.28, color, letterSpacing: size * 0.03 }}
+            style={{ position: 'absolute', top: size * 0.06, fontFamily: fonts.labelBold, fontSize: size * 0.24, lineHeight: size * 0.28, color, letterSpacing: size * 0.03 }}
           >
             THE
           </Text>
-          <Text style={{ position: 'absolute', top: size * 0.26, fontFamily: fonts.headline, fontSize: size * 0.62, lineHeight: size * 0.68, color, letterSpacing: 0.5 }}>
+          <Text style={{ position: 'absolute', top: size * 0.32, fontFamily: fonts.headline, fontSize: size * 0.62, lineHeight: size * 0.68, color, letterSpacing: 0.5 }}>
             OG
           </Text>
         </View>

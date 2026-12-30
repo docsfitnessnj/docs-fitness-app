@@ -4996,3 +4996,12 @@ No migration.
 **ADD LINK** in `CreatePostModal` shows for Doc only, and not when he edits a member's post. `AddLinkSheet` hands back the markup and it is written at the caret, or at the end if the body was never tapped. Brackets that would break the markup are swapped by `linkMarkup`.
 
 **Checks.** `links-` and `pinned-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The full older suite was not run.
+
+## Round 181 (migration_075): THE OG badge
+
+**THE OG** (`og`) is a permanent badge for in person Monthly Unlimited members who joined by Sunday, January 3, 2027 at 5:00 PM New York time. The `grant_og_badge` trigger on `subscriptions` gives it for `in_person_monthly`, `active` or `trialing`, and the migration gave it to members who already had that plan. **Rule: the trigger must never stop a payment being saved.** It catches every error and waits at most a second for a lock.
+- It is an ordinary `badge_grants` row. Members cannot give it to themselves, and it is kept if the plan ends.
+- After the cutoff only its holders still see it listed. The cutoff is in the migration and in `badges.ts`; change both together.
+- `BadgeContext` reads the badges again when the plan arrives, so it celebrates right after signing up.
+
+**Checks.** `badge-` in `verify-composer-and-menus.js` (new: `badge-og-`) passes at both sizes in WebKit. The migration was run twice over an older database, and fresh, on a local Postgres. The full older suite was not run.
