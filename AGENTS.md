@@ -4970,6 +4970,12 @@ A run that stops early because the app got slow still ends green; the reason is 
 
 **LOG RESULTS.** Its moves are plain text; links everywhere else are unchanged. `focusOnTap` focuses a box from a tap anywhere in it. The missed taps never happened in WebKit here, so that fix needs a real iPhone to confirm.
 
-**Known, not fixed:** `book_class` only accepts an `active` Monthly Unlimited. A Somble member whose first charge is still ahead is `trialing`, so SIGN UP refuses them.
+**Fixed in Round 178:** `book_class` only accepted an `active` Monthly Unlimited, so a Somble member, `trialing` until the first charge, was refused.
 
 **Checks.** The migration was run twice on small tables in a local Postgres with every payment method, and the screens at both sizes in WebKit, with `community-next-classes-` in `verify-composer-and-menus.js`. The full older suite was not run.
+
+## Round 178 (migration_074): LAUNCH BLOCKER, Somble members can book
+
+A Monthly Unlimited member moving over from Somble is `trialing` in Stripe until the date already paid through. `book_class` only accepted `active`, so SIGN UP was refused. **Rule: for `in_person_monthly`, `trialing` and `active` are the same thing everywhere, and always check that plan before any general trial check.** `join_waitlist`, which the app does not use, had the same check and the same fix. `memberPlanLabel.ts` called these members Online Trial in Doc's booking emails. Every other place already treated both alike.
+
+**Checks.** 073 and 074 were compared in a local Postgres on every plan, status and payment method: only a `trialing` Monthly Unlimited changed. Signing up was tapped in WebKit at both sizes. The full older suite was not run.
