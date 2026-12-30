@@ -624,7 +624,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -2698,6 +2698,119 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         onFounding: on.founding === "The first 50 Online Monthly members lock in $17 a month for as long as they stay a member. It's for online members only, not in person plans. There is no free trial with this rate: you're charged $17 when you join, then monthly after that. 50 spots, ever. A canceled spot never reopens.",
         offTrial: off.trial === 'Yes. Online Monthly starts with 2 weeks free. Your card goes in up front and you will not be charged until the trial ends. Cancel anytime before then and you pay nothing. One free trial per account.',
         offFounding: off.founding === null, _: { on, off },
+      };
+    });
+
+    const GUIDE = 'https://docsfitnessnj.github.io/docs-fitness-app/kb';
+    const LINK_BODY = `Hey @Jordan, start with the [Kettlebell Size Guide](${GUIDE}). Also (http://example.com/a). Not [this](javascript:alert(1)).`;
+    check(`links-shown-${size}`, 'links in Doc\'s posts are taps that open a new tab and never the post, mentions still show, and a member\'s post is plain text', async (open) => {
+      const post = (id, min, author_id, name, is_admin) => makePost(id, 0, { created_at: ago(min), author_id, profiles: { display_name: name, avatar_url: null, is_admin }, title: `From ${name}`, body: LINK_BODY });
+      const db = Object.assign(createBackend(), { posts: [post('doc', 5, DOC, 'Doc', true), post('member', 9, OTHER, NAMES[OTHER], false)] });
+      db.posts[0].community_comments = [{ id: 'c1', body: LINK_BODY, created_at: ago(1), author_id: DOC, media_url: null, edited_at: null, parent_comment_id: null, profiles: { display_name: 'Doc', avatar_url: null }, community_comment_reactions: [] }];
+      const page = await open(db, MEMBER, viewport);
+      await page.context().route(/github\.io|example\.com/, (r) => r.fulfill({ contentType: 'text/html', body: 'ok' }));
+      const [doc, member] = [page.getByTestId('post-card-doc'), page.getByTestId('post-card-member')];
+      await doc.getByTestId('mention').waitFor();
+      const links = (el) => el.getByTestId('post-link').evaluateAll((all) => all.map((a) => [a.tagName, a.textContent, a.href, a.target, a.rel, getComputedStyle(a).color, getComputedStyle(a).textDecorationLine].join(' ')));
+      const want = [`A Kettlebell Size Guide ${GUIDE}`, 'A http://example.com/a http://example.com/a'].map((x) => `${x} _blank noopener noreferrer rgb(7, 102, 82) underline`).join();
+      const inFeed = await links(doc);
+      const memberPlain = (await member.innerText()).includes(LINK_BODY) && !(await member.locator('a').count()) && await member.getByTestId('mention').count() === 1;
+      const [comment] = [page.locator('#post-detail-comment-input-field')];
+      await doc.scrollIntoViewIfNeeded();
+      await shot(page, `links-doc-post-${size}`);
+      await member.scrollIntoViewIfNeeded();
+      await shot(page, `links-member-post-${size}`);
+      const tap = async (el) => {
+        const [tab] = await Promise.all([page.waitForEvent('popup', { timeout: 8000 }), el.tap()]);
+        const url = tab.url() === 'about:blank' ? await tab.waitForURL(/http/).then(() => tab.url()) : tab.url();
+        await tab.close();
+        return url;
+      };
+      const opened = [await tap(doc.getByTestId('post-link').nth(0)), await tap(doc.getByTestId('post-link').nth(1))];
+      await page.waitForTimeout(500);
+      const postStayedShut = !(await comment.count());
+      await doc.getByText('From Doc').tap();
+      await comment.waitFor();
+      const detail = page.getByTestId('post-link');
+      await page.waitForTimeout(500);
+      const inDetail = await links(page.locator('[data-testid="post-link"] >> xpath=ancestor::*[not(self::span)][1]').last());
+      const detailCount = await detail.count();
+      const fromDetail = await tap(detail.last());
+      await shot(page, `links-doc-detail-${size}`);
+      return {
+        inFeed: inFeed.join() === want, memberPlain, opens: opened.join() === `${GUIDE},http://example.com/a`, postStayedShut,
+        // Two in the card, two in the opened post, none in the comment.
+        inDetail: inDetail.join() === want && detailCount === 4, fromDetail: fromDetail === 'http://example.com/a', _: { inFeed, inDetail, detailCount, opened, fromDetail },
+      };
+    });
+
+    check(`links-add-${size}`, 'ADD LINK is Doc\'s only, puts the link at the cursor or the end, and X and the backdrop change nothing', async (open) => {
+      const db = Object.assign(createBackend(), { posts: [
+        makePost('mine', 0, { created_at: ago(5), author_id: DOC, profiles: { display_name: 'Doc', avatar_url: null, is_admin: true }, title: 'Welcome', body: 'Read this' }),
+        makePost('theirs', 0, { created_at: ago(9), title: 'Theirs' }),
+      ] });
+      const [page, member] = await Promise.all([open(db, DOC, viewport), open(db, MEMBER, viewport)]);
+      const body = page.locator('#compose-post-body-input');
+      await member.getByTestId('composer-bar').tap();
+      await member.locator('#compose-post-body-input').waitFor();
+      const memberHasNone = !(await member.getByTestId('compose-add-link').count());
+
+      await page.getByTestId('composer-bar').tap();
+      await page.locator('#compose-post-title-input').fill('Guide');
+      await body.fill('Start  today');
+      await body.evaluate((n) => n.setSelectionRange(6, 6));
+      const sheet = page.getByTestId('add-link-sheet');
+      const openSheet = async () => { await page.getByTestId('compose-add-link').tap(); await sheet.waitFor(); };
+      await openSheet();
+      const wordsFocused = await page.getByTestId('add-link-words').evaluate((n) => n === document.activeElement);
+      await page.getByTestId('add-link-words').fill('Size Guide');
+      const offUntilBoth = await page.getByTestId('add-link-add').getAttribute('aria-disabled') === 'true';
+      await page.getByTestId('add-link-url').fill('docsfitness.example/kb_(1)');
+      const fonts16 = await sheet.locator('input').evaluateAll((all) => all.length === 2 && all.every((n) => parseFloat(getComputedStyle(n).fontSize) >= 16));
+      await shot(page, `links-sheet-${size}`);
+      await setKeyboard(page, 300);
+      await page.waitForTimeout(400);
+      const clearOfKeyboard = await page.evaluate(() => { const r = document.querySelector('[data-testid="add-link-sheet"]').getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.visualViewport.height; });
+      await shot(page, `links-sheet-keyboard-${size}`);
+      await setKeyboard(page, 0);
+      await page.getByTestId('add-link-close').tap();
+      const xClosed = !(await sheet.count()) && await body.inputValue() === 'Start  today';
+      await openSheet();
+      const cleared = await page.getByTestId('add-link-words').inputValue() === '';
+      await page.getByTestId('add-link-words').fill('Nope');
+      await page.touchscreen.tap(20, 60);
+      await page.waitForTimeout(300);
+      const backdropClosed = !(await sheet.count()) && await body.inputValue() === 'Start  today';
+      await body.evaluate((n) => n.setSelectionRange(6, 6));
+      await openSheet();
+      await page.getByTestId('add-link-words').fill('Size Guide');
+      await page.getByTestId('add-link-url').fill('docsfitness.example/kb_(1)');
+      await page.getByTestId('add-link-add').tap();
+      await page.keyboard.type(',');
+      const atCursor = await body.inputValue();
+      await page.getByTestId('compose-submit').tap();
+      await page.waitForTimeout(1500);
+      const saved = db.inserts.find((x) => x.title === 'Guide')?.body;
+
+      const edit = async (id) => {
+        await page.getByTestId(`post-menu-${id}`).tap();
+        await tapMenu(page, 'Edit');
+        await body.waitFor();
+      };
+      await edit('theirs');
+      const notOnMembersPost = !(await page.getByTestId('compose-add-link').count());
+      await page.getByTestId('compose-close').tap();
+      await edit('mine');
+      await openSheet();
+      await page.getByTestId('add-link-words').fill('here');
+      await page.getByTestId('add-link-url').fill('http://a.example');
+      await page.getByTestId('add-link-url').press('Enter');
+      await page.waitForTimeout(200);
+      const atEnd = await body.inputValue();
+      return {
+        memberHasNone, wordsFocused, offUntilBoth, fonts16, clearOfKeyboard, xClosed, cleared, backdropClosed,
+        atCursor: atCursor === 'Start [Size Guide](https://docsfitness.example/kb_%281%29), today', saved: saved === atCursor,
+        notOnMembersPost, atEnd: atEnd === 'Read this[here](http://a.example)', _: { atCursor, saved, atEnd },
       };
     });
 
