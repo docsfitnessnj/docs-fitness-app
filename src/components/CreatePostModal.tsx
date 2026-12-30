@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { MentionPicker } from './MentionPicker';
 import { useMentionPicker } from '../lib/useMentionPicker';
+import { AddLinkSheet } from './AddLinkSheet';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { BackButton } from './BackButton';
@@ -11,6 +12,7 @@ import { MediaAttachmentPicker } from './MediaAttachmentPicker';
 import { Post, useCommunity } from '../context/CommunityContext';
 import { useDisplayName, useProfile } from '../context/ProfileContext';
 import { ViewableMedia } from '../lib/media';
+import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { useActionCompletion } from '../lib/useActionCompletion';
 import { colors, fonts } from '../theme';
 
@@ -57,13 +59,34 @@ type Props = {
 export function CreatePostModal({ visible, onClose, editingPost }: Props) {
   const { addTextPost, updateTextPost, updateWodPostNotes } = useCommunity();
   const displayName = useDisplayName();
-  const { photoUri } = useProfile();
+  const { photoUri, isAdmin } = useProfile();
   const isWodEdit = editingPost?.kind === 'wod';
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [media, setMedia] = useState<ViewableMedia | null>(null);
   const [bodyHeight, setBodyHeight] = useState(MIN_BODY_HEIGHT);
   const mentions = useMentionPicker('compose-post-body-input', body, setBody);
+  // ADD LINK is Doc's alone, and only where the link would work: never on a
+  // member's post he is editing.
+  const canAddLink = isAdmin && (!editingPost || editingPost.authorIsAdmin);
+  // Where the link will go. Null while the sheet is closed.
+  const [linkAt, setLinkAt] = useState<number | null>(null);
+  const bodyTouched = React.useRef(false);
+  const bodyField = () =>
+    typeof document === 'undefined' ? null : (document.getElementById('compose-post-body-input') as HTMLTextAreaElement | null);
+  const addLink = (markup: string) => {
+    const at = linkAt ?? body.length;
+    const el = bodyField();
+    if (el?.setRangeText) {
+      // Written during the tap, as mentions are, so the caret is right after it.
+      el.focus();
+      el.setRangeText(markup, at, at, 'end');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      setBody(body.slice(0, at) + markup + body.slice(at));
+    }
+    setLinkAt(null);
+  };
 
   React.useEffect(() => {
     if (visible) {
@@ -71,6 +94,8 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
       setBody(editingPost?.kind === 'wod' ? editingPost.meta?.notes ?? '' : editingPost?.text ?? '');
       setMedia(editingPost?.media ?? null);
       setBodyHeight(MIN_BODY_HEIGHT);
+      setLinkAt(null);
+      bodyTouched.current = false;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, editingPost]);
@@ -183,6 +208,9 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
               setBody(v);
               mentions.track(v);
             }}
+            onFocus={() => {
+              bodyTouched.current = true;
+            }}
             onBlur={mentions.close}
             placeholder={isWodEdit ? 'Notes' : 'Write something'}
             placeholderTextColor={colors.textMuted}
@@ -197,6 +225,17 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
             nativeID="compose-post-body-input"
             aria-label="Post body"
           />
+          {canAddLink && (
+            <AppPressable
+              onPress={() => setLinkAt((bodyTouched.current ? bodyField()?.selectionEnd : null) ?? body.length)}
+              style={styles.addLink}
+              testID="compose-add-link"
+              {...preventBlurOnPress}
+            >
+              <Ionicons name="link" size={18} color={colors.green} />
+              <Text style={styles.addLinkText}>ADD LINK</Text>
+            </AppPressable>
+          )}
 
           <View style={styles.composeDivider} />
 
@@ -217,6 +256,7 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
         </ScrollView>
         <MentionPicker matches={mentions.matches} onSelect={mentions.select} />
       </View>
+      {linkAt !== null && <AddLinkSheet onAdd={addLink} onClose={() => setLinkAt(null)} />}
     </AppModal>
   );
 }
@@ -347,6 +387,24 @@ const styles = StyleSheet.create({
     // reaches composeScroll immediately, confirmed by the same
     // diagnostic. See AGENTS.md's Round 38 writeup.
     overflow: 'hidden',
+  },
+  addLink: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 40,
+    marginTop: 10,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colors.green,
+  },
+  addLinkText: {
+    color: colors.green,
+    fontFamily: fonts.labelBold,
+    fontSize: 13,
+    letterSpacing: 0.8,
   },
   composeDivider: {
     height: 1,

@@ -68,6 +68,8 @@ export type Post = {
   authorId: string;
   // CHECKPOINT 8 TUNE UP 8, item 10 — see Comment.authorAvatarUrl above.
   authorAvatarUrl: string | null;
+  // Only an admin's links are tappable, see MentionText.
+  authorIsAdmin: boolean;
   timeLabel: string;
   createdAt: number;
   title: string;
@@ -188,7 +190,8 @@ const CommunityActionsContext = createContext<CommunityActions | undefined>(unde
 // per-viewer "is this my own post/comment" guess (see PostDetailModal's
 // old `uri={post.author === displayName ? photoUri : undefined}` pattern,
 // which only ever worked for the signed-in member's own content).
-type ProfileRef = { display_name: string; avatar_url: string | null } | { display_name: string; avatar_url: string | null }[] | null;
+type AuthorProfile = { display_name: string; avatar_url: string | null; is_admin?: boolean };
+type ProfileRef = AuthorProfile | AuthorProfile[] | null;
 
 function nameOf(ref: ProfileRef): string {
   const profile = Array.isArray(ref) ? ref[0] : ref;
@@ -268,7 +271,7 @@ type PostRow = {
 const COMMENT_SELECT =
   'id, body, created_at, author_id, media_url, edited_at, parent_comment_id, profiles(display_name, avatar_url), community_comment_reactions(emoji, author_id)';
 const POST_SELECT =
-  `id, title, body, category, kind, media_url, media_type, workout_title, workout_notes, workout_results_line, is_pb, pinned, is_weekly_release, linked_workout_day_key, created_at, edited_at, author_id, profiles(display_name, avatar_url), community_comments(${COMMENT_SELECT}), community_reactions(emoji, author_id)`;
+  `id, title, body, category, kind, media_url, media_type, workout_title, workout_notes, workout_results_line, is_pb, pinned, is_weekly_release, linked_workout_day_key, created_at, edited_at, author_id, profiles(display_name, avatar_url, is_admin), community_comments(${COMMENT_SELECT}), community_reactions(emoji, author_id)`;
 
 function relativeTimeLabel(ms: number): string {
   const diffMs = Date.now() - ms;
@@ -312,6 +315,7 @@ function rowToPost(row: PostRow, userId: string | undefined, lastViewedAt: Recor
     author: nameOf(row.profiles),
     authorId: row.author_id,
     authorAvatarUrl: avatarUrlOf(row.profiles),
+    authorIsAdmin: !!(Array.isArray(row.profiles) ? row.profiles[0] : row.profiles)?.is_admin,
     timeLabel: relativeTimeLabel(createdAt),
     createdAt,
     title: row.title,

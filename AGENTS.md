@@ -4986,3 +4986,13 @@ A Monthly Unlimited member moving over from Somble is `trialing` in Stripe until
 No migration. On iPhone the home screen app does not share Safari's sign in, so a member who just paid in Safari opened the icon to the About sales page. `FIRST_SIGNED_OUT_STEP` in `App.tsx` now starts the installed app on Sign In when nobody is signed in, with WELCOME BACK. SIGN IN TO YOUR ACCOUNT. above the form and NEW HERE? START HERE, which opens About. BACK is left out there, since there is nothing behind it. A browser tab, and any address with `checkout` in it, still starts on About. Signing out in the installed app also lands on Sign In when it was opened signed in.
 
 **Checks.** Both screens in WebKit at both sizes, with checkout and `book=pilates` addresses. `openAs` in `verify-composer-and-menus.js` now taps START HERE for signed out checks in WebKit; those checks were not run. The full older suite was not run.
+
+## Round 180: LAUNCH FIX, tappable links in Doc's posts
+
+No migration.
+
+**Links.** In a Community post whose author is an admin, `[words](https://...)` shows only the words, green and underlined, and a bare http or https address is a tap too. `splitLinks` in `postLinks.ts` finds them and `MentionText` draws them, only when given `links`. **Rule: pass `links={post.authorIsAdmin}` and nothing else.** Members' posts, comments, chat and the weekly release post never get it. The link is Text with an `href`, so it is a real `<a>` on web; its `onPress` is what stops the tap opening the post, so keep it even though it does nothing on web. `authorIsAdmin` comes from `is_admin` in `POST_SELECT`.
+
+**ADD LINK** in `CreatePostModal` shows for Doc only, and not when he edits a member's post. `AddLinkSheet` hands back the markup and it is written at the caret, or at the end if the body was never tapped. Brackets that would break the markup are swapped by `linkMarkup`.
+
+**Checks.** `links-` and `pinned-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The full older suite was not run.

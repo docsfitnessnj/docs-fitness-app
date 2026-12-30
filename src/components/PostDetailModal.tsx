@@ -448,7 +448,7 @@ function PostDetail({ post, onClose, canInteract, scrollToCommentId }: Props & {
             <View style={styles.wodBlock}>
               <Text style={styles.wodBadge}>WORKOUT COMPLETE</Text>
               <Text style={styles.wodTitle}>{post.title}</Text>
-              {!!post.meta.notes && <Text style={styles.wodNotes}><MentionText text={post.meta.notes} /></Text>}
+              {!!post.meta.notes && <Text style={styles.wodNotes}><MentionText text={post.meta.notes} links={post.authorIsAdmin} /></Text>}
               {!!post.meta.resultsLine &&
                 (() => {
                   const parsed = splitResultsLine(post.meta.resultsLine);
@@ -466,7 +466,7 @@ function PostDetail({ post, onClose, canInteract, scrollToCommentId }: Props & {
             <>
               <Text style={styles.postTitle}>{post.title}</Text>
               <Text style={styles.postText}>
-                {post.isWeeklyRelease ? renderWeeklyReleaseBody(post.text, onClose) : <MentionText text={post.text} />}
+                {post.isWeeklyRelease ? renderWeeklyReleaseBody(post.text, onClose) : <MentionText text={post.text} links={post.authorIsAdmin} />}
               </Text>
             </>
           )}
