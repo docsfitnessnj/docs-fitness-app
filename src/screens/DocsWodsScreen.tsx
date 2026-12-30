@@ -28,6 +28,7 @@ import {
   pastWorkoutDay,
   useDocsWodsOpenDay,
 } from '../lib/weekDayDetail';
+import { isCowShown, isMemberWeek } from '../lib/launchWeek';
 import { isCowDayFor, isLeftOutOfWeek, releasedWeekMonday } from '../lib/weekendContent';
 import { colors, fonts } from '../theme';
 
@@ -47,13 +48,15 @@ export default function DocsWodsScreen() {
   const monday = releasedWeekMonday(scheduledCurrentWeek);
   const mondayTime = monday.getTime();
   const week = useMemo(() => getWeekFromMonday(monday), [mondayTime]);
-  // Every released week before the one on screen, newest first. Only a member
+  // Every released week before the one on screen, newest first, back to
+  // launch week. Only a member
   // with full access has them listed. Anyone else can still land on one of
   // their days, from search or a link, and gets its join card.
   const pastWeeks = useMemo(
     () =>
       scheduledWeeks
-        .filter((w) => w.weekStartDate < mondayTime && w.releaseAt <= Date.now())
+        .filter((w) => isMemberWeek(w.weekStartDate) && w.weekStartDate < mondayTime && w.releaseAt <= Date.now())
+        .map((w) => (isCowShown(w.weekStartDate) ? w : { ...w, cow: null }))
         .sort((a, b) => b.weekStartDate - a.weekStartDate),
     [scheduledWeeks, mondayTime]
   );

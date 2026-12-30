@@ -13,6 +13,7 @@ import { MOVEMENTS } from '../data/movements';
 import { openDeckCard } from '../lib/deckCardModal';
 import { openMemberProfile } from '../lib/memberProfileModal';
 import { openMovementVault } from '../lib/movementVaultModal';
+import { isCowShown, isMemberWeek } from '../lib/launchWeek';
 import { navigateToTab } from '../lib/navigationRef';
 import { openPostDetail } from '../lib/postDetailModal';
 import { useFocusRing } from '../lib/useFocusRing';
@@ -69,7 +70,7 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
     // week before it. Doc's account can also read weeks that are not out yet,
     // so those are left out here. The name shows for everyone; the format is
     // the workout's own content, so only with access.
-    const released = weeks.filter((w) => w.releaseAt <= Date.now());
+    const released = weeks.filter((w) => isMemberWeek(w.weekStartDate) && w.releaseAt <= Date.now());
     const byNameThenNewest = (a: { title: string; date: Date }, b: { title: string; date: Date }) =>
       alphabetically(a.title, b.title) || b.date.getTime() - a.date.getTime();
     const dated = <T extends { title: string; date: Date }>(r: T): T => ({ ...r, title: `${r.title} · ${shortDay(r.date)}` });
@@ -89,7 +90,7 @@ export function SearchModal({ visible, onClose, query, onQueryChange }: Props) {
       .map(dated);
     const cowResults: Result[] = released
       .flatMap(({ cow, weekStartDate }) => {
-        if (!cow || !wordStartsWithQuery(cow.name, q)) return [];
+        if (!cow || !isCowShown(weekStartDate) || !wordStartsWithQuery(cow.name, q)) return [];
         const date = new Date(weekStartDate);
         date.setDate(date.getDate() + 2);
         return [{ id: `cow-${cow.id}`, section: 'COWS' as const, title: cow.name.trim(), date, current: cow.id === currentCowId }];
