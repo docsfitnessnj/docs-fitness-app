@@ -8,7 +8,6 @@ import { GifPicker } from './GifPicker';
 import { LastTimeBox } from './LastTimeBox';
 import { MediaAttachmentPicker } from './MediaAttachmentPicker';
 import { ModalHeader } from './ModalHeader';
-import { TappableMovementText } from './movement/TappableMovementText';
 import { useAuth } from '../context/AuthContext';
 import { useCommunity } from '../context/CommunityContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
@@ -16,13 +15,13 @@ import { useDisplayName } from '../context/ProfileContext';
 import { Attempt, formatResultsLine, hasLoggedResults, isSameOccurrence, isSameWorkout, useWorkoutLog } from '../context/WorkoutLogContext';
 import { formatShortDate, isSameDay, parseMoveRow } from '../data/content';
 import { showAlert } from '../lib/alert';
+import { focusOnTap } from '../lib/focusOnTap';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { MentionPicker } from './MentionPicker';
 import { useMentionPicker } from '../lib/useMentionPicker';
 import { clearDraft, getDraft, setDraft } from '../lib/logDrafts';
 import { ViewableMedia } from '../lib/media';
 import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
-import { openMovementVault } from '../lib/movementVaultModal';
 import { useActionCompletion } from '../lib/useActionCompletion';
 import { colors, fonts } from '../theme';
 
@@ -30,6 +29,9 @@ import { colors, fonts } from '../theme';
 // text and never scrolling inside itself.
 const NOTES_LINE_HEIGHT = 22;
 const NOTES_MIN_HEIGHT = NOTES_LINE_HEIGHT * 8 + 22;
+// Light enough to read as a prompt, not as something already written. Its
+// lighter weight is the #log-results-notes-input rule in index.html.
+const NOTES_PLACEHOLDER_COLOR = '#A3ADA8';
 const NOTES_PLACEHOLDER = [
   'What kettlebells did you use, and for what moves? Did you go up or down in weight?',
   'How did you feel?',
@@ -373,17 +375,16 @@ function LogResultsForm({
           {lastTime && <LastTimeBox attempt={lastTime} onEdit={editLastTimeInstead} />}
 
           {movements.length > 0 && (
+            <Text style={styles.label} testID="log-results-movements-label">THE MOVES YOU JUST FINISHED</Text>
+          )}
+          {movements.length > 0 && (
             <View style={styles.movementsBlock} testID="log-results-movements">
               {movements.map((move, index) => {
                 const parsed = parseMoveRow(move);
                 return (
                   <View key={index} style={styles.movementRow}>
                     <View style={styles.movementNameCol}>
-                      <TappableMovementText
-                        style={styles.movementName}
-                        text={parsed.name}
-                        onOpenMovement={(movementId) => openMovementVault(movementId, 'WORKOUT')}
-                      />
+                      <Text style={styles.movementName}>{parsed.name}</Text>
                       {parsed.reps ? <Text style={styles.movementReps}>{parsed.reps}</Text> : null}
                     </View>
                   </View>
@@ -394,6 +395,7 @@ function LogResultsForm({
 
           <Text nativeID="log-results-title-label" style={styles.label}>POST TITLE</Text>
           <TextInput
+            {...focusOnTap}
             style={styles.input}
             value={title}
             onChangeText={handleTitleChange}
@@ -409,6 +411,7 @@ function LogResultsForm({
 
           <Text nativeID="log-results-notes-label" style={styles.label}>NOTES</Text>
           <TextInput
+            {...focusOnTap}
             style={[styles.input, styles.notesInput, { height: notesHeight }]}
             value={notes}
             onChangeText={(v) => {
@@ -417,7 +420,7 @@ function LogResultsForm({
             }}
             onBlur={mentions.close}
             placeholder={NOTES_PLACEHOLDER}
-            placeholderTextColor={colors.textMuted}
+            placeholderTextColor={NOTES_PLACEHOLDER_COLOR}
             multiline
             autoCapitalize="sentences"
             autoCorrect
