@@ -212,8 +212,8 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false, on
     ]);
   };
 
-  const showAlreadyHaveMembershipPopup = () => {
-    showAlert(ALREADY_HAVE_MEMBERSHIP_POPUP.title, ALREADY_HAVE_MEMBERSHIP_POPUP.body, [
+  const showAlreadyHaveMembershipPopup = (body = ALREADY_HAVE_MEMBERSHIP_POPUP.body) => {
+    showAlert(ALREADY_HAVE_MEMBERSHIP_POPUP.title, body, [
       { text: 'Manage Membership', onPress: manageMembership },
       { text: 'Got It' },
     ]);
@@ -244,7 +244,7 @@ export function MembershipsScreen({ visible, onClose, onlyFullAccess = false, on
     // monthly_unlimited alone -- a member with a recurring plan can still
     // buy a pack on top of it, exactly as the brief requires.
     if (plan.key === 'monthly_unlimited' && isOnAnyOtherRecurringPlan) {
-      showAlreadyHaveMembershipPopup();
+      showAlreadyHaveMembershipPopup(ALREADY_HAVE_MEMBERSHIP_POPUP.toInPersonBody);
       return;
     }
     const checkoutPlan = plan.key === 'monthly_unlimited' ? 'in_person_monthly' : 'ten_pack';
