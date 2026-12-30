@@ -4979,3 +4979,10 @@ A run that stops early because the app got slow still ends green; the reason is 
 A Monthly Unlimited member moving over from Somble is `trialing` in Stripe until the date already paid through. `book_class` only accepted `active`, so SIGN UP was refused. **Rule: for `in_person_monthly`, `trialing` and `active` are the same thing everywhere, and always check that plan before any general trial check.** `join_waitlist`, which the app does not use, had the same check and the same fix. `memberPlanLabel.ts` called these members Online Trial in Doc's booking emails. Every other place already treated both alike.
 
 **Checks.** 073 and 074 were compared in a local Postgres on every plan, status and payment method: only a `trialing` Monthly Unlimited changed. Signing up was tapped in WebKit at both sizes. The full older suite was not run.
+
+
+## Round 179: LAUNCH FIX, the installed app opens on Sign In
+
+No migration. On iPhone the home screen app does not share Safari's sign in, so a member who just paid in Safari opened the icon to the About sales page. `FIRST_SIGNED_OUT_STEP` in `App.tsx` now starts the installed app on Sign In when nobody is signed in, with WELCOME BACK. SIGN IN TO YOUR ACCOUNT. above the form and NEW HERE? START HERE, which opens About. BACK is left out there, since there is nothing behind it. A browser tab, and any address with `checkout` in it, still starts on About. Signing out in the installed app also lands on Sign In when it was opened signed in.
+
+**Checks.** Both screens in WebKit at both sizes, with checkout and `book=pilates` addresses. `openAs` in `verify-composer-and-menus.js` now taps START HERE for signed out checks in WebKit; those checks were not run. The full older suite was not run.
