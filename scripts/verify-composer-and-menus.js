@@ -4832,6 +4832,59 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         _: { plain, banner, previewed, ended, free, paid },
       };
     });
+    check(`admin-switchover-${size}`, 'the Switchover list counts who is done, in two groups, pending first and by name, and CREW shows as held in Member Manager for a trialing Monthly Unlimited member', async (open) => {
+      const moving = [['Zed Placeholder', 'monthly', true], ['Amy Placeholder', 'monthly', true], ['Wes Placeholder', 'monthly', false], ['Ben Placeholder', 'monthly', false], ['Pat Placeholder', 'class_pack', true], ['Kim Placeholder', 'class_pack', false]]
+        .map(([name, type, done], i) => ({
+          id: `s${i}`, name, email: `placeholder${i}@example.com`, type, paid_through: type === 'monthly' ? '2027-01-15' : null, discount: i === 2 ? 'family' : 'none',
+          credits: type === 'class_pack' ? 6 : null, linked_user_id: null, linked_display_name: null, done, done_at: done ? ago(60) : null, created_at: ago(900 - i), signup_status: done ? 'done' : i === 3 ? 'signed_up' : 'not_signed_up',
+        }));
+      const member = (id, display_name, plan, status) => ({
+        id, display_name, email: `${id}@example.com`, how_train: 'boathouse', in_person_plan: plan && 'monthly_unlimited', is_admin: false, created_at: '2026-12-28T15:00:00Z', founding_member: false,
+        sub_status: status, sub_plan: plan, sub_current_period_end: '2027-01-15T17:00:00Z', sub_trial_end: status === 'trialing' ? '2027-01-15T17:00:00Z' : null, sub_cancel_at_period_end: false,
+        group_chat_muted: false, legacy_starting_count: 0, pack_credits_remaining: 0, has_full_access: !!plan,
+      });
+      const og = { user_id: 'm1', badge_id: 'og', period_key: '', granted_at: ago(60), profiles: { display_name: 'Trialing Placeholder' } };
+      const page = await open(Object.assign(createBackend(), { badge_grants: [og] }), DOC, viewport, async (p, json) => {
+        await p.route('**/rpc/admin_switchover_status*', (route) => json(route, moving));
+        await p.route('**/rpc/admin_list_members*', (route) => json(route, [
+          member('m1', 'Trialing Placeholder', 'in_person_monthly', 'trialing'), member('m2', 'Active Placeholder', 'in_person_monthly', 'active'), member('m3', 'Free Placeholder', null, null),
+        ]));
+      });
+      await page.getByTestId('open-sidebar').click();
+      await page.getByTestId('sidebar-switchover-admin').click();
+      const summary = await page.getByTestId('switchover-summary').innerText();
+      const group = async (type) => {
+        const box = page.getByTestId(`switchover-section-${type}`);
+        return `${(await box.innerText()).split('\n').slice(0, 2).join(' ')} | ${(await box.locator('[data-testid^="switchover-row-"]').allInnerTexts()).map((t) => t.split(' ')[0]).join()}`;
+      };
+      const [monthly, packs] = [await group('monthly'), await group('class_pack')];
+      const row = (await page.getByTestId('switchover-row-s2').innerText()).split('\n').filter(Boolean).join(' / ');
+      await page.getByTestId('switchover-summary').evaluate((n) => n.scrollIntoView({ block: 'start' }));
+      await shot(page, `switchover-${size}`);
+      await page.getByTestId('close-switchover').click();
+      await page.getByTestId('sidebar-member-manager').click();
+      const colorOf = async (name, badge) => {
+        await page.getByTestId(`member-row-${name} Placeholder`).click();
+        const color = await page.getByText(badge, { exact: true }).last().evaluate((n) => {
+          for (const el of n.parentElement.querySelectorAll('*')) if (getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)') return getComputedStyle(el).backgroundColor;
+          return '';
+        });
+        if (name === 'Trialing' && badge === 'CREW') {
+          await page.getByText('CREW', { exact: true }).last().evaluate((n) => n.scrollIntoView({ block: 'center' }));
+          await shot(page, `member-card-trialing-${size}`);
+        }
+        await page.getByTestId('member-detail-back').click();
+        return color;
+      };
+      const crew = { trialing: await colorOf('Trialing', 'CREW'), active: await colorOf('Active', 'CREW'), free: await colorOf('Free', 'CREW') };
+      const held = await colorOf('Trialing', 'THE OG');
+      return {
+        summary: summary.split('\n').filter(Boolean).join() === 'TOTAL: 3 of 6 switched over,MONTHLY UNLIMITED: 2 of 4,10 CLASS PACK: 1 of 2',
+        monthly: monthly === 'MONTHLY UNLIMITED 2 of 4 | Ben,Wes,Amy,Zed', packs: packs === '10 CLASS PACK 1 of 2 | Kim,Pat',
+        row: row === 'Wes Placeholder / NOT SIGNED UP / placeholder2@example.com / MONTHLY · PAID THROUGH Jan 15, 2027 · FAMILY DISCOUNT / LINK TO MEMBER',
+        crewHeld: crew.trialing === held && crew.active === held, freeGrey: crew.free !== held, _: { summary, monthly, packs, row, crew, held },
+      };
+    });
   }
 
   // Independent checks, each in its own browser contexts, a few at a time.

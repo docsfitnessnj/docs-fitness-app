@@ -65,6 +65,20 @@ function discountLabel(discount: SwitchoverRow['discount']): string | null {
   return null;
 }
 
+const SECTIONS: { type: SwitchoverRow['type']; title: string }[] = [
+  { type: 'monthly', title: 'MONTHLY UNLIMITED' },
+  { type: 'class_pack', title: '10 CLASS PACK' },
+];
+
+function doneOf(rows: SwitchoverRow[]): string {
+  return `${rows.filter((r) => r.done).length} of ${rows.length}`;
+}
+
+// Everyone still to do first, then everyone done, each by name.
+function pendingFirst(a: SwitchoverRow, b: SwitchoverRow): number {
+  return Number(a.done) - Number(b.done) || a.name.localeCompare(b.name);
+}
+
 // Doc's own tool for the SOMBLE SWITCHOVER ROUND -- the admin screen behind
 // the hamburger drawer's own SWITCHOVER row. Upload or paste a CSV, review
 // the real preview before anything saves, and link a row to a specific
@@ -132,6 +146,7 @@ export function SwitchoverScreen({ visible, onClose }: Props) {
   };
 
   const pendingRows = preview?.rows ?? [];
+  const sections = SECTIONS.map((s) => ({ ...s, rows: rows.filter((r) => r.type === s.type).sort(pendingFirst) }));
 
   return (
     <View style={styles.container}>
@@ -203,40 +218,58 @@ export function SwitchoverScreen({ visible, onClose }: Props) {
         ) : rows.length === 0 ? (
           <Text style={styles.emptyText}>Nobody on the list yet.</Text>
         ) : (
-          rows.map((row) => (
-            <View key={row.id} style={styles.row} testID={`switchover-row-${row.id}`}>
-              <View style={styles.rowHeader}>
-                <Text style={styles.rowName} numberOfLines={1}>
-                  {row.name}
+          <>
+            <View style={styles.summary} testID="switchover-summary">
+              <Text style={styles.summaryTotal}>TOTAL: {doneOf(rows)} switched over</Text>
+              {sections.map((s) => (
+                <Text key={s.type} style={styles.summaryLine}>
+                  {s.title}: {doneOf(s.rows)}
                 </Text>
-                <View style={[styles.statusTag, { borderColor: statusColor(row.signupStatus) }]}>
-                  <Text style={[styles.statusTagText, { color: statusColor(row.signupStatus) }]} testID={`switchover-status-${row.id}`}>
-                    {statusLabel(row.signupStatus)}
-                  </Text>
-                </View>
-              </View>
-              <Text style={styles.rowEmail} numberOfLines={1}>
-                {row.email}
-              </Text>
-              <Text style={styles.rowMeta}>
-                {row.type === 'monthly'
-                  ? `MONTHLY · PAID THROUGH ${formatDate(row.paidThrough)}${discountLabel(row.discount) ? ` · ${discountLabel(row.discount)}` : ''}`
-                  : `CLASS PACK · ${row.credits ?? 0} CREDITS`}
-              </Text>
-              {row.linkedDisplayName && (
-                <Text style={styles.rowLinked}>Linked to {row.linkedDisplayName}</Text>
-              )}
-              {!row.done && (
-                <Pressable
-                  style={styles.linkButton}
-                  onPress={() => setLinkingRowId(row.id)}
-                  testID={`switchover-link-${row.id}`}
-                >
-                  <Text style={styles.linkButtonText}>LINK TO MEMBER</Text>
-                </Pressable>
-              )}
+              ))}
             </View>
-          ))
+            {sections.map((s) => (
+              <View key={s.type} style={styles.section} testID={`switchover-section-${s.type}`}>
+                <View style={styles.sectionHeader}>
+                  <Text style={styles.sectionTitle}>{s.title}</Text>
+                  <Text style={styles.sectionCount}>{doneOf(s.rows)}</Text>
+                </View>
+                {s.rows.map((row) => (
+                  <View key={row.id} style={styles.row} testID={`switchover-row-${row.id}`}>
+                    <View style={styles.rowHeader}>
+                      <Text style={styles.rowName} numberOfLines={1}>
+                        {row.name}
+                      </Text>
+                      <View style={[styles.statusTag, { borderColor: statusColor(row.signupStatus) }]}>
+                        <Text style={[styles.statusTagText, { color: statusColor(row.signupStatus) }]} testID={`switchover-status-${row.id}`}>
+                          {statusLabel(row.signupStatus)}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={styles.rowEmail} numberOfLines={1}>
+                      {row.email}
+                    </Text>
+                    <Text style={styles.rowMeta}>
+                      {row.type === 'monthly'
+                        ? `MONTHLY · PAID THROUGH ${formatDate(row.paidThrough)}${discountLabel(row.discount) ? ` · ${discountLabel(row.discount)}` : ''}`
+                        : `CLASS PACK · ${row.credits ?? 0} CREDITS`}
+                    </Text>
+                    {row.linkedDisplayName && (
+                      <Text style={styles.rowLinked}>Linked to {row.linkedDisplayName}</Text>
+                    )}
+                    {!row.done && (
+                      <Pressable
+                        style={styles.linkButton}
+                        onPress={() => setLinkingRowId(row.id)}
+                        testID={`switchover-link-${row.id}`}
+                      >
+                        <Text style={styles.linkButtonText}>LINK TO MEMBER</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                ))}
+              </View>
+            ))}
+          </>
         )}
       </ScrollView>
     </View>
@@ -363,6 +396,48 @@ const styles = StyleSheet.create({
   emptyText: {
     color: colors.textMuted,
     fontFamily: fonts.body,
+    fontSize: 14,
+  },
+  summary: {
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    borderRadius: 12,
+    padding: 14,
+    gap: 4,
+  },
+  summaryTotal: {
+    color: colors.green,
+    fontFamily: fonts.labelBold,
+    fontSize: 16,
+    letterSpacing: 0.5,
+  },
+  summaryLine: {
+    color: colors.text,
+    fontFamily: fonts.labelSemiBold,
+    fontSize: 14,
+    letterSpacing: 0.5,
+  },
+  section: {
+    gap: 12,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: 1,
+    borderBottomColor: colors.hairline,
+    paddingBottom: 6,
+  },
+  sectionTitle: {
+    color: colors.green,
+    fontFamily: fonts.labelBold,
+    fontSize: 14,
+    letterSpacing: 1,
+  },
+  sectionCount: {
+    color: colors.textMuted,
+    fontFamily: fonts.labelBold,
     fontSize: 14,
   },
   row: {
