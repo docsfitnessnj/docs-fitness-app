@@ -5,6 +5,7 @@
 export type BadgeId =
   | 'crew'
   | 'founding_50'
+  | 'og'
   | 'joker'
   | 'cow_champ'
   | 'on_fire'
@@ -49,6 +50,14 @@ export const BADGE_DEFS: BadgeDef[] = [
     description: 'One of the first 50. This badge can never be earned again.',
     kind: 'permanent',
     order: -1,
+  },
+  {
+    id: 'og',
+    name: 'THE OG',
+    description:
+      "For Doc's in person Monthly Unlimited crew who joined the app during launch weekend. A thank you for showing up through scorching summers and freezing winters. This badge can never be earned again.",
+    kind: 'permanent',
+    order: -0.5,
   },
   {
     id: 'joker',
@@ -138,6 +147,8 @@ export function badgeEarnedLine(id: BadgeId, legacyMilestone = 0): string {
       return 'You have full access to the whole app.';
     case 'founding_50':
       return 'You are one of the first 50 online members.';
+    case 'og':
+      return "You are one of Doc's in person OG crew.";
     case 'joker':
       return 'Doc verified your physical Deck of WODs.';
     case 'cow_champ':
@@ -167,6 +178,7 @@ export const INLINE_BADGE_CAP = 4;
 // above, which stays Joker-first for inline feed badges.
 export const PERMANENT_DISPLAY_ORDER: BadgeId[] = [
   'founding_50',
+  'og',
   'day_one_doug',
   'hundred_down',
   'joker',
@@ -184,10 +196,23 @@ export const MEMBERSHIP_DISPLAY_ORDER: BadgeId[] = ['crew'];
 // a flag that's off truly shows nothing about the tier to anyone who hasn't
 // earned it (and never hides it from someone who has, even after the flag
 // is later switched off).
-export function permanentDisplayOrder(founding50Visible: boolean): BadgeId[] {
-  return founding50Visible ? PERMANENT_DISPLAY_ORDER : PERMANENT_DISPLAY_ORDER.filter((id) => id !== 'founding_50');
+//
+// THE OG works the same way on a clock: everyone sees it until launch weekend
+// ends, then only the members who hold it. The database grants it
+// (migration_075) and has the same cutoff, so change both together.
+const OG_ENDS_AT = Date.parse('2027-01-03T17:00:00-05:00');
+export const isOgOpen = () => Date.now() < OG_ENDS_AT;
+
+function isListed(id: BadgeId, founding50Visible: boolean, ogHeld: boolean): boolean {
+  if (id === 'founding_50') return founding50Visible;
+  if (id === 'og') return ogHeld || isOgOpen();
+  return true;
 }
 
-export function visibleBadgeDefs(founding50Visible: boolean): BadgeDef[] {
-  return founding50Visible ? BADGE_DEFS : BADGE_DEFS.filter((def) => def.id !== 'founding_50');
+export function permanentDisplayOrder(founding50Visible: boolean, ogHeld: boolean): BadgeId[] {
+  return PERMANENT_DISPLAY_ORDER.filter((id) => isListed(id, founding50Visible, ogHeld));
+}
+
+export function visibleBadgeDefs(founding50Visible: boolean, ogHeld: boolean): BadgeDef[] {
+  return BADGE_DEFS.filter((def) => isListed(def.id, founding50Visible, ogHeld));
 }

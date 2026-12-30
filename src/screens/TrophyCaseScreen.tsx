@@ -44,7 +44,7 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
     );
   }
 
-  const permanentIds = permanentDisplayOrder(founding50.isLive || earnedSet.has('founding_50'));
+  const permanentIds = permanentDisplayOrder(founding50.isLive || earnedSet.has('founding_50'), earnedSet.has('og'));
 
   const permanentStatus = (id: BadgeId): string => {
     switch (id) {
@@ -52,6 +52,8 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
         const grantedAt = badges.getFoundingFiftyGrantedAt(displayName);
         return badges.foundingFiftyEarned && grantedAt ? `EARNED ${formatEarnedDate(grantedAt)}` : 'NOT YET EARNED';
       }
+      case 'og':
+        return badges.ogEarnedAt ? `EARNED ${formatEarnedDate(badges.ogEarnedAt)}` : 'NOT YET EARNED';
       case 'joker': {
         const grantedAt = badges.getJokerGrantedAt(displayName);
         return badges.jokerEarned && grantedAt ? `EARNED ${formatEarnedDate(grantedAt)}` : 'NOT YET EARNED';

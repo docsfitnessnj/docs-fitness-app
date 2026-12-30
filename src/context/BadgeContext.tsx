@@ -7,7 +7,7 @@ import { useMembership } from './MembershipContext';
 import { useDisplayName, useProfile } from './ProfileContext';
 import { useScheduledContent } from './ScheduledContentContext';
 import { useWorkoutLog } from './WorkoutLogContext';
-import { BadgeId, sortBadgeIds } from '../data/badges';
+import { BadgeId, isOgOpen, sortBadgeIds } from '../data/badges';
 import { getCurrentWeek, getWeekStart, isThisWeek } from '../data/content';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
@@ -103,6 +103,8 @@ type BadgeContextValue = {
   regularProgress: { count: number; target: number; earned: boolean };
   cowKillerEarned: boolean;
   jokerEarned: boolean;
+  // THE OG, granted only by the database (migration_075). Null until held.
+  ogEarnedAt: number | null;
   // Live-computed from membership.fullContentAccess, not a one-time grant —
   // true exactly while the member currently has full access, false the
   // instant they drop to Dockside, true again the instant they rejoin.
@@ -187,7 +189,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
   const { completedWorkouts, isCompleted, weeklyWorkoutCount } = useWorkoutLog();
   const { completedCount: deckCompletedCount } = useDeckProgress();
   const { posts, addTextPost } = useCommunity();
-  const { fullContentAccess } = useMembership();
+  const { fullContentAccess, tier } = useMembership();
   const { myBookings } = useClassBookingData();
   const { currentWeek: scheduledCurrentWeek } = useScheduledContent();
 
@@ -266,6 +268,13 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, user]);
+
+  // THE OG arrives with the plan itself, which a member just back from paying
+  // may only get after the badges above were already read.
+  useEffect(() => {
+    if (user && tier === 'in_person_unlimited' && isOgOpen()) refetchGrants();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, tier]);
 
   // An installed app is put away and brought back, not reopened, so a badge
   // given meanwhile (COW CHAMP, THE JOKER) is looked for on the way back in.
@@ -389,6 +398,8 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     const dayOneDougEarned = !!dayOneDougGrant;
     const hundredDownEarned = !!hundredDownGrant;
     const jokerEarned = myGrantedIds.has('joker');
+    const ogGrant = grants.find((g) => g.user_id === user?.id && g.badge_id === 'og');
+    const ogEarnedAt = ogGrant ? new Date(ogGrant.granted_at).getTime() : null;
     // Real roster first (the same fact every other viewer sees), the
     // local optimistic flag second — so a fresh checkout still shows the
     // badge on THIS device the instant it succeeds, before the roster
@@ -437,6 +448,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     const myBadgeIds: BadgeId[] = [
       ...(crewEarned ? (['crew'] as BadgeId[]) : []),
       ...(foundingFiftyEarned ? (['founding_50'] as BadgeId[]) : []),
+      ...(ogEarnedAt ? (['og'] as BadgeId[]) : []),
       ...(jokerEarned ? (['joker'] as BadgeId[]) : []),
       ...(cowChampEarned ? (['cow_champ'] as BadgeId[]) : []),
       ...(onFireProgress.earned ? (['on_fire'] as BadgeId[]) : []),
@@ -469,6 +481,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
       for (const g of grants) {
         if (nameOf(g.profiles) !== name) continue;
         if (g.badge_id === 'joker') ids.add('joker');
+        else if (g.badge_id === 'og') ids.add('og');
         else if (g.badge_id === 'cow_champ') ids.add('cow_champ');
         else if (g.badge_id === 'legacy') ids.add('legacy');
         else if (COMPUTED_BADGE_IDS.includes(g.badge_id)) {
@@ -519,6 +532,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
       regularProgress,
       cowKillerEarned,
       jokerEarned,
+      ogEarnedAt,
       crewEarned,
       foundingFiftyEarned,
       dayOneDougEarned,
