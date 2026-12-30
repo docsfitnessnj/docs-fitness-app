@@ -276,7 +276,7 @@ export function ProfileScreen({ visible, onClose, memberId }: Props) {
                 </Text>
               ) : null}
 
-              <ProfileBadgeCase authorName={otherMember.displayName} />
+              <ProfileBadgeCase authorName={otherMember.displayName} authorId={memberId} />
             </>
           ) : otherMemberNotFound ? (
             <Text style={styles.footnote}>This member couldn't be found.</Text>

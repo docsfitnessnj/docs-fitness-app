@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BadgeDetailModal } from './BadgeDetailModal';
 import { BadgeIcon } from './icons/BadgeIcon';
@@ -16,13 +16,17 @@ import { colors, fonts } from '../theme';
 // instead of the signed-in member's own (ProfileScreen's read-only "viewing
 // member X" mode, reached from a search MEMBERS result) — `getBadgesForAuthor`
 // already supports any display name, not just the current member's, since
-// `grants` is a single app-wide query, not a per-member one.
-export function ProfileBadgeCase({ authorName }: { authorName?: string } = {}) {
-  const { myBadgeIds, getBadgesForAuthor, getLegacyMilestone } = useBadges();
+// `grants` is a single app-wide query, not a per-member one. `authorId` goes
+// with it: CREW and FOUNDING 50 can only be looked up by account.
+export function ProfileBadgeCase({ authorName, authorId }: { authorName?: string; authorId?: string } = {}) {
+  const { myBadgeIds, getBadgesForAuthor, getLegacyMilestone, ensureAuthorAccessKnown } = useBadges();
   const founding50 = useFoundingFifty();
   const displayName = useDisplayName();
   const [selected, setSelected] = useState<BadgeId | null>(null);
-  const earnedSet = new Set(authorName ? getBadgesForAuthor(authorName) : myBadgeIds);
+  useEffect(() => {
+    if (authorId) ensureAuthorAccessKnown(authorId);
+  }, [authorId, ensureAuthorAccessKnown]);
+  const earnedSet = new Set(authorName ? getBadgesForAuthor(authorName, authorId) : myBadgeIds);
   const nameForBadges = authorName ?? displayName;
   const permanentIds = permanentDisplayOrder(founding50.isLive || earnedSet.has('founding_50'), earnedSet.has('og'));
 
