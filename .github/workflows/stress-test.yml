@@ -1,0 +1,64 @@
+name: Stress test
+
+# Started by hand only, from the Actions tab. Never on push, pull request or
+# schedule. Logins come from the STRESS_LOGINS secret, one per line.
+on:
+  workflow_dispatch:
+    inputs:
+      size:
+        description: Pick small first. Full takes about 12 minutes.
+        type: choice
+        required: true
+        default: small
+        options:
+          - small
+          - full
+
+permissions:
+  contents: read
+
+# Its own group, so it never waits for or cancels a deploy.
+concurrency:
+  group: stress-test
+  cancel-in-progress: false
+
+jobs:
+  stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run the test
+        timeout-minutes: 30
+        env:
+          STRESS_LOGINS: ${{ secrets.STRESS_LOGINS }}
+          SMALL: ${{ inputs.size == 'small' && '--small' || '' }}
+        run: |
+          ulimit -n "$(ulimit -Hn)"
+          node scripts/stress-test.mjs $SMALL
+      - name: Clean up
+        if: always()
+        timeout-minutes: 15
+        env:
+          STRESS_LOGINS: ${{ secrets.STRESS_LOGINS }}
+        run: |
+          code=0
+          node scripts/stress-test.mjs --cleanup || code=$?
+          if [ -f scripts/stress-ledger.json ]; then
+            echo "::error::Some test posts, comments or messages were left behind. Their ids are below."
+            cat scripts/stress-ledger.json
+            exit 1
+          fi
+          exit $code
+      - name: Save the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stress-results
+          path: scripts/stress-results.json
+          if-no-files-found: warn
