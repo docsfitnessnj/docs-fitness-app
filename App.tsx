@@ -130,6 +130,7 @@ import { colors, fonts, DESKTOP_BREAKPOINT, LARGE_DESKTOP_BREAKPOINT } from './s
 import WelcomeScreen from './src/screens/WelcomeScreen';
 import { AboutScreen } from './src/screens/AboutScreen';
 import SignInScreen from './src/screens/SignInScreen';
+import { isStandaloneDisplay } from './src/lib/homeScreenGuideGate';
 import ForgotPasswordScreen from './src/screens/ForgotPasswordScreen';
 import SetNewPasswordScreen from './src/screens/SetNewPasswordScreen';
 import HowDoYouTrainScreen from './src/screens/HowDoYouTrainScreen';
@@ -394,6 +395,13 @@ type OnboardingStep =
 // through the email screen so it can skip "How do you train?" entirely.
 type EntryIntent = 'onlineTrial' | 'bookClass' | null;
 
+// The installed home screen app has its own storage on iPhone, so a member
+// who signed up in Safari opens it signed out. It starts on Sign In; an
+// ordinary browser tab starts on About. Read once, before anything cleans up
+// the address, so a return from checkout still starts where it always has.
+const FIRST_SIGNED_OUT_STEP: OnboardingStep =
+  isStandaloneDisplay() && !new URLSearchParams(window.location.search).has('checkout') ? 'signIn' : 'about';
+
 type OnboardingFlowProps = {
   // Lifted to ResponsiveShell so it can give the About step a full-bleed
   // desktop layout instead of the narrow phone-frame column every other
@@ -499,6 +507,7 @@ function OnboardingFlow({ step, setStep }: OnboardingFlowProps) {
         <SignInScreen
           onBack={() => setStep('about')}
           onForgotPassword={() => setStep('forgotPassword')}
+          installedApp={isStandaloneDisplay()}
           initialEmail={signInEmail}
           onSignIn={async (enteredEmail, password) => {
             const result = await signInWithPassword(enteredEmail, password);
@@ -1554,7 +1563,7 @@ function ResponsiveShell({ onLayoutRootView }: ResponsiveShellProps) {
   const { width } = useWindowDimensions();
   const [messagesOpen, setMessagesOpen] = useState(false);
   const [groupChatOpen, setGroupChatOpen] = useState(false);
-  const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>('about');
+  const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>(FIRST_SIGNED_OUT_STEP);
   // Reactive read of the same gate the tour uses (see checkoutRedirectGate.ts).
   const checkoutGatePhase = useCheckoutGatePhase();
   // The loading takeover covers the whole "on the way to Stripe" span, and

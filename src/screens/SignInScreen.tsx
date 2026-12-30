@@ -10,6 +10,9 @@ import { colors, fonts } from '../theme';
 type Props = {
   onBack: () => void;
   onForgotPassword: () => void;
+  // The installed home screen app opens straight here, so there is nothing to
+  // go BACK to; START HERE leads to About (the same place onBack goes).
+  installedApp?: boolean;
   // Pre-fills the email field — set when arriving here from the Welcome
   // screen's "an account already exists" Sign in link, so the member
   // doesn't have to retype it.
@@ -18,7 +21,7 @@ type Props = {
   onSignIn: (email: string, password: string) => Promise<string | null>;
 };
 
-export default function SignInScreen({ onBack, onForgotPassword, initialEmail, onSignIn }: Props) {
+export default function SignInScreen({ onBack, onForgotPassword, installedApp, initialEmail, onSignIn }: Props) {
   const [email, setEmail] = useState(initialEmail ?? '');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -37,17 +40,27 @@ export default function SignInScreen({ onBack, onForgotPassword, initialEmail, o
 
   return (
     <View style={styles.container} nativeID="sign-in-safe-top">
-      <AppPressable onPress={onBack} hitSlop={8} style={styles.backButton} testID="sign-in-back">
-        <Ionicons name="chevron-back" size={20} color={colors.text} />
-        <Text style={styles.backText}>BACK</Text>
-      </AppPressable>
+      {!installedApp && (
+        <AppPressable onPress={onBack} hitSlop={8} style={styles.backButton} testID="sign-in-back">
+          <Ionicons name="chevron-back" size={20} color={colors.text} />
+          <Text style={styles.backText}>BACK</Text>
+        </AppPressable>
+      )}
 
       <View style={styles.content}>
         <View style={styles.brandMark}>
           <DocsBadge variant="white" size={96} />
         </View>
-        <Text style={styles.title}>SIGN IN</Text>
-        <Text style={styles.subtext}>Welcome back to Doc's Fitness.</Text>
+        {installedApp ? (
+          <Text style={[styles.title, styles.installedTitle]} testID="sign-in-installed-heading">
+            WELCOME BACK. <Text style={styles.installedTitleLine}>{'\n'}SIGN IN TO YOUR ACCOUNT.</Text>
+          </Text>
+        ) : (
+          <>
+            <Text style={styles.title}>SIGN IN</Text>
+            <Text style={styles.subtext}>Welcome back to Doc's Fitness.</Text>
+          </>
+        )}
 
         <View style={styles.form}>
           <Text nativeID="sign-in-email-label" style={styles.label}>EMAIL ADDRESS</Text>
@@ -101,6 +114,12 @@ export default function SignInScreen({ onBack, onForgotPassword, initialEmail, o
             <Text style={styles.forgotPasswordText}>Forgot password?</Text>
           </AppPressable>
         </View>
+
+        {installedApp && (
+          <AppPressable style={styles.startHereButton} onPress={onBack} testID="sign-in-start-here">
+            <Text style={styles.startHereText}>NEW HERE? START HERE</Text>
+          </AppPressable>
+        )}
       </View>
     </View>
   );
@@ -145,6 +164,26 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     textAlign: 'center',
     marginBottom: 8,
+  },
+  installedTitle: {
+    marginBottom: 20,
+  },
+  installedTitleLine: {
+    fontSize: 26,
+  },
+  startHereButton: {
+    marginTop: 16,
+    borderWidth: 1.5,
+    borderColor: colors.green,
+    borderRadius: 10,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  startHereText: {
+    color: colors.green,
+    fontFamily: fonts.labelBold,
+    fontSize: 15,
+    letterSpacing: 1,
   },
   subtext: {
     color: colors.textMuted,
