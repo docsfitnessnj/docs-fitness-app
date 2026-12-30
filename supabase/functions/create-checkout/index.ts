@@ -45,6 +45,18 @@ async function ensureSwitchoverCoupon(
   return id;
 }
 
+async function customerExists(stripe: ReturnType<typeof getStripe>, id: string): Promise<boolean> {
+  try {
+    const customer = await stripe.customers.retrieve(id);
+    return !customer.deleted;
+  } catch (err) {
+    // Only "no such customer" means it is gone. Anything else is a real
+    // Stripe problem, and the request fails as it always did.
+    if ((err as { code?: string }).code === 'resource_missing') return false;
+    throw err;
+  }
+}
+
 // Starts a real Stripe Checkout session for whichever of the 6
 // member-choosable plans (online monthly/annual, in-person Monthly
 // Unlimited, 10 Class Pack, Drop In, or Downbeach Pilates) the client asked
@@ -98,6 +110,9 @@ Deno.serve(async (req) => {
     ]);
 
     let customerId = existingSub?.stripe_customer_id ?? null;
+    // A customer saved while the app was in Stripe test mode does not exist
+    // in live mode, and every checkout with it would fail. Start a new one.
+    if (customerId && !(await customerExists(stripe, customerId))) customerId = null;
     if (!customerId) {
       const customer = await stripe.customers.create({
         email: user.email ?? undefined,

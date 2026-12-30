@@ -4951,3 +4951,13 @@ No migration, no app code. `scripts/stress-test.mjs` plays many members at once 
 A run that stops early because the app got slow still ends green; the reason is near the end of the log. If something could not be removed, the clean up step fails and prints the ids.
 
 **Checks.** Run against a small stand in server: small run, interrupted run then clean up, empty secret, bad lines, and no email or password in the output or files. The workflow itself can only be started once it is on main, so it has not run on GitHub yet.
+
+## Round 176 (migration_072): STRIPE LIVE MODE
+
+**Prices.** `_shared/prices.ts` holds the live price ids, and is the only place checkout reads one. `stripe_price_id` on `class_templates` and `class_sessions` is never used to charge anybody; migration_072 sets it to the live pilates id so the database shows no sandbox id.
+
+**Saved customers.** A `stripe_customer_id` saved in test mode does not exist in live mode. `create-checkout` now asks Stripe first, and starts a new customer only when Stripe says there is none. A sandbox subscription row still gives its account access until it is wiped.
+
+**Plan switching.** `BILLING_PORTAL_SUPPORTS_PLAN_SWITCH` is on. The live portal only offers Online Monthly and Online Annual, so an online member tapping Monthly Unlimited still reads "cancel your current one first" (`toInPersonBody`). **Rule: add a plan to the portal in Stripe before the app says it can be switched to.**
+
+**Checks.** `create-checkout` was run with a stand in for Stripe, the migration twice on small tables in a local Postgres, and Memberships with both pop ups at both sizes in WebKit. Live Stripe was not reached from here. The full older suite was not run; its `pricing/create-checkout-static` check looks for the sandbox ids, and `tune-up/online-monthly-taps-annual-sees-popup` for the old wording, so both will fail until updated.

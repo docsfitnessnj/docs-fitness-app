@@ -125,21 +125,11 @@ export const ALREADY_COVERED_POPUP = {
     "Buying for someone else? They'll need their own account. Send them an invite and they can sign up on their phone.",
 };
 
-// Whether Stripe's own hosted billing portal is configured, in the live
-// Dashboard, to let a member switch between plans (Stripe's own name for
-// this feature is "subscription_update" -- in the Dashboard UI it's
-// Settings -> Billing -> Customer portal -> the Subscriptions section ->
-// "Allow customers to switch plans," which also needs the specific
-// products/prices members may switch between added to that same section,
-// up to Stripe's own 10-product cap on the list). This sandbox has no
-// credentials to check the live Dashboard directly, so this stays `false`
-// -- the safer default, since showing the "tap Manage Membership to switch"
-// copy when the portal might not actually offer a switch option would be a
-// real dead end, while the fallback copy below is only ever overly
-// cautious, never wrong. Flip to `true` once Doc confirms that setting is
-// turned on in the live Stripe Dashboard -- see the pull request
-// description for the exact steps.
-export const BILLING_PORTAL_SUPPORTS_PLAN_SWITCH = false;
+// Whether Stripe's hosted billing portal lets a member switch plans. Doc
+// turned this on in the live Stripe dashboard (Settings, Billing, Customer
+// portal, "Allow customers to switch plans") for Online Monthly and Online
+// Annual only. Monthly Unlimited is not in that list.
+export const BILLING_PORTAL_SUPPORTS_PLAN_SWITCH = true;
 
 // Shown to a member on any live recurring plan who taps a DIFFERENT
 // recurring plan -- online monthly tapping annual, founding tapping
@@ -149,6 +139,8 @@ export const ALREADY_HAVE_MEMBERSHIP_POPUP = {
   body: BILLING_PORTAL_SUPPORTS_PLAN_SWITCH
     ? 'To switch plans, tap Manage Membership.'
     : 'To switch plans, cancel your current one in Manage Membership first, or message Doc.',
+  // Going from an online plan to Monthly Unlimited: the portal cannot do it.
+  toInPersonBody: 'To switch plans, cancel your current one in Manage Membership first, or message Doc.',
 };
 
 export type InPersonPlanCard = {
