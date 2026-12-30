@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { isBackendUnavailableError, supabase } from './supabaseClient';
 
 export type MemberGroupKey =
+  | 'admin'
   | 'founding'
   | 'monthly_online'
   | 'annual_online'
@@ -51,7 +52,7 @@ export function countMembers(members: AdminMember[]): MemberCounts {
   return { total: real.length, crew, dockside: real.length - crew };
 }
 
-// The 7 sections Member Manager groups the roster into, in the exact order
+// ADMIN first, then the 7 plan sections Member Manager groups the roster into, in the exact order
 // Doc wants them shown, each carrying its own header copy. Monthly
 // Unlimited and 10 Class Pack are both real, Stripe-backed plans as of
 // round two (see profiles.in_person_plan / the stripe-webhook Edge
@@ -60,6 +61,7 @@ export function countMembers(members: AdminMember[]): MemberCounts {
 // grouped under here (see MembershipContext — 'drop_in' is only ever the
 // account's actual tier during Doc's own dev-preview).
 export const MEMBER_GROUPS: { key: MemberGroupKey; title: string; simulated?: boolean }[] = [
+  { key: 'admin', title: 'ADMIN' },
   { key: 'founding', title: 'MONTHLY (ONLINE) FOUNDING 50' },
   { key: 'monthly_online', title: 'MONTHLY (ONLINE)' },
   { key: 'annual_online', title: 'ANNUAL (ONLINE)' },
@@ -165,6 +167,9 @@ function mapRow(row: Row): AdminMember {
       statusKind = 'none';
     }
   }
+
+  // Admins are not on a plan. They get their own section, never a member's.
+  if (row.is_admin) group = 'admin';
 
   return {
     id: row.id,
