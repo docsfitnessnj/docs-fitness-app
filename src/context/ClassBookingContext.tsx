@@ -336,6 +336,7 @@ export function ClassBookingProvider({ children }: { children: React.ReactNode }
     // colon or whitespace, same convention throughout migration_023.sql.
     const code = rpcError.message.split(/[:\s]/)[0] || 'ERROR';
     if (code === 'CLASS_CANCELED') return { ok: false, code, message: 'This class was canceled.' };
+    if (code === 'CLASS_STARTED') return { ok: false, code, message: 'This class has already started.' };
     return { ok: false, code, message: rpcError.message };
   }
 

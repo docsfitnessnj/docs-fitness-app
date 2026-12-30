@@ -184,7 +184,7 @@ function OnCommunityFocus() {
     if (!isFocused || !memberStateSettled || sessionsLoading) return;
     if (!hasPilatesBookingIntent()) return;
     const pilatesSession = sessions
-      .filter((s) => s.isGuestClass && !s.canceled)
+      .filter((s) => s.isGuestClass && !s.canceled && s.startAt > Date.now())
       .sort((a, b) => a.startAt - b.startAt)[0];
     if (!pilatesSession) return;
     pilatesIntentHandled.current = true;

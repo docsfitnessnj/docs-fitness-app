@@ -7,9 +7,10 @@ import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { ModalHeader } from '../components/ModalHeader';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { formatDateKey, getTwoWeekCalendar, WeekDay } from '../data/content';
-import { ClassRow, LOCATION_CITY, LOCATION_NAME, rowsForDateWithPilates } from '../data/schedule';
+import { ClassRow, classStart, LOCATION_CITY, LOCATION_NAME, rowsForDateWithPilates } from '../data/schedule';
 import { afterPaint, useStable } from '../lib/afterPaint';
 import { LOCATION_MAPS_URL } from '../lib/links';
+import { useRedrawAt } from '../lib/useRedrawAt';
 import { useWeekSlide } from '../lib/useWeekSlide';
 import { colors, fonts } from '../theme';
 
@@ -45,13 +46,16 @@ type DayCardProps = {
 };
 
 // The card itself only selects its day; a class box inside it opens that class.
-// Nothing on a past day can be tapped.
+// Nothing on a past day can be tapped, and today's classes that have started
+// are plain gray text.
 function DayCard({ day, live, name, big, selected, openRowId, openBoxRef, onSelect, onOpenClass }: DayCardProps) {
   const rows = rowsForDateWithPilates(day.date);
   const past = isPast(day);
   const off = past || !live;
   const { getSession, getMyBooking } = useClassBookingData();
   const sessions = rows.map((row) => getSession(row.id, formatDateKey(day.date)));
+  const starts = rows.map((row, i) => classStart(day.date, row, sessions[i]));
+  useRedrawAt(day.isToday ? starts.find((start) => start > Date.now()) : undefined);
   const allCanceled = rows.length > 0 && sessions.every((session) => session?.canceled);
 
   return (
@@ -83,15 +87,17 @@ function DayCard({ day, live, name, big, selected, openRowId, openBoxRef, onSele
         const canceled = !!session?.canceled;
         const booked = !!session && !canceled && !!getMyBooking(session.id);
         const open = row.id === openRowId;
-        const color = open ? colors.text : booked ? colors.white : canceled ? colors.textMuted : null;
+        // A past day is already faded as a whole.
+        const started = !past && starts[i] <= Date.now();
+        const color = started ? colors.textMuted : open ? colors.text : booked ? colors.white : canceled ? colors.textMuted : null;
         const textColor = color && { color };
         return (
           <AppPressable
             key={row.id}
             ref={open ? openBoxRef : undefined}
-            style={[styles.classBox, booked && styles.classBoxBooked, canceled && styles.classBoxCanceled, open && styles.classBoxOpen]}
+            style={[styles.classBox, booked && styles.classBoxBooked, canceled && styles.classBoxCanceled, open && styles.classBoxOpen, started && styles.classBoxStarted]}
             onPress={() => onOpenClass(row)}
-            disabled={off || canceled}
+            disabled={off || canceled || started}
             accessibilityRole="button"
             testID={live ? `calendar-class-${row.id}` : undefined}
           >
@@ -448,6 +454,10 @@ const styles = StyleSheet.create({
   },
   classBoxCanceled: {
     backgroundColor: colors.hairline,
+  },
+  classBoxStarted: {
+    backgroundColor: 'transparent',
+    opacity: 0.75,
   },
   crossedOut: {
     textDecorationLine: 'line-through',

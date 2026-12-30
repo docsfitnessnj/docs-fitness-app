@@ -53,6 +53,8 @@ export function useClassBooking() {
   const isFull = (session: ClassSession): boolean =>
     session.capacity !== null && session.bookedCount >= session.capacity;
 
+  const hasStarted = (session: ClassSession) => session.startAt <= Date.now();
+
   const startPaidBooking = async (session: ClassSession, label: string, plan: 'drop_in' | 'pilates_guest') => {
     const price = plan === 'pilates_guest' ? (session.priceCents ?? 2000) / 100 : DROP_IN_PRICE;
     const upsell =
@@ -91,6 +93,10 @@ export function useClassBooking() {
     // room left. Pilates is always capacity: null, so this never applies
     // to it — its own universal paid gate below is unaffected.
     if (isFull(session) || session.canceled) return;
+    if (hasStarted(session)) {
+      showAlert('Class Already Started', 'Pick another class on the schedule.');
+      return;
+    }
 
     // CHECKPOINT 3, item 8a: "ask right after a member books their first
     // class" — captured here, BEFORE the booking call, since
@@ -208,7 +214,7 @@ export function useClassBooking() {
     });
   };
 
-  const canCancel = (session: ClassSession) => session.startAt > Date.now();
+  const canCancel = (session: ClassSession) => !hasStarted(session);
 
   // `onCancelling` runs on YES, CANCEL, before the cancel itself.
   const handleCancel = (session: ClassSession, onCancelling?: () => void) => {
@@ -224,7 +230,7 @@ export function useClassBooking() {
           const wasPackCredit = myBooking.paymentMethod === 'pack_credit';
           const result = await booking.cancel(myBooking.id);
           if (!result.ok) {
-            showAlert("Couldn't Cancel", result.code === 'CLASS_STARTED' ? 'This class has already started.' : result.message);
+            showAlert("Couldn't Cancel", result.message);
           } else if (wasPackCredit) {
             // cancel_class_booking refunds the credit server-side — same
             // staleness concern as the pack_credit booking path above.
