@@ -5015,3 +5015,13 @@ No migration.
 **The badge** needed no change. LEGACY is granted and celebrated on the first load, after the home screen guide, the tour and CREW.
 
 **Checks.** `legacy-first-load-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The migration was run twice over an older database, and `setup.sql` fresh, on a local Postgres. The full older suite was not run.
+
+## Round 183: LAUNCH WEEK, no test COW, no weeks before launch
+
+No migration, no data deleted. All dates are in `src/lib/launchWeek.ts`.
+
+**COW.** Until Sunday, January 3, 2027 at 6 PM ET, `useCurrentChallenge` has no COW and says `beforeFirstCow`, so DOC'S COWS shows only the first COW card, to every member. No COW from a week before January 4 is ever shown: not in search, not in THIS WEEK (its Wednesday row says First COW drops next week and opens the card), not on the desktop rail, not in launch week once it is a past week. The Wednesday line of launch week's release post is left out when drawn; the post itself is unchanged. A member's own old scores still show in My Completed Workouts.
+
+**Past weeks.** `FIRST_MEMBER_WEEK` is the oldest week a member can browse, open by link or search. An address or link to an older one lands on the list. The Content Library reads the schedule directly and is unchanged.
+
+**Checks.** `launch-` in `verify-composer-and-menus.js` passes at both sizes in WebKit, with `pinned-`. **The test clock in that file is launch week itself**, so older checks that open a week before it, or that week's COW, now fail and need later dates: `home-past-weeks-`, `home-how-to-`, `home-locked-` and `search-schedule-` do, and others not run may. The full older suite was not run.

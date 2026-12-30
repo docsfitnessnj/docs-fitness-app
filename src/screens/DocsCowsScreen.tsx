@@ -28,6 +28,7 @@ import { useMembership } from '../context/MembershipContext';
 import { useCanModerate, useDisplayName } from '../context/ProfileContext';
 import { formatChallengePrimaryScore } from '../lib/challengeResultsLine';
 import { formatEtTime, isChristmasClassicLive } from '../lib/challengeSchedule';
+import { FIRST_COW_BODY, FIRST_COW_HEADING } from '../lib/launchWeek';
 import { formatKettlebellKg } from '../lib/kettlebellDisplay';
 import { openMovementVault } from '../lib/movementVaultModal';
 import { fitTextWidth, getMeasureCtx } from '../lib/videoThumbnailShared';
@@ -910,6 +911,15 @@ function NoChallengeNotice() {
   );
 }
 
+function FirstCowCard() {
+  return (
+    <View style={[styles.closedNoticeCard, styles.firstCowCard]} testID="first-cow-card">
+      <Text style={styles.firstCowHeading}>{FIRST_COW_HEADING}</Text>
+      <Text style={styles.firstCowBody}>{FIRST_COW_BODY}</Text>
+    </View>
+  );
+}
+
 // The rare case where the cycle that just closed never had a real Challenge
 // published for it at all — still the celebration window (Saturday noon to
 // Sunday 6pm), so this must read as CLOSED, never as "Coming this week"
@@ -958,6 +968,9 @@ export function DocsCowsContent() {
       team: entry.team,
     });
   };
+
+  // Launch week, for every member: no COW and no leaderboard yet.
+  if (current.beforeFirstCow) return <FirstCowCard />;
 
   // ACCESS ROUND, change 3: Dockside can now OPEN the COW room at all
   // (MembershipGate, which used to replace the whole tab with the generic
@@ -1373,6 +1386,27 @@ const styles = StyleSheet.create({
     fontSize: 12,
     letterSpacing: 0.5,
     marginTop: 6,
+  },
+  firstCowCard: {
+    borderColor: colors.gold,
+    borderWidth: 1.5,
+    paddingHorizontal: 20,
+  },
+  firstCowHeading: {
+    color: colors.text,
+    fontFamily: fonts.headline,
+    fontSize: 30,
+    lineHeight: 34,
+    letterSpacing: 0.5,
+    textAlign: 'center',
+    marginBottom: 10,
+  },
+  firstCowBody: {
+    color: colors.text,
+    fontFamily: fonts.body,
+    fontSize: 15,
+    lineHeight: 22,
+    textAlign: 'center',
   },
   noChallengeCard: {
     alignItems: 'center',

@@ -3284,6 +3284,63 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       return { noPast, marksOnly, joinCard, pastLocked };
     });
 
+    // Launch week, see launchWeek.ts: its COW is hidden, and so is every week
+    // before it.
+    check(`launch-week-${size}`, 'DOC\'S COWS says when the first COW drops, with no COW or leaderboard, and no week before launch can be browsed, opened or searched', async (open) => {
+      const { page, wod } = await openHome(open, ONLINE);
+      const body = () => page.locator('body').innerText();
+      const list = await body();
+      const noPast = (await page.locator('[data-testid^="past-week-"]').count()) === 0;
+      await page.getByTestId('this-week-row-fri').scrollIntoViewIfNeeded();
+      await shot(page, `launch-week-workouts-${size}`);
+      await page.getByTestId('this-week-row-tue').click();
+      const opens = (await wod.innerText()) === 'Swing Ladder';
+      await page.getByTestId('docs-cows-back').click();
+      await page.getByTestId('this-week-row-wed').click();
+      const rowCard = await page.getByTestId('first-cow-card').first().isVisible();
+      await page.getByTestId('docs-cows-back').click();
+      await page.goto(`${base}/?/your-workouts/2026-12-21-tue`, { waitUntil: 'networkidle' });
+      await page.getByTestId('this-week-card').waitFor();
+      const noOldAddress = (await wod.count()) === 0;
+      await page.getByRole('tab', { name: /DOC'S COWS/ }).click();
+      await page.getByTestId('first-cow-card').filter({ visible: true }).waitFor();
+      await page.waitForTimeout(500);
+      const cows = await page.evaluate(() => document.querySelector('[data-testid="first-cow-card"]').closest('#root').innerText);
+      await shot(page, `launch-week-cows-${size}`);
+      await page.getByTestId('open-search').click();
+      const find = async (q) => {
+        await page.locator('#app-search-input').fill(q);
+        await page.waitForTimeout(300);
+        return (await page.locator('[data-testid^="search-result-wod"], [data-testid^="search-result-cow"]').allInnerTexts()).map((t) => t.split('\n')[0]).join();
+      };
+      const bell = await find('bell');
+      const swing = await find('swing');
+      return {
+        noPast, opens, rowCard, noOldAddress, noName: !/opening bell/i.test(list + cows), noBoard: !/this week's leaderboard|scores? posted|post your score/i.test(cows),
+        says: cows.includes('YOUR FIRST COW OF 2027 DROPS NEXT WEEK') && cows.includes('The first one drops Sunday 1/3 at 6 PM ET.'),
+        bell: bell === '', swing: swing === 'Swing Ladder · TUE DEC 29', _: { bell, swing },
+      };
+    });
+
+    check(`launch-after-${size}`, 'from the week of January 4 the COW is back as usual, and launch week is the oldest past week, without its COW', async (open) => {
+      const page = await open(Object.assign(createBackend(), { scheduled_weeks: [-1, 0, 1, 2].map(scheduledWeek) }, ONLINE), MEMBER, viewport, startClock('2027-01-12T09:00:00'));
+      await page.getByRole('tab', { name: 'YOUR WORKOUTS' }).click();
+      const past = page.locator('[data-testid^="past-week-2"]');
+      await past.first().waitFor();
+      const order = await past.evaluateAll((n) => n.map((x) => x.dataset.testid.slice(10)).join());
+      await page.getByTestId('past-week-2026-12-28').click();
+      const row = await page.getByTestId('past-week-row-2026-12-28-wed').innerText();
+      await page.getByTestId('past-week-row-2026-12-28-fri').scrollIntoViewIfNeeded();
+      await shot(page, `launch-after-oldest-week-${size}`);
+      await page.getByTestId('past-week-row-2026-12-28-tue').click();
+      const opens = await page.getByTestId('week-day-detail-wod-title').innerText();
+      await page.getByRole('tab', { name: /DOC'S COWS/ }).click();
+      await page.getByTestId('cow-hero').filter({ visible: true }).waitFor();
+      const card = await page.getByTestId('first-cow-card').count();
+      const cow = await page.locator('body').innerText();
+      return { order: order === '2027-01-04,2026-12-28', row: !/bell/i.test(row), opens: opens === 'Swing Ladder', cow: card === 0 && /closing bell -2/i.test(cow), _: { order, row } };
+    });
+
     check(`home-old-address-${size}`, 'an address saved when workouts were on Community opens the same workout here', async (open) => {
       const { page, wod } = await openHome(open, {});
       await page.goto(`${base}/?/community/tue`, { waitUntil: 'networkidle' });

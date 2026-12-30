@@ -13,6 +13,7 @@ import { BADGE_MAP, WEEKLY_DISPLAY_ORDER } from '../data/badges';
 import { formatDateKey, isSameDay } from '../data/content';
 import { ClassRow, classStart, findNextClass } from '../data/schedule';
 import { formatChallengePrimaryScore } from '../lib/challengeResultsLine';
+import { FIRST_COW_HEADING } from '../lib/launchWeek';
 import { formatEtTime } from '../lib/challengeSchedule';
 import { MERCH_STORE_URL, LOCATION_MAPS_URL } from '../lib/links';
 import { useRedrawAt } from '../lib/useRedrawAt';
@@ -34,7 +35,7 @@ function ChallengeModule() {
     <AppPressable style={styles.card} onPress={() => navigateToTab('DocsCows')} testID="sidebar-challenge-module">
       <View style={styles.cardHeaderRow}>
         <Ionicons name="flame" size={13} color={colors.gold} />
-        <Text style={styles.cardHeading}>{current.isClosed ? 'THIS WEEK’S RESULTS' : 'THIS WEEK’S CHALLENGE'}</Text>
+        <Text style={styles.cardHeading}>{current.isClosed && !current.beforeFirstCow ? 'THIS WEEK’S RESULTS' : 'THIS WEEK’S CHALLENGE'}</Text>
       </View>
       {current.sourceId ? (
         <>
@@ -52,6 +53,8 @@ function ChallengeModule() {
           </View>
           <Text style={styles.cardLink}>SEE FULL LEADERBOARD</Text>
         </>
+      ) : current.beforeFirstCow ? (
+        <Text style={styles.challengeTitle}>{FIRST_COW_HEADING}</Text>
       ) : current.isClosed ? (
         // Same rule as the full Weekly Challenge screen: "Coming this week"
         // only ever describes an OPEN cycle awaiting content — a closed

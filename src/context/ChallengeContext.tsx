@@ -3,6 +3,7 @@ import { useAuth } from './AuthContext';
 import { ContentCowScoringType, KettlebellLevels } from './ContentLibraryContext';
 import { ScheduledCow, ScheduledWeek, useScheduledContent } from './ScheduledContentContext';
 import { getChallengeCycle } from '../lib/challengeSchedule';
+import { isBeforeFirstCow, isCowShown } from '../lib/launchWeek';
 import { checkPersonalBest } from '../lib/personalBest';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 import { showUndoToast } from '../lib/undoToast';
@@ -97,6 +98,8 @@ export type CurrentChallenge = {
   // splits above. Never both kettlebellsDudes and kettlebells set at once.
   kettlebells?: string;
   catchText?: string;
+  // Launch week: the first COW has not dropped yet (see launchWeek.ts).
+  beforeFirstCow?: boolean;
   // null when no real challenge is live for the current cycle.
   sourceId: string | null;
   // Saturday 12:00pm ET this cycle's scores lock, and the Sunday 6:00pm ET
@@ -425,7 +428,7 @@ export function useCurrentChallenge(): CurrentChallenge {
   const asOf = cycle.isClosed ? cycle.closeAt.getTime() : now.getTime();
 
   const live = scheduledWeeks
-    .filter((w) => !!w.cow && w.releaseAt <= asOf)
+    .filter((w) => !!w.cow && isCowShown(w.weekStartDate) && w.releaseAt <= asOf)
     .sort((a, b) => b.releaseAt - a.releaseAt)[0]?.cow;
 
   const cycleFields = {
@@ -434,7 +437,7 @@ export function useCurrentChallenge(): CurrentChallenge {
     isClosed: cycle.isClosed,
   };
 
-  if (!live) return { ...EMPTY_CHALLENGE, ...cycleFields };
+  if (!live) return { ...EMPTY_CHALLENGE, ...cycleFields, beforeFirstCow: isBeforeFirstCow(now.getTime()) };
 
   return { ...scheduledCowBody(live), sourceId: live.id, ...cycleFields };
 }
