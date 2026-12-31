@@ -1334,6 +1334,18 @@
       * {
         overscroll-behavior-y: contain;
       }
+      /* Chrome, on Android and on computers, holds every box with overflow:
+         hidden to the rule above, not only the ones that scroll. So a swipe
+         that started on a card with rounded corners (a workout, a Deck card,
+         a video) went nowhere, and the screen felt stuck at the top. Only
+         iPhone knows -webkit-touch-callout, so this leaves iPhone exactly as
+         it was. html and body keep their own `none` below, which is what
+         stops the browser's pull to refresh. */
+      @supports not (-webkit-touch-callout: none) {
+        * {
+          overscroll-behavior-y: auto;
+        }
+      }
       /* Kills the browser's default blue focus ring on every text input and
          textarea, app-wide — iOS Safari draws it the instant any composer
          or field is focused (chat, comments, search, profile, sign in,

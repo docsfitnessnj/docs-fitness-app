@@ -5135,3 +5135,11 @@ No migration. The reset email sent members to `window.location.origin`, which is
 **Seen, left alone:** a used or expired reset link opens the app as usual, with no message about the link.
 
 **Checks.** `reset-link-` in `verify-composer-and-menus.js` passes at both sizes in WebKit, as Safari and as an app's own browser. The real email and the real Supabase project were not reached from here. The full older suite was not run.
+
+## Round 195: LIVE FIX, Android can scroll from anywhere
+
+No migration. In Chrome, on Android and on computers, `overscroll-behavior-y: contain` on `*` in `public/index.html` also holds boxes that only clip their corners (`overflow: hidden`). A swipe that began on a workout card, a video or a Deck card went nowhere, so DOC'S WODS felt stuck at the top. The value is now `auto` everywhere except iPhone, which is told apart by `@supports (-webkit-touch-callout: none)`. **Rule: never put `overscroll-behavior: contain` or `none` on a box that does not scroll itself.** `html` and `body` keep `none`, which is what stops the browser's pull to refresh.
+
+The keyboard shell was not the cause: it needs a focused box, and it stayed off the whole time. `touch-action` and overlays were not either.
+
+**Checks.** `android-scroll-` in `verify-composer-and-menus.js` makes real swipes in Chromium as a Galaxy S24 and a Pixel 7, as a tab and installed, and fails on the version before this round. **Test Android too, not only WebKit.** WebKit in this container does not know `-webkit-touch-callout`, so it takes the Android side of the rule. The `home-` checks were run in it both with and without the rule. `home-date-`, `home-highlight-` and `home-old-address-` pass; `home-how-to-`, `home-locked-`, `home-past-weeks-` and `home-results-` fail the same way on both, at least three of them from launch week's dates (Round 183). The full older suite was not run.

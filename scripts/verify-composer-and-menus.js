@@ -80,7 +80,7 @@ function chatMessage(id, sender, body, min) {
 // One in-memory backend shared by every page, so two signed in accounts in
 // two browser contexts genuinely see each other's writes.
 async function openAs(browser, db, userId, base, viewport, beforeLoad) {
-  const context = await browser.newContext(viewport.width > 1000 ? { viewport, serviceWorkers: 'block' } : IPHONE ? { ...IPHONE, viewport, screen: viewport, serviceWorkers: 'block', ...(db.userAgent && { userAgent: db.userAgent }) } : { viewport, hasTouch: true, isMobile: true, serviceWorkers: 'block', ...(db.tab && { userAgent: playwright().devices['iPhone 15 Pro'].userAgent }), ...(db.userAgent && { userAgent: db.userAgent }) });
+  const context = await browser.newContext(db.device ? { ...playwright().devices[db.device], serviceWorkers: 'block' } : viewport.width > 1000 ? { viewport, serviceWorkers: 'block' } : IPHONE ? { ...IPHONE, viewport, screen: viewport, serviceWorkers: 'block', ...(db.userAgent && { userAgent: db.userAgent }) } : { viewport, hasTouch: true, isMobile: true, serviceWorkers: 'block', ...(db.tab && { userAgent: playwright().devices['iPhone 15 Pro'].userAgent }), ...(db.userAgent && { userAgent: db.userAgent }) });
   const page = await context.newPage();
   const json = (route, body, status = 200, headers) =>
     route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', ...headers }, body: JSON.stringify(body) });
@@ -356,6 +356,11 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
       window.matchMedia = (q) => (q.includes('display-mode: standalone') ? { matches: true, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : real(q));
     }, !!db.tab);
   }
+  // db.standalone: an installed Android app, for the checks that use db.device.
+  if (db.standalone) await page.addInitScript(() => {
+    const real = window.matchMedia.bind(window);
+    window.matchMedia = (q) => (q.includes('display-mode: standalone') ? { matches: true, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : real(q));
+  });
   if (userId) await page.addInitScript(({ ref, u }) => {
     localStorage.setItem(`sb-${ref}-auth-token`, JSON.stringify({
       access_token: 't', token_type: 'bearer', expires_in: 3600,
@@ -5441,6 +5446,70 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         freshOnOpen: reopened.length === 2 && reopened[0].endsWith('Written while it was shut'),
         _: { before, after, reopened, order },
       };
+    });
+  }
+
+  // Android, in Chrome. A swipe has to scroll wherever the finger lands: on a
+  // card, a video, a picture or the days along the top.
+  for (const device of IPHONE ? [] : ['Galaxy S24', 'Pixel 7']) for (const standalone of [false, true]) {
+    const kind = `${device.replace(' ', '-').toLowerCase()}-${standalone ? 'installed' : 'tab'}`;
+    check(`android-scroll-${kind}`, 'a real swipe starting anywhere on a workout, COMMUNITY or THE DECK scrolls it down and back up, with the keyboard shell off', async (open) => {
+      const week = scheduledWeek(0);
+      Object.assign(week.scheduled_wods[2], { name: 'NYE Countdown', video_url: 'https://youtube.com/shorts/Cn5hq_s52QM', movements: Array.from({ length: 14 }, (_, i) => `${i + 1}. ${(i + 1) * 2} Swings`) });
+      const posts = Array.from({ length: 8 }, (_, i) => ({ id: `p${i}`, author_id: OTHER, kind: 'text', category: 'General', title: `Post ${i}`, body: 'Morning crew', created_at: ago(90 + i), pinned: false, profiles: { display_name: NAMES[OTHER], avatar_url: null }, community_comments: [], community_reactions: [], ...(i % 3 === 0 && { media_url: 'https://x.supabase.co/storage/v1/object/public/community-media/a.jpg', media_type: 'image' }) }));
+      const page = await open(Object.assign(createBackend(), { device, standalone, scheduled_weeks: [week], posts }), MEMBER, { width: 360, height: 780 }, startClock('2026-12-31T09:00:00'));
+      await stubYoutube(page);
+      const remind = page.getByText('REMIND ME LATER', { exact: true });
+      if (await remind.isVisible()) await remind.click();
+      const cdp = await page.context().newCDPSession(page);
+      const size = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+      const swipe = async (y, by) => {
+        const touch = (type, dy) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: size.w / 2, y: y + dy }] });
+        await touch('touchStart', 0);
+        for (let i = 1; i <= 10; i++) { await touch('touchMove', (by * i) / 10); await page.waitForTimeout(16); }
+        await touch('touchEnd');
+        await page.waitForTimeout(250);
+      };
+      // The up and down scroll area on show, and where it is.
+      const area = (to) => page.evaluate((top) => {
+        const list = [...document.querySelectorAll('*')].find((n) => {
+          const r = n.getBoundingClientRect();
+          return /auto|scroll/.test(getComputedStyle(n).overflowY) && n.scrollHeight > n.clientHeight + 200 && r.left >= 0 && r.left < innerWidth && r.width > 200;
+        });
+        if (!list) return null;
+        if (top != null) list.scrollTop = top;
+        const r = list.getBoundingClientRect();
+        return { at: Math.round(list.scrollTop), top: r.top, bottom: Math.min(r.bottom, innerHeight) };
+      }, to);
+      const stuck = {};
+      const tryScreen = async (name) => {
+        await page.waitForTimeout(600);
+        const box = await area(0);
+        const failed = [];
+        for (const part of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+          const y = Math.round(box.top + (box.bottom - box.top) * part);
+          await area(0);
+          await swipe(y, -Math.min(200, y - 4));
+          if ((await area()).at < 40) failed.push(`down ${part}`);
+          await area(300);
+          await swipe(y, Math.min(200, size.h - y - 4));
+          if ((await area()).at > 265) failed.push(`up ${part}`);
+        }
+        stuck[name] = failed.join();
+        await area(0);
+        await swipe(Math.round((box.top + box.bottom) / 2), -200);
+        await shot(page, `android-scroll-${name}-${kind}`);
+      };
+      await tryScreen('community');
+      await page.getByRole('tab', { name: 'YOUR WORKOUTS' }).click();
+      await page.getByTestId('this-week-row-thu').click();
+      await page.getByTestId('week-day-detail-wod-title').waitFor();
+      await tryScreen('workout');
+      await page.getByRole('tab', { name: /THE DECK/ }).click();
+      await page.getByText('BROWSE DECK', { exact: true }).click();
+      await tryScreen('deck');
+      const shell = await page.evaluate(() => document.documentElement.hasAttribute('data-keyboard-shell'));
+      return { community: stuck.community === '', workout: stuck.workout === '', deck: stuck.deck === '', shellOff: !shell, _: stuck };
     });
   }
 
