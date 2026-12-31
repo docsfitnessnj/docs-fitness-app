@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { JoinCrewCard } from './JoinCrewCard';
-import { colors } from '../theme';
+import { colors, fonts } from '../theme';
 
 type Props = {
   line: string;
@@ -31,7 +31,7 @@ type Props = {
 export function LockedDayCard({ line, body, testIDPrefix }: Props) {
   return (
     <View style={styles.card} testID={`${testIDPrefix}-card`}>
-      <JoinCrewCard line={line} body={body} lineTestID={`${testIDPrefix}-line`} buttonTestID={`${testIDPrefix}-see-memberships`} />
+      <JoinCrewCard line={line} body={body} lineTestID={`${testIDPrefix}-line`} lineStyle={styles.dayLine} buttonTestID={`${testIDPrefix}-see-memberships`} />
     </View>
   );
 }
@@ -43,5 +43,12 @@ const styles = StyleSheet.create({
     borderColor: colors.hairline,
     borderRadius: 14,
     padding: 20,
+  },
+  // The same size as the date on an open day (WeekDayDetail's cardLabel).
+  dayLine: {
+    fontFamily: fonts.headline,
+    fontSize: 23,
+    lineHeight: 26,
+    letterSpacing: 0.5,
   },
 });

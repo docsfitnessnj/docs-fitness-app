@@ -98,7 +98,7 @@ export function WeekDayDetail({ day, wodUnlocked, pastWeek }: Props) {
       ) : wod ? (
         <View style={styles.card}>
           <View style={styles.cardBody}>
-            <Text style={styles.cardLabel}>{formatFullDate(day.date).toUpperCase()}</Text>
+            <Text style={styles.cardLabel} testID="week-day-detail-date">{formatFullDate(day.date).toUpperCase()}</Text>
             {revealedTomorrow ? (
               <>
                 <View style={styles.divider} />
@@ -106,7 +106,7 @@ export function WeekDayDetail({ day, wodUnlocked, pastWeek }: Props) {
               </>
             ) : (
               <>
-                <WorkoutVideoBreakdown videoUrl={wod.videoUrl} name={wod.title} />
+                <WorkoutVideoBreakdown videoUrl={wod.videoUrl} name={wod.title} roomAround={450} />
 
                 <Text style={styles.cardHeadline} testID="week-day-detail-wod-title">
                   {wod.title}
@@ -175,7 +175,7 @@ export function WeekDayDetail({ day, wodUnlocked, pastWeek }: Props) {
               </>
             ) : saturdayContent ? (
               <>
-                <WorkoutVideoBreakdown videoUrl={saturdayContent.videoUrl} name={saturdayContent.title} />
+                <WorkoutVideoBreakdown videoUrl={saturdayContent.videoUrl} name={saturdayContent.title} roomAround={450} />
                 <Text style={styles.cardHeadline}>{saturdayContent.title}</Text>
                 {!isVerticalVideo(saturdayContent.videoUrl) && <View style={styles.divider} />}
 
@@ -311,9 +311,11 @@ const styles = StyleSheet.create({
   },
   cardLabel: {
     color: colors.green,
-    fontFamily: fonts.labelSemiBold,
-    fontSize: 13,
-    letterSpacing: 1,
+    fontFamily: fonts.headline,
+    fontSize: 23,
+    lineHeight: 26,
+    letterSpacing: 0.5,
+    marginBottom: 10,
   },
   cardHeadline: {
     color: colors.text,
