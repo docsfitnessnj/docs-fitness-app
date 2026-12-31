@@ -123,7 +123,7 @@ type CommunityContextValue = {
   // `author` is accepted for compatibility with existing call sites, but
   // ignored — the real author is always the signed-in member (author_id =
   // auth.uid(), enforced by RLS), never whatever string is passed in.
-  addTextPost: (author: string, title: string, text: string, category?: string, media?: ViewableMedia | null, mentionedIds?: string[]) => Promise<void>;
+  addTextPost: (author: string, title: string, text: string, category?: string, media?: ViewableMedia | null, mentionedIds?: string[]) => Promise<boolean>;
   addWodResultPost: (author: string, title: string, meta: WodPostMeta, media?: ViewableMedia | null, isPb?: boolean) => Promise<void>;
   updateTextPost: (postId: string, title: string, text: string, media?: ViewableMedia | null) => Promise<void>;
   // EDIT EVERYTHING ROUND, item 3 — a logged-workout-result post's own
@@ -453,10 +453,11 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
     // edit never notifies anyone.
     const mentionField = (ids?: string[]) => (ids && ids.length > 0 ? { mentioned_user_ids: ids } : {});
 
-    const insertPost = async (fields: NewPostFields, mentionedIds?: string[]) => {
-      if (!user) return;
-      await supabase.from('community_posts').insert({ author_id: user.id, ...fields, ...mentionField(mentionedIds) });
+    const insertPost = async (fields: NewPostFields, mentionedIds?: string[]): Promise<boolean> => {
+      if (!user) return false;
+      const { error: insertError } = await supabase.from('community_posts').insert({ author_id: user.id, ...fields, ...mentionField(mentionedIds) });
       refetch();
+      return !insertError;
     };
 
     // The post one saved workout already has, asked of the database so a feed
@@ -520,7 +521,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
       posts,
       addTextPost: async (_author, title, text, category = 'General', media = null, mentionedIds) => {
         const resolved = await resolveMedia(media);
-        await insertPost({
+        return insertPost({
           title: title.trim() || text.trim().slice(0, 60),
           body: text,
           category,

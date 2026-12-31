@@ -44,15 +44,15 @@ export function useMentionPicker(inputId: string, text: string, setText: (text: 
 
   // Only people whose name is still in the text; a pick that was deleted
   // before sending never counts.
-  const mentionedIds = (sent: string) => [
-    ...new Set(picked.current.filter((m) => sent.includes(`@${m.name}`)).map((m) => m.id)),
-  ];
+  const picks = (sent: string) => picked.current.filter((m) => sent.includes(`@${m.name}`));
+  const mentionedIds = (sent: string) => [...new Set(picks(sent).map((m) => m.id))];
 
   const close = () => setActive(null);
-  const reset = () => {
-    picked.current = [];
+  // `from` is who was already picked in a saved draft.
+  const reset = (from: DirectoryMember[] = []) => {
+    picked.current = [...from];
     setActive(null);
   };
 
-  return { matches, track, select, mentionedIds, close, reset };
+  return { matches, track, select, picks, mentionedIds, close, reset };
 }
