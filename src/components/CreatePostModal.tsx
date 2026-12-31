@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { MentionPicker } from './MentionPicker';
 import { useMentionPicker } from '../lib/useMentionPicker';
 import { AddLinkSheet } from './AddLinkSheet';
+import { MyDraftsSheet } from './MyDraftsSheet';
 import { AppPressable } from './AppPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { BackButton } from './BackButton';
@@ -12,6 +13,10 @@ import { MediaAttachmentPicker } from './MediaAttachmentPicker';
 import { Post, useCommunity } from '../context/CommunityContext';
 import { useDisplayName, useProfile } from '../context/ProfileContext';
 import { ViewableMedia } from '../lib/media';
+import { showAlert } from '../lib/alert';
+import { closeKeyboard } from '../lib/closeKeyboard';
+import { deletePostDraft, PostDraft, savePostDraft } from '../lib/postDrafts';
+import { newAttemptId } from '../lib/useAttempts';
 import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { useActionCompletion } from '../lib/useActionCompletion';
 import { colors, fonts } from '../theme';
@@ -69,6 +74,13 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
   // ADD LINK is Doc's alone, and only where the link would work: never on a
   // member's post he is editing.
   const canAddLink = isAdmin && (!editingPost || editingPost.authorIsAdmin);
+  // Drafts are Doc's alone, and only for a new post.
+  const canDraft = isAdmin && !editingPost;
+  const [draftsOpen, setDraftsOpen] = useState(false);
+  // The saved draft in the composer, as it was saved. Null for a fresh post.
+  const [draft, setDraft] = useState<Pick<PostDraft, 'id' | 'title' | 'body' | 'category'> | null>(null);
+  // One id per composing, so trying a failed save again can't make a second draft.
+  const newDraftId = React.useRef('');
   // Where the link will go. Null while the sheet is closed.
   const [linkAt, setLinkAt] = useState<number | null>(null);
   const bodyTouched = React.useRef(false);
@@ -95,6 +107,9 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
       setMedia(editingPost?.media ?? null);
       setBodyHeight(MIN_BODY_HEIGHT);
       setLinkAt(null);
+      setDraftsOpen(false);
+      setDraft(null);
+      newDraftId.current = newAttemptId();
       bodyTouched.current = false;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -115,9 +130,59 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
 
   const canSubmit = title.trim().length > 0 && (isWodEdit || body.trim().length > 0);
   const { status: submitStatus, run: runSubmit } = useActionCompletion();
+  const { status: draftStatus, run: runDraft } = useActionCompletion();
+  const canSaveDraft = (!!title.trim() || !!body.trim()) && submitStatus === 'idle';
+
+  const handleSaveDraft = () => {
+    if (!canSaveDraft || draftStatus !== 'idle') return;
+    closeKeyboard();
+    runDraft(async () => {
+      try {
+        await savePostDraft({
+          id: draft?.id ?? newDraftId.current,
+          title,
+          body,
+          category: draft?.category ?? 'General',
+          mentions: mentions.picks(body),
+        });
+      } catch (e) {
+        showAlert("Couldn't Save Draft", 'Your post is still here. Check your connection and try again.');
+        throw e;
+      }
+    }, handleClose);
+  };
+
+  const openDraft = (picked: PostDraft) => {
+    const fill = () => {
+      mentions.reset(picked.mentions);
+      setTitle(picked.title);
+      setBody(picked.body);
+      setDraft(picked);
+      bodyTouched.current = false;
+      setDraftsOpen(false);
+    };
+    const unsaved = draft ? title !== draft.title || body !== draft.body : !!title.trim() || !!body.trim();
+    if (!unsaved) return fill();
+    showAlert('Open This Draft?', 'It will replace what you have written here.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Open Draft', onPress: fill },
+    ]);
+  };
+
+  // A draft goes away only once its post is really up.
+  const postDraft = async (from: { id: string; category: string }) => {
+    const posted = await addTextPost(displayName, title, body.trim(), from.category, media, mentions.mentionedIds(body));
+    if (!posted) {
+      showAlert("Couldn't Post", 'Your draft is still saved. Check your connection and try again.');
+      return false;
+    }
+    await deletePostDraft(from.id).catch(() =>
+      showAlert('Posted', 'The draft is still in MY DRAFTS. You can delete it there.')
+    );
+  };
 
   const handleSubmit = () => {
-    if (!canSubmit) return;
+    if (!canSubmit || draftStatus !== 'idle') return;
     runSubmit(() => {
       // Awaited by useActionCompletion's own run() -- the POSTED/SAVED
       // acknowledgment (and the modal closing behind it) now genuinely
@@ -129,7 +194,8 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
       if (editingPost) {
         return updateTextPost(editingPost.id, title, body.trim(), media);
       }
-      return addTextPost(displayName, title, body.trim(), undefined, media, mentions.mentionedIds(body));
+      if (draft) return postDraft(draft);
+      return addTextPost(displayName, title, body.trim(), undefined, media, mentions.mentionedIds(body)).then(() => {});
     }, () => {
       reset();
       onClose();
@@ -141,6 +207,20 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
       <View style={styles.composeContainer} nativeID="create-post-safe-top">
         <View style={styles.composeHeader}>
           <BackButton onPress={handleClose} testID="compose-close" style={styles.back} />
+          {canDraft && (
+            <AppPressable
+              onPress={handleSaveDraft}
+              disabled={!canSaveDraft}
+              style={[styles.draftPill, canSaveDraft && styles.draftPillActive]}
+              testID="compose-save-draft"
+              {...preventBlurOnPress}
+            >
+              {draftStatus === 'completed' && <Ionicons name="checkmark" size={13} color={colors.green} />}
+              <Text style={[styles.postPillText, canSaveDraft && styles.draftPillTextActive]}>
+                {draftStatus === 'completed' ? 'SAVED AS DRAFT' : 'SAVE DRAFT'}
+              </Text>
+            </AppPressable>
+          )}
           <AppPressable
             onPress={handleSubmit}
             disabled={!canSubmit}
@@ -226,6 +306,7 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
             aria-label="Post body"
           />
           {canAddLink && (
+            <View style={styles.adminRow}>
             <AppPressable
               onPress={() => setLinkAt((bodyTouched.current ? bodyField()?.selectionEnd : null) ?? body.length)}
               style={styles.addLink}
@@ -235,6 +316,21 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
               <Ionicons name="link" size={18} color={colors.green} />
               <Text style={styles.addLinkText}>ADD LINK</Text>
             </AppPressable>
+            {canDraft && (
+              <AppPressable
+                onPress={() => {
+                  closeKeyboard();
+                  setDraftsOpen(true);
+                }}
+                style={styles.addLink}
+                testID="compose-my-drafts"
+                {...preventBlurOnPress}
+              >
+                <Ionicons name="document-text-outline" size={18} color={colors.green} />
+                <Text style={styles.addLinkText}>MY DRAFTS</Text>
+              </AppPressable>
+            )}
+            </View>
           )}
 
           <View style={styles.composeDivider} />
@@ -252,11 +348,23 @@ export function CreatePostModal({ visible, onClose, editingPost }: Props) {
               uploading={submitStatus === 'busy' && !!media}
             />
           </View>
+          {canDraft && !!media && (
+            <Text style={styles.draftNote}>A draft saves your words only. Add photos and videos when you post it.</Text>
+          )}
           </View>
         </ScrollView>
         <MentionPicker matches={mentions.matches} onSelect={mentions.select} />
       </View>
       {linkAt !== null && <AddLinkSheet onAdd={addLink} onClose={() => setLinkAt(null)} />}
+      {draftsOpen && (
+        <MyDraftsSheet
+          onPick={openDraft}
+          onDeleted={(id) => {
+            if (draft?.id === id) setDraft(null);
+          }}
+          onClose={() => setDraftsOpen(false)}
+        />
+      )}
     </AppModal>
   );
 }
@@ -296,6 +404,31 @@ const styles = StyleSheet.create({
   },
   postPillActive: {
     backgroundColor: colors.green,
+  },
+  draftPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginLeft: 'auto',
+    marginRight: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  draftPillActive: {
+    borderColor: colors.green,
+  },
+  draftPillTextActive: {
+    color: colors.green,
+  },
+  draftNote: {
+    color: colors.textMuted,
+    fontFamily: fonts.body,
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 8,
   },
   postPillPressed: {
     backgroundColor: colors.greenDeep,
@@ -388,8 +521,11 @@ const styles = StyleSheet.create({
     // diagnostic. See AGENTS.md's Round 38 writeup.
     overflow: 'hidden',
   },
+  adminRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
   addLink: {
-    alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,

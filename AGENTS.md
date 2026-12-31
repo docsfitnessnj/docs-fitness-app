@@ -5045,3 +5045,12 @@ No migration. Display only; admins get no new access.
 **Member Manager** lists admins under ADMIN, first, whatever their plan (`mapRow` in `useAdminMembers.ts`). `countMembers` already left them out.
 
 **Checks.** `admin-crew-` in `verify-composer-and-menus.js` passes at 375x667, 430x932 and 1440x900 in WebKit, with `admin-switchover-`. The full older suite was not run.
+
+## Round 186 (migration_077): POST DRAFTS, save a Community post for later, admin only
+
+**SAVE DRAFT** and **MY DRAFTS** in `CreatePostModal` show for Doc only, and only on a new post. A draft is a row in `post_drafts` (title, words, category, who was picked from the @mention list), never a photo or video. RLS lets in admins only, each to their own drafts. The composer has no category box, so a draft is General like any post written there.
+- **A draft is removed only after its post is saved.** `addTextPost` now returns whether the insert worked, for this. The usual POST still ignores a failed insert, as before.
+- The id is made on the device, so saving again changes that one draft.
+- `post_drafts` is not in the launch wipe scripts, on purpose: it holds only what Doc wrote to post later.
+
+**Checks.** `drafts-` and `links-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The migration was run twice on a local Postgres, with an admin, a member and a visitor. The full older suite was not run.
