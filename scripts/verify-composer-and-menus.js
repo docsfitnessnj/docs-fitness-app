@@ -106,6 +106,16 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
         tour_completed_at: ago(43200), group_chat_muted: false, ...db.profile,
       }]);
     }
+    if (table === 'post_drafts') {
+      db.draftReads = (db.draftReads || 0) + 1;
+      if (db.refuseDrafts) return json(route, { message: 'refused' }, 500);
+      db.post_drafts ||= [];
+      const at = db.post_drafts.findIndex((d) => d.id === (body.id || eq(url, 'id')));
+      if (method === 'POST') at < 0 ? db.post_drafts.push(body) : Object.assign(db.post_drafts[at], body);
+      if (method === 'DELETE') db.post_drafts.splice(at, 1);
+      return json(route, method === 'GET' ? [...db.post_drafts].sort((x, y) => y.updated_at.localeCompare(x.updated_at)) : []);
+    }
+    if (table === 'community_posts' && method === 'POST' && db.refusePosts) return json(route, { message: 'refused' }, 500);
     // Unless a check says otherwise every badge is already celebrated, or one
     // would open over whatever is being checked.
     if (table === 'badge_celebrations') {
@@ -624,7 +634,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -2779,6 +2789,98 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         // Two in the card, two in the opened post, none in the comment.
         inDetail: inDetail.join() === want && detailCount === 4, fromDetail: fromDetail === 'http://example.com/a', _: { inFeed, inDetail, detailCount, opened, fromDetail },
       };
+    });
+
+    check(`drafts-${size}`, 'Doc can save a post as a draft, open it later, change it, post it and delete one, and a member sees none of it', async (open) => {
+      const body = 'Hey @Jordan Smith, start with the [Size Guide](https://a.example/kb).\nSee you Monday.';
+      const other = { id: 'd-old', title: 'Holiday hours', body: 'Closed Friday.', category: 'General', mentions: [], updated_at: '2026-12-27T15:00:00Z' };
+      const db = Object.assign(createBackend(), { posts: [makePost('p1', 0, { created_at: ago(9) })], post_drafts: [other] });
+      const [page, member] = await Promise.all([open(db, DOC, viewport), open(db, MEMBER, viewport)]);
+      const el = (id) => page.getByTestId(id);
+      const [title, box] = [page.locator('#compose-post-title-input'), page.locator('#compose-post-body-input')];
+      const compose = async () => { await el('composer-bar').tap(); await box.waitFor(); };
+      const closed = () => box.waitFor({ state: 'detached', timeout: 5000 });
+      const list = async () => { await el('compose-my-drafts').tap(); await page.locator('[data-testid^="draft-d"], [data-testid="my-drafts-note"]').first().waitFor(); };
+      const rows = async () => (await el('my-drafts-sheet').innerText()).replace(/[\uE000-\uF8FF]/g, '');
+      const fits = () => page.evaluate(() => [...document.querySelectorAll('[data-testid="compose-close"],[data-testid="compose-save-draft"],[data-testid="compose-submit"]')].map((n) => n.getBoundingClientRect()).every((r, i, all) => r.left >= 0 && r.right <= innerWidth && (!i || r.left >= all[i - 1].right)));
+      await member.getByTestId('composer-bar').tap();
+      await member.locator('#compose-post-body-input').fill('hi');
+      const memberHasNone = !(await member.locator('[data-testid*="draft"]').count());
+      await shot(member, `drafts-member-${size}`);
+
+      await compose();
+      const offWhenEmpty = await el('compose-save-draft').getAttribute('aria-disabled') === 'true' && db.draftReads === undefined;
+      await title.fill('Kickoff week');
+      await box.tap();
+      await page.keyboard.type('Hey @Jor');
+      await page.getByText('Jordan Smith').last().tap();
+      const picked = await box.inputValue() === 'Hey @Jordan Smith ';
+      await box.fill(body);
+      await shot(page, `drafts-save-${size}`);
+      const saveFits = await fits();
+      db.refuseDrafts = true;
+      await el('compose-save-draft').tap();
+      await page.getByText("COULDN'T SAVE DRAFT", { exact: false }).or(page.getByText("Couldn't Save Draft")).first().waitFor();
+      const keptOnFail = await box.inputValue() === body;
+      await el('alert-close').tap();
+      db.refuseDrafts = false;
+      await el('compose-save-draft').tap();
+      await page.getByText('SAVED AS DRAFT').waitFor();
+      await shot(page, `drafts-saved-${size}`);
+      const savedFits = await fits();
+      await closed();
+      const saved = db.post_drafts.length === 2 && db.post_drafts[1].body === body && db.inserts.length === 0 && db.post_drafts[1].mentions[0]?.id === JORDAN_SMITH;
+      const id = db.post_drafts[1].id;
+
+      await compose();
+      await el('compose-my-drafts').tap();
+      await el(`draft-${id}`).waitFor();
+      await shot(page, `drafts-list-${size}`);
+      const newestFirst = /Kickoff week\s+Saved \w+ \d+, \d{4}\s+Holiday hours\s+Saved Dec 27, 2026/.test(await rows());
+      await el(`draft-${id}`).tap();
+      await el('my-drafts-sheet').waitFor({ state: 'detached' });
+      await page.waitForTimeout(300);
+      const loaded = await title.inputValue() === 'Kickoff week' && await box.inputValue() === body;
+      await shot(page, `drafts-loaded-${size}`);
+      await title.fill('Kickoff week is here');
+      await el('compose-save-draft').tap();
+      await closed();
+      const sameDraft = db.post_drafts.length === 2 && db.post_drafts.find((d) => d.id === id).title === 'Kickoff week is here';
+
+      // Opening a draft over typed words asks first; delete asks first too.
+      await compose();
+      await title.fill('Something else');
+      await el('compose-my-drafts').tap();
+      await el(`draft-${id}`).tap();
+      await tapMenu(page, 'Cancel');
+      const keptWords = await title.inputValue() === 'Something else';
+      await el(`draft-delete-${other.id}`).tap();
+      await shot(page, `drafts-delete-${size}`);
+      await tapMenu(page, 'Cancel');
+      const keptDraft = db.post_drafts.length === 2;
+      await el(`draft-delete-${other.id}`).tap();
+      await tapMenu(page, 'Delete');
+      await el(`draft-${other.id}`).waitFor({ state: 'detached' });
+      const deleted = db.post_drafts.length === 1 && db.post_drafts[0].id === id;
+      await el(`draft-${id}`).tap();
+      await tapMenu(page, 'Open Draft');
+      await page.waitForTimeout(300);
+
+      db.refusePosts = true;
+      await el('compose-submit').tap();
+      await page.getByText("Couldn't Post").waitFor();
+      const draftSafe = db.post_drafts.length === 1 && await box.inputValue() === body;
+      await el('alert-close').tap();
+      db.refusePosts = false;
+      await el('compose-submit').tap();
+      await closed();
+      const post = db.inserts.at(-1);
+      const posted = db.inserts.length === 1 && post.title === 'Kickoff week is here' && post.body === body && post.category === 'General' && post.mentioned_user_ids?.join() === JORDAN_SMITH && db.post_drafts.length === 0;
+      await compose();
+      const startsEmpty = await title.inputValue() === '' && await box.inputValue() === '';
+      await list();
+      const none = /No drafts yet/.test(await rows());
+      return { memberHasNone, offWhenEmpty, picked, saveFits, keptOnFail, savedFits, saved, newestFirst, loaded, sameDraft, keptWords, keptDraft, deleted, draftSafe, posted, startsEmpty, none, _: { post } };
     });
 
     check(`links-add-${size}`, 'ADD LINK is Doc\'s only, puts the link at the cursor or the end, and X and the backdrop change nothing', async (open) => {
