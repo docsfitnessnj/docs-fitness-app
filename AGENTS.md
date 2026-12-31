@@ -5125,3 +5125,13 @@ When Stripe refuses a subscription checkout, the function log now has its reason
 **Seen, left alone:** for these members the app still names the paid through date as the first charge before checkout. The real charge can be up to about 2 days later, never earlier.
 
 **Checks.** The new `switchover/create-checkout-static` check in `verify-standalone-safe-area.js`, run on its own, and `tsc`. Live Stripe was not reached from here. The full older suite was not run.
+
+## Round 194: LIVE FIX, the password reset link opens the app
+
+No migration. The reset email sent members to `window.location.origin`, which is a GitHub Pages 404, because the app lives under `/docs-fitness-app/`. `appUrl()` in `appUrl.ts` now gives the app's full address, from the `baseUrl` Expo writes into the build; on the local dev server that is the root. **Rule: any link that leaves the app and comes back uses `appUrl()`, never the origin alone.** No other auth call sends a return address. Supabase must list `https://docsfitnessnj.github.io/docs-fitness-app/` under Redirect URLs, or it ignores the address and uses the Site URL.
+
+**SET NEW PASSWORD** could also be skipped. Supabase says `PASSWORD_RECOVERY` only once, and the app does not listen until its fonts are in, so on a slow phone the member went straight in with the old password. `recoveryToken` is now read from the address before Supabase clears it, and `AuthContext` compares it with the session it gets.
+
+**Seen, left alone:** a used or expired reset link opens the app as usual, with no message about the link.
+
+**Checks.** `reset-link-` in `verify-composer-and-menus.js` passes at both sizes in WebKit, as Safari and as an app's own browser. The real email and the real Supabase project were not reached from here. The full older suite was not run.
