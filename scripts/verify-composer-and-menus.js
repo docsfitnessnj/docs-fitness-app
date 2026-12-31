@@ -651,7 +651,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^(story-two|grant-badge|hundred-down)/.test(name) ? 'uxround197' : /^cache-purge/.test(name) ? 'livefix' : /^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^(horizon|share-line|badge-(horizon|share-lines))/.test(name) ? 'uxround198' : /^(story-two|grant-badge|hundred-down)/.test(name) ? 'uxround197' : /^cache-purge/.test(name) ? 'livefix' : /^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -2825,6 +2825,79 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         before: /NOT YET EARNED/.test(before), after: after === 'not listed', afterHeld: /EARNED JAN 2/i.test(afterHeld),
         _: { name, line, held, before, after },
       };
+    });
+
+    check(`badge-horizon-${size}`, 'THE HORIZON sits right after THE OG in the Trophy Case, celebrates, stays earned after the plan is gone, and has Doc\'s words', async (open) => {
+      const row = { user_id: MEMBER, badge_id: 'horizon', period_key: '', granted_at: '2027-01-02T15:00:00Z', profiles: { display_name: NAMES[MEMBER] } };
+      const trophy = async (page) => {
+        await page.getByTestId('open-sidebar').click();
+        await page.getByTestId('sidebar-trophy-case').click();
+        const card = page.getByTestId('trophy-case-badge-horizon');
+        await card.waitFor();
+        await card.evaluate((n) => n.scrollIntoView({ block: 'center' }));
+        await page.waitForTimeout(400);
+        const order = await page.locator('[data-testid^="trophy-case-badge-"]').evaluateAll((ns) => ns.map((n) => n.dataset.testid.slice(18)));
+        return { text: await card.innerText(), next: order[order.indexOf('og') + 1] };
+      };
+      const plain = await open(Object.assign(createBackend(), { badge_celebrations: [...ALL_BADGES] }), MEMBER, viewport, startClock('2027-01-02T12:00:00'));
+      const unearned = await trophy(plain);
+      await shot(plain, `horizon-unearned-${size}`);
+      const db = Object.assign(createBackend(), { badge_celebrations: ALL_BADGES.filter((b) => b !== 'horizon'), subscription: { plan: 'annual', status: 'canceled' } });
+      let reads = 0;
+      Object.defineProperty(db, 'badge_grants', { get: () => (reads++ ? [row] : []) });
+      const page = await open(db, MEMBER, viewport, startClock('2027-01-02T12:00:00'));
+      await page.getByTestId('badge-celebration').waitFor();
+      await page.waitForTimeout(900);
+      await shot(page, `horizon-celebration-${size}`);
+      const party = await page.getByTestId('badge-celebration').innerText();
+      await page.getByTestId('badge-celebration-done').click();
+      const earned = await trophy(page);
+      await shot(page, `horizon-earned-${size}`);
+      return {
+        unearned: /NOT YET EARNED/.test(unearned.text) && unearned.next === 'horizon',
+        words: unearned.text.includes('THE HORIZON') && unearned.text.includes('Committed to the full year. Eyes on the horizon, committed to excellence, playing the long game.'),
+        party: party.includes('THE HORIZON'), earned: /EARNED JAN 2, 2027/i.test(earned.text), saved: db.badge_celebrations.includes('horizon'), _: { unearned, party, earned },
+      };
+    });
+
+    check(`badge-share-lines-${size}`, 'every badge has its own line on the share card, and the LEGACY one has the real milestone', async (open) => {
+      const monday = new Date();
+      monday.setHours(0, 0, 0, 0);
+      monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+      const key = { on_fire: String(monday.getTime()), cow_killer: String(monday.getTime()), the_regular: String(monday.getTime()), upstairs: String(monday.getTime()), legacy: '500' };
+      const db = createBackend();
+      db.badge_celebrations = [];
+      db.badge_grants = ALL_BADGES.map((badge_id) => ({ user_id: MEMBER, badge_id, period_key: key[badge_id] || '', granted_at: ago(60), granted_by: DOC, profiles: { display_name: NAMES[MEMBER] } }));
+      const page = await open(db, MEMBER, viewport);
+      const lines = {};
+      for (let i = 0; i < ALL_BADGES.length; i++) {
+        await page.getByTestId('badge-celebration-share').click({ timeout: 15000 });
+        await page.getByTestId('completion-share-card-loading').waitFor({ state: 'hidden' });
+        const card = JSON.parse(await page.getByTestId('completion-share-card-debug').innerText());
+        lines[card.title] = card.line;
+        await page.waitForTimeout(200);
+        await shot(page, `share-line-${card.title.toLowerCase().replace(/ /g, '-')}-${size}`);
+        await page.getByTestId('completion-share-card-close').click();
+        await page.getByTestId('badge-celebration-done').click();
+        await page.waitForTimeout(300);
+      }
+      const want = {
+        CREW: 'Part of the crew. On the boat and all in.',
+        'THE FOUNDING 50': 'One of the first 50 through the door. This badge can never be earned again.',
+        'THE OG': 'Showed up upstairs at the boathouse through scorching summers and freezing winters. The real day ones.',
+        'THE JOKER': 'Owns the physical Deck of WODs. The only badge money can buy.',
+        'COW CHAMP': "Number one on Doc's Challenge of the Week. Bow down.",
+        'ON FIRE': 'All 4 workouts in one week. No days off, no excuses.',
+        'COW KILLER': "Took on Doc's Challenge of the Week and put a score on the board.",
+        'THE REGULAR': 'Posted 3 results this week. The crew runs on people like this.',
+        'DAY ONE DOUG': 'Logged their very first workout. Everybody has a Day One. Doug knows.',
+        'HUNDRED DOWN': "100 workouts down. Not a habit anymore. It's who they are.",
+        UPSTAIRS: 'Climbed the boathouse stairs for 3 classes this week.',
+        LEGACY: "500 classes and counting at Doc's Fitness. A boathouse legend.",
+        'THE HORIZON': 'Eyes on the horizon, committed to excellence, playing the long game.',
+      };
+      const wrong = Object.keys(want).filter((k) => lines[k] !== want[k]);
+      return { all: wrong.length === 0, _: { wrong, lines } };
     });
 
     check(`badge-old-stay-quiet-${size}`, 'badges held before the update never celebrate, and neither does anything while the migration has not run', async (open) => {

@@ -29,7 +29,7 @@ export type ShareCardSource =
   // Share, on a member's own workout post. See postShareCard.ts.
   | { kind: 'post'; post: Post }
   // SHARE on a badge celebration. See BadgeCelebrationOverlay.tsx.
-  | { kind: 'badge'; badgeId: BadgeId; memberName: string; line: string; legacyMilestone: number; date: Date };
+  | { kind: 'badge'; badgeId: BadgeId; memberName: string; legacyMilestone: number; date: Date };
 
 let openRef: ((source: ShareCardSource) => void) | null = null;
 

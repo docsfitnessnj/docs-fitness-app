@@ -361,6 +361,21 @@ function wrapTitle(ctx: CanvasRenderingContext2D, text: string, family: string, 
   return [line1, line2];
 }
 
+// The whole text on one line, or on two of about the same length, at the
+// largest size that fits. Never cut off.
+function fitTwoLines(ctx: CanvasRenderingContext2D, text: string, family: string, startSize: number, maxWidth: number) {
+  const words = text.split(' ');
+  for (let fontSize = startSize; ; fontSize -= 1) {
+    ctx.font = `${fontSize}px ${family}`;
+    const width = (s: string) => ctx.measureText(s).width;
+    if (width(text) <= maxWidth || words.length < 2) return { lines: [text], fontSize };
+    const splits = words.slice(1).map((_, i) => [words.slice(0, i + 1).join(' '), words.slice(i + 1).join(' ')]);
+    const widest = (pair: string[]) => Math.max(width(pair[0]), width(pair[1]));
+    const lines = splits.reduce((best, pair) => (widest(pair) < widest(best) ? pair : best));
+    if (widest(lines) <= maxWidth || fontSize <= 12) return { lines, fontSize };
+  }
+}
+
 export type LifetimeProgress = {
   // The member's lifetime completed-workout count AFTER this completion --
   // the same number HUNDRED_DOWN_TARGET/the badge compares against, so the
@@ -1038,8 +1053,10 @@ async function drawBadgeCard(ctx: CanvasRenderingContext2D, payload: BadgeCardPa
   const nameFont = fitFontSize(ctx, name, fonts.headline, TITLE_FONT_SIZE, 72, CONTENT_WIDTH - 40);
   y = drawCenteredInkTop(ctx, name, centerX, y + GAP_WAVE_TITLE, `${nameFont}px ${fonts.headline}`, c.name);
 
-  const lineFont = fitFontSize(ctx, payload.line, fonts.body, 40, 26, CONTENT_WIDTH);
-  y = drawCenteredInkTop(ctx, payload.line, centerX, y + 44, `${lineFont}px ${fonts.body}`, c.date);
+  const { lines, fontSize } = fitTwoLines(ctx, payload.line, fonts.labelSemiBold, 50, CONTENT_WIDTH);
+  y += 44;
+  for (const text of lines) y = drawCenteredInkTop(ctx, text, centerX, y, `${fontSize}px ${fonts.labelSemiBold}`, c.name) + fontSize * 0.5;
+  y -= fontSize * 0.5;
 
   ctx.fillStyle = c.barFill;
   roundRect(ctx, centerX - 60, y + 58, 120, 8, 4);

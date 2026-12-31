@@ -135,7 +135,7 @@ export function BadgeCelebrationOverlay() {
         </Text>
         <AppPressable
           style={[styles.button, styles.share]}
-          onPress={() => openCompletionShareCard({ kind: 'badge', badgeId: current, memberName: displayName, line, legacyMilestone, date: new Date() })}
+          onPress={() => openCompletionShareCard({ kind: 'badge', badgeId: current, memberName: displayName, legacyMilestone, date: new Date() })}
           testID="badge-celebration-share"
         >
           <Text style={styles.shareText}>SHARE</Text>

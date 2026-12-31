@@ -27,6 +27,8 @@ export type BadgeDef = {
   id: BadgeId;
   name: string;
   description: string;
+  // On the share card only, under the name. [N] is the LEGACY milestone.
+  shareLine: string;
   kind: BadgeKind;
   // Display order everywhere badges are listed together: THE JOKER first,
   // then weeklies, then permanent milestones.
@@ -39,6 +41,7 @@ export const BADGE_DEFS: BadgeDef[] = [
     name: 'CREW',
     description:
       "You're on the boat. Full access to everything Doc's Fitness has. Yours for as long as your membership is active.",
+    shareLine: 'Part of the crew. On the boat and all in.',
     kind: 'membership',
     // Sorts ahead of everything, including THE FOUNDING 50 — wherever a
     // member's badges are listed together (the status banner, the
@@ -49,6 +52,7 @@ export const BADGE_DEFS: BadgeDef[] = [
     id: 'founding_50',
     name: 'THE FOUNDING 50',
     description: 'One of the first 50. This badge can never be earned again.',
+    shareLine: 'One of the first 50 through the door. This badge can never be earned again.',
     kind: 'permanent',
     order: -1,
   },
@@ -57,6 +61,7 @@ export const BADGE_DEFS: BadgeDef[] = [
     name: 'THE OG',
     description:
       "For Doc's in person Monthly Unlimited crew who joined the app during launch weekend. A thank you for showing up through scorching summers and freezing winters. This badge can never be earned again.",
+    shareLine: 'Showed up upstairs at the boathouse through scorching summers and freezing winters. The real day ones.',
     kind: 'permanent',
     order: -0.5,
   },
@@ -64,6 +69,7 @@ export const BADGE_DEFS: BadgeDef[] = [
     id: 'horizon',
     name: 'THE HORIZON',
     description: 'Committed to the full year. Eyes on the horizon, committed to excellence, playing the long game.',
+    shareLine: 'Eyes on the horizon, committed to excellence, playing the long game.',
     kind: 'permanent',
     order: -0.25,
   },
@@ -72,6 +78,7 @@ export const BADGE_DEFS: BadgeDef[] = [
     name: 'THE JOKER',
     description:
       'You own the real thing. Physical Deck of WODs verified by Doc himself. The only badge money can buy.',
+    shareLine: 'Owns the physical Deck of WODs. The only badge money can buy.',
     kind: 'permanent',
     order: 0,
   },
@@ -80,6 +87,7 @@ export const BADGE_DEFS: BadgeDef[] = [
     name: 'COW CHAMP',
     description:
       "Finished rank 1 on the Weekly Challenge leaderboard when the week closed. Permanent, and it stacks every time you take the top spot again.",
+    shareLine: "Number one on Doc's Challenge of the Week. Bow down.",
     kind: 'permanent',
     order: 6,
   },
@@ -87,6 +95,7 @@ export const BADGE_DEFS: BadgeDef[] = [
     id: 'on_fire',
     name: 'ON FIRE',
     description: 'All 4 WODs completed in one week. No days off, no excuses.',
+    shareLine: 'All 4 workouts in one week. No days off, no excuses.',
     kind: 'weekly',
     order: 1,
   },
@@ -94,6 +103,7 @@ export const BADGE_DEFS: BadgeDef[] = [
     id: 'cow_killer',
     name: 'COW KILLER',
     description: "Posted your score on this week's Challenge of the Week. You showed up on the board.",
+    shareLine: "Took on Doc's Challenge of the Week and put a score on the board.",
     kind: 'weekly',
     order: 2,
   },
@@ -101,6 +111,7 @@ export const BADGE_DEFS: BadgeDef[] = [
     id: 'the_regular',
     name: 'THE REGULAR',
     description: 'Posted 3 or more results to the community this week. The board runs on people like you.',
+    shareLine: 'Posted 3 results this week. The crew runs on people like this.',
     kind: 'weekly',
     order: 3,
   },
@@ -108,6 +119,7 @@ export const BADGE_DEFS: BadgeDef[] = [
     id: 'day_one_doug',
     name: 'DAY ONE DOUG',
     description: 'Your first workout logged. Everybody has a Day One. Doug knows.',
+    shareLine: 'Logged their very first workout. Everybody has a Day One. Doug knows.',
     kind: 'permanent',
     order: 4,
   },
@@ -115,6 +127,7 @@ export const BADGE_DEFS: BadgeDef[] = [
     id: 'hundred_down',
     name: 'HUNDRED DOWN',
     description: '100 workouts down. That is not a habit anymore. That is who you are.',
+    shareLine: "100 workouts down. Not a habit anymore. It's who they are.",
     kind: 'permanent',
     order: 5,
   },
@@ -123,6 +136,7 @@ export const BADGE_DEFS: BadgeDef[] = [
     name: 'UPSTAIRS',
     description:
       "Booked 3 or more Doc's Fitness classes in one week. The gym lives up the boathouse stairs, and you made that climb at least 3 times. Resets every Monday.",
+    shareLine: 'Climbed the boathouse stairs for 3 classes this week.',
     kind: 'weekly',
     order: 3.5,
   },
@@ -131,6 +145,7 @@ export const BADGE_DEFS: BadgeDef[] = [
     name: 'LEGACY',
     description:
       "Lifetime classes taken at Doc's Fitness. The anchor marks 50 to 249 lifetime classes. From 250 on, the badge shows your milestone instead: 250, 500, 750, 1000. Every class you have ever booked counts, including the years before this app existed.",
+    shareLine: "[N] classes and counting at Doc's Fitness. A boathouse legend.",
     kind: 'permanent',
     order: 6.5,
   },
@@ -178,6 +193,10 @@ export function badgeEarnedLine(id: BadgeId, legacyMilestone = 0): string {
     case 'legacy':
       return `You reached ${legacyMilestone} classes at Doc's Fitness.`;
   }
+}
+
+export function badgeShareLine(id: BadgeId, legacyMilestone = 0): string {
+  return BADGE_MAP[id].shareLine.replace('[N]', String(legacyMilestone));
 }
 
 export const INLINE_BADGE_CAP = 4;
