@@ -174,7 +174,7 @@ export function badgeEarnedLine(id: BadgeId, legacyMilestone = 0): string {
     case 'og':
       return "You are one of Doc's in person OG crew.";
     case 'horizon':
-      return 'You committed to the full year.';
+      return 'Eyes on the horizon, committed to excellence, playing the long game.';
     case 'joker':
       return 'Doc verified your physical Deck of WODs.';
     case 'cow_champ':

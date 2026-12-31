@@ -2856,7 +2856,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       return {
         unearned: /NOT YET EARNED/.test(unearned.text) && unearned.next === 'horizon',
         words: unearned.text.includes('THE HORIZON') && unearned.text.includes("Earned by committing to a full year with Online Annual. Eyes on the horizon, committed to excellence, playing the long game. Once it's yours, it's yours for good."),
-        party: party.includes('THE HORIZON'), earned: /EARNED JAN 2, 2027/i.test(earned.text), saved: db.badge_celebrations.includes('horizon'), _: { unearned, party, earned },
+        party: party.includes('THE HORIZON') && party.includes('Eyes on the horizon, committed to excellence, playing the long game.'), earned: /EARNED JAN 2, 2027/i.test(earned.text), saved: db.badge_celebrations.includes('horizon'), _: { unearned, party, earned },
       };
     });
 
