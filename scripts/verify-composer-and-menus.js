@@ -4885,6 +4885,62 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         crewHeld: crew.trialing === held && crew.active === held, freeGrey: crew.free !== held, _: { summary, monthly, packs, row, crew, held },
       };
     });
+    check(`admin-crew-${size}`, 'an admin with no subscription holds CREW everywhere, even while previewing a plan, and has an ADMIN section in Member Manager that is not counted', async (open) => {
+      const NONE = { subscription: { plan: null, status: null } };
+      const access = (p, json) => p.route('**/rpc/has_full_content_access*', (route) => json(route, JSON.parse(route.request().postData()).p_user_id === DOC));
+      const member = (id, display_name, plan, over) => ({
+        id, display_name, email: `${display_name.split(' ')[0].toLowerCase()}@example.com`, how_train: 'boathouse', in_person_plan: plan && 'monthly_unlimited', is_admin: false, created_at: '2026-12-28T15:00:00Z', founding_member: false,
+        sub_status: plan && 'active', sub_plan: plan, sub_current_period_end: '2027-01-28T17:00:00Z', sub_trial_end: null, sub_cancel_at_period_end: false,
+        group_chat_muted: false, legacy_starting_count: 0, pack_credits_remaining: 0, has_full_access: !!plan, ...over,
+      });
+      // The filled circle behind a held badge; a badge not held is almost white.
+      const fill = (n) => [n, ...n.querySelectorAll('*')].map((el) => getComputedStyle(el).backgroundColor).includes('rgb(229, 184, 11)');
+      const trophy = async (tier) => {
+        const page = await open(Object.assign(createBackend(), NONE), DOC, viewport, async (p, json) => {
+          await access(p, json);
+          await p.route('**/rpc/admin_list_members*', (route) => json(route, [
+            member(DOC, 'Doc', null, { is_admin: true, has_full_access: true }), member('m1', 'Active Placeholder', 'in_person_monthly'), member('m2', 'Free Placeholder', null),
+          ]));
+          if (tier) await p.addInitScript((t) => localStorage.setItem('docsfitness.simulatedMembership.v1', JSON.stringify({ tier: t, previewing: true })), tier);
+        });
+        await page.getByTestId('open-sidebar').click();
+        await page.getByTestId('sidebar-trophy-case').click();
+        const crew = page.getByTestId('trophy-case-badge-crew');
+        await crew.waitFor();
+        await page.waitForTimeout(500);
+        return { page, held: await crew.evaluate(fill) && /ACTIVE/.test(await crew.innerText()), crew };
+      };
+      const manager = async () => {
+        const own = await trophy(null);
+        const { page } = own;
+        await own.crew.evaluate((n) => n.scrollIntoView({ block: 'center' }));
+        await shot(page, `admin-trophy-case-${size}`);
+        await page.getByTestId('close-trophy-case').click();
+        await page.getByTestId('sidebar-member-manager').click();
+        const sections = page.locator('[data-testid^="member-group-"]');
+        await sections.first().waitFor();
+        const admin = (await page.getByTestId('member-group-admin').innerText()).split('\n').filter(Boolean);
+        const out = {
+          held: own.held, first: await sections.first().getAttribute('data-testid') === 'member-group-admin', admin: admin[0] === 'ADMIN' && admin[1] === '1' && admin[2] === 'Doc',
+          notFree: !/\bDoc\b/.test(await page.getByTestId('member-group-free').innerText()),
+          counts: /TOTAL MEMBERS: 2\b[\s\S]*THE CREW: 1\b[\s\S]*DOCKSIDE: 1\b/.test(await page.evaluate(() => document.body.innerText)),
+        };
+        await page.getByTestId('member-group-admin').evaluate((n) => n.scrollIntoView({ block: 'start' }));
+        await shot(page, `admin-member-manager-${size}`);
+        await page.getByTestId('member-row-Doc').click();
+        out.card = await page.getByText('CREW', { exact: true }).last().evaluate((n) => [...n.parentElement.querySelectorAll('*')].some((el) => getComputedStyle(el).backgroundColor === 'rgb(229, 184, 11)'));
+        await shot(page, `admin-member-card-${size}`);
+        return out;
+      };
+      const asMember = async () => {
+        const post = makePost('doc1', 5, { author_id: DOC, title: 'Hello', profiles: { display_name: 'Doc', avatar_url: null } });
+        const page = await open(Object.assign(createBackend(), NONE, { posts: [post] }), MEMBER, viewport, access);
+        await page.waitForTimeout(700);
+        return { onPost: await page.getByTestId('post-card-doc1').evaluate(fill) };
+      };
+      const [m, previewed, seen] = await Promise.all([manager(), trophy('online_free').then((r) => r.held), asMember()]);
+      return { ...m, previewed, ...seen };
+    });
   }
 
   // Independent checks, each in its own browser contexts, a few at a time.
