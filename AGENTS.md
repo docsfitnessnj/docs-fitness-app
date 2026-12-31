@@ -5091,3 +5091,15 @@ Admin only. The Switchover screen has section titles at 32, a search by name or 
 - While searching, the counts beside the titles still count the whole section.
 
 **Checks.** `somble-` and `admin-switchover-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The migration was run twice over the older table, and `setup.sql`'s part fresh, on a local Postgres, as an admin, a member and a visitor. The full older suite was not run.
+
+## Round 191 (migration_079): WEEKLY RELEASES CHECKLIST, Doc ticks the days himself
+
+Admin only. This replaces how Round 189's bubbles and ring are filled; saving videos and everything members see are unchanged.
+
+**The bubbles** are Doc's own checklist, one per workout the week really has, with a video or not. A tick is a row in `scheduled_week_ticks` (week and slot), which only admins can read or write. **Rule: nothing about videos ever ticks a bubble, and nothing else reads that table.** The ring and WEEK DONE count the ticks. VIDEOS X OF Y and the small check on each workout row are the automatic part, and the only place video status shows.
+- The bubbles sit inside the week's own tap area; their taps never open or close the week.
+- WEEK DONE plays from the tap that ticks the last bubble (`toggle` in `WeekCard`), never from counts changing, so opening the list on a finished week is quiet.
+- A tap shows at once and is saved after (`useWeekTicks`). If the save fails, the bubble goes back and says so. Before migration_079 runs, every tap does that.
+- Importing a week again keeps its ticks. Deleting a week deletes them.
+
+**Checks.** `week-ring-` and `release-weeks-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The migration was run twice on a local Postgres, as an admin, a member and a visitor. The full older suite was not run.
