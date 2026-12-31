@@ -5035,3 +5035,13 @@ No migration. Admin screens only, display only.
 **Member Manager.** CREW was grey for every member there, not only `trialing` ones. It is never a `badge_grants` row, and this screen looked badges up by name only, which cannot find it. **Rule: use `badgesOf(m)` in `MemberManagerScreen`.** It takes CREW from the server's `has_full_access` and passes the member's id, so FOUNDING 50 is right too. THE OG and LEGACY are saved badges and never had this problem.
 
 **Checks.** `admin-switchover-` in `verify-composer-and-menus.js` passes at 375x667, 430x932 and 1440x900 in WebKit. The full older suite was not run.
+
+## Round 185: ADMIN ACCOUNT, always CREW, own section in Member Manager
+
+No migration. Display only; admins get no new access.
+
+**CREW** is held by every admin (`crewEarned` in `BadgeContext`). It only went grey while a plan preview was on, because the preview takes `fullContentAccess` away. On posts it comes from `has_full_content_access`, which already says yes for an admin.
+
+**Member Manager** lists admins under ADMIN, first, whatever their plan (`mapRow` in `useAdminMembers.ts`). `countMembers` already left them out.
+
+**Checks.** `admin-crew-` in `verify-composer-and-menus.js` passes at 375x667, 430x932 and 1440x900 in WebKit, with `admin-switchover-`. The full older suite was not run.

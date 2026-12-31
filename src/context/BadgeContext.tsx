@@ -407,7 +407,9 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     // member signs into reads the real roster straight away with nothing
     // device-local left to catch up on.
     const foundingFiftyEarned = !!(user && foundingFiftyMembers[user.id]) || !!foundingFiftyGrants[displayName]?.granted;
-    const crewEarned = fullContentAccess;
+    // An admin has no subscription and may be previewing another plan, but
+    // is always CREW. Display only, access comes from MembershipContext.
+    const crewEarned = fullContentAccess || realAdmin;
     const cowKillerEarned = grants.some(
       (g) => g.user_id === user?.id && g.badge_id === 'cow_killer' && g.period_key === weekPeriodKey
     );
