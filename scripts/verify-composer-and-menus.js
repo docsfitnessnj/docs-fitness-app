@@ -4422,6 +4422,8 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.getByTestId('scheduled-weeks-open-import').click();
       await pick();
       await page.getByTestId('scheduled-import-confirm').click();
+      await page.getByTestId('scheduled-week-new-2026-12-28').waitFor();
+      const weekOrder = await page.locator('[data-testid^="scheduled-week-toggle-"]').evaluateAll((all) => all.map((n) => n.dataset.testid.replace('scheduled-week-toggle-', '')));
       await page.getByTestId('scheduled-week-toggle-w1').click();
       await page.getByTestId('scheduled-week-toggle-new-2026-12-28').click();
       await page.waitForTimeout(400);
@@ -4458,10 +4460,11 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         replaced: w1.scheduled_wods.map((w) => w.name).join() === 'Iron Monday,Swing City,Press Day,Friday Grind' && db.scheduled_weeks.length === 3,
         cowSaved: w1.scheduled_cows.name === 'The Long Haul' && w1.scheduled_cows.scoring_type === 'time' && w1.scheduled_cows.the_work === '100 Swings\n\nEvery 2 minutes: 5 Burpees' && /^Dudes/.test(w1.scheduled_cows.kettlebells) && /^Drop/.test(w1.scheduled_cows.the_catch) && /^Your time/.test(w1.scheduled_cows.finish_note),
         onSchedule: schedule[0].includes('New Year Ladder') && schedule[1].includes('Iron Monday') && !schedule[1].includes('Kettlebell Strength'),
+        insertedInPlace: weekOrder.length === 3 && weekOrder.map((id) => db.scheduled_weeks.find((w) => w.id === id).week_start_date).every((d, i, all) => !i || all[i - 1] > d),
         memberFriday: oneCard.includes('New Year Ladder') && !/GAUNTLET|IRON GRIP/i.test(oneCard) && oneRests === 4,
         memberFull: ['Iron Monday', 'Swing City', 'The Long Haul', 'Press Day', 'Friday Grind'].every((t) => twoCard.includes(t)),
         ladderExact: workout.includes(LADDER),
-        _: { friday, full, oneCard, oneRests, twoCard, workout },
+        _: { weekOrder, friday, full, oneCard, oneRests, twoCard, workout },
       };
     });
     if (size !== '1440x900') check(`release-weeks-${size}`, 'A scheduled week lists its workouts in calendar order and shows which videos are in', async (open) => {
@@ -4485,6 +4488,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.getByTestId('scheduled-week-toggle-w0').waitFor();
       const line = (id) => page.getByTestId(`scheduled-week-videos-${id}`);
       const lines = await Promise.all(['w-1', 'w0', 'w1', 'w2'].map((id) => line(id).innerText()));
+      const weekOrder = await page.locator('[data-testid^="scheduled-week-toggle-"]').evaluateAll((all) => all.map((n) => n.dataset.testid.replace('scheduled-week-toggle-', '')));
       const greens = await Promise.all(['w-1', 'w0'].map((id) => line(id).evaluate((n) => getComputedStyle(n).color)));
       const top = (id) => page.getByTestId(`scheduled-week-${id}`).evaluate((n) => n.scrollIntoView({ block: 'start' }));
       await page.getByTestId('scheduled-weeks-open-import').evaluate((n) => n.scrollIntoView({ block: 'start' }));
@@ -4520,12 +4524,13 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const stillOpen = await page.getByTestId('scheduled-cow-name').inputValue() === 'New COW';
       return {
         lines: lines.join() === 'ALL VIDEOS IN,VIDEOS 1 OF 5,VIDEOS 2 OF 5,VIDEOS 0 OF 2',
+        newestFirst: weekOrder.join() === 'w2,w1,w0,w-1',
         green: greens[0] === 'rgb(7, 102, 82)' && greens[1] !== greens[0],
         order: full.join() === 'MONDAY:no,TUESDAY:yes,WEDNESDAY · COW:no,THURSDAY:no,FRIDAY:no',
         counted: after === 'VIDEOS 2 OF 5',
         partial: partial.join() === 'TUESDAY:no,FRIDAY:no,ADD MONDAY WORKOUT,ADD THURSDAY WORKOUT,WEDNESDAY · COW',
         withCow: withCow.join() === 'TUESDAY:no,WEDNESDAY · COW:no,FRIDAY:no,ADD MONDAY WORKOUT,ADD THURSDAY WORKOUT' && stillOpen,
-        _: { lines, greens, full, after, partial, withCow },
+        _: { lines, weekOrder, greens, full, after, partial, withCow },
       };
     });
     if (size !== '1440x900') check(`library-schedule-${size}`, 'Content Library opens to the release schedule, newest first, with video checks, and its editor is the WEEKLY RELEASES one', async (open) => {

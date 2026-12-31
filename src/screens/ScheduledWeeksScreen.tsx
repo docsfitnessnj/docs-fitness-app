@@ -387,7 +387,8 @@ export function ScheduledWeeksScreen({ onImport }: { onImport: () => void }) {
         <Text style={styles.emptyText}>No scheduled weeks yet.</Text>
       ) : (
         [...weeks]
-          .sort((a, b) => a.weekStartDate - b.weekStartDate)
+          // Newest first, so the weeks that still need work are at the top.
+          .sort((a, b) => b.weekStartDate - a.weekStartDate)
           .map((week) => <WeekCard key={week.id} week={week} />)
       )}
     </View>
