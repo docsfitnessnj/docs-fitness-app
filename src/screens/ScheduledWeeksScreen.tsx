@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SaveConfirmation } from '../components/SaveConfirmation';
@@ -15,12 +15,13 @@ import {
 import { shouldNumberMovements } from '../data/content';
 import { showAlert } from '../lib/alert';
 import { useSaveConfirmation } from '../lib/useSaveConfirmation';
+import { useWeekTicks, WeekSlot } from '../lib/useWeekTicks';
 import { colors, fonts } from '../theme';
 
 export const DAY_LABEL: Record<ScheduledDayOfWeek, string> = { mon: 'MONDAY', tue: 'TUESDAY', thu: 'THURSDAY', fri: 'FRIDAY' };
 const COW_LABEL = 'WEDNESDAY · COW';
 // Calendar order for a week's rows. The database hands them back in any order.
-const ROW_ORDER: (ScheduledDayOfWeek | 'cow')[] = ['mon', 'tue', 'cow', 'thu', 'fri'];
+const ROW_ORDER: WeekSlot[] = ['mon', 'tue', 'cow', 'thu', 'fri'];
 const SCORING_OPTIONS: ContentCowScoringType[] = ['time', 'rounds_reps', 'emom'];
 // CHECKPOINT 6 TUNE UP 1: null is "automatic" (shouldNumberMovements()
 // decides from Format) -- true/false always wins over that rule.
@@ -327,7 +328,45 @@ function WeekDoneNote() {
   );
 }
 
-function WeekCard({ week }: { week: ScheduledWeek }) {
+// One day of Doc's own checklist. Only his tap fills it, video or not. It sits
+// inside the week's row, but its tap never opens or closes the week.
+function TickBubble({ day, ticked, ready, onToggle }: { day: WeekSlot; ticked: boolean; ready: boolean; onToggle: () => void }) {
+  const scale = useRef(new Animated.Value(1)).current;
+  const press = () => {
+    scale.setValue(ticked ? 0.85 : 0.5);
+    Animated.spring(scale, { toValue: 1, friction: 4, tension: 200, useNativeDriver: false }).start();
+    onToggle();
+  };
+  return (
+    <Pressable
+      style={styles.slot}
+      onPress={press}
+      disabled={!ready}
+      accessibilityRole="checkbox"
+      accessibilityLabel={day === 'cow' ? 'COW' : DAY_LABEL[day]}
+      accessibilityState={{ checked: ticked }}
+      aria-checked={ticked}
+      testID={`scheduled-slot-${day}`}
+    >
+      <Animated.View style={[styles.bubble, ticked && styles.bubbleTicked, { transform: [{ scale }] }]}>
+        {ticked && <Ionicons name="checkmark-sharp" size={19} color={colors.white} />}
+      </Animated.View>
+      <Text style={[styles.slotLabel, ticked && styles.slotLabelTicked]}>{day.toUpperCase()}</Text>
+    </Pressable>
+  );
+}
+
+type WeekCardProps = {
+  week: ScheduledWeek;
+  ticks: WeekSlot[];
+  ticksReady: boolean;
+  onTick: (weekId: string, slot: WeekSlot, ticked: boolean) => void;
+};
+
+const NO_TICKS: WeekSlot[] = [];
+
+// Memoized, so a tap on one week's bubble redraws only that week.
+const WeekCard = memo(function WeekCard({ week, ticks, ticksReady, onTick }: WeekCardProps) {
   const { deleteWeek } = useScheduledContent();
   const [expanded, setExpanded] = useState(false);
   const [editingWodId, setEditingWodId] = useState<string | null>(null);
@@ -341,11 +380,7 @@ function WeekCard({ week }: { week: ScheduledWeek }) {
   const videoCount = workouts.filter(hasVideo).length;
   const allVideosIn = videoCount === workouts.length;
   // One per workout this week really has, in the same order as the rows.
-  const slots = ROW_ORDER.flatMap((d): { day: string; done: boolean }[] =>
-    d === 'cow'
-      ? week.cow ? [{ day: d, done: hasVideo(week.cow) }] : []
-      : week.wods.filter((w) => w.dayOfWeek === d).map((w) => ({ day: d, done: hasVideo(w) }))
-  );
+  const slots = ROW_ORDER.filter((d) => (d === 'cow' ? !!week.cow : week.wods.some((w) => w.dayOfWeek === d)));
   const { card, moment } = useWeekDoneMoment(videoCount, workouts.length);
   const ring = moment && !moment.playing ? moment.from : { videoCount, total: workouts.length };
 
@@ -412,42 +447,41 @@ function WeekCard({ week }: { week: ScheduledWeek }) {
   return (
     <View ref={card} style={styles.weekCard} testID={`scheduled-week-${week.id}`}>
       <Pressable style={styles.weekHeader} onPress={() => setExpanded((v) => !v)} testID={`scheduled-week-toggle-${week.id}`}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.weekTitle}>{weekLabel(week)}</Text>
-          <Text style={styles.weekMeta}>
-            {week.releasedAt ? 'RELEASED' : 'SCHEDULED'} · {new Date(week.releaseAt).toLocaleString('en-US', {
-              weekday: 'short',
-              month: 'short',
-              day: 'numeric',
-              hour: 'numeric',
-              minute: '2-digit',
-            })}
-          </Text>
-          {workouts.length > 0 && (
-            <Text style={[styles.weekMeta, allVideosIn && styles.weekVideosIn]} testID={`scheduled-week-videos-${week.id}`}>
-              {allVideosIn ? 'WEEK DONE' : `VIDEOS ${videoCount} OF ${workouts.length}`}
+        <View style={styles.weekTop}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.weekTitle}>{weekLabel(week)}</Text>
+            <Text style={styles.weekMeta}>
+              {week.releasedAt ? 'RELEASED' : 'SCHEDULED'} · {new Date(week.releaseAt).toLocaleString('en-US', {
+                weekday: 'short',
+                month: 'short',
+                day: 'numeric',
+                hour: 'numeric',
+                minute: '2-digit',
+              })}
             </Text>
-          )}
-          <View style={styles.slotRow}>
-            {slots.map((slot) => (
-              <View key={slot.day} style={styles.slot} testID={`scheduled-slot-${slot.day}-${slot.done ? 'yes' : 'no'}`}>
-                <Ionicons
-                  name={slot.done ? 'checkmark-circle' : 'ellipse-outline'}
-                  size={22}
-                  color={slot.done ? colors.green : colors.textMuted}
-                  style={!slot.done && styles.slotEmpty}
-                  accessibilityLabel={slot.done ? 'Video saved' : 'No video yet'}
-                />
-                <Text style={styles.slotLabel}>{slot.day.toUpperCase()}</Text>
-              </View>
-            ))}
+            {workouts.length > 0 && (
+              <Text style={[styles.weekMeta, allVideosIn && styles.weekVideosIn]} testID={`scheduled-week-videos-${week.id}`}>
+                {allVideosIn ? 'WEEK DONE' : `VIDEOS ${videoCount} OF ${workouts.length}`}
+              </Text>
+            )}
+            {moment?.playing && <WeekDoneNote />}
           </View>
-          {moment?.playing && <WeekDoneNote />}
+          {workouts.length > 0 && (
+            <WeekRing videos={ring.videoCount} total={ring.total} celebrate={!!moment?.playing} testID={`scheduled-ring-${week.id}`} />
+          )}
+          <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
         </View>
-        {workouts.length > 0 && (
-          <WeekRing videos={ring.videoCount} total={ring.total} celebrate={!!moment?.playing} testID={`scheduled-ring-${week.id}`} />
-        )}
-        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
+        <View style={styles.slotRow}>
+          {slots.map((day) => (
+            <TickBubble
+              key={day}
+              day={day}
+              ticked={ticks.includes(day)}
+              ready={ticksReady}
+              onToggle={() => onTick(week.id, day, !ticks.includes(day))}
+            />
+          ))}
+        </View>
       </Pressable>
 
       {expanded && (
@@ -461,10 +495,18 @@ function WeekCard({ week }: { week: ScheduledWeek }) {
       )}
     </View>
   );
-}
+});
 
 export function ScheduledWeeksScreen({ onImport }: { onImport: () => void }) {
   const { weeks, loading } = useScheduledContent();
+  const { ticks, loaded, loadFailed, setTicked } = useWeekTicks();
+  const onTick = useCallback(
+    async (weekId: string, slot: WeekSlot, ticked: boolean) => {
+      const error = await setTicked(weekId, slot, ticked);
+      if (error) showAlert("Couldn't Save That", error);
+    },
+    [setTicked]
+  );
 
   return (
     <View>
@@ -473,6 +515,7 @@ export function ScheduledWeeksScreen({ onImport }: { onImport: () => void }) {
         <Text style={styles.importButtonText}>IMPORT WEEKS</Text>
       </Pressable>
 
+      {loadFailed && <Text style={styles.ticksNote}>Your checkmarks could not load. Open this tab again to retry.</Text>}
       {loading ? (
         <Text style={styles.emptyText}>Loading</Text>
       ) : weeks.length === 0 ? (
@@ -481,7 +524,7 @@ export function ScheduledWeeksScreen({ onImport }: { onImport: () => void }) {
         [...weeks]
           // Newest first, so the weeks that still need work are at the top.
           .sort((a, b) => b.weekStartDate - a.weekStartDate)
-          .map((week) => <WeekCard key={week.id} week={week} />)
+          .map((week) => <WeekCard key={week.id} week={week} ticks={ticks[week.id] ?? NO_TICKS} ticksReady={loaded} onTick={onTick} />)
       )}
     </View>
   );
@@ -521,30 +564,54 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   weekHeader: {
+    padding: 14,
+    paddingBottom: 8,
+  },
+  weekTop: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    padding: 14,
   },
   slotRow: {
     flexDirection: 'row',
-    gap: 6,
-    marginTop: 10,
-    marginLeft: -4,
+    marginTop: 4,
+    marginLeft: -11,
   },
   slot: {
-    width: 30,
+    width: 52,
+    height: 54,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  slotEmpty: {
-    opacity: 0.45,
+  bubble: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2,
+    borderColor: '#B9C0BC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bubbleTicked: {
+    backgroundColor: colors.green,
+    borderColor: colors.green,
   },
   slotLabel: {
     color: colors.textMuted,
     fontFamily: fonts.labelSemiBold,
-    fontSize: 10,
+    fontSize: 11,
+    lineHeight: 14,
     letterSpacing: 0.4,
-    marginTop: 1,
+    marginTop: 3,
+  },
+  slotLabelTicked: {
+    color: colors.green,
+  },
+  ticksNote: {
+    color: colors.textMuted,
+    fontFamily: fonts.body,
+    fontSize: 13,
+    marginBottom: 12,
   },
   doneNote: {
     position: 'absolute',
