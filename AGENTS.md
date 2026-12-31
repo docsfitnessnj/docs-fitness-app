@@ -5170,3 +5170,13 @@ The background read when the app opens does the same. Reactions come with the pa
 **HUNDRED DOWN** is `hundredDownCount`: workouts logged plus `legacy_starting_count`. The share card number is still `totalWorkoutsLogged` alone.
 
 **Checks.** `story-two-`, `grant-badge-` and `hundred-down-` in `verify-composer-and-menus.js`, with `admin-crew-`, `admin-switchover-`, `legacy-first-load-` and `week-every-week-counts-`, pass at both sizes in WebKit. Videos do play in this container's WebKit once GStreamer's plugins are added from nix. The migration was run twice on a local Postgres, as an admin, a member and a visitor. The full older suite was not run.
+
+## Round 198 (migration_082): THE HORIZON badge, a line on every badge share card
+
+**THE HORIZON** (`horizon`) is a permanent badge for Online Annual members. The `grant_horizon_badge` trigger on `subscriptions` gives it for `annual`, `active` or `trialing`, and the migration gave it to members who already had that plan. It has no cutoff, and is kept if the plan ends. **Rule: the trigger must never stop a payment being saved**, same as THE OG's. Members cannot give it to themselves.
+- Its art is in `horizonGlyph.ts`, which `BadgeIcon` and the share card both draw from.
+- If Doc removes it from somebody still on Online Annual, it comes back the next time their subscription row changes.
+
+**`shareLine`** in `badges.ts` is what the share card says under the badge's name, in one or two lines (`fitTwoLines` in `shareCardRender.ts`), never cut off. `[N]` is the LEGACY milestone. The celebration still says `badgeEarnedLine`, which talks to the member. **A new badge needs both lines.**
+
+**Checks.** `badge-horizon-` and `badge-share-lines-` in `verify-composer-and-menus.js`, with `badge-og-` and `badge-celebrates-`, pass at both sizes in WebKit, and `grant-badge-` at 375x667. The migration was run twice on small tables in a local Postgres. The full older suite was not run.
