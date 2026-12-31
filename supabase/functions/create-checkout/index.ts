@@ -325,8 +325,14 @@ Deno.serve(async (req) => {
           // null in that case, which (combined with noTrial below, already
           // always true for in_person_monthly) charges immediately, same
           // as a plain in-person signup.
-          if (paidThroughMs > Date.now()) {
-            switchoverTrialEndUnix = Math.floor(paidThroughMs / 1000);
+          //
+          // Stripe Checkout refuses a trial_end less than 48 hours away, so
+          // a paid-through date closer than that waits 49 hours instead (one
+          // hour of margin). The charge is only ever later, never earlier.
+          const nowMs = Date.now();
+          if (paidThroughMs > nowMs) {
+            const earliestTrialEndMs = nowMs + 49 * 60 * 60 * 1000;
+            switchoverTrialEndUnix = Math.floor(Math.max(paidThroughMs, earliestTrialEndMs) / 1000);
           }
         }
         if (match.discount === 'family' || match.discount === 'hybrid') {
@@ -422,6 +428,21 @@ Deno.serve(async (req) => {
         : { allow_promotion_codes: true }),
       success_url: `${origin}/?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${origin}/?checkout=cancel`,
+    }).catch((err: any) => {
+      // Stripe's own reason, for the function log only. Rethrown, so the
+      // member still sees just the plain message in the outer catch below.
+      console.error('create-checkout: Stripe refused the subscription checkout', {
+        plan: planLabel,
+        switchoverRowId,
+        trialEnd: switchoverTrialEndUnix,
+        coupon: switchoverCouponId,
+        type: err?.type,
+        code: err?.code,
+        param: err?.param,
+        message: err?.message,
+        requestId: err?.requestId,
+      });
+      throw err;
     });
 
     if (!session.url) {
