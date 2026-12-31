@@ -170,6 +170,10 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
     if (table === 'class_sessions_with_availability') return json(route, db.classes || []);
     if (table === 'class_packs') return json(route, db.class_packs || []);
     if (table === 'stories_feed') return json(route, db.stories_feed || []);
+    if (table === 'stories' && method === 'POST') {
+      db.stories_feed.push({ id: `story${db.stories_feed.length}`, created_at: new Date().toISOString(), ...body });
+      return json(route, []);
+    }
     if (table === 'subscriptions') {
       return json(route, [{ user_id: userId, plan: 'in_person_monthly', status: 'active', current_period_end: ago(-30000), trial_end: null, cancel_at_period_end: false, ...db.subscription }]);
     }
@@ -646,7 +650,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^cache-purge/.test(name) ? 'livefix' : /^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^story-two/.test(name) ? 'uxround197' : /^cache-purge/.test(name) ? 'livefix' : /^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -2016,6 +2020,90 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.waitForTimeout(400);
       await shot(page, `story-doc-watched-${size}`);
       return { ...besideEmpty, adds, plus, canDelete };
+    });
+
+    // Two videos of different lengths and shapes, posted one after the other by
+    // Doc. The first is 2 seconds, so it runs into the second by itself.
+    check(`story-two-videos-${size}`, 'Doc posts two videos through the plus, the ring turns gold for the newest and opens on it, and both he and a member see the two in order, one running into the next', async (open) => {
+      const files = [VIDEO, path.join(__dirname, 'fixtures', 'story-real-30s.mp4')];
+      const db = Object.assign(createBackend(), { stories_feed: [] });
+      const serve = (page) => page.route('**/storage/v1/object/public/story-media/**', (route) =>
+        route.fulfill({ status: 200, contentType: 'video/mp4', path: files[db.stories_feed.findIndex((s) => route.request().url().endsWith(s.media_url.split('/').pop()))] }));
+      const gold = async (page) => (await ringColor(page)) === 'rgb(229, 184, 11)';
+      const playing = async (page, i) => page.waitForFunction((name) => {
+        const v = document.querySelector('video');
+        return v && v.src.endsWith(name) && v.currentTime > 0.15 && !v.paused && getComputedStyle(v).opacity === '1';
+      }, db.stories_feed[i].media_url.split('/').pop(), { timeout: 9000 }).then(() => true, () => false);
+      const bars = (page) => page.locator('[data-testid="story-progress"]').count();
+      const post = async (page, i, button) => {
+        await page.getByTestId(button).click();
+        await page.getByTestId('file-input').last().setInputFiles(files[i]);
+        for (let n = 0; n < 60 && db.stories_feed.length <= i; n++) await page.waitForTimeout(100);
+        await page.getByTestId('story-ring-doc').waitFor();
+        await page.waitForTimeout(500);
+      };
+
+      const doc = await open(db, DOC, viewport, serve);
+      await post(doc, 0, 'story-add-empty');
+      const first = { gold: await gold(doc) };
+      await doc.getByTestId('story-ring-doc').click({ position: { x: 15, y: 15 } });
+      first.plays = await playing(doc, 0);
+      await doc.getByTestId('story-close').click();
+      await doc.waitForTimeout(400);
+      first.gray = !(await gold(doc));
+
+      // A member whose app is already open, and only knows the first.
+      const member = await open(db, MEMBER, viewport, serve);
+      await post(doc, 1, 'story-add-badge');
+      const second = { posted: db.stories_feed.length === 2, gold: await gold(doc) };
+      await doc.getByTestId('story-ring-doc').click({ position: { x: 15, y: 15 } });
+      second.opensOnNewest = await playing(doc, 1);
+      second.bars = await bars(doc) === 2;
+      await doc.getByTestId('story-tap-left').click();
+      second.back = await playing(doc, 0);
+      await doc.getByTestId('story-close').click();
+
+      // Coming back to the app finds the second, with nothing sent live here.
+      await member.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await member.waitForTimeout(500);
+      await member.getByTestId('story-ring-doc').click();
+      const order = [await playing(member, 0)];
+      await shot(member, `story-two-first-${size}`);
+      const el = await member.evaluateHandle(() => document.querySelector('video'));
+      order.push(await playing(member, 1));
+      await member.waitForTimeout(400);
+      await shot(member, `story-two-second-${size}`);
+      const sameElement = await member.evaluate((v) => v === document.querySelector('video'), el);
+      const memberBars = await bars(member) === 2;
+      await member.getByTestId('story-tap-right').click();
+      await member.waitForTimeout(500);
+      return {
+        firstGold: first.gold, firstPlays: first.plays, firstGray: first.gray, ...second,
+        firstThenSecond: order.join() === 'true,true', sameElement, memberBars,
+        closesAtEnd: (await member.getByTestId('story-close').count()) === 0, grayAfter: !(await gold(member)),
+      };
+    });
+
+    // A browser that will not start a video without a tap shows a play button
+    // over the story instead of a black screen.
+    check(`story-two-play-button-${size}`, 'a video the browser refuses to start shows a play button, and tapping it plays that same story', async (open) => {
+      const db = Object.assign(createBackend(), { stories_feed: [1, 2].map((n) => ({ id: `s${n}`, media_url: `https://${PROJECT_REF}.supabase.co/storage/v1/object/public/story-media/${n}.mp4`, media_type: 'video', created_at: ago(30 - n) })) });
+      const page = await open(db, MEMBER, viewport, (p) => p.addInitScript(() => {
+        const real = HTMLMediaElement.prototype.play;
+        window.refusePlay = true;
+        HTMLMediaElement.prototype.play = function () { return window.refusePlay ? Promise.reject(new DOMException('no', 'NotAllowedError')) : real.call(this); };
+      }));
+      await page.getByTestId('story-ring-doc').click();
+      const button = page.getByTestId('story-play');
+      await button.waitFor({ timeout: 4000 });
+      await shot(page, `story-two-play-${size}`);
+      await page.evaluate(() => { window.refusePlay = false; });
+      await button.click();
+      await page.waitForTimeout(700);
+      return {
+        gone: (await button.count()) === 0,
+        plays: await page.evaluate(() => { const v = document.querySelector('video'); return v.src.endsWith('/1.mp4') && !v.paused && v.currentTime > 0; }),
+      };
     });
 
     check(`community-next-classes-${size}`, 'on a day with no classes the card is the next day that has some, a closed Monday skipped too', async (open) => {

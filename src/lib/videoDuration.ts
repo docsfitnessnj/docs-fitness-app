@@ -21,6 +21,9 @@ export async function getVideoDuration(localUri: string): Promise<number | null>
       const onError = () => resolve(null);
       video.addEventListener('loadedmetadata', onLoaded, { once: true });
       video.addEventListener('error', onError, { once: true });
+      // A phone may never read the file at all, and a story waiting on this
+      // would then quietly never be posted.
+      setTimeout(onError, 5000);
       video.load();
     });
     return duration;

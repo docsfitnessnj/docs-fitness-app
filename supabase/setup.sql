@@ -4014,6 +4014,17 @@ create table if not exists public.stories (
 
 alter table public.stories enable row level security;
 
+-- migration_081: a new story reaches an open app live.
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'stories'
+  ) then
+    alter publication supabase_realtime add table public.stories;
+  end if;
+end $$;
+
 drop policy if exists "a story is readable for 24 hours, admin always" on public.stories;
 create policy "a story is readable for 24 hours, admin always"
   on public.stories for select

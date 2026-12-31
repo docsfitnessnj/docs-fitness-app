@@ -29,10 +29,11 @@ export function useHasStoryRing(): boolean {
 // current story, or to post one when there is none, and the plus always
 // posts another.
 export function StoryRing() {
-  const { activeStories, hasUnviewed, posting, uploadProgress, postStory } = useStories();
+  const { activeStories, hasUnviewed, isViewed, posting, uploadProgress, postStory, refetch } = useStories();
   const { storiesAccess } = useMembership();
   const canPost = useCanModerate();
   const [open, setOpen] = useState<'viewer' | 'locked' | null>(null);
+  const [startIndex, setStartIndex] = useState(0);
   const { pick } = useMediaPicker((media) => {
     if (media) postStory(media);
   });
@@ -40,10 +41,18 @@ export function StoryRing() {
   const live = activeStories.length > 0;
   if (!live && !canPost) return null;
 
+  // Starts at the first story not watched yet, so a new one is what opens.
+  // With all of them watched it starts over from the first.
+  const watch = () => {
+    setStartIndex(Math.max(0, activeStories.findIndex((s) => !isViewed(s.id))));
+    setOpen(storiesAccess ? 'viewer' : 'locked');
+    refetch();
+  };
+
   return (
     <View>
       <Pressable
-        onPress={live ? () => setOpen(storiesAccess ? 'viewer' : 'locked') : pick}
+        onPress={live ? watch : pick}
         disabled={!live && posting}
         accessibilityRole="button"
         accessibilityLabel={live ? "Watch Doc's Daily Story" : 'Add a story'}
@@ -81,7 +90,7 @@ export function StoryRing() {
       )}
 
       {open === 'viewer' && (
-        <StoryViewer stories={activeStories} startIndex={0} isAdmin={canPost} onClose={() => setOpen(null)} />
+        <StoryViewer stories={activeStories} startIndex={startIndex} isAdmin={canPost} onClose={() => setOpen(null)} />
       )}
       <StoryLockedModal visible={open === 'locked'} onClose={() => setOpen(null)} />
     </View>
