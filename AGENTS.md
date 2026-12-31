@@ -5103,3 +5103,15 @@ Admin only. This replaces how Round 189's bubbles and ring are filled; saving vi
 - Importing a week again keeps its ticks. Deleting a week deletes them.
 
 **Checks.** `week-ring-` and `release-weeks-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The migration was run twice on a local Postgres, as an admin, a member and a visitor. The full older suite was not run.
+
+## Round 192 (migration_080): DOC'S INBOX, a new conversation shows right away
+
+**The cause.** `doc_messages` was never in the `supabase_realtime` publication, so no live update for it ever fired, for Doc or for members. migration_080 adds it. Permissions are unchanged.
+
+**Without realtime.** `refreshThreads` in `DocsInboxContext` reads the list again every time DOC'S INBOX opens and after every message Doc sends. **Rule: use `refetchThreadSummaries` when the list must include something just saved.** `prefetchThreadSummaries` can hand back an answer that was already on its way. Rows that did not change keep their object, so an unchanged list redraws nothing.
+
+**A conversation needs a `doc_threads` row** or the list cannot find it. Opening one makes it, but a failure there was silent, so `ensureThread` makes sure before Doc's message is saved. It must be before: a new row starts the member as having read everything up to now.
+
+**The open conversation** (`setOpenThread`) is never marked unread. Live updates now really arrive, and would otherwise light the dot for a message being read.
+
+**Checks.** `inbox-new-` in `verify-composer-and-menus.js` passes at both sizes in WebKit, with sockets closed, and fails on the version before this round. The migration was run twice on a local Postgres. Live delivery itself needs the real project. The full older suite was not run.

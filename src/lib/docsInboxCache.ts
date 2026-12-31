@@ -383,6 +383,13 @@ export function prefetchThreadSummaries(): Promise<DocThreadSummary[] | null> {
   return inFlightThreadSummariesPrefetch;
 }
 
+// The list as it is from this moment on. A request already on its way may have
+// been answered before the latest message was saved, so it is waited out first.
+export async function refetchThreadSummaries(): Promise<DocThreadSummary[] | null> {
+  if (inFlightThreadSummariesPrefetch) await inFlightThreadSummariesPrefetch;
+  return prefetchThreadSummaries();
+}
+
 // Called alongside requestAppReset() on sign-out, the same convention
 // clearGroupChatCache() already established — both the in-memory and the
 // on-device copies need clearing, or signing out and back in as a

@@ -69,6 +69,11 @@ export function DocsInboxScreen({ visible, onClose, initialThread }: Props) {
   useEffect(() => {
     if (!listReady) return afterPaint(() => setListReady(true));
   }, [listReady]);
+  // Every opening reads the list again, once the screen is showing.
+  const { refreshThreads } = useDocsInbox();
+  useEffect(() => {
+    if (visible) return afterPaint(() => void refreshThreads());
+  }, [visible, refreshThreads]);
   const covered = searchOpen || !!selectedMemberId;
   const close = useStable(onClose);
 
