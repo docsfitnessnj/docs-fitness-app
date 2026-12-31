@@ -11,7 +11,7 @@ import { useClassBookingData } from '../context/ClassBookingContext';
 import { useMembership } from '../context/MembershipContext';
 import { BADGE_MAP, WEEKLY_DISPLAY_ORDER } from '../data/badges';
 import { formatDateKey, isSameDay } from '../data/content';
-import { ClassRow, classStart, findNextClass } from '../data/schedule';
+import { classStart, findNextClass } from '../data/schedule';
 import { formatChallengePrimaryScore } from '../lib/challengeResultsLine';
 import { FIRST_COW_HEADING } from '../lib/launchWeek';
 import { formatEtTime } from '../lib/challengeSchedule';
@@ -73,19 +73,16 @@ function ChallengeModule() {
 
 function NextClassModule() {
   const { handleSignUp, isFull } = useClassBooking();
-  const { getSession, getMyBooking } = useClassBookingData();
-  const startOf = (date: Date, row: ClassRow) => classStart(date, row, getSession(row.id, formatDateKey(date)));
-  const next = findNextClass(new Date(), startOf);
-  useRedrawAt(next ? startOf(next.date, next.row) : undefined);
+  const { sessions, getMyBooking } = useClassBookingData();
+  const next = findNextClass(new Date(), sessions);
+  useRedrawAt(next ? classStart(next.date, next.row, next.session) : undefined);
   if (!next) return null;
 
-  const { date, row } = next;
-  const dateKey = formatDateKey(date);
+  const { date, row, session } = next;
   const weekdayName = date.toLocaleDateString('en-US', { weekday: 'long' });
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
   const dayLabel = isSameDay(date, new Date()) ? 'TODAY' : isSameDay(date, tomorrow) ? 'TOMORROW' : weekdayName.toUpperCase();
-  const session = getSession(row.id, dateKey);
   const signedUp = !!(session && getMyBooking(session.id));
   const canceled = !!session?.canceled;
   const full = !!session && isFull(session);

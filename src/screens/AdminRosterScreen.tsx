@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { AddClassForm } from '../components/AddClassForm';
 import { AppPressable } from '../components/AppPressable';
 import { ModalHeader } from '../components/ModalHeader';
 import { SaveConfirmation } from '../components/SaveConfirmation';
@@ -778,6 +779,8 @@ export function AdminRosterScreen({ visible, onClose }: Props) {
       <ModalHeader title="CLASS ROSTER" onBack={onClose} backTestID="close-admin-roster" />
 
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+        <AddClassForm />
+
         <Text style={styles.sectionHeading}>DOWNBEACH PILATES</Text>
         <PilatesRevenueCard />
 
