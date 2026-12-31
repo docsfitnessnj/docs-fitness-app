@@ -3582,6 +3582,70 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       return page;
     };
 
+    // A reset link always opens a browser, never the installed app.
+    check(`reset-link-${size}`, 'the password reset email asks for the full app address, its link shows SET NEW PASSWORD in Safari and in an app\'s own browser, even when the screen is late, and saving lands signed in on Community', async (open) => {
+      const jwt = (id) => ['{"alg":"HS256","typ":"JWT"}', JSON.stringify({ sub: id, exp: Math.floor(Date.now() / 1000) + 3600, session_id: id }), 'x'].map((p) => Buffer.from(p).toString('base64url')).join('.');
+      const visit = async ({ hash, signedInAs = null, userAgent, late, ask }) => {
+        const seen = { sent: null, saved: null };
+        const page = await open(Object.assign(createBackend(), { tab: true, posts: [makePost('p1', 0)], userAgent }), signedInAs, viewport, async (page, json) => {
+          await page.route('**/auth/v1/**', (route) => {
+            const req = route.request();
+            const url = new URL(req.url());
+            const user = { id: MEMBER, email: 'member@example.com', aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: ago(9000) };
+            if (url.pathname.endsWith('/recover')) seen.sent = url.searchParams.get('redirect_to');
+            if (req.method() === 'PUT') seen.saved = JSON.parse(req.postData()).password;
+            return json(route, url.pathname.endsWith('/recover') ? {} : user);
+          });
+        });
+        const home = page.url().split(/[?#]/)[0].replace(/(docs-fitness-app\/).*/, '$1');
+        if (ask) {
+          await page.getByText('Sign in', { exact: false }).last().click();
+          await page.getByTestId('sign-in-forgot-password').click();
+          await page.getByTestId('forgot-password-email').fill('member@example.com');
+          await page.getByTestId('forgot-password-send').click();
+          await page.getByTestId('forgot-password-sent').waitFor();
+          return { askedFor: seen.sent, right: seen.sent === home && home.endsWith('/docs-fitness-app/') };
+        }
+        // The fonts hold the whole app back, long after Supabase is done.
+        if (late) await page.route('**/*.ttf', async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+        await page.goto('about:blank');
+        await page.goto(`${home}#${hash}`);
+        const field = page.getByTestId('new-password');
+        const shown = await field.waitFor({ timeout: 9000 }).then(() => true, () => false);
+        if (!shown || hash.startsWith('error')) return { shown };
+        await page.locator('#docs-fitness-splash').waitFor({ state: 'detached', timeout: 15000 });
+        if (!late && !userAgent) await shot(page, `reset-link-${size}`);
+        await field.fill('kettlebell2');
+        await page.getByTestId('confirm-password').fill('kettlebell2');
+        await page.getByTestId('new-password-save').click();
+        await page.getByTestId('open-sidebar').waitFor({ timeout: 15000 });
+        // The usual panel in a Safari tab, over Community.
+        await page.getByTestId('add-to-home-screen-remind-later').click({ timeout: 4000 }).catch(() => {});
+        await page.waitForTimeout(700);
+        if (!late && !userAgent) await shot(page, `reset-link-saved-${size}`);
+        return {
+          shown, saved: seen.saved, gone: (await field.count()) === 0,
+          home: (await page.evaluate(() => document.querySelector('[role="tab"]')?.getAttribute('aria-selected'))) === 'true',
+          tokenLeft: page.url().includes('access_token'), url: page.url(),
+        };
+      };
+      const link = `access_token=${jwt(MEMBER)}&expires_in=3600&expires_at=${Math.floor(Date.now() / 1000) + 3600}&refresh_token=r2&token_type=bearer&type=recovery`;
+      const inApp = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+      const works = (r) => r.shown && r.saved === 'kettlebell2' && r.gone && r.home && !r.tokenLeft;
+      const [asked, safari, gmail, late, signedIn, used] = await Promise.all([
+        visit({ ask: true }),
+        visit({ hash: link }),
+        visit({ hash: link, userAgent: inApp }),
+        visit({ hash: link, late: true }),
+        visit({ hash: link, signedInAs: MEMBER, late: true }),
+        visit({ hash: 'error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired' }),
+      ]);
+      return {
+        fullAddress: asked.right, safari: works(safari), gmail: works(gmail), late: works(late), alreadySignedIn: works(signedIn), usedLink: !used.shown,
+        _: { asked, safari, gmail, late, signedIn, used },
+      };
+    });
+
     // The count is put on the profile by the database at sign up (migration_076).
     check(`legacy-first-load-${size}`, 'a new account that starts with 120 classes and has booked nothing gets LEGACY and its celebration on the very first load, and 49 gets nothing', async (open) => {
       const first = async (count, name) => {
