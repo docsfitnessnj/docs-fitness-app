@@ -5080,3 +5080,14 @@ No migration. The admin WEEKLY RELEASES list only (`ScheduledWeeksScreen.tsx`); 
 **The celebration** (`useWeekDoneMoment`) plays when the number of videos goes up and that finishes the week, so opening the list, saving again or removing a workout never plays it. SAVE is far below the row, so the row is scrolled into view first and the ring waits for it. Finishing a week from the DOC'S WODS or DOC'S COWS list plays nothing, since that row is not there.
 
 **Checks.** `week-ring-` and `release-weeks-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The full older suite was not run.
+
+## Round 190 (migration_078): SWITCHOVER CHECKLIST, Doc's own SOMBLE CANCELLED tick
+
+Admin only. The Switchover screen has section titles at 32, a search by name or email above THE LIST, and a CANCEL SOMBLE button on every row.
+
+**The tick** is `switchover_list.somble_cancelled_at`: Doc cancelled that person's old Somble plan. It has nothing to do with DONE or NOT SIGNED UP, and nothing about matching, trials, discounts or credits reads it. **Rule: keep it that way.** Only `admin_switchover_set_somble_cancelled` writes it, and it refuses anybody but an admin.
+- Uploading the list again deletes and adds back every row not done yet, so `admin_switchover_replace_pending` now puts the ticks back by email and type.
+- A tap shows at once and is saved after. If the save fails, the row goes back and says so. Before migration_078 runs, every tap does that.
+- While searching, the counts beside the titles still count the whole section.
+
+**Checks.** `somble-` and `admin-switchover-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The migration was run twice over the older table, and `setup.sql`'s part fresh, on a local Postgres, as an admin, a member and a visitor. The full older suite was not run.
