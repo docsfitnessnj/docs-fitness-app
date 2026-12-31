@@ -6,7 +6,7 @@ import { AppPressable } from './AppPressable';
 import { HUNDRED_DOWN_TARGET, useBadges } from '../context/BadgeContext';
 import { useDeckProgress } from '../context/DeckProgressContext';
 import { useWorkoutLog } from '../context/WorkoutLogContext';
-import { BADGE_MAP } from '../data/badges';
+import { BADGE_MAP, badgeShareLine } from '../data/badges';
 import { formatDateKey } from '../data/content';
 import { DECK_CARDS } from '../data/deckCards';
 import { useCompletionShareCardState } from '../lib/completionShareCard';
@@ -78,7 +78,7 @@ export function CompletionShareCardOverlay() {
   const payload: ShareCardPayload | null = useMemo(() => {
     if (!source) return null;
     if (source.kind === 'badge') {
-      return { variant: 'badge', badgeId: source.badgeId, memberName: source.memberName, line: source.line, legacyMilestone: source.legacyMilestone, date: source.date };
+      return { variant: 'badge', badgeId: source.badgeId, memberName: source.memberName, line: badgeShareLine(source.badgeId, source.legacyMilestone), legacyMilestone: source.legacyMilestone, date: source.date };
     }
     if (source.kind === 'deck') {
       return { variant: 'deck', card: source.card, date: source.date, workoutNumber: totalWorkoutsLogged, deckCardNumber };

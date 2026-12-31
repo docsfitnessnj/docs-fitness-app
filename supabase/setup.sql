@@ -838,7 +838,7 @@ create table if not exists public.badge_grants (
       -- only ever one Doc granted by hand (migration_081), for show: it gives
       -- no access and takes no Founding 50 spot.
       'joker', 'on_fire', 'cow_killer', 'the_regular', 'day_one_doug', 'hundred_down', 'cow_champ',
-      'legacy', 'upstairs', 'og', 'crew', 'founding_50'
+      'legacy', 'upstairs', 'og', 'crew', 'founding_50', 'horizon'
     )
   ),
   period_key text not null default '',
@@ -6523,6 +6523,37 @@ create trigger grant_og_badge
   when (new.plan = 'in_person_monthly' and new.status in ('active', 'trialing'))
   execute function public.grant_og_badge();
 
+-- ============================================================================
+-- THE HORIZON badge (migration_082), granted with an Online Annual and kept for
+-- good.
+-- ============================================================================
+create or replace function public.grant_horizon_badge()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+set lock_timeout = '1s'
+as $$
+begin
+  insert into public.badge_grants (user_id, badge_id)
+  values (new.user_id, 'horizon')
+  on conflict (user_id, badge_id, period_key) do nothing;
+  return null;
+exception when others then
+  -- A badge never gets in the way of a payment.
+  raise warning 'grant_horizon_badge failed for %: %', new.user_id, sqlerrm;
+  return null;
+end;
+$$;
+
+revoke all on function public.grant_horizon_badge() from public;
+
+drop trigger if exists grant_horizon_badge on public.subscriptions;
+create trigger grant_horizon_badge
+  after insert or update on public.subscriptions
+  for each row
+  when (new.plan = 'annual' and new.status in ('active', 'trialing'))
+  execute function public.grant_horizon_badge();
 
 -- ============================================================================
 -- LEGACY counts loaded ahead of sign up (migration_076).

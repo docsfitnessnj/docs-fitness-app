@@ -54,6 +54,8 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
       }
       case 'og':
         return badges.ogEarnedAt ? `EARNED ${formatEarnedDate(badges.ogEarnedAt)}` : 'NOT YET EARNED';
+      case 'horizon':
+        return badges.horizonEarnedAt ? `EARNED ${formatEarnedDate(badges.horizonEarnedAt)}` : 'NOT YET EARNED';
       case 'joker': {
         const grantedAt = badges.getJokerGrantedAt(displayName);
         return badges.jokerEarned && grantedAt ? `EARNED ${formatEarnedDate(grantedAt)}` : 'NOT YET EARNED';

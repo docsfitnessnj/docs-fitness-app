@@ -1,6 +1,7 @@
 import { Image as RNImage } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { BADGE_MAP, BadgeId } from '../data/badges';
+import { HORIZON_LINES, HORIZON_STROKE, HORIZON_SUN } from '../components/icons/horizonGlyph';
 import { DeckCardData, isRedSuit } from '../data/deckCards';
 import { colors, fonts } from '../theme';
 import { HUNDRED_DOWN_TARGET } from '../context/BadgeContext';
@@ -358,6 +359,21 @@ function wrapTitle(ctx: CanvasRenderingContext2D, text: string, family: string, 
   const line2 = words.slice(i).join(' ');
   if (!line2) return [line1];
   return [line1, line2];
+}
+
+// The whole text on one line, or on two of about the same length, at the
+// largest size that fits. Never cut off.
+function fitTwoLines(ctx: CanvasRenderingContext2D, text: string, family: string, startSize: number, maxWidth: number) {
+  const words = text.split(' ');
+  for (let fontSize = startSize; ; fontSize -= 1) {
+    ctx.font = `${fontSize}px ${family}`;
+    const width = (s: string) => ctx.measureText(s).width;
+    if (width(text) <= maxWidth || words.length < 2) return { lines: [text], fontSize };
+    const splits = words.slice(1).map((_, i) => [words.slice(0, i + 1).join(' '), words.slice(i + 1).join(' ')]);
+    const widest = (pair: string[]) => Math.max(width(pair[0]), width(pair[1]));
+    const lines = splits.reduce((best, pair) => (widest(pair) < widest(best) ? pair : best));
+    if (widest(lines) <= maxWidth || fontSize <= 12) return { lines, fontSize };
+  }
 }
 
 export type LifetimeProgress = {
@@ -965,6 +981,19 @@ function drawBadge(ctx: CanvasRenderingContext2D, id: BadgeId, legacyMilestone: 
     case 'og':
       drawMiddle(ctx, 'THE', cx, cy - size * 0.29, `${size * 0.24}px ${fonts.labelBold}`, ink);
       return drawMiddle(ctx, 'OG', cx, cy + size * 0.16, `${size * 0.62}px ${fonts.headline}`, ink);
+    case 'horizon':
+      ctx.save();
+      ctx.translate(cx - size / 2, cy - size / 2);
+      ctx.scale(size / 100, size / 100);
+      ctx.fillStyle = ink;
+      ctx.fill(new Path2D(HORIZON_SUN));
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = HORIZON_STROKE;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke(new Path2D(HORIZON_LINES));
+      ctx.restore();
+      return;
     case 'joker':
       return mci('cards-playing-outline');
     case 'cow_champ':
@@ -1024,8 +1053,10 @@ async function drawBadgeCard(ctx: CanvasRenderingContext2D, payload: BadgeCardPa
   const nameFont = fitFontSize(ctx, name, fonts.headline, TITLE_FONT_SIZE, 72, CONTENT_WIDTH - 40);
   y = drawCenteredInkTop(ctx, name, centerX, y + GAP_WAVE_TITLE, `${nameFont}px ${fonts.headline}`, c.name);
 
-  const lineFont = fitFontSize(ctx, payload.line, fonts.body, 40, 26, CONTENT_WIDTH);
-  y = drawCenteredInkTop(ctx, payload.line, centerX, y + 44, `${lineFont}px ${fonts.body}`, c.date);
+  const { lines, fontSize } = fitTwoLines(ctx, payload.line, fonts.labelSemiBold, 50, CONTENT_WIDTH);
+  y += 44;
+  for (const text of lines) y = drawCenteredInkTop(ctx, text, centerX, y, `${fontSize}px ${fonts.labelSemiBold}`, c.name) + fontSize * 0.5;
+  y -= fontSize * 0.5;
 
   ctx.fillStyle = c.barFill;
   roundRect(ctx, centerX - 60, y + 58, 120, 8, 4);
