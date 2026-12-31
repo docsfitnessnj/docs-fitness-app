@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { isBackendUnavailableError, supabase } from './supabaseClient';
 import { ParsedSwitchoverRow } from './switchoverParser';
 
@@ -21,6 +21,8 @@ export type SwitchoverRow = {
   // never a stored column, so it can never go stale the moment someone
   // actually signs up.
   signupStatus: SwitchoverSignupStatus;
+  // When Doc ticked that he cancelled this person's old Somble plan.
+  sombleCancelledAt: string | null;
 };
 
 type Row = {
@@ -37,6 +39,8 @@ type Row = {
   done_at: string | null;
   created_at: string;
   signup_status: string;
+  // Missing until migration_078 has run.
+  somble_cancelled_at?: string | null;
 };
 
 function mapRow(r: Row): SwitchoverRow {
@@ -54,6 +58,7 @@ function mapRow(r: Row): SwitchoverRow {
     doneAt: r.done_at,
     createdAt: r.created_at,
     signupStatus: r.signup_status as SwitchoverSignupStatus,
+    sombleCancelledAt: r.somble_cancelled_at ?? null,
   };
 }
 
@@ -115,5 +120,31 @@ export function useSwitchoverList(active: boolean) {
     return { error: null };
   };
 
-  return { rows, loading, error, refetch, replacePending, linkMember };
+  // The row changes at once and the save follows. Saves go one after another,
+  // so two quick taps always end on the second one. If one fails, the row goes
+  // back to what the server still has.
+  const saves = useRef<Promise<unknown>>(Promise.resolve());
+  const lastTap = useRef<Record<string, number>>({});
+  const onServer = useRef<Record<string, boolean>>({});
+  const setSombleCancelled = useCallback(async (rowId: string, cancelled: boolean): Promise<{ error: string | null }> => {
+    const put = (at: string | null) => setRows((prev) => prev.map((r) => (r.id === rowId ? { ...r, sombleCancelledAt: at } : r)));
+    const tap = (lastTap.current[rowId] ?? 0) + 1;
+    lastTap.current[rowId] = tap;
+    onServer.current[rowId] ??= !cancelled;
+    put(cancelled ? new Date().toISOString() : null);
+    const save = saves.current.then(() =>
+      supabase.rpc('admin_switchover_set_somble_cancelled', { p_row_id: rowId, p_cancelled: cancelled })
+    );
+    saves.current = save.then(() => undefined, () => undefined);
+    const { error: rpcError } = await save;
+    if (!rpcError) onServer.current[rowId] = cancelled;
+    if (lastTap.current[rowId] === tap) {
+      if (rpcError) put(onServer.current[rowId] ? new Date().toISOString() : null);
+      delete onServer.current[rowId];
+    }
+    if (!rpcError) return { error: null };
+    return { error: isBackendUnavailableError(rpcError) ? "Couldn't reach the server. Check your connection and try again." : rpcError.message };
+  }, []);
+
+  return { rows, loading, error, refetch, replacePending, linkMember, setSombleCancelled };
 }

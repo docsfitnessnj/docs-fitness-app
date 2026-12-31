@@ -5124,10 +5124,106 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const crew = { trialing: await colorOf('Trialing', 'CREW'), active: await colorOf('Active', 'CREW'), free: await colorOf('Free', 'CREW') };
       const held = await colorOf('Trialing', 'THE OG');
       return {
-        summary: summary.split('\n').filter(Boolean).join() === 'TOTAL: 3 of 6 switched over,MONTHLY UNLIMITED: 2 of 4,10 CLASS PACK: 1 of 2',
+        summary: summary.split('\n').filter(Boolean).join() === 'TOTAL: 3 of 6 switched over,MONTHLY UNLIMITED: 2 of 4,10 CLASS PACK: 1 of 2,SOMBLE CANCELLED: 0 of 6',
         monthly: monthly === 'MONTHLY UNLIMITED 2 of 4 | Ben,Wes,Amy,Zed', packs: packs === '10 CLASS PACK 1 of 2 | Kim,Pat',
-        row: row === 'Wes Placeholder / NOT SIGNED UP / placeholder2@example.com / MONTHLY · PAID THROUGH Jan 15, 2027 · FAMILY DISCOUNT / LINK TO MEMBER',
+        row: row === 'Wes Placeholder / NOT SIGNED UP / placeholder2@example.com / MONTHLY · PAID THROUGH Jan 15, 2027 · FAMILY DISCOUNT / LINK TO MEMBER / CANCEL SOMBLE',
         crewHeld: crew.trialing === held && crew.active === held, freeGrey: crew.free !== held, _: { summary, monthly, packs, row, crew, held },
+      };
+    });
+    check(`somble-${size}`, 'the Switchover list has big section titles, a live search by name or email, and a SOMBLE CANCELLED tick that is saved, undone and put back if the save fails', async (open) => {
+      const people = Array.from({ length: 101 }, (_, i) => ({
+        id: `s${i}`, name: i === 40 ? 'Quinn Placeholder' : `Person ${String(i).padStart(3, '0')}`, email: `placeholder${i}@example.com`, type: i < 69 ? 'monthly' : 'class_pack',
+        paid_through: i < 69 ? '2027-01-15' : null, discount: 'none', credits: i < 69 ? null : 6, linked_user_id: null, linked_display_name: null,
+        done: i === 0, done_at: null, created_at: ago(900), signup_status: i === 0 ? 'done' : 'not_signed_up', somble_cancelled_at: null,
+      }));
+      const saved = [];
+      let fail = false;
+      const page = await open(createBackend(), DOC, viewport, async (p, json) => {
+        await p.route('**/rpc/admin_switchover_status*', (route) => json(route, people));
+        await p.route('**/rpc/admin_switchover_set_somble_cancelled*', (route) => {
+          if (fail) return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'No' }) });
+          const { p_row_id, p_cancelled } = JSON.parse(route.request().postData());
+          saved.push(`${p_row_id}:${p_cancelled}`);
+          const row = people.find((r) => r.id === p_row_id);
+          row.somble_cancelled_at = p_cancelled ? ago(0) : null;
+          return json(route, row.somble_cancelled_at);
+        });
+      });
+      const show = async () => {
+        await page.getByTestId('open-sidebar').click();
+        await page.getByTestId('sidebar-switchover-admin').click();
+        await page.getByTestId('switchover-summary').waitFor();
+      };
+      const total = () => page.getByTestId('switchover-somble-total').innerText();
+      const count = () => page.locator('[data-testid^="switchover-row-"]').count();
+      const headers = async () => await page.getByTestId('switchover-section-monthly').count() + await page.getByTestId('switchover-section-class_pack').count();
+      const look = (id) => page.getByTestId(`switchover-somble-${id}`).evaluate((n) => `${n.innerText.replace(/[^A-Z ]/g, '')}|${getComputedStyle(n).backgroundColor}|${getComputedStyle(n.querySelector('div:last-child')).color}|${n.getAttribute('aria-checked')}`);
+      const settle = () => page.waitForTimeout(700);
+      await show();
+      const title = await page.getByTestId('switchover-section-monthly').evaluate((n) => ['MONTHLY UNLIMITED', '1 of 69'].map((w) => {
+        const el = [...n.querySelectorAll('div')].find((d) => d.textContent === w);
+        return `${getComputedStyle(el).fontSize} ${/bebas/i.test(getComputedStyle(el).fontFamily)} ${el.getBoundingClientRect().height}`;
+      }).join());
+      await page.getByTestId('switchover-summary').evaluate((n) => n.scrollIntoView({ block: 'start' }));
+      await shot(page, `somble-headers-${size}`);
+      const all = await count();
+      const box = page.getByTestId('switchover-search');
+      const boxFont = await box.evaluate((n) => parseFloat(getComputedStyle(n).fontSize));
+      await box.fill('UINN');
+      const byName = `${await count()} ${await headers()}`;
+      await box.fill('HOLDER7');
+      const byEmail = `${await count()} ${await headers()}`;
+      await box.evaluate((n) => n.scrollIntoView({ block: 'start' }));
+      await shot(page, `somble-search-${size}`);
+      await box.fill('zzz');
+      const none = `${await count()} ${await page.getByTestId('switchover-no-matches').innerText()}`;
+      await page.getByTestId('switchover-search-clear').click();
+      const cleared = await count();
+      await box.fill('quinn');
+      const row = page.getByTestId('switchover-row-s40');
+      // Safari brings a box that was just typed in back into view, so leave it first.
+      await box.evaluate((n) => n.blur());
+      await row.evaluate((n) => n.scrollIntoView({ block: 'center' }));
+      const before = await look('s40');
+      await shot(page, `somble-before-${size}`);
+      const button = page.getByTestId('switchover-somble-s40');
+      const spot = await button.boundingBox();
+      // A plain tap at its place, because a locator click may scroll by itself.
+      await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
+      const instant = await total();
+      await settle();
+      const moved = (await button.boundingBox()).y - spot.y;
+      const after = await look('s40');
+      const badge = await page.getByTestId('switchover-status-s40').innerText();
+      await shot(page, `somble-after-${size}`);
+      await page.getByTestId('switchover-search-clear').click();
+      // With the box still focused, a tap must not close the keyboard first.
+      await box.click();
+      await page.getByTestId('switchover-somble-s0').click();
+      const keyboardStays = await box.evaluate((n) => n === document.activeElement);
+      await settle();
+      const doneToo = await total();
+      await page.getByTestId('switchover-summary').evaluate((n) => n.scrollIntoView({ block: 'start' }));
+      await shot(page, `somble-total-${size}`);
+      await page.getByTestId('close-switchover').click();
+      await page.getByTestId('sidebar-switchover-admin').click();
+      await page.getByTestId('switchover-summary').waitFor();
+      const kept = `${await total()} ${(await look('s40')) === after}`;
+      await page.getByTestId('switchover-somble-s40').click();
+      await settle();
+      const undone = `${await total()} ${(await look('s40')) === before}`;
+      fail = true;
+      await page.getByTestId('switchover-somble-s40').click();
+      await settle();
+      const refused = `${await total()} ${(await look('s40')) === before} ${await page.getByText("Couldn't Save That").count()}`;
+      const W = 'rgb(255, 255, 255)'; const G = 'rgb(7, 102, 82)';
+      return {
+        title: title === '32px true 36,32px true 36', boxFont: boxFont >= 16, all: all === 101,
+        byName: byName === '1 2', byEmail: byEmail === '11 2', none: none === '0 No matches', cleared: cleared === 101,
+        before: before === `CANCEL SOMBLE|rgba(0, 0, 0, 0)|${G}|false`, after: after === `SOMBLE CANCELLED|${G}|${W}|true`, badge: badge === 'NOT SIGNED UP',
+        instant: instant === 'SOMBLE CANCELLED: 1 of 101', doneToo: doneToo === 'SOMBLE CANCELLED: 2 of 101', kept: kept === 'SOMBLE CANCELLED: 2 of 101 true',
+        moved: Math.abs(moved) < 1, keyboardStays, undone: undone === 'SOMBLE CANCELLED: 1 of 101 true', refused: refused === 'SOMBLE CANCELLED: 1 of 101 true 1', saved: saved.join() === 's40:true,s0:true,s40:false',
+        _: { title, boxFont, all, byName, byEmail, none, cleared, before, after, badge, instant, doneToo, kept, moved, keyboardStays, undone, refused, saved },
       };
     });
     check(`admin-crew-${size}`, 'an admin with no subscription holds CREW everywhere, even while previewing a plan, and has an ADMIN section in Member Manager that is not counted', async (open) => {
