@@ -7,7 +7,7 @@ import { useMembership } from './MembershipContext';
 import { useDisplayName, useProfile } from './ProfileContext';
 import { useScheduledContent } from './ScheduledContentContext';
 import { useWorkoutLog } from './WorkoutLogContext';
-import { BadgeId, isOgOpen, sortBadgeIds } from '../data/badges';
+import { BADGE_DEFS, BadgeId, isOgOpen, sortBadgeIds } from '../data/badges';
 import { getCurrentWeek, getWeekStart, isThisWeek } from '../data/content';
 import { loadJSON, saveJSON } from '../lib/storage';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
@@ -69,6 +69,14 @@ function currentWeekPeriodKey(): string {
   return String(getWeekStart().getTime());
 }
 
+// A week's key is midnight Monday on the phone that wrote it, so a badge
+// written in another time zone (by Doc, for a member out west) is hours off.
+function isCurrentWeekKey(periodKey: string): boolean {
+  return periodKey !== '' && Math.abs(Number(periodKey) - getWeekStart().getTime()) < 36 * 60 * 60 * 1000;
+}
+
+const WEEKLY_IDS = BADGE_DEFS.filter((b) => b.kind === 'weekly').map((b) => b.id);
+
 // The highest LEGACY_MILESTONES rung a lifetime count has reached, or 0 if
 // it hasn't reached the first one (50) yet — e.g. 180 -> 100, 37 -> 0.
 function legacyMilestoneFor(lifetimeCount: number): number {
@@ -90,8 +98,12 @@ type GrantRow = {
   badge_id: BadgeId;
   period_key: string;
   granted_at: string;
+  // Set only on a badge Doc granted by hand.
+  granted_by?: string | null;
   profiles: ProfileRef;
 };
+
+export type MemberGrant = { badgeId: BadgeId; periodKey: string; grantedAt: number; byDoc: boolean };
 
 type BadgeContextValue = {
   loading: boolean;
@@ -169,6 +181,12 @@ type BadgeContextValue = {
   // (Member Manager looks members up by their real account, not a name).
   grantJoker: (userId: string) => Promise<{ error: string | null }>;
   revokeJoker: (userId: string) => Promise<{ error: string | null }>;
+  // Member Manager's GRANT BADGE. Every row that counts right now for one real
+  // account, so not a weekly badge from a week that is over.
+  getMemberGrants: (userId: string) => MemberGrant[];
+  hasFoundingSpot: (userId: string) => boolean;
+  grantBadge: (userId: string, badgeId: BadgeId, milestone?: number) => Promise<{ error: string | null }>;
+  revokeBadge: (userId: string, badgeId: BadgeId, periodKey: string) => Promise<{ error: string | null }>;
   // One-way — granted automatically the moment a member claims a Founding
   // 50 spot, and never revoked from here even if they later cancel.
   grantFoundingFifty: (name: string) => void;
@@ -179,6 +197,9 @@ type BadgeContextValue = {
   // actually signed in.
   previewMonthlyRecap: () => void;
 };
+
+const describeSaveError = (error: { message: string }) =>
+  isBackendUnavailableError(error) ? "Can't save this right now. Check your connection and try again." : error.message;
 
 const BadgeContext = createContext<BadgeContextValue | undefined>(undefined);
 
@@ -223,7 +244,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
       // badge_grants has two foreign keys into profiles (user_id and
       // granted_by) — "!user_id" tells PostgREST which one this embed
       // follows, since "profiles(display_name)" alone is ambiguous here.
-      .select('user_id, badge_id, period_key, granted_at, profiles!user_id(display_name)')
+      .select('user_id, badge_id, period_key, granted_at, granted_by, profiles!user_id(display_name)')
       .then(({ data, error: fetchError }) => {
         if (fetchError) {
           setError(isBackendUnavailableError(fetchError) ? "Can't load badges right now." : fetchError.message);
@@ -398,6 +419,9 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     const dayOneDougEarned = !!dayOneDougGrant;
     const hundredDownEarned = !!hundredDownGrant;
     const jokerEarned = myGrantedIds.has('joker');
+    // What Doc granted this member by hand counts exactly like an earned one.
+    const fromDoc = grants.filter((g) => g.user_id === user?.id && g.granted_by);
+    const docGave = (id: BadgeId) => fromDoc.some((g) => g.badge_id === id && (!WEEKLY_IDS.includes(id) || isCurrentWeekKey(g.period_key)));
     const ogGrant = grants.find((g) => g.user_id === user?.id && g.badge_id === 'og');
     const ogEarnedAt = ogGrant ? new Date(ogGrant.granted_at).getTime() : null;
     // Real roster first (the same fact every other viewer sees), the
@@ -406,12 +430,12 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     // fetch above could possibly have landed, and any OTHER device the
     // member signs into reads the real roster straight away with nothing
     // device-local left to catch up on.
-    const foundingFiftyEarned = !!(user && foundingFiftyMembers[user.id]) || !!foundingFiftyGrants[displayName]?.granted;
+    const foundingFiftyEarned = !!(user && foundingFiftyMembers[user.id]) || !!foundingFiftyGrants[displayName]?.granted || docGave('founding_50');
     // An admin has no subscription and may be previewing another plan, but
     // is always CREW. Display only, access comes from MembershipContext.
-    const crewEarned = fullContentAccess || realAdmin;
+    const crewEarned = fullContentAccess || realAdmin || docGave('crew');
     const cowKillerEarned = grants.some(
-      (g) => g.user_id === user?.id && g.badge_id === 'cow_killer' && g.period_key === weekPeriodKey
+      (g) => g.user_id === user?.id && g.badge_id === 'cow_killer' && isCurrentWeekKey(g.period_key)
     );
     const myCowChampGrants = grants
       .filter((g) => g.user_id === user?.id && g.badge_id === 'cow_champ')
@@ -424,14 +448,14 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     const onFireCount = weekdayKeys.filter((key) => isCompleted(key, new Date())).length;
     // Once granted it is kept until Monday, which is also what every other
     // member sees.
-    const onFireGranted = grants.some((g) => g.user_id === user?.id && g.badge_id === 'on_fire' && g.period_key === weekPeriodKey);
+    const onFireGranted = grants.some((g) => g.user_id === user?.id && g.badge_id === 'on_fire' && isCurrentWeekKey(g.period_key));
     const onFireProgress = {
       count: onFireGranted ? weekdayKeys.length : onFireCount,
       target: weekdayKeys.length,
       earned: onFireGranted || onFireCount >= weekdayKeys.length,
     };
 
-    const regularCount = regularPostCount;
+    const regularCount = docGave('the_regular') ? Math.max(regularPostCount, REGULAR_TARGET) : regularPostCount;
     const regularProgress = { count: regularCount, target: REGULAR_TARGET, earned: regularCount >= REGULAR_TARGET };
 
     // LEGACY — live-computed from this account's own data, so it's always
@@ -439,12 +463,14 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     // (e.g. right after admin raises legacy_starting_count, before the
     // self-grant effect's next upsert lands).
     const legacyLifetimeCount = legacyStartingCount + myBookings.length;
-    const legacyMilestone = legacyMilestoneFor(legacyLifetimeCount);
+    const legacyFromDoc = fromDoc.filter((g) => g.badge_id === 'legacy').map((g) => Number(g.period_key) || 0);
+    const legacyMilestone = Math.max(legacyMilestoneFor(legacyLifetimeCount), ...legacyFromDoc);
     const legacyEarned = legacyMilestone > 0;
 
     // UPSTAIRS — 3+ booked-not-cancelled classes whose session falls inside
     // the current Mon-Sun week.
-    const upstairsCount = myBookings.filter((b) => isThisWeek(b.startAt)).length;
+    const upstairsBooked = myBookings.filter((b) => isThisWeek(b.startAt)).length;
+    const upstairsCount = docGave('upstairs') ? Math.max(upstairsBooked, UPSTAIRS_TARGET) : upstairsBooked;
     const upstairsProgress = { count: upstairsCount, target: UPSTAIRS_TARGET, earned: upstairsCount >= UPSTAIRS_TARGET };
 
     const myBadgeIds: BadgeId[] = [
@@ -486,8 +512,9 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
         else if (g.badge_id === 'og') ids.add('og');
         else if (g.badge_id === 'cow_champ') ids.add('cow_champ');
         else if (g.badge_id === 'legacy') ids.add('legacy');
+        else if (g.badge_id === 'crew' || g.badge_id === 'founding_50') ids.add(g.badge_id);
         else if (COMPUTED_BADGE_IDS.includes(g.badge_id)) {
-          if (g.period_key === '' || g.period_key === weekPeriodKey) ids.add(g.badge_id);
+          if (g.period_key === '' || isCurrentWeekKey(g.period_key)) ids.add(g.badge_id);
         }
       }
       // CHECKPOINT 8 TUNE UP 8, item 10 — crew and founding_50 are both
@@ -559,7 +586,8 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
         // dict is the only option left for any other author, since this
         // function only ever takes a display name, never a real id.
         if (name === displayName && user && foundingFiftyMembers[user.id]) return foundingFiftyMembers[user.id];
-        return foundingFiftyGrants[name]?.grantedAt ?? null;
+        const given = grants.find((g) => g.badge_id === 'founding_50' && nameOf(g.profiles) === name);
+        return foundingFiftyGrants[name]?.grantedAt ?? (given ? new Date(given.granted_at).getTime() : null);
       },
       ensureAuthorAccessKnown,
       getCowChampCount: (name) => {
@@ -589,6 +617,50 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
         if (error) {
           return { error: isBackendUnavailableError(error) ? "Can't save this right now — the backend isn't reachable." : error.message };
         }
+        await refetchGrants();
+        return { error: null };
+      },
+      getMemberGrants: (userId) =>
+        grants
+          .filter((g) => g.user_id === userId && (!WEEKLY_IDS.includes(g.badge_id) || isCurrentWeekKey(g.period_key)))
+          .map((g) => ({ badgeId: g.badge_id, periodKey: g.period_key, grantedAt: new Date(g.granted_at).getTime(), byDoc: !!g.granted_by }))
+          .sort((a, b) => a.grantedAt - b.grantedAt),
+      hasFoundingSpot: (userId) => !!foundingFiftyMembers[userId],
+      grantBadge: async (userId, badgeId, milestone) => {
+        // The same period_key an earned one gets: this week for a weekly
+        // badge, the milestone for LEGACY, the COW's own id for COW CHAMP.
+        let periodKey = '';
+        if (WEEKLY_IDS.includes(badgeId)) periodKey = weekPeriodKey;
+        else if (badgeId === 'legacy') periodKey = String(milestone);
+        else if (badgeId === 'cow_champ') {
+          const { data, error } = await supabase
+            .from('challenges')
+            .select('id')
+            .lte('week_start', new Date().toISOString())
+            .order('week_start', { ascending: false })
+            .limit(1);
+          if (error) return { error: describeSaveError(error) };
+          periodKey = (data as { id: string }[] | null)?.[0]?.id ?? weekPeriodKey;
+        }
+        if (grants.some((g) => g.user_id === userId && g.badge_id === badgeId && g.period_key === periodKey)) {
+          return { error: badgeId === 'cow_champ' ? "They already have COW CHAMP for this week's COW." : 'They already have this badge.' };
+        }
+        const { error } = await supabase
+          .from('badge_grants')
+          .insert({ user_id: userId, badge_id: badgeId, period_key: periodKey, granted_by: user?.id ?? null });
+        // 23505: they earned it themselves in the meantime.
+        if (error && error.code !== '23505') return { error: describeSaveError(error) };
+        await refetchGrants();
+        return { error: null };
+      },
+      revokeBadge: async (userId, badgeId, periodKey) => {
+        const { error } = await supabase
+          .from('badge_grants')
+          .delete()
+          .eq('user_id', userId)
+          .eq('badge_id', badgeId)
+          .eq('period_key', periodKey);
+        if (error) return { error: describeSaveError(error) };
         await refetchGrants();
         return { error: null };
       },

@@ -834,8 +834,11 @@ create table if not exists public.badge_grants (
   user_id uuid not null references public.profiles (id) on delete cascade,
   badge_id text not null check (
     badge_id in (
+      -- crew and founding_50 come from the plan itself. A row for either is
+      -- only ever one Doc granted by hand (migration_081), for show: it gives
+      -- no access and takes no Founding 50 spot.
       'joker', 'on_fire', 'cow_killer', 'the_regular', 'day_one_doug', 'hundred_down', 'cow_champ',
-      'legacy', 'upstairs', 'og'
+      'legacy', 'upstairs', 'og', 'crew', 'founding_50'
     )
   ),
   period_key text not null default '',

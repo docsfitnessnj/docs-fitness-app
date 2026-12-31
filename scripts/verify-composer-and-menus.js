@@ -131,7 +131,8 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
       return json(route, method === 'GET' ? (db.badge_celebrations || ALL_BADGES).map((badge_id) => ({ badge_id })) : []);
     }
     if (table === 'badge_grants') {
-      if (method === 'POST') db.badge_grants.push(...[].concat(body).map((g) => ({ granted_at: ago(0), profiles: { display_name: NAMES[userId] }, ...g })));
+      if (method === 'POST') db.badge_grants.push(...[].concat(body).map((g) => ({ granted_at: ago(0), profiles: { display_name: NAMES[g.user_id] || NAMES[userId] }, ...g })));
+      if (method === 'DELETE') db.badge_grants = db.badge_grants.filter((g) => !['user_id', 'badge_id', 'period_key'].every((k) => String(g[k]) === (eq(url, k) || '')));
       return json(route, method === 'GET' ? db.badge_grants : []);
     }
     if (table === 'class_bookings') {
@@ -650,7 +651,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^story-two/.test(name) ? 'uxround197' : /^cache-purge/.test(name) ? 'livefix' : /^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^(story-two|grant-badge|hundred-down)/.test(name) ? 'uxround197' : /^cache-purge/.test(name) ? 'livefix' : /^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -5386,26 +5387,26 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await shot(page, `switchover-${size}`);
       await page.getByTestId('close-switchover').click();
       await page.getByTestId('sidebar-member-manager').click();
-      const colorOf = async (name, badge) => {
+      const holds = async (name, badge) => {
         await page.getByTestId(`member-row-${name} Placeholder`).click();
-        const color = await page.getByText(badge, { exact: true }).last().evaluate((n) => {
-          for (const el of n.parentElement.querySelectorAll('*')) if (getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)') return getComputedStyle(el).backgroundColor;
-          return '';
-        });
-        if (name === 'Trialing' && badge === 'CREW') {
-          await page.getByText('CREW', { exact: true }).last().evaluate((n) => n.scrollIntoView({ block: 'center' }));
+        // Only held badges are listed there.
+        await page.getByTestId('grant-badge').waitFor();
+        const listed = page.getByTestId(`member-badge-${badge}`);
+        const isHeld = (await listed.count()) > 0;
+        if (name === 'Trialing' && badge === 'crew') {
+          await listed.evaluate((n) => n.scrollIntoView({ block: 'center' }));
           await shot(page, `member-card-trialing-${size}`);
         }
         await page.getByTestId('member-detail-back').click();
-        return color;
+        return isHeld;
       };
-      const crew = { trialing: await colorOf('Trialing', 'CREW'), active: await colorOf('Active', 'CREW'), free: await colorOf('Free', 'CREW') };
-      const held = await colorOf('Trialing', 'THE OG');
+      const crew = { trialing: await holds('Trialing', 'crew'), active: await holds('Active', 'crew'), free: await holds('Free', 'crew') };
+      const held = await holds('Trialing', 'og');
       return {
         summary: summary.split('\n').filter(Boolean).join() === 'TOTAL: 3 of 6 switched over,MONTHLY UNLIMITED: 2 of 4,10 CLASS PACK: 1 of 2,SOMBLE CANCELLED: 0 of 6',
         monthly: monthly === 'MONTHLY UNLIMITED 2 of 4 | Ben,Wes,Amy,Zed', packs: packs === '10 CLASS PACK 1 of 2 | Kim,Pat',
         row: row === 'Wes Placeholder / NOT SIGNED UP / placeholder2@example.com / MONTHLY · PAID THROUGH Jan 15, 2027 · FAMILY DISCOUNT / LINK TO MEMBER / CANCEL SOMBLE',
-        crewHeld: crew.trialing === held && crew.active === held, freeGrey: crew.free !== held, _: { summary, monthly, packs, row, crew, held },
+        crewHeld: crew.trialing && crew.active && held, freeGrey: !crew.free, _: { summary, monthly, packs, row, crew, held },
       };
     });
     check(`somble-${size}`, 'the Switchover list has big section titles, a live search by name or email, and a SOMBLE CANCELLED tick that is saved, undone and put back if the save fails', async (open) => {
@@ -5547,7 +5548,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         await page.getByTestId('member-group-admin').evaluate((n) => n.scrollIntoView({ block: 'start' }));
         await shot(page, `admin-member-manager-${size}`);
         await page.getByTestId('member-row-Doc').click();
-        out.card = await page.getByText('CREW', { exact: true }).last().evaluate((n) => [...n.parentElement.querySelectorAll('*')].some((el) => getComputedStyle(el).backgroundColor === 'rgb(229, 184, 11)'));
+        out.card = await page.getByTestId('member-badge-crew').evaluate((n) => [...n.querySelectorAll('*')].some((el) => getComputedStyle(el).backgroundColor === 'rgb(229, 184, 11)'));
         await shot(page, `admin-member-card-${size}`);
         return out;
       };
@@ -5559,6 +5560,84 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
       const [m, previewed, seen] = await Promise.all([manager(), trophy('online_free').then((r) => r.held), asMember()]);
       return { ...m, previewed, ...seen };
+    });
+
+    // Doc gives a member badges from Member Manager and takes one back, and the
+    // member then holds what is left exactly like earned ones.
+    if (viewport.width < 1000) check(`grant-badge-${size}`, 'Doc grants a weekly badge, a LEGACY milestone, COW CHAMP and CREW from a picker of every badge, removes one, and the member holds the rest', async (open) => {
+      const db = createBackend();
+      db.badge_celebrations = [...ALL_BADGES];
+      db.badge_grants = [{ user_id: MEMBER, badge_id: 'joker', period_key: '', granted_at: '2026-12-01T15:00:00Z', granted_by: null, profiles: { display_name: NAMES[MEMBER] } }];
+      const page = await open(db, DOC, viewport, async (p, json) => {
+        await p.route('**/rpc/admin_list_members*', (route) => json(route, [{
+          id: MEMBER, display_name: NAMES[MEMBER], email: 'one@example.com', how_train: 'boathouse', in_person_plan: null, is_admin: false, created_at: '2026-12-28T15:00:00Z', founding_member: false,
+          sub_status: null, sub_plan: null, sub_current_period_end: null, sub_trial_end: null, sub_cancel_at_period_end: false,
+          group_chat_muted: false, legacy_starting_count: 0, pack_credits_remaining: 0, has_full_access: false,
+        }]));
+        await p.route('**/rest/v1/challenges*', (route) => json(route, [{ id: 'cow-now' }]));
+      });
+      await page.getByTestId('open-sidebar').click();
+      await page.getByTestId('sidebar-member-manager').click();
+      await page.getByTestId(`member-row-${NAMES[MEMBER]}`).click();
+      const openPicker = async () => {
+        await page.getByTestId('grant-badge').click();
+        await page.getByTestId('pick-badge-crew').waitFor();
+        await page.waitForTimeout(350);
+      };
+      await openPicker();
+      const listed = await page.locator('[data-testid^="pick-badge-"]').count();
+      const jokerHeld = /HAS IT/.test(await page.getByTestId('pick-badge-joker').innerText());
+      const fits = await page.getByTestId('badge-picker').evaluate((n) => { const b = n.getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight; });
+      await shot(page, `grant-badge-picker-${size}`);
+      // X out grants nothing.
+      await page.getByTestId('badge-picker-close').click();
+      const grant = async (id, milestone, first) => {
+        await openPicker();
+        await page.getByTestId(`pick-badge-${id}`).click();
+        if (milestone) await page.getByTestId(`pick-legacy-${milestone}`).click();
+        if (first) {
+          await page.waitForTimeout(350);
+          await shot(page, `grant-badge-confirm-${size}`);
+        }
+        const before = db.badge_grants.length;
+        await page.getByText('Grant', { exact: true }).click();
+        await page.getByTestId(`member-badge-${id}${milestone ? `-${milestone}` : ''}`).waitFor();
+        return db.badge_grants.length - before;
+      };
+      const added = [await grant('on_fire', 0, true), await grant('legacy', 250), await grant('cow_champ'), await grant('crew'), await grant('hundred_down')];
+      const last = (id) => db.badge_grants.filter((g) => g.badge_id === id).pop();
+      const week = await page.evaluate(() => { const d = new Date(); return String(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)).getTime()); });
+      const keys = last('on_fire').period_key === week && last('legacy').period_key === '250' && last('cow_champ').period_key === 'cow-now' && last('crew').period_key === '';
+      const forThem = db.badge_grants.slice(1).every((g) => g.user_id === MEMBER && g.granted_by === DOC);
+      await page.getByTestId('member-badges').evaluate((n) => n.scrollIntoView({ block: 'start' }));
+      await page.waitForTimeout(300);
+      await shot(page, `grant-badge-member-${size}`);
+      // Cancel keeps it, Remove takes only that one.
+      await page.getByTestId('remove-badge-hundred_down').click();
+      await page.getByText('Cancel', { exact: true }).click();
+      const cancelKeeps = !!last('hundred_down');
+      await page.getByTestId('remove-badge-hundred_down').click();
+      await page.waitForTimeout(350);
+      await shot(page, `grant-badge-remove-${size}`);
+      await page.getByText('Remove', { exact: true }).click();
+      await page.getByTestId('member-badge-hundred_down').waitFor({ state: 'detached' });
+      const removed = !last('hundred_down') && db.badge_grants.length === 5;
+
+      // The member: no plan, no classes, no logs.
+      db.subscription = { plan: null, status: null };
+      const member = await open(db, MEMBER, viewport);
+      await member.getByTestId('open-sidebar').click();
+      await member.getByTestId('sidebar-trophy-case').click();
+      await member.getByTestId('trophy-case-badge-crew').waitFor();
+      await member.waitForTimeout(600);
+      const gold = async (id) => member.getByTestId(`trophy-case-badge-${id}`).evaluate((n) => [n, ...n.querySelectorAll('*')].map((el) => getComputedStyle(el).backgroundColor).includes('rgb(229, 184, 11)'));
+      const holds = [];
+      for (const id of ['on_fire', 'legacy', 'cow_champ', 'crew', 'joker', 'hundred_down', 'upstairs']) if (await gold(id)) holds.push(id);
+      return {
+        listed: listed === ALL_BADGES.length, jokerHeld, fits, added: added.join() === '1,1,1,1,1', keys, forThem, cancelKeeps, removed,
+        holds: holds.join() === 'on_fire,legacy,cow_champ,crew,joker', milestone: /250/.test(await member.getByTestId('trophy-case-badge-legacy').innerText()),
+        _: { listed, holds, added },
+      };
     });
 
     // Doc starts a conversation from the pencil and finds it at the top of his

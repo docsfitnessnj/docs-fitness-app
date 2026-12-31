@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { ModalHeader } from '../components/ModalHeader';
 import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { BadgeIcon } from '../components/icons/BadgeIcon';
+import { MemberBadges } from '../components/MemberBadges';
 import { SaveConfirmation } from '../components/SaveConfirmation';
 import { BadgeId, visibleBadgeDefs } from '../data/badges';
 import { useBadges } from '../context/BadgeContext';
@@ -177,26 +178,7 @@ export function MemberManagerScreen({ visible, onClose }: Props) {
           <Text style={styles.joinDate}>MEMBER SINCE {formatJoinDate(selected.createdAt)}</Text>
 
           <Text style={[styles.planLabel, styles.badgesLabel]}>BADGES</Text>
-          <View style={styles.badgeGrid}>
-            {visibleBadgeDefs(founding50.isLive || selected.founding || selectedBadges.has('founding_50'), selectedBadges.has('og')).map(
-              (def) => {
-                const earned = selectedBadges.has(def.id);
-                return (
-                  <View key={def.id} style={styles.badgeCell}>
-                    <BadgeIcon
-                      id={def.id}
-                      earned={earned}
-                      size={44}
-                      legacyMilestone={def.id === 'legacy' ? badges.getLegacyMilestone(selected.displayName) : undefined}
-                    />
-                    <Text style={styles.badgeCellLabel} numberOfLines={2}>
-                      {def.name}
-                    </Text>
-                  </View>
-                );
-              }
-            )}
-          </View>
+          <MemberBadges member={selected} />
 
           <View style={styles.grantRow}>
             <View style={{ flex: 1 }}>
@@ -736,24 +718,6 @@ const styles = StyleSheet.create({
   badgesLabel: {
     marginTop: 20,
     marginBottom: 12,
-  },
-  badgeGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'flex-start',
-    gap: 18,
-  },
-  badgeCell: {
-    width: 64,
-    alignItems: 'center',
-  },
-  badgeCellLabel: {
-    color: colors.textMuted,
-    fontFamily: fonts.labelSemiBold,
-    fontSize: 9,
-    letterSpacing: 0.3,
-    textAlign: 'center',
-    marginTop: 6,
   },
   grantRow: {
     flexDirection: 'row',
