@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SaveConfirmation } from '../components/SaveConfirmation';
@@ -263,51 +263,7 @@ export function CowEditor({ week, cow }: { week: ScheduledWeek; cow: ScheduledCo
   );
 }
 
-// Plays once, when a save puts in the last video a week was missing. A week
-// that is already done when the list opens never plays it. SAVE sits well
-// below the row, so the row is brought into view before anything moves.
-const SCROLL_MS = 450;
 const DONE_NOTE_MS = 2600;
-
-function useWeekDoneMoment(videoCount: number, total: number) {
-  const card = useRef<View>(null);
-  const last = useRef({ videoCount, total });
-  // While waiting, the ring still shows how it was before this save.
-  const [moment, setMoment] = useState<{ from: { videoCount: number; total: number }; playing: boolean } | null>(null);
-
-  useLayoutEffect(() => {
-    const from = last.current;
-    last.current = { videoCount, total };
-    if (videoCount < total) setMoment(null);
-    else if (from.videoCount < from.total && videoCount > from.videoCount) setMoment({ from, playing: false });
-  }, [videoCount, total]);
-
-  useEffect(() => {
-    if (!moment) return;
-    if (moment.playing) {
-      const over = setTimeout(() => setMoment(null), DONE_NOTE_MS);
-      return () => clearTimeout(over);
-    }
-    const node = card.current as unknown as HTMLElement | null;
-    const show = (behavior: ScrollBehavior) => node?.scrollIntoView?.({ block: 'start', behavior });
-    const inView = () => {
-      const top = node?.getBoundingClientRect?.().top;
-      return top == null || document.elementFromPoint(window.innerWidth / 2, top + 20)?.closest(`[data-testid="${node?.dataset.testid}"]`) != null;
-    };
-    const scroll = setTimeout(() => !inView() && show('smooth'), 50);
-    const play = setTimeout(() => {
-      // Safari can drop a smooth scroll when the list changes under it.
-      if (!inView()) show('auto');
-      setMoment((m) => m && { ...m, playing: true });
-    }, SCROLL_MS);
-    return () => {
-      clearTimeout(scroll);
-      clearTimeout(play);
-    };
-  }, [moment]);
-
-  return { card, moment };
-}
 
 // Covers the row's words for a moment, beside the ring, then fades away.
 function WeekDoneNote() {
@@ -323,7 +279,7 @@ function WeekDoneNote() {
   return (
     <Animated.View style={[styles.doneNote, { opacity }]} testID="scheduled-week-done-note">
       <Text style={styles.doneNoteTitle}>WEEK DONE</Text>
-      <Text style={styles.doneNoteText}>Every video is in.</Text>
+      <Text style={styles.doneNoteText}>Every day is checked off.</Text>
     </Animated.View>
   );
 }
@@ -376,13 +332,27 @@ const WeekCard = memo(function WeekCard({ week, ticks, ticksReady, onTick }: Wee
     (d) => !week.wods.some((w) => w.dayOfWeek === d)
   );
 
+  // Set only by the tap that ticks a week's last bubble, so opening the list on
+  // a finished week never plays it.
+  const [celebrating, setCelebrating] = useState(false);
+  useEffect(() => {
+    if (!celebrating) return;
+    const over = setTimeout(() => setCelebrating(false), DONE_NOTE_MS);
+    return () => clearTimeout(over);
+  }, [celebrating]);
+
   const workouts = [...week.wods, ...(week.cow ? [week.cow] : [])];
   const videoCount = workouts.filter(hasVideo).length;
   const allVideosIn = videoCount === workouts.length;
   // One per workout this week really has, in the same order as the rows.
   const slots = ROW_ORDER.filter((d) => (d === 'cow' ? !!week.cow : week.wods.some((w) => w.dayOfWeek === d)));
-  const { card, moment } = useWeekDoneMoment(videoCount, workouts.length);
-  const ring = moment && !moment.playing ? moment.from : { videoCount, total: workouts.length };
+  const tickedCount = slots.filter((d) => ticks.includes(d)).length;
+  const weekDone = slots.length > 0 && tickedCount === slots.length;
+  const toggle = (day: WeekSlot) => {
+    const ticking = !ticks.includes(day);
+    setCelebrating(ticking && tickedCount + 1 === slots.length);
+    onTick(week.id, day, ticking);
+  };
 
   const wodRow = (wod: ScheduledWod) => (
     <View key={wod.id}>
@@ -445,7 +415,7 @@ const WeekCard = memo(function WeekCard({ week, ticks, ticksReady, onTick }: Wee
   };
 
   return (
-    <View ref={card} style={styles.weekCard} testID={`scheduled-week-${week.id}`}>
+    <View style={styles.weekCard} testID={`scheduled-week-${week.id}`}>
       <Pressable style={styles.weekHeader} onPress={() => setExpanded((v) => !v)} testID={`scheduled-week-toggle-${week.id}`}>
         <View style={styles.weekTop}>
           <View style={{ flex: 1 }}>
@@ -459,15 +429,29 @@ const WeekCard = memo(function WeekCard({ week, ticks, ticksReady, onTick }: Wee
                 minute: '2-digit',
               })}
             </Text>
-            {workouts.length > 0 && (
-              <Text style={[styles.weekMeta, allVideosIn && styles.weekVideosIn]} testID={`scheduled-week-videos-${week.id}`}>
-                {allVideosIn ? 'WEEK DONE' : `VIDEOS ${videoCount} OF ${workouts.length}`}
-              </Text>
+            {slots.length > 0 && (
+              <View style={styles.statusRow}>
+                {weekDone && (
+                  <Text style={[styles.weekMeta, styles.weekGreen]} testID={`scheduled-week-done-${week.id}`}>
+                    WEEK DONE ·{' '}
+                  </Text>
+                )}
+                <Text style={[styles.weekMeta, allVideosIn && styles.weekGreen]} testID={`scheduled-week-videos-${week.id}`}>
+                  {`VIDEOS ${videoCount} OF ${workouts.length}`}
+                </Text>
+              </View>
             )}
-            {moment?.playing && <WeekDoneNote />}
+            {celebrating && weekDone && <WeekDoneNote />}
           </View>
-          {workouts.length > 0 && (
-            <WeekRing videos={ring.videoCount} total={ring.total} celebrate={!!moment?.playing} testID={`scheduled-ring-${week.id}`} />
+          {slots.length > 0 && (
+            <WeekRing
+              // A new ring once the ticks arrive, so it does not count up on opening.
+              key={String(ticksReady)}
+              ticked={tickedCount}
+              total={slots.length}
+              celebrate={celebrating && weekDone}
+              testID={`scheduled-ring-${week.id}`}
+            />
           )}
           <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
         </View>
@@ -478,7 +462,7 @@ const WeekCard = memo(function WeekCard({ week, ticks, ticksReady, onTick }: Wee
               day={day}
               ticked={ticks.includes(day)}
               ready={ticksReady}
-              onToggle={() => onTick(week.id, day, !ticks.includes(day))}
+              onToggle={() => toggle(day)}
             />
           ))}
         </View>
@@ -646,7 +630,10 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
     marginTop: 2,
   },
-  weekVideosIn: {
+  statusRow: {
+    flexDirection: 'row',
+  },
+  weekGreen: {
     color: colors.green,
     fontFamily: fonts.labelBold,
   },

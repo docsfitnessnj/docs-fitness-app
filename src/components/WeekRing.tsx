@@ -8,11 +8,11 @@ const STROKE = 6;
 const RADIUS = (SIZE - STROKE) / 2;
 export const RING_FILL_MS = 600;
 
-// How much of a scheduled week is filmed. A
+// How many of a scheduled week's days Doc has ticked off. A
 // finished week is a solid green circle with a check. With `celebrate` the
 // ring first fills to green, then the check pops in.
-export function WeekRing({ videos, total, celebrate, testID }: { videos: number; total: number; celebrate: boolean; testID: string }) {
-  const done = videos === total;
+export function WeekRing({ ticked, total, celebrate, testID }: { ticked: number; total: number; celebrate: boolean; testID: string }) {
+  const done = ticked === total;
   const pop = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -32,11 +32,11 @@ export function WeekRing({ videos, total, celebrate, testID }: { videos: number;
   return (
     <View
       style={styles.ring}
-      accessibilityLabel={done ? 'Week done' : `${videos} of ${total} videos in`}
-      testID={`${testID}-${done ? 'done' : `${videos}-${total}`}`}
+      accessibilityLabel={done ? 'Week done' : `${ticked} of ${total} days checked off`}
+      testID={`${testID}-${done ? 'done' : `${ticked}-${total}`}`}
     >
-      {Platform.OS === 'web' && (!done || celebrate) && <Arc progress={videos / total} color={done ? colors.green : colors.gold} />}
-      {!done && <Text style={styles.count}>{`${videos}/${total}`}</Text>}
+      {Platform.OS === 'web' && (!done || celebrate) && <Arc progress={ticked / total} color={done ? colors.green : colors.gold} />}
+      {!done && <Text style={styles.count}>{`${ticked}/${total}`}</Text>}
       {done && (
         <Animated.View style={[styles.disc, { transform: [{ scale: celebrate ? pop : 1 }] }]}>
           <Ionicons name="checkmark-sharp" size={36} color={colors.white} />
