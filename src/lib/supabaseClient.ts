@@ -8,6 +8,16 @@ import { createClient } from '@supabase/supabase-js';
 const SUPABASE_URL = 'https://qooezwnskaqvmquydijg.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_NY6-jOLbU06obIonOevItg_fMs_VGqs';
 
+// The session token in a password reset link, read before createClient takes
+// it out of the address. Supabase announces PASSWORD_RECOVERY only once, and
+// on a slow phone that can be before the app has drawn enough to hear it, so
+// AuthContext also compares the session it gets with this.
+export const recoveryToken: string | null = (() => {
+  if (typeof window === 'undefined' || !window.location?.hash) return null;
+  const params = new URLSearchParams(window.location.hash.slice(1));
+  return params.get('type') === 'recovery' ? params.get('access_token') : null;
+})();
+
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {
     // Keeps a signed-in member signed in across visits/app opens (fixes the

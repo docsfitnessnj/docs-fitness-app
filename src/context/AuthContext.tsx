@@ -5,7 +5,8 @@ import { releaseAllInterruptions } from '../lib/interruptionGate';
 import { resetScreenUrlToHome } from '../lib/screenUrlSync';
 import { restartHomeScreenGuideForNewAccount } from '../lib/homeScreenGuideGate';
 import { markSignedUpThisSession } from '../lib/signupSessionFlag';
-import { supabase } from '../lib/supabaseClient';
+import { appUrl } from '../lib/appUrl';
+import { recoveryToken, supabase } from '../lib/supabaseClient';
 
 export type AuthResult = {
   error: string | null;
@@ -97,6 +98,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .then(({ data }) => {
         if (cancelled) return;
         setSession(data.session);
+        // Set together with authReady, so the app itself never shows for a
+        // moment first. A link that did not work leaves no session, or an
+        // older one, and neither matches.
+        if (recoveryToken && data.session?.access_token === recoveryToken) setPasswordRecovery(true);
         setAuthReady(true);
       })
       .catch(() => {
@@ -203,8 +208,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await supabase.auth.signOut();
       },
       sendPasswordReset: async (email) => {
-        const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
-        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: appUrl() });
         if (error) return { error: friendlyAuthError(error.message) };
         return { error: null };
       },
