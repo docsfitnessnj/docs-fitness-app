@@ -141,6 +141,9 @@ type BadgeContextValue = {
   cowChampEarned: boolean;
   cowChampCount: number;
   cowChampEarnedAt: number | null;
+  // When I earned the badge as it is held right now: this week's for a weekly
+  // one, the current milestone's for LEGACY. Null where nothing saved says.
+  getMyBadgeEarnedAt: (id: BadgeId) => number | null;
 
   // LEGACY (Round 45) — lifetime booked-not-cancelled classes (this
   // member's real in-app bookings + their admin-set legacy starting count).
@@ -584,6 +587,19 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
       cowChampEarned,
       cowChampCount,
       cowChampEarnedAt,
+      getMyBadgeEarnedAt: (id) => {
+        if (id === 'cow_champ') return cowChampEarnedAt;
+        if (id === 'founding_50' && user && foundingFiftyMembers[user.id]) return foundingFiftyMembers[user.id];
+        const grant = grants.find(
+          (g) =>
+            g.user_id === user?.id &&
+            g.badge_id === id &&
+            (!WEEKLY_IDS.includes(id) || isCurrentWeekKey(g.period_key)) &&
+            (id !== 'legacy' || g.period_key === String(legacyMilestone))
+        );
+        if (grant) return new Date(grant.granted_at).getTime();
+        return id === 'founding_50' ? foundingFiftyGrants[displayName]?.grantedAt ?? null : null;
+      },
       legacyLifetimeCount,
       legacyMilestone,
       legacyEarned,

@@ -78,7 +78,7 @@ export function CompletionShareCardOverlay() {
   const payload: ShareCardPayload | null = useMemo(() => {
     if (!source) return null;
     if (source.kind === 'badge') {
-      return { variant: 'badge', badgeId: source.badgeId, memberName: source.memberName, line: badgeShareLine(source.badgeId, source.legacyMilestone), legacyMilestone: source.legacyMilestone, date: source.date };
+      return { variant: 'badge', badgeId: source.badgeId, memberName: source.memberName, line: badgeShareLine(source.badgeId, source.legacyMilestone), legacyMilestone: source.legacyMilestone, cowChampCount: source.cowChampCount, date: source.date };
     }
     if (source.kind === 'deck') {
       return { variant: 'deck', card: source.card, date: source.date, workoutNumber: totalWorkoutsLogged, deckCardNumber };
@@ -190,7 +190,7 @@ export function CompletionShareCardOverlay() {
   const { date } = payload;
   const debugInfo =
     payload.variant === 'badge'
-      ? { variant: 'badge', date: formatDateKey(date), title: BADGE_MAP[payload.badgeId].name, memberName: payload.memberName, line: payload.line }
+      ? { variant: 'badge', date: formatDateKey(date), title: BADGE_MAP[payload.badgeId].name, memberName: payload.memberName, line: payload.line, cowChampCount: payload.cowChampCount }
       : payload.variant === 'deck'
       ? {
           variant: 'deck',

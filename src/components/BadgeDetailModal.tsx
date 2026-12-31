@@ -1,10 +1,14 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { AppModal } from './AppModal';
+import { AppPressable } from './AppPressable';
 import { BadgeIcon } from './icons/BadgeIcon';
 import { ExternalLinkPressable } from './ExternalLinkPressable';
 import { BadgeId, BADGE_MAP } from '../data/badges';
 import { DECK_JOKER_BUTTON_LABEL, DECK_PHONE_BREAK_LINE, DECK_STORE_URL } from '../data/deckPricing';
+import { useBadges } from '../context/BadgeContext';
+import { useDisplayName } from '../context/ProfileContext';
+import { openCompletionShareCard } from '../lib/completionShareCard';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -17,12 +21,16 @@ type Props = {
   onVerifyJoker?: () => void;
   // LEGACY only — see BadgeIcon.tsx's own Props comment.
   legacyMilestone?: number;
+  // The signed in member's own badges. Only then can an earned one be shared.
+  mine: boolean;
 };
 
 // Tap-to-inspect for any badge, earned or not — the whole reason the unearned
 // ones render as gray silhouettes instead of disappearing: this modal is
 // what tells you how to go earn one.
-export function BadgeDetailModal({ badgeId, earned, onClose, onVerifyJoker, legacyMilestone }: Props) {
+export function BadgeDetailModal({ badgeId, earned, onClose, onVerifyJoker, legacyMilestone, mine }: Props) {
+  const badges = useBadges();
+  const displayName = useDisplayName();
   if (!badgeId) return null;
   const def = BADGE_MAP[badgeId];
 
@@ -41,6 +49,25 @@ export function BadgeDetailModal({ badgeId, earned, onClose, onVerifyJoker, lega
           <Text style={styles.name}>{def.name}</Text>
           <Text style={styles.kindLabel}>{def.kind === 'permanent' ? 'PERMANENT BADGE' : 'WEEKLY BADGE'}</Text>
           <Text style={styles.description}>{def.description}</Text>
+
+          {mine && earned && (
+            <AppPressable
+              style={styles.shareButton}
+              onPress={() =>
+                openCompletionShareCard({
+                  kind: 'badge',
+                  badgeId,
+                  memberName: displayName,
+                  legacyMilestone: badges.legacyMilestone,
+                  cowChampCount: badges.cowChampCount,
+                  date: new Date(badges.getMyBadgeEarnedAt(badgeId) ?? Date.now()),
+                })
+              }
+              testID="badge-detail-share"
+            >
+              <Text style={styles.shareButtonText}>SHARE</Text>
+            </AppPressable>
+          )}
 
           {badgeId === 'joker' && (
             <View style={styles.jokerBlock}>
@@ -123,6 +150,23 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     textAlign: 'center',
     marginTop: 12,
+  },
+  // The celebration pop up's own SHARE button.
+  shareButton: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    backgroundColor: colors.gold,
+    borderColor: colors.gold,
+    borderWidth: 1.5,
+    borderRadius: 10,
+    paddingVertical: 14,
+    marginTop: 22,
+  },
+  shareButtonText: {
+    color: colors.greenDeep,
+    fontFamily: fonts.labelBold,
+    fontSize: 15,
+    letterSpacing: 1.5,
   },
   jokerBlock: {
     width: '100%',

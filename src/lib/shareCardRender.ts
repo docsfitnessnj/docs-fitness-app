@@ -405,6 +405,7 @@ export type BadgeCardPayload = {
   memberName: string;
   line: string;
   legacyMilestone: number;
+  cowChampCount?: number;
   date: Date;
 };
 
@@ -1035,6 +1036,21 @@ function drawBadge(ctx: CanvasRenderingContext2D, id: BadgeId, legacyMilestone: 
   }
 }
 
+// BadgeIcon's own "x2" pill, for COW CHAMP won more than once.
+function drawCountPill(ctx: CanvasRenderingContext2D, text: string, right: number, bottom: number, diameter: number) {
+  const font = `${diameter * 0.2}px ${fonts.labelBold}`;
+  ctx.font = font;
+  const w = ctx.measureText(text).width + diameter * 0.16;
+  const h = diameter * 0.26;
+  roundRect(ctx, right - w, bottom - h, w, h, diameter * 0.09);
+  ctx.fillStyle = colors.greenDeep;
+  ctx.fill();
+  ctx.strokeStyle = colors.gold;
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  drawMiddle(ctx, text, right - w / 2, bottom - h / 2, font, colors.gold);
+}
+
 // A badge on the workout card's own green and gold: same border, eyebrow,
 // title, date, rule and footer, with the badge where the kettlewave goes.
 async function drawBadgeCard(ctx: CanvasRenderingContext2D, payload: BadgeCardPayload) {
@@ -1047,6 +1063,9 @@ async function drawBadgeCard(ctx: CanvasRenderingContext2D, payload: BadgeCardPa
   let y = drawCenteredInkTop(ctx, 'BADGE EARNED', centerX, EYEBROW_INK_TOP, `${EYEBROW_FONT}px ${fonts.labelSemiBold}`, c.eyebrow, EYEBROW_LETTER_SPACING);
   const diameter = 400;
   drawBadge(ctx, payload.badgeId, payload.legacyMilestone, centerX, y + 64 + diameter / 2, diameter);
+  if (payload.badgeId === 'cow_champ' && (payload.cowChampCount ?? 0) > 1) {
+    drawCountPill(ctx, `x${payload.cowChampCount}`, centerX + diameter / 2, y + 64 + diameter, diameter);
+  }
   y += 64 + diameter;
 
   const name = BADGE_MAP[payload.badgeId].name;

@@ -9,6 +9,7 @@ import { BackendErrorNotice } from '../components/BackendErrorNotice';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { ProfileBadgeCase } from '../components/ProfileBadgeCase';
 import { ProfilePhotoCropModal } from '../components/ProfilePhotoCropModal';
+import { useAuth } from '../context/AuthContext';
 import { MembershipTier, useMembership } from '../context/MembershipContext';
 import { HowTrain, useDisplayName, useProfile } from '../context/ProfileContext';
 import { showAlert } from '../lib/alert';
@@ -85,6 +86,7 @@ export function ProfileScreen({ visible, onClose, memberId }: Props) {
   const { photoUri, name, instagramHandle, favoriteQuote, howTrain, loading, error, updateProfile, setHowTrain } =
     useProfile();
   const displayName = useDisplayName();
+  const { user } = useAuth();
   const membershipLine = useMembershipLine();
 
   // Another member's profile, read-only -- fetched fresh each time a
@@ -276,7 +278,8 @@ export function ProfileScreen({ visible, onClose, memberId }: Props) {
                 </Text>
               ) : null}
 
-              <ProfileBadgeCase authorName={otherMember.displayName} />
+              {/* Somebody who found themselves in search still sees their own. */}
+              <ProfileBadgeCase authorName={memberId === user?.id ? undefined : otherMember.displayName} />
             </>
           ) : otherMemberNotFound ? (
             <Text style={styles.footnote}>This member couldn't be found.</Text>
