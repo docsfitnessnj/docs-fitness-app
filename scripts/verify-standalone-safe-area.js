@@ -30112,11 +30112,26 @@ async function run() {
     const checkoutSrc = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'create-checkout', 'index.ts'), 'utf8');
     const callsFindMatch = /supabaseForUser\.rpc\(\s*\n?\s*'switchover_find_match_for_me'/.test(checkoutSrc);
     const gatedOnInPersonMonthly = /if \(planLabel === 'in_person_monthly'\) \{/.test(checkoutSrc);
-    const trialEndFromPaidThrough = /switchoverTrialEndUnix = Math\.floor\(paidThroughMs \/ 1000\);/.test(checkoutSrc);
+    const trialEndFromPaidThrough = /switchoverTrialEndUnix = Math\.floor\(Math\.max\(paidThroughMs, earliestTrialEndMs\) \/ 1000\);/.test(checkoutSrc);
     record(
       '[switchover/create-checkout-static] a monthly-plan checkout calls switchover_find_match_for_me and, for a future paid_through, computes trial_end from it',
       callsFindMatch && gatedOnInPersonMonthly && trialEndFromPaidThrough,
       JSON.stringify({ callsFindMatch, gatedOnInPersonMonthly, trialEndFromPaidThrough })
+    );
+
+    // Stripe Checkout refuses a trial_end less than 48 hours away.
+    const switchoverBlock = checkoutSrc.slice(
+      checkoutSrc.indexOf("if (planLabel === 'in_person_monthly') {"),
+      checkoutSrc.indexOf('const hasEverTrialed =')
+    );
+    const floorIs49Hours = /const earliestTrialEndMs = nowMs \+ 49 \* 60 \* 60 \* 1000;/.test(switchoverBlock);
+    const floorOnlyWhenFuture = /if \(paidThroughMs > nowMs\) \{\s*const earliestTrialEndMs[^\n]*\s*switchoverTrialEndUnix = /.test(switchoverBlock);
+    const onlyOneTrialEndSent = (checkoutSrc.match(/\{ trial_end: /g) || []).length === 1;
+    const stripeReasonLogged = /console\.error\('create-checkout: Stripe refused the subscription checkout'[\s\S]{0,400}message: err\?\.message[\s\S]{0,80}throw err;/.test(checkoutSrc);
+    record(
+      '[switchover/create-checkout-static] a future paid_through under 49 hours away is moved to 49 hours, no other trial_end is ever sent, and a Stripe refusal is logged with its reason',
+      floorIs49Hours && floorOnlyWhenFuture && onlyOneTrialEndSent && stripeReasonLogged,
+      JSON.stringify({ floorIs49Hours, floorOnlyWhenFuture, onlyOneTrialEndSent, stripeReasonLogged })
     );
 
     const familyCoupon = /family:\s*\{\s*id:\s*'SWITCH_FAMILY',\s*amountOffCents:\s*8000\s*\}/.test(checkoutSrc);
