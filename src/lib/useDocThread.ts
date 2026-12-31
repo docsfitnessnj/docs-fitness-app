@@ -9,15 +9,18 @@ import {
   MessageRow,
   MESSAGE_SELECT,
   SendMessageInput,
+  fetchNewestPage,
   getAdminThreadMemoryCache,
   getMyThreadMemoryCache,
+  pageOf,
   persistMyThreadState,
-  refreshReactionsFor,
   rowToMessage,
   setAdminThreadMemoryCache,
+  unsentMessageIds,
   uploadMessageFile,
 } from './docsInboxCache';
 import { fastRemoveChannel } from './deferredRealtimeChannel';
+import { moreOlderAfter, reconcileMessages } from './reconcileMessages';
 import { isBackendUnavailableError, supabase } from './supabaseClient';
 import { showUndoToast } from './undoToast';
 
@@ -53,6 +56,10 @@ export function useDocThread(memberId: string | null, active: boolean) {
   // value in hand and doesn't need it.
   const hasMoreOlderRef = useRef(hasMoreOlder);
   hasMoreOlderRef.current = hasMoreOlder;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  // The conversation the server has already answered for since it was opened.
+  const answeredRef = useRef<string | null>(null);
 
   // TUNE UP 14, item 2 -- the same "skip the realtime echo of a reaction
   // THIS viewer just placed, since the optimistic update already applied
@@ -76,6 +83,7 @@ export function useDocThread(memberId: string | null, active: boolean) {
   // the newly-selected thread's own cache whenever memberId changes.
   useEffect(() => {
     const cache = memberId ? (mine ? getMyThreadMemoryCache() : getAdminThreadMemoryCache(memberId)) : null;
+    answeredRef.current = null;
     setMessages(cache?.messages ?? []);
     setLoading(!cache);
     setHasMoreOlder(cache?.hasMoreOlder ?? true);
@@ -83,10 +91,9 @@ export function useDocThread(memberId: string | null, active: boolean) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [memberId]);
 
-  // Initial load / "what's new" refresh — identical shape to useGroupChat's
-  // own initial-load effect: the newest DOC_THREAD_PAGE_SIZE messages on a
-  // genuinely first open, or just what's newer than the cache's own newest
-  // message on every reopen after that.
+  // Initial load, the same as useGroupChat's: the newest page corrects
+  // whatever the cache put on screen, which includes taking off anything the
+  // server no longer has (see reconcileMessages.ts).
   useEffect(() => {
     if (!active || !authReady || !user || !memberId) return;
     let cancelled = false;
@@ -94,16 +101,9 @@ export function useDocThread(memberId: string | null, active: boolean) {
     if (!cachedAtOpen) setLoading(true);
     setError(null);
 
-    const query = cachedAtOpen
-      ? supabase
-          .from('doc_messages')
-          .select(MESSAGE_SELECT)
-          .eq('member_id', memberId)
-          .gt('created_at', new Date(cachedAtOpen.messages[cachedAtOpen.messages.length - 1]?.createdAt ?? 0).toISOString())
-          .order('created_at', { ascending: true })
-      : supabase.from('doc_messages').select(MESSAGE_SELECT).eq('member_id', memberId).order('created_at', { ascending: false }).limit(DOC_THREAD_PAGE_SIZE);
-
-    query.then(({ data, error: fetchError }) => {
+    const atStart = cachedAtOpen?.messages ?? [];
+    const answeredBefore = answeredRef.current === memberId;
+    fetchNewestPage(memberId).then(({ data, error: fetchError }) => {
       if (cancelled) return;
       if (fetchError) {
         // A cached reopen already has something real on screen — a failed
@@ -116,43 +116,19 @@ export function useDocThread(memberId: string | null, active: boolean) {
         return;
       }
       const rows = (data as unknown as MessageRow[]) ?? [];
-      if (cachedAtOpen) {
-        // TUNE UP 14, item 2 -- the same open-time reaction-refresh fix
-        // docsInboxCache.ts's own prefetchMyThread already applies to its
-        // background prefetch, applied here too so it also covers the
-        // actual "open this exact thread" moment -- for BOTH the member's
-        // own thread and whichever thread Doc has open, since this effect
-        // runs for mine and admin-opened threads alike.
-        refreshReactionsFor(
-          cachedAtOpen.messages.map((m) => m.id),
-          user.id
-        ).then((refreshed) => {
-          if (cancelled || refreshed.size === 0) return;
-          setMessages((prev) => {
-            const next = prev.map((m) => {
-              const r = refreshed.get(m.id);
-              return r ? { ...m, reactions: r.reactions, myReactions: r.myReactions } : m;
-            });
-            persist({ messages: next, hasMoreOlder: hasMoreOlderRef.current });
-            return next;
-          });
-        });
-        if (rows.length > 0) {
-          setMessages((prev) => {
-            const existingIds = new Set(prev.map((m) => m.id));
-            const fresh = rows.filter((r) => !existingIds.has(r.id)).map((r) => rowToMessage(r, user.id));
-            const next = fresh.length > 0 ? [...prev, ...fresh] : prev;
-            persist({ messages: next, hasMoreOlder: cachedAtOpen.hasMoreOlder });
-            return next;
-          });
-        }
-      } else {
-        const next = [...rows].reverse().map((r) => rowToMessage(r, user.id));
-        const nextHasMoreOlder = rows.length === DOC_THREAD_PAGE_SIZE;
-        setMessages(next);
-        setHasMoreOlder(nextHasMoreOlder);
-        persist({ messages: next, hasMoreOlder: nextHasMoreOlder });
-      }
+      const page = pageOf(rows, user.id);
+      const pageIsFull = rows.length === DOC_THREAD_PAGE_SIZE;
+      const reconcile = (shown: DocMessage[]) => {
+        const next = reconcileMessages(shown, atStart, page, { pageIsFull, keepOlder: answeredBefore });
+        return { messages: next, hasMoreOlder: moreOlderAfter(next, page, pageIsFull, hasMoreOlderRef.current) };
+      };
+      answeredRef.current = memberId;
+      setHasMoreOlder(reconcile(messagesRef.current).hasMoreOlder);
+      setMessages((prev) => {
+        const next = reconcile(prev);
+        persist(next);
+        return next.messages;
+      });
       setError(null);
       setLoading(false);
     });
@@ -284,12 +260,16 @@ export function useDocThread(memberId: string | null, active: boolean) {
       const rows = data as unknown as MessageRow[];
       const older = [...rows].reverse().map((r) => rowToMessage(r, user?.id));
       const nextHasMoreOlder = rows.length === DOC_THREAD_PAGE_SIZE;
-      setMessages((prev) => {
-        const next = [...older, ...prev];
-        persist({ messages: next, hasMoreOlder: nextHasMoreOlder });
-        return next;
-      });
-      setHasMoreOlder(nextHasMoreOlder);
+      // Unless the start of the list was corrected meanwhile, which would leave
+      // a gap; reaching the end again asks from the right place.
+      if (messagesRef.current[0]?.id === oldest.id) {
+        setMessages((prev) => {
+          const next = [...older, ...prev];
+          persist({ messages: next, hasMoreOlder: nextHasMoreOlder });
+          return next;
+        });
+        setHasMoreOlder(nextHasMoreOlder);
+      }
     }
     setLoadingOlder(false);
   };
@@ -362,6 +342,7 @@ export function useDocThread(memberId: string | null, active: boolean) {
     const removed = messages.find((m) => m.id === id);
     if (!removed) return;
     const restoreLocally = () => {
+      unsentMessageIds.delete(id);
       setMessages((prev) => {
         if (prev.some((m) => m.id === id)) return prev;
         const next = [...prev, removed].sort((a, b) => a.createdAt - b.createdAt);
@@ -369,6 +350,7 @@ export function useDocThread(memberId: string | null, active: boolean) {
         return next;
       });
     };
+    unsentMessageIds.add(id);
     setMessages((prev) => {
       const next = prev.filter((m) => m.id !== id);
       persist({ messages: next, hasMoreOlder });

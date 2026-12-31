@@ -22,6 +22,7 @@
 // state and keeps it current on every update — this file owns the DATA,
 // the hook owns the UI-facing React state built from it.
 import { REACTION_EMOJIS } from '../context/CommunityContext';
+import { moreOlderAfter, reconcileMessages } from './reconcileMessages';
 import { supabase } from './supabaseClient';
 import { loadJSON, saveJSON } from './storage';
 
@@ -127,7 +128,10 @@ export type GroupChatCacheState = {
   hasMoreOlder: boolean;
 };
 
-const PERSIST_KEY = 'docsfitness.groupChatCache.v1';
+// v1 caches could hold messages long deleted on the server, so they are thrown
+// away unread. Raise the number again to throw away every device's cache.
+const PERSIST_KEY = 'docsfitness.groupChatCache.v2';
+const OLD_PERSIST_KEYS = ['docsfitness.groupChatCache.v1'];
 // Requirement 4's own device cache only ever needs to hold what a reopen
 // shows BEFORE anything new is fetched — the same newest-30 window
 // requirement 3 already defines, not the member's full scroll-back
@@ -151,9 +155,9 @@ function savePersistedCache(state: GroupChatCacheState): void {
   saveJSON(PERSIST_KEY, { ...state, messages: cacheable });
 }
 
-function removePersistedCache(): void {
+function removeKeys(keys: string[]): void {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.removeItem(PERSIST_KEY);
+    if (typeof localStorage !== 'undefined') keys.forEach((key) => localStorage.removeItem(key));
   } catch {
     // ignore availability errors, same convention as storage.ts
   }
@@ -173,6 +177,7 @@ let memoryCacheHydrated = false;
 function ensureHydrated(): void {
   if (memoryCacheHydrated) return;
   memoryCacheHydrated = true;
+  removeKeys(OLD_PERSIST_KEYS);
   if (!memoryCache) memoryCache = loadPersistedCache();
 }
 
@@ -198,55 +203,25 @@ export function persistGroupChatState(state: GroupChatCacheState): void {
 export function clearGroupChatCache(): void {
   memoryCache = null;
   memoryCacheHydrated = true;
-  removePersistedCache();
+  removeKeys([PERSIST_KEY]);
 }
 
-// CHECKPOINT 8 TUNE UP 13, item 2 — both the cached-reopen "what's new"
-// fetch above (useGroupChat.ts's own initial-load effect) and
-// prefetchGroupChat below only ever ask for messages NEWER than whatever's
-// already cached, which is correct for the message itself but leaves a
-// reaction ADDED OR REMOVED on an already-cached message completely
-// unrefreshed — the live group_chat_cheers INSERT/DELETE handlers only ever
-// apply while this device is actively mounted and subscribed, so a reaction
-// placed on an older message while a viewer's own device was closed (or
-// simply not yet opened this chat since the reaction was added) left that
-// viewer's cached copy showing whatever count it last saw, forever, until
-// the message aged out of the cached window — exactly the reported "one
-// account sees heart 1 / shaka 2 / muscle 1, another sees nothing at all on
-// the same message" bug. This re-queries group_chat_cheers directly for
-// exactly the message ids already held, and returns the real, current
-// reaction state for each (a message with every one of its reactions since
-// removed correctly comes back zeroed out, never left at a stale nonzero
-// count, since reactionsOf's own default already starts every emoji at 0).
-// Called by both useGroupChat's cached-reopen effect and prefetchGroupChat
-// immediately below, right alongside the "what's new" messages fetch, so
-// every reopen — mounted or background — fixes up stale reaction counts on
-// old messages the same way it already picks up brand new messages.
-export async function refreshReactionsFor(
-  messageIds: string[],
-  viewerId: string | undefined
-): Promise<Map<string, { reactions: Record<string, number>; myReactions: string[] }>> {
-  const result = new Map<string, { reactions: Record<string, number>; myReactions: string[] }>();
-  if (messageIds.length === 0) return result;
-  const { data, error } = await supabase.from('group_chat_cheers').select('message_id, member_id, emoji').in('message_id', messageIds);
-  if (error || !data) return result; // best-effort — a failed refresh just leaves whatever reaction state was already cached
-  const byMessage = new Map<string, CheerRow[]>();
-  (data as { message_id: string; member_id: string; emoji: string }[]).forEach((r) => {
-    const list = byMessage.get(r.message_id) ?? [];
-    list.push({ member_id: r.member_id, emoji: r.emoji });
-    byMessage.set(r.message_id, list);
-  });
-  for (const id of messageIds) result.set(id, reactionsOf(byMessage.get(id), viewerId));
-  return result;
+// The newest page, reactions included. Asked for the same way with or without
+// a cache: only the whole page can show that a cached message is gone.
+export function fetchNewestPage() {
+  return supabase
+    .from('group_chat_messages')
+    .select(MESSAGE_SELECT)
+    .eq('deleted', false)
+    .order('created_at', { ascending: false })
+    .limit(GROUP_CHAT_PAGE_SIZE);
 }
 
 // Requirement 6 — a background prefetch, independent of any mounted React
 // component, callable from App.tsx (once signed in, "when the app opens")
 // and CommunityScreen.tsx (on focus, "when the Community tab is shown").
-// Fetches the newest GROUP_CHAT_PAGE_SIZE messages (or, if memoryCache
-// already has something, only what's newer than its newest message — the
-// identical "what's new" shape useGroupChat's own initial-load effect
-// already used) plus the pinned prompt and mute flag, and persists the
+// Fetches the newest GROUP_CHAT_PAGE_SIZE messages plus the pinned prompt,
+// reconciles whatever is cached with them, and persists the
 // result — so by the time a member actually opens the chat, there's
 // already something fresh waiting, cached-reopen-fast, with no visible
 // loading state of its own (nothing renders this; it's pure data).
@@ -262,54 +237,23 @@ export function prefetchGroupChat(userId: string): Promise<void> {
     try {
       ensureHydrated();
       const cachedAtStart = memoryCache;
-      const messagesQuery = cachedAtStart
-        ? supabase
-            .from('group_chat_messages')
-            .select(MESSAGE_SELECT)
-            .eq('deleted', false)
-            .gt('created_at', new Date(cachedAtStart.messages[cachedAtStart.messages.length - 1]?.createdAt ?? 0).toISOString())
-            .order('created_at', { ascending: true })
-        : supabase
-            .from('group_chat_messages')
-            .select(MESSAGE_SELECT)
-            .eq('deleted', false)
-            .order('created_at', { ascending: false })
-            .limit(GROUP_CHAT_PAGE_SIZE);
-
-      // CHECKPOINT 8 TUNE UP 13, item 2 — refresh reaction state for exactly
-      // the already-cached messages a reopen would otherwise leave stale (see
-      // refreshReactionsFor's own comment above for the real bug this closes),
-      // in parallel with the "what's new" messages fetch itself.
-      const [msgsRes, settingsRes, refreshedReactions] = await Promise.all([
-        messagesQuery,
+      const [msgsRes, settingsRes] = await Promise.all([
+        fetchNewestPage(),
         supabase.from('group_chat_settings').select('pinned_prompt').eq('id', 1).maybeSingle(),
-        refreshReactionsFor(cachedAtStart ? cachedAtStart.messages.slice(-GROUP_CHAT_PAGE_SIZE).map((m) => m.id) : [], userId),
       ]);
       if (msgsRes.error) return; // best-effort — a failed prefetch just leaves whatever cache already existed
       const rows = (msgsRes.data as unknown as MessageRow[]) ?? [];
-      const pinnedPrompt = (settingsRes.data as { pinned_prompt: string | null } | null)?.pinned_prompt ?? null;
-
-      if (cachedAtStart) {
-        const existingIds = new Set(cachedAtStart.messages.map((m) => m.id));
-        const fresh = rows.filter((r) => !existingIds.has(r.id)).map((r) => rowToMessage(r, userId));
-        const refreshedExisting = cachedAtStart.messages.map((m) => {
-          const r = refreshedReactions.get(m.id);
-          return r ? { ...m, reactions: r.reactions, myReactions: r.myReactions } : m;
-        });
-        persistGroupChatState({
-          messages: [...refreshedExisting, ...fresh],
-          pinnedPrompt,
-          muted: cachedAtStart.muted,
-          hasMoreOlder: cachedAtStart.hasMoreOlder,
-        });
-      } else {
-        persistGroupChatState({
-          messages: [...rows].reverse().map((r) => rowToMessage(r, userId)),
-          pinnedPrompt,
-          muted: false, // the mute flag is a small, cheap per-account row — the real chat open always re-reads it fresh anyway
-          hasMoreOlder: rows.length === GROUP_CHAT_PAGE_SIZE,
-        });
-      }
+      const page = rows.map((r) => rowToMessage(r, userId)).reverse();
+      const pageIsFull = rows.length === GROUP_CHAT_PAGE_SIZE;
+      // The chat may have been opened and changed since this was asked for.
+      const cachedNow = memoryCache;
+      const messages = reconcileMessages(cachedNow?.messages ?? [], cachedAtStart?.messages ?? [], page, { pageIsFull });
+      persistGroupChatState({
+        messages,
+        pinnedPrompt: (settingsRes.data as { pinned_prompt: string | null } | null)?.pinned_prompt ?? null,
+        muted: cachedNow?.muted ?? false, // the mute flag is a small, cheap per-account row — the real chat open always re-reads it fresh anyway
+        hasMoreOlder: moreOlderAfter(messages, page, pageIsFull, cachedNow?.hasMoreOlder ?? true),
+      });
     } catch {
       // Best-effort, exactly like every other background prefetch in this
       // app — a failure here is invisible and simply means the next real

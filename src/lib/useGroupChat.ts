@@ -11,12 +11,13 @@ import {
   MessageRow,
   MESSAGE_SELECT,
   clearGroupChatCache as clearPersistedGroupChatCache,
+  fetchNewestPage,
   getGroupChatMemoryCache,
   persistGroupChatState,
-  refreshReactionsFor,
   rowToMessage,
 } from './groupChatCache';
 import { ViewableMedia } from './media';
+import { moreOlderAfter, reconcileMessages } from './reconcileMessages';
 import { describeChatFailure, isBackendUnavailableError, supabase, uploadFileWithProgress } from './supabaseClient';
 import { showUndoToast } from './undoToast';
 import { captureVideoThumbnail } from './videoThumbnail';
@@ -180,6 +181,11 @@ export function useGroupChat(active: boolean) {
   // dismisses it themselves — see showSendError/clearSendError below.
   const [sendError, setSendError] = useState<string | null>(null);
 
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  // Whether the server has answered since this screen opened.
+  const answeredRef = useRef(false);
+
   // Keys (`${messageId}:${emoji}`) this viewer just applied optimistically
   // in toggleReaction, not yet reconciled against the Realtime echo of
   // that same write — see toggleReaction below. Lets the INSERT/DELETE
@@ -208,19 +214,10 @@ export function useGroupChat(active: boolean) {
     if (active) markRead();
   }, [active, markRead]);
 
-  // Initial load. First-ever open this session (no cache yet): the newest
-  // GROUP_CHAT_PAGE_SIZE messages (30, requirement 3), the pinned prompt,
-  // and this account's own mute flag — mirrors a fresh page load. Every
-  // reopen after that already has the cache's content on screen from the
-  // very first frame (see groupChatCache.ts), so this instead fetches only
-  // messages newer than the newest one already showing — a much smaller
-  // request — and appends them, while still refreshing the pinned prompt
-  // and mute flag (both single cheap rows) so those stay correct even
-  // after being closed a while. The SAME effect also runs as the
-  // background prefetch (prefetchGroupChat, groupChatCache.ts) whenever
-  // this hook ISN'T mounted at all — this is just the mounted-hook's own
-  // copy of that identical "what's new" fetch, so a chat opened right
-  // after a successful prefetch has almost nothing left to do here.
+  // Initial load: the newest page, the pinned prompt and this account's own
+  // mute flag. A reopen already has the cache on screen from the very first
+  // frame; the page then corrects it, which includes taking off anything the
+  // server no longer has (see reconcileMessages.ts).
   useEffect(() => {
     if (!active || !authReady || !user) return;
     let cancelled = false;
@@ -228,35 +225,13 @@ export function useGroupChat(active: boolean) {
     if (!cachedAtOpen) setLoading(true);
     setError(null);
 
-    const messagesQuery = cachedAtOpen
-      ? supabase
-          .from('group_chat_messages')
-          .select(MESSAGE_SELECT)
-          .eq('deleted', false)
-          .gt(
-            'created_at',
-            new Date(cachedAtOpen.messages[cachedAtOpen.messages.length - 1]?.createdAt ?? 0).toISOString()
-          )
-          .order('created_at', { ascending: true })
-      : supabase
-          .from('group_chat_messages')
-          .select(MESSAGE_SELECT)
-          .eq('deleted', false)
-          .order('created_at', { ascending: false })
-          .limit(GROUP_CHAT_PAGE_SIZE);
-
+    const atStart = messages;
+    const answeredBefore = answeredRef.current;
     Promise.all([
-      messagesQuery,
+      fetchNewestPage(),
       supabase.from('group_chat_settings').select('pinned_prompt').eq('id', 1).maybeSingle(),
       supabase.from('profiles').select('group_chat_muted').eq('id', user.id).maybeSingle(),
-      // CHECKPOINT 8 TUNE UP 13, item 2 — refresh reaction state for exactly
-      // the already-cached messages a reopen would otherwise leave stale
-      // (see refreshReactionsFor's own comment in groupChatCache.ts for the
-      // real bug this closes — a reaction added or removed on an
-      // already-cached message while this device wasn't mounted to catch
-      // the live Realtime event never reached it any other way).
-      refreshReactionsFor(cachedAtOpen ? cachedAtOpen.messages.slice(-GROUP_CHAT_PAGE_SIZE).map((m) => m.id) : [], user.id),
-    ]).then(([msgsRes, settingsRes, profileRes, refreshedReactions]) => {
+    ]).then(([msgsRes, settingsRes, profileRes]) => {
       if (cancelled) return;
       if (msgsRes.error) {
         // A cached reopen already has something real on screen — a failed
@@ -273,9 +248,8 @@ export function useGroupChat(active: boolean) {
         const p = Array.isArray(r.profiles) ? r.profiles[0] : r.profiles;
         cacheProfile(r.sender_id, p);
       });
-      // CHECKPOINT 8 TUNE UP 13, item 1 — on a cached reopen, the query
-      // above only re-fetches messages NEWER than the cache's own tail, so
-      // the loop above never re-primes profileCache for a sender who only
+      // CHECKPOINT 8 TUNE UP 13, item 1 — on a cached reopen, the loop
+      // above never primes profileCache for a sender who only
       // appears in the already-cached, older history. A live message from
       // that exact sender then finds a genuine cache miss and renders
       // wrong until the async fallback fetch resolves. Re-seed from the
@@ -290,23 +264,12 @@ export function useGroupChat(active: boolean) {
       }
       const nextMuted = !!(profileRes.data as { group_chat_muted: boolean } | null)?.group_chat_muted;
       const nextPinned = (settingsRes.data as { pinned_prompt: string | null } | null)?.pinned_prompt ?? null;
-      if (cachedAtOpen) {
-        setMessages((prev) => {
-          const existingIds = new Set(prev.map((m) => m.id));
-          const fresh = rows.filter((r) => !existingIds.has(r.id)).map((r) => rowToMessage(r, user.id));
-          const refreshed =
-            refreshedReactions.size > 0
-              ? prev.map((m) => {
-                  const r = refreshedReactions.get(m.id);
-                  return r ? { ...m, reactions: r.reactions, myReactions: r.myReactions } : m;
-                })
-              : prev;
-          return fresh.length > 0 ? [...refreshed, ...fresh] : refreshed;
-        });
-      } else {
-        setMessages([...rows].reverse().map((r) => rowToMessage(r, user.id)));
-        setHasMoreOlder(rows.length === GROUP_CHAT_PAGE_SIZE);
-      }
+      const page = rows.map((r) => rowToMessage(r, user.id)).reverse();
+      const pageIsFull = rows.length === GROUP_CHAT_PAGE_SIZE;
+      const next = reconcileMessages(messagesRef.current, atStart, page, { pageIsFull, keepOlder: answeredBefore });
+      answeredRef.current = true;
+      setMessages((prev) => reconcileMessages(prev, atStart, page, { pageIsFull, keepOlder: answeredBefore }));
+      setHasMoreOlder((had) => moreOlderAfter(next, page, pageIsFull, had));
       setPinnedPromptState(nextPinned);
       setMuted(nextMuted);
       setError(null);
@@ -630,8 +593,12 @@ export function useGroupChat(active: boolean) {
         const p = Array.isArray(r.profiles) ? r.profiles[0] : r.profiles;
         cacheProfile(r.sender_id, p);
       });
-      setMessages((prev) => [...[...rows].reverse().map((r) => rowToMessage(r, user?.id)), ...prev]);
-      setHasMoreOlder(rows.length === GROUP_CHAT_PAGE_SIZE);
+      // Unless the start of the list was corrected meanwhile, which would leave
+      // a gap; reaching the end again asks from the right place.
+      if (messagesRef.current[0]?.id === oldest.id) {
+        setMessages((prev) => [...[...rows].reverse().map((r) => rowToMessage(r, user?.id)), ...prev]);
+        setHasMoreOlder(rows.length === GROUP_CHAT_PAGE_SIZE);
+      }
     }
     setLoadingOlder(false);
   };
