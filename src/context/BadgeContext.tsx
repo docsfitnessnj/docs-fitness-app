@@ -111,6 +111,8 @@ type BadgeContextValue = {
   // The signed-in member's own state.
   myBadgeIds: BadgeId[];
   totalWorkoutsLogged: number;
+  // Workouts logged plus Somble classes, for HUNDRED DOWN only.
+  hundredDownCount: number;
   onFireProgress: { count: number; target: number; earned: boolean };
   regularProgress: { count: number; target: number; earned: boolean };
   cowKillerEarned: boolean;
@@ -323,6 +325,9 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
   // Each weekly workout once per week it was done, and each card once ever.
   // A second attempt in the same week adds nothing here.
   const totalWorkoutsLogged = weeklyWorkoutCount + deckCompletedCount;
+  // HUNDRED DOWN also counts the classes somebody brought over from Somble.
+  // Only this badge does: the share card number is totalWorkoutsLogged alone.
+  const hundredDownCount = totalWorkoutsLogged + legacyStartingCount;
   const weekPeriodKey = currentWeekPeriodKey();
   // SPEED ROUND: badges only care how many workouts this member posted this
   // week, so only that number (not the whole feed) makes them work it all out
@@ -351,7 +356,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     if (totalWorkoutsLogged >= 1 && !myGrantedIds.has('day_one_doug')) {
       toGrant.push({ badge_id: 'day_one_doug', period_key: '' });
     }
-    if (totalWorkoutsLogged >= HUNDRED_DOWN_TARGET && !myGrantedIds.has('hundred_down')) {
+    if (hundredDownCount >= HUNDRED_DOWN_TARGET && !myGrantedIds.has('hundred_down')) {
       toGrant.push({ badge_id: 'hundred_down', period_key: '' });
     }
 
@@ -557,6 +562,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
       error,
       myBadgeIds: sortBadgeIds(myBadgeIds),
       totalWorkoutsLogged,
+      hundredDownCount,
       onFireProgress,
       regularProgress,
       cowKillerEarned,

@@ -106,7 +106,7 @@ export const BADGE_DEFS: BadgeDef[] = [
   {
     id: 'hundred_down',
     name: 'HUNDRED DOWN',
-    description: '100 workouts logged. That is not a habit anymore. That is who you are.',
+    description: '100 workouts down. That is not a habit anymore. That is who you are.',
     kind: 'permanent',
     order: 5,
   },
@@ -162,7 +162,7 @@ export function badgeEarnedLine(id: BadgeId, legacyMilestone = 0): string {
     case 'day_one_doug':
       return 'You logged your first workout.';
     case 'hundred_down':
-      return 'You logged 100 workouts.';
+      return 'You have 100 workouts down.';
     case 'upstairs':
       return "You booked 3 Doc's Fitness classes in one week.";
     case 'legacy':

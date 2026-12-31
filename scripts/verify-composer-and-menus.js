@@ -1622,6 +1622,30 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
     });
 
+    check(`hundred-down-${size}`, 'HUNDRED DOWN counts Somble classes: three workouts with 97 brought over earn it on opening the app, with 96 they do not, and LEGACY is the same either way', async (open) => {
+      const withCount = async (count) => {
+        const db = createBackend();
+        db.badge_celebrations = [...ALL_BADGES];
+        db.profile = { legacy_starting_count: count };
+        db.wod_completions = [1, 2, 3].map((n) => wodRow(`m${n}`, 'mon', weekday(-n)));
+        const page = await open(db, MEMBER, viewport, startClock(TEST_MONDAY));
+        await page.getByTestId('open-sidebar').click();
+        await page.getByTestId('sidebar-trophy-case').click();
+        const row = page.getByTestId('trophy-case-badge-hundred_down');
+        await row.waitFor();
+        await page.waitForTimeout(700);
+        await row.evaluate((n) => n.scrollIntoView({ block: 'center' }));
+        await shot(page, `hundred-down-${count}-${size}`);
+        const keys = (id) => db.badge_grants.filter((g) => g.badge_id === id).map((g) => g.period_key).join();
+        return { text: await row.innerText(), hundred: db.badge_grants.filter((g) => g.badge_id === 'hundred_down').length, legacy: keys('legacy') };
+      };
+      const [no, yes] = [await withCount(96), await withCount(97)];
+      return {
+        notAt99: no.hundred === 0 && /99 of 100/.test(no.text), at100: yes.hundred === 1 && /EARNED/.test(yes.text),
+        legacySame: no.legacy === '50' && yes.legacy === '50', _: { no, yes },
+      };
+    });
+
     check(`week-every-week-counts-${size}`, 'fifty Mondays count fifty times, a second go in one week does not, and one hundred workouts earn HUNDRED DOWN', async (open) => {
       const db = createBackend();
       for (let n = 1; n <= 50; n++) {
