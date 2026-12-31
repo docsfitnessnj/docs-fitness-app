@@ -3087,6 +3087,87 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       return { all: wrong.length === 0, _: { wrong, lines } };
     });
 
+    check(`badge-trophy-share-${size}`, 'an earned badge opened from either Trophy Case has SHARE and opens the celebration\'s own card, an unearned one and another member\'s never do', async (open) => {
+      const key = (iso) => String(new Date(iso).setHours(0, 0, 0, 0));
+      const grant = (user_id, badge_id, granted_at, period_key = '') => ({ user_id, badge_id, period_key, granted_at, granted_by: DOC, profiles: { display_name: NAMES[user_id] } });
+      const db = Object.assign(createBackend(), {
+        badge_celebrations: [...ALL_BADGES],
+        badge_grants: [
+          grant(MEMBER, 'joker', '2026-12-20T17:00:00Z'),
+          grant(MEMBER, 'on_fire', '2026-12-30T17:00:00Z', key('2026-12-28T12:00:00')),
+          grant(MEMBER, 'on_fire', '2027-01-05T17:00:00Z', key('2027-01-04T12:00:00')),
+          grant(MEMBER, 'the_regular', '2026-12-30T17:00:00Z', key('2026-12-28T12:00:00')),
+          grant(MEMBER, 'cow_champ', '2026-12-05T17:00:00Z', 'a'), grant(MEMBER, 'cow_champ', '2026-12-12T17:00:00Z', 'b'), grant(MEMBER, 'cow_champ', '2026-12-19T17:00:00Z', 'c'),
+          grant(MEMBER, 'legacy', '2026-12-10T17:00:00Z', '100'), grant(MEMBER, 'legacy', '2026-12-22T17:00:00Z', '250'),
+          grant(OTHER, 'joker', '2026-12-01T17:00:00Z'),
+        ],
+      });
+      const page = await open(db, MEMBER, viewport, startClock('2027-01-06T12:00:00'));
+      const share = page.getByTestId('badge-detail-share');
+      const tap = async (testID) => {
+        const row = page.getByTestId(testID).last();
+        await row.evaluate((n) => n.scrollIntoView({ block: 'center' }));
+        await page.waitForTimeout(150);
+        await row.click();
+        await page.getByTestId('badge-detail-close').waitFor();
+        await page.waitForTimeout(300);
+      };
+      const close = async () => {
+        await page.getByTestId('badge-detail-close').click();
+        await page.waitForTimeout(200);
+      };
+      const card = async (testID, name) => {
+        await tap(testID);
+        if (name) await shot(page, `trophy-share-detail-${name}-${size}`);
+        const fits = await share.evaluate((n) => n.getBoundingClientRect().bottom <= innerHeight);
+        await share.click();
+        await page.getByTestId('completion-share-card-loading').waitFor({ state: 'hidden' });
+        await page.waitForTimeout(300);
+        if (name) await shot(page, `trophy-share-card-${name}-${size}`);
+        const { date, line, memberName, cowChampCount } = JSON.parse(await page.getByTestId('completion-share-card-debug').innerText());
+        await page.getByTestId('completion-share-card-close').click();
+        await page.waitForTimeout(300);
+        const back = await share.isVisible();
+        await close();
+        return { date, line, memberName, cowChampCount, ok: fits && back };
+      };
+      await page.getByTestId('open-sidebar').click();
+      await page.getByTestId('sidebar-trophy-case').click();
+      const got = {};
+      for (const id of ['joker', 'on_fire', 'cow_champ', 'legacy', 'crew']) got[id] = await card(`trophy-case-open-${id}`, id);
+      const gray = {};
+      for (const id of ['the_regular', 'hundred_down']) {
+        await tap(`trophy-case-open-${id}`);
+        if (id === 'hundred_down') await shot(page, `trophy-share-unearned-${size}`);
+        gray[id] = await share.count();
+        await close();
+      }
+      await page.getByTestId('close-trophy-case').click();
+      await page.getByTestId('sidebar-profile').click();
+      const profile = await card('profile-badge-joker');
+      await page.getByTestId('close-profile').click();
+      await page.getByTestId('close-sidebar').click();
+      const search = async (name, id) => {
+        await page.getByTestId('open-search').click();
+        await page.locator('#app-search-input').fill(name);
+        await page.getByTestId(`search-result-member-${id}`).click();
+        await page.getByTestId('member-profile-name').waitFor();
+        await tap('profile-badge-joker');
+      };
+      await search('Other', OTHER);
+      await shot(page, `trophy-share-other-member-${size}`);
+      const others = { share: await share.count(), earned: (await page.getByText('THE JOKER').count()) > 0 };
+      return {
+        joker: got.joker.date === '2026-12-20' && got.joker.memberName === NAMES[MEMBER],
+        weekly: got.on_fire.date === '2027-1-5',
+        cowChamp: got.cow_champ.cowChampCount === 3 && got.cow_champ.date === '2026-12-5',
+        legacy: got.legacy.line.startsWith('250 classes') && got.legacy.date === '2026-12-22',
+        crewToday: got.crew.date === '2027-1-6',
+        works: Object.values(got).every((g) => g.ok) && profile.ok && profile.date === '2026-12-20',
+        unearned: gray.the_regular === 0 && gray.hundred_down === 0, other: others.share === 0 && others.earned, _: { got, gray, profile, others },
+      };
+    });
+
     check(`badge-old-stay-quiet-${size}`, 'badges held before the update never celebrate, and neither does anything while the migration has not run', async (open) => {
       const grant = (badge_id, period_key = '') => ({ user_id: MEMBER, badge_id, period_key, granted_at: ago(9999), profiles: { display_name: NAMES[MEMBER] } });
       const old = [grant('day_one_doug'), grant('joker'), grant('cow_champ', 'w1')];

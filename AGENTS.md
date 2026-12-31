@@ -5196,3 +5196,13 @@ No migration. Copy only, in `badges.ts`: THE HORIZON's Trophy Case description a
 **Seen, left alone:** the server stops sending a day at midnight UTC, about 7 PM here, so from then on that day shows the weekly timetable again, without a one time class or what was canceled.
 
 **Checks.** `one-time-` and `add-class-` in `verify-composer-and-menus.js`, at both sizes in WebKit. Its made up classes now carry real names and times. The migration was run twice on a local Postgres, as an admin, a member and a visitor. `cancel-spot-` fails the same way on the version before this, because a started class leaves Community since Round 177. The full older suite was not run.
+
+## Round 201: SHARE any earned badge from the Trophy Case
+
+No migration. `BadgeDetailModal` has a SHARE button when the badge is earned and `mine` is true. It opens the celebration's own share card. The celebration itself is unchanged.
+- That sheet used to open only from the badge grid on Profile. A tap on a badge in THE TROPHY CASE screen now opens it too, or nothing could be shared from there.
+- **`mine` means the signed in member's own badges.** Another member's profile passes `authorName`, so it never shows SHARE. Somebody who finds themselves in search sees their own.
+- The date is `getMyBadgeEarnedAt`: this week's for a weekly badge, the current milestone's for LEGACY, the first win for COW CHAMP as the Trophy Case shows, and today where nothing saved says. A weekly badge that is gray this week cannot be shared.
+- COW CHAMP won more than once gets the app's usual x2 pill on the card (`drawCountPill`). Only the Trophy Case passes the count.
+
+**Checks.** `badge-trophy-share-` and `badge-share-lines-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. `badge-celebrates-` passes in Chromium; this container's WebKit crashes loading it, and does the same on the version before this round. The full older suite was not run.
