@@ -5060,3 +5060,13 @@ No migration. Display only; admins get no new access.
 No migration. The WEEKLY RELEASES list in the admin Content Library is newest week first (the sort in `ScheduledWeeksScreen.tsx`), so a week added later takes its place by date. Only this list changed: `useScheduledContent` still hands out weeks oldest first, and nothing members see moved.
 
 **Checks.** `release-weeks-` and `import-weeks-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The full older suite was not run.
+
+## Round 188: POLISH, bigger day on workout cards, even SAVE and REMOVE
+
+No migration. Looks only.
+
+**DOC'S WODS.** The date above the workout is in the headline font at 23, about two thirds of the workout's name, with 10 of space under it (`cardLabel` in `WeekDayDetail.tsx`). The day line on a locked card is the same (`dayLine` in `LockedDayCard.tsx`, which DOC'S COWS uses too). **Change both together.** The bigger line needed more room, so `roomAround` is 450 there, or the first moves drop below the tabs.
+
+**Content Library.** SAVE and REMOVE share `rowButton`: same height, half the row each. Both have a border, or their widths differ by its thickness.
+
+**Checks.** `home-date-`, `home-highlight-` and `library-buttons-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. `vertical-short-` stops at its COW step, because its clock is launch week, when the COW is hidden (Round 183). The full older suite was not run.
