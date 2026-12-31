@@ -48,6 +48,12 @@ export function AddClassForm() {
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState<string | null>(null);
 
+  // What was wrong goes away as soon as Doc starts fixing it.
+  const typing = (set: (text: string) => void) => (text: string) => {
+    setError(null);
+    set(text);
+  };
+
   const close = () => {
     setOpen(false);
     setName('');
@@ -141,7 +147,7 @@ export function AddClassForm() {
       <Text style={styles.label}>CLASS NAME</Text>
       <TextInput
         value={name}
-        onChangeText={setName}
+        onChangeText={typing(setName)}
         maxLength={60}
         style={styles.input}
         placeholder="New Year's Day Kickoff"
@@ -170,7 +176,7 @@ export function AddClassForm() {
           <Text style={styles.label}>DATE</Text>
           <TextInput
             value={dateText}
-            onChangeText={setDateText}
+            onChangeText={typing(setDateText)}
             style={styles.input}
             placeholder="1/15/2027"
             placeholderTextColor={colors.textMuted}
@@ -181,7 +187,7 @@ export function AddClassForm() {
           <Text style={styles.label}>START TIME</Text>
           <TextInput
             value={timeText}
-            onChangeText={setTimeText}
+            onChangeText={typing(setTimeText)}
             style={styles.input}
             placeholder="7:30 AM"
             placeholderTextColor={colors.textMuted}
@@ -199,7 +205,7 @@ export function AddClassForm() {
           <Text style={styles.label}>CAPACITY</Text>
           <TextInput
             value={capacity}
-            onChangeText={setCapacity}
+            onChangeText={typing(setCapacity)}
             keyboardType="number-pad"
             style={styles.input}
             testID="add-class-capacity"

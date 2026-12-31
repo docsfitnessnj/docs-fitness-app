@@ -147,6 +147,17 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
       db.class_bookings = [...(db.class_bookings || []), { id: `b-${body.p_session_id}-${(db.class_bookings || []).length}`, session_id: body.p_session_id, payment_method: body.p_payment_method }];
       return json(route, []);
     }
+    if (table === 'admin_add_one_time_class') {
+      db.added = [...(db.added || []), body];
+      if (db.refuseAdd) return json(route, { code: 'P0001', message: db.refuseAdd }, 400);
+      const pilates = body.p_class_type === 'Group Mat Pilates';
+      db.classes.push({
+        id: `once-${db.added.length}`, class_key: `once-${db.added.length}`, session_date: body.p_date, start_at: new Date(`${body.p_date}T${body.p_start_time}-05:00`).toISOString(),
+        class_name: body.p_class_name, class_type: body.p_class_type, location_name: 'Boathouse', capacity: body.p_capacity, is_guest_class: pilates,
+        price_cents: pilates ? 2000 : null, stripe_price_id: null, booked_count: 0,
+      });
+      return json(route, 'once');
+    }
     if (table === 'cancel_class_booking') {
       const booking = db.class_bookings.find((b) => b.id === body.p_booking_id);
       booking.status = 'cancelled';
@@ -651,7 +662,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^(horizon|share-line|badge-(horizon|share-lines))/.test(name) ? 'uxround198' : /^(story-two|grant-badge|hundred-down)/.test(name) ? 'uxround197' : /^cache-purge/.test(name) ? 'livefix' : /^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^(horizon|share-line|badge-(horizon|share-lines))/.test(name) ? 'uxround198' : /^(story-two|grant-badge|hundred-down)/.test(name) ? 'uxround197' : /^(cache-purge|one-time|add-class)/.test(name) ? 'livefix' : /^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -694,11 +705,14 @@ const classSessions = (from, closed = []) => {
     d.setDate(d.getDate() + n);
     const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     if (closed.includes(date)) continue;
-    const rows = [[], ['mwf-530a', 'mwf-930a'], ['tth-930a'], ['mwf-530a', 'mwf-930a'], ['tth-930a'], ['mwf-530a', 'mwf-930a'], ['sat-815a']][d.getDay()];
+    const rows = [[], ['mwf-530a', 'mwf-930a'], ['tth-930a'], ['mwf-530a', 'pilates-wed-830a', 'mwf-930a'], ['tth-930a'], ['mwf-530a', 'mwf-930a'], ['sat-815a']][d.getDay()];
     for (const key of rows) {
       list.push({
-        id: `${key}-${date}`, class_key: key, session_date: date, start_at: `${date}T14:30:00Z`, class_name: key, class_type: 'Strength',
+        id: `${key}-${date}`, class_key: key, session_date: date, start_at: `${date}T${{ 'mwf-530a': '10:30', 'pilates-wed-830a': '13:30', 'sat-815a': '13:15' }[key] || '14:30'}:00Z`,
+        class_name: { 'mwf-530a': 'Dawn Patrol', 'pilates-wed-830a': 'Downbeach Pilates with Marina', 'sat-815a': 'The Saturday Special' }[key] || 'Yawn Patrol',
+        class_type: { 'tth-930a': 'Kettlebell Cardio', 'pilates-wed-830a': 'Group Mat Pilates', 'sat-815a': 'Hybrid' }[key] || 'Kettlebell Strength',
         location_name: 'Boathouse', capacity: 50, is_guest_class: false, price_cents: null, stripe_price_id: null, booked_count: 3,
+        ...(key === 'pilates-wed-830a' && { capacity: null, is_guest_class: true, price_cents: 2000 }),
       });
     }
   }
@@ -2366,7 +2380,6 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         subscription: { status: 'canceled' },
         class_packs: [{ id: 'p1', user_id: MEMBER, credits_remaining: 6, total_credits: 10, expires_at: ago(-300000) }],
       });
-      db.classes.push({ ...db.classes.find((c) => c.session_date === '2026-12-23'), id: 'pilates', class_key: 'pilates-wed-830a', class_name: 'Downbeach Pilates with Marina', is_guest_class: true, capacity: null, price_cents: 2000 });
       const id = (key, day) => db.classes.find((c) => c.class_key === key && c.session_date === day).id;
       const book = (key, day, payment_method) => db.class_bookings.push({ id: `b-${key}-${day}`, session_id: id(key, day), payment_method, status: 'booked' });
       db.class_bookings = [];
@@ -2435,7 +2448,6 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
 
     check(`gym-cancel-member-${size}`, 'a class the gym canceled stays on the schedule and Community, crossed out with CLASS CANCELED in red, cannot be tapped, and a day with nothing left says CLASSES CANCELED', async (open) => {
       const db = Object.assign(createBackend(), { classes: classSessions('2026-12-21T09:00:00'), subscription: { plan: 'in_person_monthly', status: 'active' } });
-      db.classes.push({ ...db.classes.find((c) => c.session_date === '2026-12-23'), id: 'pilates', class_key: 'pilates-wed-830a', class_name: 'Downbeach Pilates with Marina', is_guest_class: true, capacity: null, price_cents: 2000 });
       const at = (key, day) => db.classes.find((c) => c.class_key === key && c.session_date === day);
       for (const c of [at('mwf-930a', '2026-12-23'), at('pilates-wed-830a', '2026-12-23'), at('mwf-530a', '2026-12-25'), at('mwf-930a', '2026-12-25')]) c.canceled = true;
       db.class_bookings = [{ id: 'b1', session_id: at('mwf-530a', '2026-12-23').id, payment_method: 'unlimited', status: 'booked' }];
@@ -2528,6 +2540,181 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         notOnceStarted: await page.getByTestId('restore-class-tth-930a-2026-12-22').count() === 0,
         once: db.classChanges.join() === 'admin_cancel_class_session,admin_restore_class_session',
         _: { asks, after, restoreAsks, restored, empty },
+      };
+    });
+
+    // New Year's Day: both weekly classes canceled, and one class added by hand.
+    const newYearsDay = () => {
+      const classes = classSessions('2026-12-31T09:00:00');
+      for (const c of classes) if (c.session_date === '2027-01-01') c.canceled = true;
+      const like = classes.find((c) => c.session_date === '2027-01-01');
+      // Last in the list, so only sorting puts it in the middle.
+      classes.push({ ...like, id: 'nyd', class_key: 'nyd-2027-730a', class_name: "New Year's Day Kickoff", class_type: 'Hybrid', start_at: '2027-01-01T12:30:00Z', booked_count: 0, canceled: false });
+      return classes;
+    };
+    const NYD_AT = startClock('2027-01-01T08:00:00Z');
+
+    check(`one-time-shows-${size}`, 'a class added only to the database shows in time order between the canceled weekly ones, on Community, the full schedule and the class roster, with its own name, type and time', async (open) => {
+      const db = Object.assign(createBackend(), { classes: newYearsDay(), subscription: { plan: 'in_person_monthly', status: 'active' } });
+      const page = await open(db, MEMBER, viewport, NYD_AT);
+      const card = page.getByTestId('todays-classes-card');
+      await card.waitFor();
+      await card.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await page.waitForTimeout(400);
+      await shot(page, `one-time-community-${size}`);
+      const community = await card.innerText();
+      const signUps = await card.getByText('SIGN UP', { exact: true }).count();
+
+      await page.getByTestId('see-full-schedule').click();
+      const day = page.getByTestId('calendar-cell-2027-01-01');
+      const box = day.getByTestId('calendar-class-nyd-2027-730a');
+      await box.waitFor();
+      await page.waitForTimeout(700);
+      await shot(page, `one-time-schedule-${size}`);
+      const friday = await day.innerText();
+      const fits = await box.evaluate((el) => [...el.querySelectorAll('*')].every((n) => n.scrollWidth <= n.clientWidth + 1));
+      await box.click();
+      const popup = page.getByTestId('class-popup');
+      await popup.waitFor();
+      await page.waitForTimeout(500);
+      await shot(page, `one-time-popup-${size}`);
+      const details = await popup.innerText();
+      await page.getByTestId('class-popup-signup').click();
+      await page.getByText('OK', { exact: true }).click();
+      await page.waitForTimeout(400);
+      const alert = page.getByTestId('alert-backdrop');
+      if (await alert.isVisible()) await alert.click({ position: { x: 5, y: 5 } });
+      await page.getByTestId('class-popup-booked').waitFor();
+
+      const doc = await open({ ...db, profile: {} }, DOC, viewport, NYD_AT);
+      await doc.getByTestId('open-sidebar').click();
+      await doc.getByTestId('sidebar-admin-roster').click();
+      const roster = await doc.getByTestId('roster-class-nyd').innerText();
+      const order = (t) => /Dawn Patrol[\s\S]*CANCELED[\s\S]*New Year's Day Kickoff[\s\S]*Yawn Patrol[\s\S]*CANCELED/.test(t);
+      return {
+        community: order(community) && signUps === 1 && /7:30 AM · New Year's Day Kickoff\s+Hybrid/.test(community),
+        schedule: order(friday) && /7:30 AM/.test(friday) && !/CLASSES CANCELED/.test(friday) && fits,
+        popup: /FRIDAY, JANUARY 1/.test(details) && /Kickoff[\s\S]*7:30 AM[\s\S]*Hybrid/.test(details),
+        booked: db.class_bookings.length === 1 && db.class_bookings[0].session_id === 'nyd',
+        roster: /7:30 AM · New Year's Day Kickoff · Hybrid/i.test(roster) && /0\/50/.test(roster),
+        _: { community, friday, details, roster },
+      };
+    });
+
+    check(`one-time-books-${size}`, 'a one time class books with a pack credit, a drop in and a free first class like any other, says CLASS FULL when it is, and one time Pilates is $20 for everyone', async (open) => {
+      const start = async (more, change = {}) => {
+        const db = Object.assign(createBackend(), { classes: newYearsDay() }, more);
+        Object.assign(db.classes.find((c) => c.id === 'nyd'), change);
+        const page = await open(db, MEMBER, viewport, NYD_AT);
+        const paid = [];
+        await page.route('**/functions/v1/create-checkout', (route) => { paid.push(route.request().postDataJSON()); return route.fulfill({ status: 400, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"error":"stop here"}' }); });
+        const button = page.getByTestId(change.is_guest_class ? 'sign-up-pilates' : 'sign-up-nyd-2027-730a');
+        await button.scrollIntoViewIfNeeded();
+        return { db, page, paid, button, alert: page.getByTestId('alert-backdrop') };
+      };
+      const none = { subscription: { status: 'canceled' } };
+      const before = [{ id: 'old', session_id: 'not-loaded', payment_method: 'drop_in_paid', status: 'booked' }];
+      const [pack, dropIn, first, full, pilates] = await Promise.all([
+        start({ ...none, class_packs: [{ id: 'p', user_id: MEMBER, total_credits: 10, credits_remaining: 4, expires_at: '2027-06-01T00:00:00Z' }] }),
+        start({ ...none, class_bookings: before }),
+        start(none),
+        start({ subscription: { plan: 'in_person_monthly', status: 'active' } }, { booked_count: 50 }),
+        start({ subscription: { plan: 'in_person_monthly', status: 'active' } }, { class_type: 'Group Mat Pilates', is_guest_class: true, capacity: null, price_cents: 2000 }),
+      ]);
+      await pack.button.click();
+      await pack.page.getByText('OK', { exact: true }).waitFor();
+      await dropIn.button.click();
+      await dropIn.page.getByText('PAY $25 AND BOOK', { exact: true }).click();
+      await dropIn.page.waitForTimeout(600);
+      await first.button.click();
+      await first.page.getByText(/^FIRST TIME HERE/).click();
+      await first.page.getByText('OK', { exact: true }).waitFor();
+      await pilates.button.click();
+      await pilates.page.getByText('PAY $20 AND BOOK', { exact: true }).click();
+      await pilates.page.waitForTimeout(600);
+      const last = (x) => x.db.class_bookings.at(-1);
+      const fullText = (await full.button.innerText()).trim();
+      return {
+        pack: last(pack).session_id === 'nyd' && last(pack).payment_method === 'pack_credit',
+        dropIn: dropIn.paid[0]?.plan === 'drop_in' && dropIn.paid[0]?.classSessionId === 'nyd',
+        first: last(first).session_id === 'nyd' && last(first).payment_method === 'first_class_free',
+        full: fullText === 'CLASS FULL' && await full.button.getAttribute('aria-disabled') === 'true',
+        pilates: pilates.paid[0]?.plan === 'pilates_guest' && pilates.paid[0]?.classSessionId === 'nyd',
+        _: { dropIn: dropIn.paid, pilates: pilates.paid, fullText },
+      };
+    });
+
+    check(`one-time-fallback-${size}`, 'the weekly timetable still shows when the classes cannot be read', async (open) => {
+      const page = await open(Object.assign(createBackend(), { classes: null }), MEMBER, viewport, async (p) => {
+        await NYD_AT(p);
+        await p.route('**/rpc/class_sessions_with_availability*', (route) => route.fulfill({ status: 500, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"message":"down"}' }));
+      });
+      await page.getByTestId('see-full-schedule').click();
+      const day = page.getByTestId('calendar-cell-2027-01-01');
+      await day.waitFor();
+      const friday = await day.innerText();
+      return { weekly: /Dawn Patrol[\s\S]*5:30 AM[\s\S]*Yawn Patrol[\s\S]*9:30 AM/.test(friday), _: friday };
+    });
+
+    check(`add-class-${size}`, 'Doc adds a one time class from CLASS ROSTER: mistakes are named, one confirm says it all, and it is on the roster and schedule right away', async (open) => {
+      const db = Object.assign(createBackend(), { classes: newYearsDay() });
+      const page = await open(db, DOC, viewport, NYD_AT);
+      const alert = page.getByTestId('alert-backdrop');
+      await page.getByTestId('open-sidebar').click();
+      await page.getByTestId('sidebar-admin-roster').click();
+      await page.getByTestId('add-class-open').click();
+      const form = page.getByTestId('add-class-form');
+      const submit = page.getByTestId('add-class-submit');
+      const error = page.getByTestId('add-class-error');
+      const capacity = await page.getByTestId('add-class-capacity').inputValue();
+      const says = [];
+      const tryIt = async () => { await submit.click(); await page.waitForTimeout(200); says.push(await error.innerText()); };
+      await tryIt();
+      await page.getByTestId('add-class-name').fill('Sunrise Swing Party');
+      await page.getByTestId('add-class-date').fill('2/30/2027');
+      await tryIt();
+      await page.getByTestId('add-class-date').fill('1/4/2027');
+      await page.getByTestId('add-class-time').fill('19:30');
+      await tryIt();
+      await page.getByTestId('add-class-time').fill('6:45 pm');
+      await page.getByTestId('add-class-type-Hybrid').click();
+      await form.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await page.waitForTimeout(300);
+      const small = await form.evaluate((el) => [...el.querySelectorAll('input')].some((i) => parseFloat(getComputedStyle(i).fontSize) < 16));
+      await shot(page, `add-class-form-${size}`);
+      const words = await form.innerText();
+      await submit.click();
+      await alert.waitFor();
+      await page.waitForTimeout(300);
+      const asks = await alert.innerText();
+      await shot(page, `add-class-confirm-${size}`);
+      db.refuseAdd = 'BAD_TIME: Pick a date and time that are still ahead.';
+      await alert.getByText('ADD CLASS', { exact: true }).click();
+      await error.waitFor();
+      const refused = await error.innerText();
+      db.refuseAdd = null;
+      await submit.click();
+      await alert.getByText('ADD CLASS', { exact: true }).click();
+      await page.getByTestId('add-class-done').waitFor();
+      const done = await page.getByTestId('add-class-done').innerText();
+      const roster = await page.getByTestId('roster-class-once-2').innerText();
+      await shot(page, `add-class-done-${size}`);
+
+      // Pilates has no spot limit to fill in.
+      await page.getByTestId('add-class-open').click();
+      await page.getByTestId('add-class-type-GroupMatPilates').click();
+      const pilates = await page.getByTestId('add-class-pilates-note').count() === 1 && await page.getByTestId('add-class-capacity').count() === 0;
+      const sent = db.added[1];
+      return {
+        mistakes: says.join('|') === 'Enter a class name.|Enter the date like 1/15/2027.|Enter the start time like 7:30 AM.',
+        defaults: capacity === '50' && !small,
+        asks: /Sunrise Swing Party\s+Hybrid\s+Monday, January 4, 2027 at 6:45 PM\s+50 spots/.test(asks),
+        refused: refused === 'Pick a date and time that are still ahead.',
+        sent: sent.p_date === '2027-01-04' && sent.p_start_time === '18:45:00' && sent.p_capacity === 50 && sent.p_class_type === 'Hybrid' && db.added.length === 2,
+        done: done === 'Sunrise Swing Party is on the schedule for Monday, January 4, 2027 at 6:45 PM.' && /6:45 PM · Sunrise Swing Party/i.test(roster),
+        plain: !/[-\u2013\u2014]/.test(words + asks + done),
+        pilates,
+        _: { says, asks, refused, done, roster, sent },
       };
     });
 

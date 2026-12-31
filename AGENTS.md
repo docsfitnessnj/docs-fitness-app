@@ -5186,3 +5186,13 @@ The background read when the app opens does the same. Reactions come with the pa
 No migration. Copy only, in `badges.ts`: THE HORIZON's Trophy Case description and its `badgeEarnedLine`. The celebration line has the same words as its `shareLine`; they are two separate strings, so change each on purpose.
 
 **Checks.** `badge-horizon-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The full older suite was not run.
+
+## Round 200 (migration_083): LIVE FIX, one time classes show, ADD A CLASS
+
+**A day's classes come from the server.** `classesForDate` in `schedule.ts` lists every session `ClassBookingContext` loaded for that date, by start time, with its own name, type and time. Before, screens walked the weekly timetable and looked each class up by key, so a class with any other key never showed. **Rule: never list a day from the timetable.** It stands in only for a day with no sessions: loading, an error, or a past day. The desktop NEXT CLASS card leaves Pilates out, as before; on Community, Pilates now sits in its place by time.
+
+**ADD A CLASS** (`AddClassForm`, on CLASS ROSTER) calls `admin_add_one_time_class`, which refuses anybody but an admin. It makes a template with no weekdays, so nothing repeats, and one session. The same name, date and time always get the same key, so it cannot be added twice. Group Mat Pilates keeps its rules: $20 for everyone, no limit. CLASS ROSTER lists only the next 7 days and the schedule two weeks, so a later class shows up there when its time comes.
+
+**Seen, left alone:** the server stops sending a day at midnight UTC, about 7 PM here, so from then on that day shows the weekly timetable again, without a one time class or what was canceled.
+
+**Checks.** `one-time-` and `add-class-` in `verify-composer-and-menus.js`, at both sizes in WebKit. Its made up classes now carry real names and times. The migration was run twice on a local Postgres, as an admin, a member and a visitor. `cancel-spot-` fails the same way on the version before this, because a started class leaves Community since Round 177. The full older suite was not run.
