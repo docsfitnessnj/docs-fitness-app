@@ -5054,3 +5054,9 @@ No migration. Display only; admins get no new access.
 - `post_drafts` is not in the launch wipe scripts, on purpose: it holds only what Doc wrote to post later.
 
 **Checks.** `drafts-` and `links-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The migration was run twice on a local Postgres, with an admin, a member and a visitor. The full older suite was not run.
+
+## Round 187: WEEKLY RELEASES, newest week first
+
+No migration. The WEEKLY RELEASES list in the admin Content Library is newest week first (the sort in `ScheduledWeeksScreen.tsx`), so a week added later takes its place by date. Only this list changed: `useScheduledContent` still hands out weeks oldest first, and nothing members see moved.
+
+**Checks.** `release-weeks-` and `import-weeks-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The full older suite was not run.
