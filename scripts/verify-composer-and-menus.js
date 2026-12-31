@@ -22,7 +22,7 @@ const SIZES = [
 // Needs a WebKit build that matches the playwright package in PLAYWRIGHT_PKG.
 const playwright = () => require(process.env.PLAYWRIGHT_PKG || 'playwright');
 const IPHONE = process.env.ENGINE === 'webkit' ? playwright().devices['iPhone 15 Pro'] : null;
-const ALL_BADGES = ['crew', 'founding_50', 'og', 'joker', 'cow_champ', 'on_fire', 'cow_killer', 'the_regular', 'day_one_doug', 'hundred_down', 'legacy', 'upstairs'];
+const ALL_BADGES = ['crew', 'founding_50', 'og', 'horizon', 'joker', 'cow_champ', 'on_fire', 'cow_killer', 'the_regular', 'day_one_doug', 'hundred_down', 'legacy', 'upstairs'];
 const HEART = '\u2764\uFE0F';
 const LONG_REPLY = 'This reply is long enough to wrap onto a second line and then a third line of the box.';
 

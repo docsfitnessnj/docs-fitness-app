@@ -6,6 +6,7 @@ export type BadgeId =
   | 'crew'
   | 'founding_50'
   | 'og'
+  | 'horizon'
   | 'joker'
   | 'cow_champ'
   | 'on_fire'
@@ -58,6 +59,13 @@ export const BADGE_DEFS: BadgeDef[] = [
       "For Doc's in person Monthly Unlimited crew who joined the app during launch weekend. A thank you for showing up through scorching summers and freezing winters. This badge can never be earned again.",
     kind: 'permanent',
     order: -0.5,
+  },
+  {
+    id: 'horizon',
+    name: 'THE HORIZON',
+    description: 'Committed to the full year. Eyes on the horizon, committed to excellence, playing the long game.',
+    kind: 'permanent',
+    order: -0.25,
   },
   {
     id: 'joker',
@@ -140,7 +148,7 @@ export function sortBadgeIds(ids: BadgeId[]): BadgeId[] {
   return [...ids].sort((a, b) => BADGE_MAP[a].order - BADGE_MAP[b].order);
 }
 
-// What the celebration and its share card say the badge was for.
+// What the celebration says the badge was for.
 export function badgeEarnedLine(id: BadgeId, legacyMilestone = 0): string {
   switch (id) {
     case 'crew':
@@ -149,6 +157,8 @@ export function badgeEarnedLine(id: BadgeId, legacyMilestone = 0): string {
       return 'You are one of the first 50 online members.';
     case 'og':
       return "You are one of Doc's in person OG crew.";
+    case 'horizon':
+      return 'You committed to the full year.';
     case 'joker':
       return 'Doc verified your physical Deck of WODs.';
     case 'cow_champ':
@@ -179,6 +189,7 @@ export const INLINE_BADGE_CAP = 4;
 export const PERMANENT_DISPLAY_ORDER: BadgeId[] = [
   'founding_50',
   'og',
+  'horizon',
   'day_one_doug',
   'hundred_down',
   'joker',

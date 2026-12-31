@@ -1,6 +1,7 @@
 import { Image as RNImage } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { BADGE_MAP, BadgeId } from '../data/badges';
+import { HORIZON_LINES, HORIZON_STROKE, HORIZON_SUN } from '../components/icons/horizonGlyph';
 import { DeckCardData, isRedSuit } from '../data/deckCards';
 import { colors, fonts } from '../theme';
 import { HUNDRED_DOWN_TARGET } from '../context/BadgeContext';
@@ -965,6 +966,19 @@ function drawBadge(ctx: CanvasRenderingContext2D, id: BadgeId, legacyMilestone: 
     case 'og':
       drawMiddle(ctx, 'THE', cx, cy - size * 0.29, `${size * 0.24}px ${fonts.labelBold}`, ink);
       return drawMiddle(ctx, 'OG', cx, cy + size * 0.16, `${size * 0.62}px ${fonts.headline}`, ink);
+    case 'horizon':
+      ctx.save();
+      ctx.translate(cx - size / 2, cy - size / 2);
+      ctx.scale(size / 100, size / 100);
+      ctx.fillStyle = ink;
+      ctx.fill(new Path2D(HORIZON_SUN));
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = HORIZON_STROKE;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke(new Path2D(HORIZON_LINES));
+      ctx.restore();
+      return;
     case 'joker':
       return mci('cards-playing-outline');
     case 'cow_champ':

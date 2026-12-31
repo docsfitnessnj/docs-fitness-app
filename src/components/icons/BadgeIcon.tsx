@@ -1,8 +1,9 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { BadgeId } from '../../data/badges';
 import { colors, fonts } from '../../theme';
+import { HORIZON_LINES, HORIZON_STROKE, HORIZON_SUN } from './horizonGlyph';
 
 type Props = {
   id: BadgeId;
@@ -123,6 +124,14 @@ function BadgeGlyph({
             OG
           </Text>
         </View>
+      );
+    case 'horizon':
+      if (Platform.OS !== 'web') return <MaterialCommunityIcons name="weather-sunset" size={size} color={color} />;
+      return React.createElement(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 100 100', 'aria-hidden': true, style: { display: 'block' } },
+        React.createElement('path', { d: HORIZON_SUN, fill: color }),
+        React.createElement('path', { d: HORIZON_LINES, fill: 'none', stroke: color, strokeWidth: HORIZON_STROKE, strokeLinecap: 'round', strokeLinejoin: 'round' })
       );
     case 'joker':
       return <MaterialCommunityIcons name="cards-playing-outline" size={size} color={color} />;
