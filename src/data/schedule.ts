@@ -1,10 +1,14 @@
+import type { ClassSession } from '../context/ClassBookingContext';
+import { dateFormatter } from '../lib/dateFormat';
+import { formatDateKey } from './content';
+
 export type ClassType = 'Kettlebell Strength' | 'Kettlebell Cardio' | 'Hybrid' | 'Group Mat Pilates';
 
 export type ClassRow = {
   id: string;
   time: string;
   className: string;
-  classType: ClassType;
+  classType: string;
 };
 
 export type ScheduleSection = {
@@ -106,6 +110,29 @@ function parseTimeToMinutes(time: string): number {
   return hours * 60 + minutes;
 }
 
+export type DayClass = { row: ClassRow; session?: ClassSession };
+
+// Every class on a day, in order of start time. The real classes from the
+// server are the list, so one that happens only once, or was moved to another
+// time, shows like any other. The weekly timetable above stands in only for a
+// day the server sent nothing for: still loading, an error, or a past day.
+export function classesForDate(date: Date, sessions: ClassSession[]): DayClass[] {
+  const dateKey = formatDateKey(date);
+  const real = sessions.filter((s) => s.dateKey === dateKey).sort((a, b) => a.startAt - b.startAt);
+  if (real.length === 0) return rowsForDateWithPilates(date).map((row) => ({ row }));
+  const time = dateFormatter({ timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', hour12: true });
+  return real.map((session) => ({
+    session,
+    row: {
+      id: session.classKey,
+      // Some browsers put a narrow space before AM.
+      time: time.format(session.startAt).replace(/\s/g, ' '),
+      className: session.className,
+      classType: session.classType,
+    },
+  }));
+}
+
 // When a class starts. The real class from the server says so exactly; until it
 // has loaded, the timetable does. Late in the evening the server no longer
 // sends today's classes, so this has to work without one.
@@ -114,21 +141,21 @@ export function classStart(date: Date, row: ClassRow, session?: { startAt: numbe
   return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, parseTimeToMinutes(row.time)).getTime();
 }
 
-export type NextClass = { date: Date; row: ClassRow };
+export type NextClass = DayClass & { date: Date };
 
 // The next class starting from `from` — today's remaining classes first
 // (time-aware, so a class earlier today doesn't show as "next"), otherwise
 // the first class on the next day that has any. Sunday has none, so this
 // always resolves within a week.
-export function findNextClass(from: Date, startOf: (date: Date, row: ClassRow) => number): NextClass | null {
+// Pilates is left out: it is a separate class with its own price.
+export function findNextClass(from: Date, sessions: ClassSession[]): NextClass | null {
   for (let offset = 0; offset < 8; offset++) {
     const date = new Date(from);
     date.setDate(date.getDate() + offset);
-    const rows = rowsForDate(date);
-    const candidates = rows.filter((row) => startOf(date, row) > from.getTime());
-    if (candidates.length > 0) {
-      return { date, row: candidates[0] };
-    }
+    const next = classesForDate(date, sessions).find(
+      ({ row, session }) => row.classType !== 'Group Mat Pilates' && classStart(date, row, session) > from.getTime()
+    );
+    if (next) return { date, ...next };
   }
   return null;
 }

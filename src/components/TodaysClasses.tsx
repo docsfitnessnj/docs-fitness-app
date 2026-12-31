@@ -6,7 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useClassBookingData } from '../context/ClassBookingContext';
 import { useMembership } from '../context/MembershipContext';
 import { formatDateKey, formatFullDate } from '../data/content';
-import { classStart, LOCATION_NAME, rowsForDate } from '../data/schedule';
+import { classesForDate, classStart, LOCATION_NAME, rowsForDate } from '../data/schedule';
 import { LOCATION_MAPS_URL } from '../lib/links';
 import { ExternalLinkPressable } from './ExternalLinkPressable';
 import { useIsDesktop } from '../lib/responsive';
@@ -22,7 +22,7 @@ const DAYS_TO_LOOK_AHEAD = 21;
 // Sunday, a holiday) it is the next day that has some. Any other day is booked from the full schedule.
 export function TodaysClasses() {
   const { handleSignUp: signUpForClass, handleCancel: cancelClass, canCancel, isFull } = useClassBooking();
-  const { sessions, loading, getSession, getMyBooking } = useClassBookingData();
+  const { sessions, loading, getMyBooking } = useClassBookingData();
   const { hasActivePack, tenPackClassesRemaining } = useMembership();
   const isDesktop = useIsDesktop();
 
@@ -56,12 +56,7 @@ export function TodaysClasses() {
   );
   if (!date) return <View testID="todays-classes">{scheduleButton}</View>;
 
-  const dateKey = formatDateKey(date);
   const weekdayName = dateFormatter({ weekday: 'long' }).format(date);
-  const scheduleRows = rowsForDate(date);
-  const pilatesSession = sessions.find((s) => s.isGuestClass && s.dateKey === dateKey && s.startAt > now);
-  const pilatesCanceled = !!pilatesSession?.canceled;
-  const pilatesBooked = !!pilatesSession && !pilatesCanceled && !!getMyBooking(pilatesSession.id);
 
   return (
     <View testID="todays-classes">
@@ -79,13 +74,55 @@ export function TodaysClasses() {
             <Text style={styles.packClassesLeftRest}> OF 10 CLASSES LEFT</Text>
           </Text>
         )}
-        {scheduleRows.map((row) => {
-          const session = getSession(row.id, dateKey);
+        {classesForDate(date, sessions).map(({ row, session }) => {
           if (!session || session.startAt <= now) return null;
           const label = `${row.className} · ${weekdayName} · ${row.time}`;
           const canceled = session.canceled;
           const myBooking = canceled ? undefined : getMyBooking(session.id);
           const full = isFull(session);
+          if (session.isGuestClass) {
+            return (
+              <View key={row.id} style={[styles.pilatesCard, !!myBooking && styles.bookedBox, canceled && styles.canceledBox]} testID="pilates-class-row">
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.pilatesTag, !!myBooking && styles.bookedWhite, canceled && styles.canceledGray]}>SEPARATE CLASS · NOT INCLUDED IN ANY DOC'S MEMBERSHIP</Text>
+                  <Text style={[styles.classTime, !!myBooking && styles.bookedWhite, canceled && styles.canceledGray]}>
+                    {row.time} · <Text style={canceled && styles.crossedOut}>{row.className}</Text>
+                  </Text>
+                  {canceled && <Text style={styles.canceledText}>CLASS CANCELED</Text>}
+                  <Text style={[styles.classMeta, !!myBooking && styles.bookedWhite]}>{row.classType}</Text>
+                  <ExternalLinkPressable href={LOCATION_MAPS_URL} hitSlop={4}>
+                    <Text style={[styles.classLocation, !!myBooking && styles.bookedWhite]}>{LOCATION_NAME}</Text>
+                  </ExternalLinkPressable>
+                </View>
+                {canceled ? null : myBooking ? (
+                  <View style={styles.signedUpWrap}>
+                    <View style={styles.signedUpBadge}>
+                      <Ionicons name="checkmark-circle" size={16} color={colors.white} />
+                      <Text style={styles.signedUpBadgeText}>YOU'RE BOOKED</Text>
+                    </View>
+                    {canCancel(session) && (
+                      <AppPressable
+                        style={styles.cancelPill}
+                        onPress={() => cancelClass(session)}
+                        testID="cancel-class-pilates"
+                      >
+                        <Text style={styles.cancelPillText}>CANCEL MY SPOT</Text>
+                      </AppPressable>
+                    )}
+                  </View>
+                ) : (
+                  <AppPressable
+                    style={styles.signUpPill}
+                    pressedStyle={styles.signUpPillPressed}
+                    onPress={() => signUpForClass(session, label)}
+                    testID="sign-up-pilates"
+                  >
+                    <Text style={styles.signUpPillText}>BOOK · ${((session.priceCents ?? 2000) / 100).toFixed(0)}</Text>
+                  </AppPressable>
+                )}
+              </View>
+            );
+          }
           return (
             <View
               key={row.id}
@@ -138,71 +175,6 @@ export function TodaysClasses() {
             </View>
           );
         })}
-
-        {pilatesSession && (
-          // CHECKPOINT 8 TUNE UP 5, item 4 -- every regular class time on
-          // this screen is a plain literal string from the real weekly
-          // schedule (row.time), already correct in New Jersey time no
-          // matter the member's own phone. This one Pilates class is the
-          // only one computed from a real timestamp instead, and used to
-          // compute it with the phone's own local clock -- a member
-          // traveling out west would see the wrong hour. Both displays
-          // below now pass `timeZone: 'America/New_York'` to the exact
-          // same toLocaleTimeString call they already had, the same
-          // discipline the class reminder push notification's own
-          // to_char(... at time zone 'America/New_York' ...) already uses
-          // server side.
-          <View style={[styles.pilatesCard, pilatesBooked && styles.bookedBox, pilatesCanceled && styles.canceledBox]} testID="pilates-class-row">
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.pilatesTag, pilatesBooked && styles.bookedWhite, pilatesCanceled && styles.canceledGray]}>SEPARATE CLASS · NOT INCLUDED IN ANY DOC'S MEMBERSHIP</Text>
-              <Text style={[styles.classTime, pilatesBooked && styles.bookedWhite, pilatesCanceled && styles.canceledGray]}>
-                {new Date(pilatesSession.startAt).toLocaleTimeString('en-US', {
-                  timeZone: 'America/New_York',
-                  hour: 'numeric',
-                  minute: '2-digit',
-                  hour12: true,
-                })}{' '}
-                · <Text style={pilatesCanceled && styles.crossedOut}>{pilatesSession.className}</Text>
-              </Text>
-              {pilatesCanceled && <Text style={styles.canceledText}>CLASS CANCELED</Text>}
-              <Text style={[styles.classMeta, pilatesBooked && styles.bookedWhite]}>{pilatesSession.classType}</Text>
-              <ExternalLinkPressable href={LOCATION_MAPS_URL} hitSlop={4}>
-                <Text style={[styles.classLocation, pilatesBooked && styles.bookedWhite]}>{LOCATION_NAME}</Text>
-              </ExternalLinkPressable>
-            </View>
-            {pilatesCanceled ? null : pilatesBooked ? (
-              <View style={styles.signedUpWrap}>
-                <View style={styles.signedUpBadge}>
-                  <Ionicons name="checkmark-circle" size={16} color={colors.white} />
-                  <Text style={styles.signedUpBadgeText}>YOU'RE BOOKED</Text>
-                </View>
-                {canCancel(pilatesSession) && (
-                  <AppPressable
-                    style={styles.cancelPill}
-                    onPress={() => cancelClass(pilatesSession)}
-                    testID="cancel-class-pilates"
-                  >
-                    <Text style={styles.cancelPillText}>CANCEL MY SPOT</Text>
-                  </AppPressable>
-                )}
-              </View>
-            ) : (
-              <AppPressable
-                style={styles.signUpPill}
-                pressedStyle={styles.signUpPillPressed}
-                onPress={() =>
-                  signUpForClass(
-                    pilatesSession,
-                    `${pilatesSession.className} · ${weekdayName} · ${new Date(pilatesSession.startAt).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', hour12: true })}`
-                  )
-                }
-                testID="sign-up-pilates"
-              >
-                <Text style={styles.signUpPillText}>BOOK · ${((pilatesSession.priceCents ?? 2000) / 100).toFixed(0)}</Text>
-              </AppPressable>
-            )}
-          </View>
-        )}
       </View>
 
       {scheduleButton}

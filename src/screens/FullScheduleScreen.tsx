@@ -6,8 +6,8 @@ import { ClassPopup } from '../components/ClassPopup';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { ModalHeader } from '../components/ModalHeader';
 import { useClassBookingData } from '../context/ClassBookingContext';
-import { formatDateKey, getTwoWeekCalendar, WeekDay } from '../data/content';
-import { ClassRow, classStart, LOCATION_CITY, LOCATION_NAME, rowsForDateWithPilates } from '../data/schedule';
+import { getTwoWeekCalendar, WeekDay } from '../data/content';
+import { classesForDate, ClassRow, classStart, LOCATION_CITY, LOCATION_NAME } from '../data/schedule';
 import { afterPaint, useStable } from '../lib/afterPaint';
 import { LOCATION_MAPS_URL } from '../lib/links';
 import { useRedrawAt } from '../lib/useRedrawAt';
@@ -49,11 +49,12 @@ type DayCardProps = {
 // Nothing on a past day can be tapped, and today's classes that have started
 // are plain gray text.
 function DayCard({ day, live, name, big, selected, openRowId, openBoxRef, onSelect, onOpenClass }: DayCardProps) {
-  const rows = rowsForDateWithPilates(day.date);
   const past = isPast(day);
   const off = past || !live;
-  const { getSession, getMyBooking } = useClassBookingData();
-  const sessions = rows.map((row) => getSession(row.id, formatDateKey(day.date)));
+  const { sessions: allSessions, getMyBooking } = useClassBookingData();
+  const classes = classesForDate(day.date, allSessions);
+  const rows = classes.map((c) => c.row);
+  const sessions = classes.map((c) => c.session);
   const starts = rows.map((row, i) => classStart(day.date, row, sessions[i]));
   useRedrawAt(day.isToday ? starts.find((start) => start > Date.now()) : undefined);
   const allCanceled = rows.length > 0 && sessions.every((session) => session?.canceled);
