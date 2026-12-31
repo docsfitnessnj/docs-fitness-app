@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { StyleProp, StyleSheet, Text, TextStyle } from 'react-native';
 import { AppPressable } from './AppPressable';
 import { openMemberships } from '../lib/membershipsModal';
 import { colors, fonts } from '../theme';
@@ -11,6 +11,7 @@ type Props = {
   // overrides this to close its own popup first (see that file).
   onPressButton?: () => void;
   lineTestID?: string;
+  lineStyle?: StyleProp<TextStyle>;
   buttonTestID?: string;
 };
 
@@ -23,11 +24,11 @@ type Props = {
 // construction, not by separately matching two sets of styles by eye.
 // Headline is fixed; `line`/`body` are supplied by the caller so this
 // component carries no day-of-week logic of its own.
-export function JoinCrewCard({ line, body, onPressButton, lineTestID, buttonTestID }: Props) {
+export function JoinCrewCard({ line, body, onPressButton, lineTestID, lineStyle, buttonTestID }: Props) {
   return (
     <>
       <Text style={styles.headline}>JOIN THE CREW</Text>
-      <Text style={styles.line} testID={lineTestID}>
+      <Text style={[styles.line, lineStyle]} testID={lineTestID}>
         {line}
       </Text>
       <Text style={styles.body}>{body}</Text>

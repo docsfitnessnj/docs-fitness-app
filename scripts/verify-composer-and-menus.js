@@ -3370,6 +3370,35 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
     });
 
+    check(`home-date-${size}`, 'the day on a workout card is big, green and in the headline font, clear of the video, on open and locked days alike', async (open) => {
+      const week = scheduledWeek(0);
+      week.scheduled_wods[3].video_url = 'https://youtube.com/shorts/Cn5hq_s52QM';
+      const style = (locator) => locator.evaluate((n) => {
+        const css = getComputedStyle(n);
+        return [css.fontSize, css.fontFamily, css.color].join();
+      });
+      const { page, wod } = await openHome(open, { scheduled_weeks: [week] });
+      await stubYoutube(page);
+      await page.getByTestId('this-week-row-fri').click();
+      await wod.waitFor();
+      await page.waitForTimeout(900);
+      const date = page.getByTestId('week-day-detail-date');
+      const text = await date.innerText();
+      const rect = (locator) => locator.evaluate((n) => n.getBoundingClientRect().toJSON());
+      const [d, v] = [await rect(date), await rect(page.getByTestId('watch-video-breakdown'))];
+      const openStyle = await style(date);
+      const movesBelow = (await rect(page.getByTestId('move-line-1'))).bottom < (await rect(page.getByRole('tab').first())).top;
+      const titleSize = await wod.evaluate((n) => parseFloat(getComputedStyle(n).fontSize));
+      await shot(page, `home-date-${size}`);
+      const { page: locked } = await openHome(open, Object.assign({ scheduled_weeks: [week] }, LOCKED));
+      await locked.goto(`${base}/?/your-workouts/fri`, { waitUntil: 'networkidle' });
+      const line = locked.getByTestId('week-day-detail-locked-line');
+      await line.waitFor();
+      await shot(locked, `home-date-locked-${size}`);
+      const ratio = parseFloat(openStyle) / titleSize;
+      return { text: text === 'FRIDAY, JANUARY 1', ratio: ratio >= 0.6 && ratio <= 0.7, oneLine: d.height < 30, clear: v.top - d.bottom >= 8, movesBelow, green: openStyle.endsWith('rgb(7, 102, 82)'), same: openStyle === await style(line), _: { text, openStyle, gap: v.top - d.bottom } };
+    });
+
     check(`home-locked-${size}`, 'without full access there is this week only, the strip marks a locked day and its row gives the join card, and a past week address gives the join card too', async (open) => {
       const { page, cell, wod } = await openHome(open, LOCKED);
       const noPast = (await page.getByTestId('past-weeks').count()) === 0;
@@ -4590,6 +4619,27 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         weekendKept: weekend.includes('Long Row Home') && weekend.includes('NEW WORKOUT'),
         draftsUntouched: stored[0] === OLD && stored[1].includes('Long Row Home') && !stored[1].includes('Device Only'),
         _: { wods, cows, there, after: after.slice(0, 4), stored },
+      };
+    });
+    if (size !== '1440x900') check(`library-buttons-${size}`, 'SAVE and REMOVE share one row, the same height and corners, half each', async (open) => {
+      const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [scheduledWeek(0)] });
+      const page = await open(db, DOC, viewport, startClock(TEST_MONDAY));
+      await openLibrary(page);
+      await page.getByTestId('content-scheduled-row-mon0').click();
+      const box = (id) => page.getByTestId(id).evaluate((n) => {
+        const r = n.getBoundingClientRect();
+        const css = getComputedStyle(n);
+        return { top: r.top, left: r.left, right: r.right, width: r.width, height: r.height, radius: css.borderTopLeftRadius, fill: css.backgroundColor, edge: css.borderTopColor };
+      });
+      await page.getByTestId('scheduled-wod-remove').evaluate((n) => n.scrollIntoView({ block: 'center' }));
+      const [save, remove] = [await box('scheduled-wod-save'), await box('scheduled-wod-remove')];
+      await shot(page, `library-buttons-${size}`);
+      return {
+        aligned: save.top === remove.top && save.height === remove.height && save.height >= 40,
+        halves: Math.abs(save.width - remove.width) < 1 && Math.round(remove.left - save.right) === 10,
+        corners: save.radius === remove.radius,
+        colors: save.fill === 'rgb(7, 102, 82)' && remove.fill === 'rgba(0, 0, 0, 0)' && remove.edge !== save.fill,
+        _: { save, remove },
       };
     });
     if (size !== '1440x900') check(`library-search-${size}`, 'one search filters DOC\'S WODS and DOC\'S COWS by the start of any word, newest first, says when nothing matches, and X clears it', async (open) => {

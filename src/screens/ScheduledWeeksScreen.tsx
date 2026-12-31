@@ -142,10 +142,10 @@ export function WodEditor({ week, wod, onClose }: { week: ScheduledWeek; wod: Sc
       </Text>
 
       <View style={styles.editButtonRow}>
-        <Pressable style={styles.saveButton} onPress={handleSave} testID="scheduled-wod-save">
+        <Pressable style={[styles.saveButton, styles.rowButton]} onPress={handleSave} testID="scheduled-wod-save">
           <Text style={styles.saveButtonText}>SAVE</Text>
         </Pressable>
-        <Pressable style={styles.removeButton} onPress={handleRemove} testID="scheduled-wod-remove">
+        <Pressable style={[styles.removeButton, styles.rowButton]} onPress={handleRemove} testID="scheduled-wod-remove">
           <Text style={styles.removeButtonText}>REMOVE</Text>
         </Pressable>
       </View>
@@ -550,11 +550,12 @@ const styles = StyleSheet.create({
   editButtonRow: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 12,
+    marginTop: 24,
   },
   saveButton: {
     flex: 1,
     backgroundColor: colors.green,
+    borderColor: colors.green,
     borderRadius: 8,
     paddingVertical: 11,
     alignItems: 'center',
@@ -567,12 +568,19 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
   },
   removeButton: {
-    flex: 1,
     borderWidth: 1,
     borderColor: colors.scoreboardRed,
     borderRadius: 8,
-    paddingVertical: 11,
     alignItems: 'center',
+  },
+  // SAVE and REMOVE side by side: the same height, half the row each.
+  rowButton: {
+    flex: 1,
+    borderWidth: 1,
+    height: 42,
+    marginTop: 0,
+    paddingVertical: 0,
+    justifyContent: 'center',
   },
   removeButtonText: {
     color: colors.scoreboardRed,
