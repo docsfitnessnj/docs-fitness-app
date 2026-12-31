@@ -74,6 +74,10 @@ function doneOf(rows: SwitchoverRow[]): string {
   return `${rows.filter((r) => r.done).length} of ${rows.length}`;
 }
 
+function matchesSearch(row: SwitchoverRow, search: string): boolean {
+  return row.name.toLowerCase().includes(search) || row.email.toLowerCase().includes(search);
+}
+
 // Everyone still to do first, then everyone done, each by name.
 function pendingFirst(a: SwitchoverRow, b: SwitchoverRow): number {
   return Number(a.done) - Number(b.done) || a.name.localeCompare(b.name);
@@ -96,6 +100,7 @@ export function SwitchoverScreen({ visible, onClose }: Props) {
   const [importError, setImportError] = useState<string | null>(null);
   const [linkingRowId, setLinkingRowId] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [searchText, setSearchText] = useState('');
 
   if (!visible) return null;
 
@@ -147,6 +152,8 @@ export function SwitchoverScreen({ visible, onClose }: Props) {
 
   const pendingRows = preview?.rows ?? [];
   const sections = SECTIONS.map((s) => ({ ...s, rows: rows.filter((r) => r.type === s.type).sort(pendingFirst) }));
+  const search = searchText.trim().toLowerCase();
+  const noMatches = search !== '' && !rows.some((r) => matchesSearch(r, search));
 
   return (
     <View style={styles.container}>
@@ -208,6 +215,32 @@ export function SwitchoverScreen({ visible, onClose }: Props) {
 
         {linkError && <Text style={styles.importErrorText}>{linkError}</Text>}
 
+        <View style={styles.searchBox}>
+          <Ionicons name="search" size={18} color={colors.textMuted} />
+          <TextInput
+            style={styles.searchInput}
+            value={searchText}
+            onChangeText={setSearchText}
+            placeholder="Search by name or email"
+            placeholderTextColor={colors.textMuted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            spellCheck={false}
+            testID="switchover-search"
+          />
+          {searchText !== '' && (
+            <Pressable
+              style={styles.searchClear}
+              onPress={() => setSearchText('')}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+              testID="switchover-search-clear"
+            >
+              <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+            </Pressable>
+          )}
+        </View>
+
         <Text style={styles.listHeading}>THE LIST</Text>
         {loading ? (
           <View style={styles.loadingWrap}>
@@ -227,13 +260,18 @@ export function SwitchoverScreen({ visible, onClose }: Props) {
                 </Text>
               ))}
             </View>
+            {noMatches && (
+              <Text style={styles.emptyText} testID="switchover-no-matches">
+                No matches
+              </Text>
+            )}
             {sections.map((s) => (
               <View key={s.type} style={styles.section} testID={`switchover-section-${s.type}`}>
                 <View style={styles.sectionHeader}>
                   <Text style={styles.sectionTitle}>{s.title}</Text>
                   <Text style={styles.sectionCount}>{doneOf(s.rows)}</Text>
                 </View>
-                {s.rows.map((row) => (
+                {s.rows.filter((r) => matchesSearch(r, search)).map((row) => (
                   <View key={row.id} style={styles.row} testID={`switchover-row-${row.id}`}>
                     <View style={styles.rowHeader}>
                       <Text style={styles.rowName} numberOfLines={1}>
@@ -382,6 +420,28 @@ const styles = StyleSheet.create({
     fontFamily: fonts.labelBold,
     fontSize: 13,
     letterSpacing: 1,
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    borderRadius: 10,
+    paddingLeft: 14,
+    marginTop: 8,
+  },
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 13,
+    color: colors.text,
+    fontFamily: fonts.body,
+    fontSize: 16,
+  },
+  searchClear: {
+    padding: 12,
   },
   listHeading: {
     color: colors.text,
