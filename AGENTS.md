@@ -5115,3 +5115,13 @@ Admin only. This replaces how Round 189's bubbles and ring are filled; saving vi
 **The open conversation** (`setOpenThread`) is never marked unread. Live updates now really arrive, and would otherwise light the dot for a message being read.
 
 **Checks.** `inbox-new-` in `verify-composer-and-menus.js` passes at both sizes in WebKit, with sockets closed, and fails on the version before this round. The migration was run twice on a local Postgres. Live delivery itself needs the real project. The full older suite was not run.
+
+## Round 193: LIVE FIX, switchover checkout with a paid through date under 2 days away
+
+No migration. Stripe Checkout refuses a `trial_end` less than 48 hours away, so a Somble member paid through tomorrow got COULDN'T START CHECKOUT. In the switchover block of `create-checkout`, a future date closer than 49 hours is now moved to 49 hours from now. A later date is sent exactly as before, and today or past still charges right away. **Rule: never send Stripe Checkout a `trial_end` under 48 hours away.** It is the only `trial_end` that function sends.
+
+When Stripe refuses a subscription checkout, the function log now has its reason, with the plan, the switchover row, the date and the coupon. Members still see only the plain message.
+
+**Seen, left alone:** for these members the app still names the paid through date as the first charge before checkout. The real charge can be up to about 2 days later, never earlier.
+
+**Checks.** The new `switchover/create-checkout-static` check in `verify-standalone-safe-area.js`, run on its own, and `tsc`. Live Stripe was not reached from here. The full older suite was not run.
