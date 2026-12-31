@@ -28,8 +28,9 @@ export type ShareCardSource =
   | { kind: 'deck'; card: DeckCardData; date: Date }
   // Share, on a member's own workout post. See postShareCard.ts.
   | { kind: 'post'; post: Post }
-  // SHARE on a badge celebration. See BadgeCelebrationOverlay.tsx.
-  | { kind: 'badge'; badgeId: BadgeId; memberName: string; legacyMilestone: number; date: Date };
+  // SHARE on a badge celebration, or on an earned badge in the Trophy Case.
+  // cowChampCount is only passed from the Trophy Case.
+  | { kind: 'badge'; badgeId: BadgeId; memberName: string; legacyMilestone: number; cowChampCount?: number; date: Date };
 
 let openRef: ((source: ShareCardSource) => void) | null = null;
 

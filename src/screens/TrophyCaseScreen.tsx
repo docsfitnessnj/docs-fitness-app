@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ModalHeader } from '../components/ModalHeader';
 import { BackendErrorNotice } from '../components/BackendErrorNotice';
+import { AppPressable } from '../components/AppPressable';
+import { BadgeDetailModal } from '../components/BadgeDetailModal';
 import { BadgeIcon } from '../components/icons/BadgeIcon';
 import { ExternalLinkPressable } from '../components/ExternalLinkPressable';
 import { BADGE_MAP, BadgeId, MEMBERSHIP_DISPLAY_ORDER, permanentDisplayOrder, WEEKLY_DISPLAY_ORDER } from '../data/badges';
@@ -32,6 +34,7 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
   const { isAdmin } = useMembership();
   const displayName = useDisplayName();
   const earnedSet = new Set(badges.myBadgeIds);
+  const [selected, setSelected] = useState<BadgeId | null>(null);
 
   if (!visible) return null;
 
@@ -105,7 +108,7 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
     const earned = earnedSet.has(id);
     return (
       <View key={id} style={styles.card} testID={`trophy-case-badge-${id}`}>
-        <View style={styles.cardTopRow}>
+        <AppPressable style={styles.cardTopRow} onPress={() => setSelected(id)} testID={`trophy-case-open-${id}`}>
           <BadgeIcon
             id={id}
             earned={earned}
@@ -118,7 +121,7 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
             <Text style={styles.cardDescription}>{def.description}</Text>
             <Text style={[styles.cardStatus, earned && styles.cardStatusEarned]}>{status}</Text>
           </View>
-        </View>
+        </AppPressable>
 
         {id === 'joker' && (
           <>
@@ -181,6 +184,14 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
           </Pressable>
         )}
       </ScrollView>
+
+      <BadgeDetailModal
+        badgeId={selected}
+        earned={selected ? earnedSet.has(selected) : false}
+        onClose={() => setSelected(null)}
+        legacyMilestone={selected === 'legacy' ? badges.legacyMilestone : undefined}
+        mine
+      />
     </View>
   );
 }

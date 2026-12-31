@@ -58,6 +58,7 @@ export function ProfileBadgeCase({ authorName }: { authorName?: string } = {}) {
         badgeId={selected}
         earned={selected ? earnedSet.has(selected) : false}
         onClose={() => setSelected(null)}
+        mine={!authorName}
         legacyMilestone={selected === 'legacy' ? getLegacyMilestone(nameForBadges) : undefined}
       />
     </View>
