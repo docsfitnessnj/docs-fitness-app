@@ -646,7 +646,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^cache-purge/.test(name) ? 'livefix' : /^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -1162,6 +1162,100 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       }
       return out;
     }));
+
+    // A message deleted on the server by anything but the app itself, like the
+    // launch wipe, while this device still has it saved.
+    for (const kind of ['chat', 'message-doc']) check(`cache-purge-${kind}-${size}`, 'a saved message the server no longer has shows only until the server answers, and never comes back', async (open) => {
+      const db = createBackend();
+      const chat = kind === 'chat';
+      const table = chat ? 'group_chat_messages' : 'doc_messages';
+      const key = chat ? 'docsfitness.groupChatCache.v2' : 'docsfitness.myDocThreadCache.v1';
+      const row = (id) => (chat ? `group-chat-message-${id}` : `message-bubble-${id}`);
+      const make = chat ? chatMessage : docMessage;
+      db[table] = [make('gone1', OTHER, 'Old test message', 90), make('stays', DOC, 'A real message', 60), make('gone2', MEMBER, 'Newest test message', 30)];
+      const hold = { GET: null, POST: null };
+      const holdNext = (method) => {
+        let release;
+        hold[method] = new Promise((r) => { release = r; });
+        return () => { hold[method] = null; release(); };
+      };
+      const page = await open(db, MEMBER, viewport, async (p) => {
+        await p.route(`**/rest/v1/${table}**`, async (route) => {
+          await hold[route.request().method()];
+          await route.fallback().catch(() => {});
+        });
+        await p.addInitScript(() => {
+          if (sessionStorage.getItem('seeded')) return;
+          sessionStorage.setItem('seeded', '1');
+          localStorage.setItem('docsfitness.groupChatCache.v1', JSON.stringify({ messages: [], pinnedPrompt: 'Old', muted: false, hasMoreOlder: false }));
+        });
+      });
+      const has = (id) => page.getByTestId(row(id)).isVisible();
+      const saved = () => page.evaluate((k) => localStorage.getItem(k) || '', key);
+      const reload = async () => {
+        await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
+        await page.getByTestId('open-sidebar').waitFor();
+        await page.waitForTimeout(1200);
+        const alert = page.getByTestId('alert-backdrop');
+        if (await alert.isVisible()) await alert.click({ position: { x: 5, y: 5 } });
+      };
+      const close = async () => {
+        await page.getByTestId(chat ? 'close-group-chat' : 'close-messages').click();
+        if (!chat) await page.getByTestId('close-sidebar').click();
+        await page.waitForTimeout(400);
+      };
+      const oldCacheCleared = await page.evaluate(() => localStorage.getItem('docsfitness.groupChatCache.v1') === null);
+      const savedFirst = (await saved()).includes('Newest test message');
+
+      // The server is wiped, and its answer is slow the next time the app opens.
+      db[table] = db[table].filter((m) => m.id === 'stays');
+      let release = holdNext('GET');
+      await reload();
+      await openScreen(page, kind);
+      const cacheShowsAtOnce = (await has('gone1')) && (await has('gone2')) && (await has('stays'));
+      await shot(page, `cache-purge-${kind}-before-${size}`);
+      await page.getByTestId(row('stays')).evaluate((n) => { n.dataset.same = '1'; });
+      let releaseSend = () => {};
+      if (chat) {
+        releaseSend = holdNext('POST');
+        await page.locator('#group-chat-input-field').fill('Sent just now');
+        await page.getByTestId('group-chat-send').click();
+        await page.getByText('Sent just now', { exact: true }).waitFor();
+      }
+      release();
+      await page.getByTestId(row('gone2')).waitFor({ state: 'detached', timeout: 5000 });
+      await page.waitForTimeout(400);
+      const purged = !(await has('gone1')) && (await has('stays'));
+      const notRedrawn = await page.getByTestId(row('stays')).evaluate((n) => n.dataset.same === '1');
+      const mine = page.getByText('Sent just now', { exact: true });
+      const sendingKept = !chat || (await mine.count()) === 1;
+      releaseSend();
+      await page.waitForTimeout(500);
+      const sentOnce = !chat || (await mine.count()) === 1;
+      await shot(page, `cache-purge-${kind}-after-${size}`);
+      const savedClean = !(await saved()).includes('test message');
+
+      // Reopened, and the app started again, both before the server answers.
+      await close();
+      release = holdNext('GET');
+      await openScreen(page, kind);
+      const goneOnReopen = !(await has('gone1')) && !(await has('gone2')) && (await has('stays'));
+      release();
+      release = holdNext('GET');
+      await reload();
+      await openScreen(page, kind);
+      const goneAfterRestart = !(await has('gone1')) && !(await has('gone2')) && (await has('stays'));
+      release();
+      await page.waitForTimeout(500);
+
+      // Nothing left on the server at all.
+      await close();
+      db[table] = [];
+      await openScreen(page, kind);
+      await page.getByTestId(chat ? 'group-chat-welcome-card' : 'thread-empty-state').waitFor({ timeout: 5000 });
+      const emptySaved = JSON.parse(await saved()).messages.length === 0;
+      return { oldCacheCleared, savedFirst, cacheShowsAtOnce, purged, notRedrawn, sendingKept, sentOnce, savedClean, goneOnReopen, goneAfterRestart, emptySaved };
+    });
 
     check(`scroll-always-${size}`, 'every conversation moves under a finger, with one message, none, or many', async (open) => {
       const out = {};

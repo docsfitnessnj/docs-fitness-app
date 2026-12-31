@@ -5143,3 +5143,15 @@ No migration. In Chrome, on Android and on computers, `overscroll-behavior-y: co
 The keyboard shell was not the cause: it needs a focused box, and it stayed off the whole time. `touch-action` and overlays were not either.
 
 **Checks.** `android-scroll-` in `verify-composer-and-menus.js` makes real swipes in Chromium as a Galaxy S24 and a Pixel 7, as a tab and installed, and fails on the version before this round. **Test Android too, not only WebKit.** WebKit in this container does not know `-webkit-touch-callout`, so it takes the Android side of the rule. The `home-` checks were run in it both with and without the rule. `home-date-`, `home-highlight-` and `home-old-address-` pass; `home-how-to-`, `home-locked-`, `home-past-weeks-` and `home-results-` fail the same way on both, at least three of them from launch week's dates (Round 183). The full older suite was not run.
+
+## Round 196: LIVE FIX, deleted messages never linger on a device
+
+No migration. DOC'S GROUP CHAT and the Message Doc threads only asked the server for messages newer than the saved ones, so a message deleted while the app was closed stayed on that device for good. They now always ask for the newest 30, and `reconcileMessages.ts` makes what is shown match that answer: anything else goes, an empty answer included. Kept are messages still being sent, ones that arrived while the answer was on its way, and older pages scrolled back to in this opening. **Rule: a list shown from a saved copy must be corrected by a whole page from the server, never only added to.** The saved copy still paints first, and rows that did not change are not redrawn.
+
+The background read when the app opens does the same. Reactions come with the page, so the separate reaction refresh is gone. The group chat's saved copy is now `docsfitness.groupChatCache.v2`; v1 is removed unread. Raise the number to throw away every device's copy again.
+
+**`unsentMessageIds`** keeps an unsent Message Doc message off the screen while its UNDO bar is up, since the server still has it until then.
+
+**Checked, needed nothing:** the inbox's thread list, the Community feed, notifications and stories already replace everything with the server's answer, and only the first of them is saved on the device.
+
+**Checks.** `cache-purge-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The full older suite was not run.
