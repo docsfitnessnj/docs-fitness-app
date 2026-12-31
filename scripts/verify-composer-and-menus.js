@@ -4422,6 +4422,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await page.getByTestId('scheduled-weeks-open-import').click();
       await pick();
       await page.getByTestId('scheduled-import-confirm').click();
+      await page.getByTestId('scheduled-week-new-2026-12-28').waitFor();
       const weekOrder = await page.locator('[data-testid^="scheduled-week-toggle-"]').evaluateAll((all) => all.map((n) => n.dataset.testid.replace('scheduled-week-toggle-', '')));
       await page.getByTestId('scheduled-week-toggle-w1').click();
       await page.getByTestId('scheduled-week-toggle-new-2026-12-28').click();
