@@ -5180,3 +5180,9 @@ The background read when the app opens does the same. Reactions come with the pa
 **`shareLine`** in `badges.ts` is what the share card says under the badge's name, in one or two lines (`fitTwoLines` in `shareCardRender.ts`), never cut off. `[N]` is the LEGACY milestone. The celebration still says `badgeEarnedLine`, which talks to the member. **A new badge needs both lines.**
 
 **Checks.** `badge-horizon-` and `badge-share-lines-` in `verify-composer-and-menus.js`, with `badge-og-` and `badge-celebrates-`, pass at both sizes in WebKit, and `grant-badge-` at 375x667. The migration was run twice on small tables in a local Postgres. The full older suite was not run.
+
+## Round 199: THE HORIZON copy, new description and celebration line
+
+No migration. Copy only, in `badges.ts`: THE HORIZON's Trophy Case description and its `badgeEarnedLine`. The celebration line has the same words as its `shareLine`; they are two separate strings, so change each on purpose.
+
+**Checks.** `badge-horizon-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The full older suite was not run.

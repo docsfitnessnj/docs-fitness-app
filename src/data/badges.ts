@@ -68,7 +68,8 @@ export const BADGE_DEFS: BadgeDef[] = [
   {
     id: 'horizon',
     name: 'THE HORIZON',
-    description: 'Committed to the full year. Eyes on the horizon, committed to excellence, playing the long game.',
+    description:
+      "Earned by committing to a full year with Online Annual. Eyes on the horizon, committed to excellence, playing the long game. Once it's yours, it's yours for good.",
     shareLine: 'Eyes on the horizon, committed to excellence, playing the long game.',
     kind: 'permanent',
     order: -0.25,
@@ -173,7 +174,7 @@ export function badgeEarnedLine(id: BadgeId, legacyMilestone = 0): string {
     case 'og':
       return "You are one of Doc's in person OG crew.";
     case 'horizon':
-      return 'You committed to the full year.';
+      return 'Eyes on the horizon, committed to excellence, playing the long game.';
     case 'joker':
       return 'Doc verified your physical Deck of WODs.';
     case 'cow_champ':
