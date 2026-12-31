@@ -5070,3 +5070,13 @@ No migration. Looks only.
 **Content Library.** SAVE and REMOVE share `rowButton`: same height, half the row each. Both have a border, or their widths differ by its thickness.
 
 **Checks.** `home-date-`, `home-highlight-` and `library-buttons-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. `vertical-short-` stops at its COW step, because its clock is launch week, when the COW is hidden (Round 183). The full older suite was not run.
+
+## Round 189: WEEKLY RELEASES, a ring that fills up as videos go in
+
+No migration. The admin WEEKLY RELEASES list only (`ScheduledWeeksScreen.tsx`); saving and everything members see are unchanged.
+
+**Each week** has a ring (`WeekRing.tsx`), gold until its last video is in, then solid green with a check and WEEK DONE in place of ALL VIDEOS IN. Under it is one bubble per workout the week really has, in calendar order like the rows, so COW sits in Wednesday's place. Ring, line and bubbles all count the same workouts.
+
+**The celebration** (`useWeekDoneMoment`) plays when the number of videos goes up and that finishes the week, so opening the list, saving again or removing a workout never plays it. SAVE is far below the row, so the row is scrolled into view first and the ring waits for it. Finishing a week from the DOC'S WODS or DOC'S COWS list plays nothing, since that row is not there.
+
+**Checks.** `week-ring-` and `release-weeks-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The full older suite was not run.

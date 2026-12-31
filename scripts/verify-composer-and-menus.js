@@ -4552,7 +4552,7 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       const withCow = await rowsOf('w2');
       const stillOpen = await page.getByTestId('scheduled-cow-name').inputValue() === 'New COW';
       return {
-        lines: lines.join() === 'ALL VIDEOS IN,VIDEOS 1 OF 5,VIDEOS 2 OF 5,VIDEOS 0 OF 2',
+        lines: lines.join() === 'WEEK DONE,VIDEOS 1 OF 5,VIDEOS 2 OF 5,VIDEOS 0 OF 2',
         newestFirst: weekOrder.join() === 'w2,w1,w0,w-1',
         green: greens[0] === 'rgb(7, 102, 82)' && greens[1] !== greens[0],
         order: full.join() === 'MONDAY:no,TUESDAY:yes,WEDNESDAY · COW:no,THURSDAY:no,FRIDAY:no',
@@ -4560,6 +4560,94 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         partial: partial.join() === 'TUESDAY:no,FRIDAY:no,ADD MONDAY WORKOUT,ADD THURSDAY WORKOUT,WEDNESDAY · COW',
         withCow: withCow.join() === 'TUESDAY:no,WEDNESDAY · COW:no,FRIDAY:no,ADD MONDAY WORKOUT,ADD THURSDAY WORKOUT' && stillOpen,
         _: { lines, weekOrder, greens, full, after, partial, withCow },
+      };
+    });
+    if (size !== '1440x900') check(`week-ring-${size}`, 'Each scheduled week shows a ring and day bubbles, and finishing one plays once', async (open) => {
+      const URL_ = 'https://youtu.be/uYRgU5aM4MU';
+      const withVideos = (n, videos) => {
+        const week = scheduledWeek(n);
+        for (const w of week.scheduled_wods) if (videos.includes(w.day_of_week)) w.video_url = URL_;
+        if (videos.includes('cow')) week.scheduled_cows.video_url = URL_;
+        return week;
+      };
+      const launch = withVideos(0, ['thu']);
+      launch.scheduled_wods = launch.scheduled_wods.filter((w) => ['thu', 'fri'].includes(w.day_of_week));
+      launch.scheduled_cows = null;
+      const db = Object.assign(createBackend(), { posts: [makePost('p1', 0)], scheduled_weeks: [withVideos(-1, ['mon', 'tue', 'cow', 'thu', 'fri']), launch, withVideos(1, ['mon', 'tue', 'cow']), withVideos(2, [])] });
+      const page = await open(db, DOC, viewport, startClock(TEST_MONDAY));
+      await openLibrary(page);
+      await page.getByTestId('content-tab-weekly-releases').click();
+      await page.getByTestId('scheduled-week-toggle-w0').waitFor();
+      const note = page.getByTestId('scheduled-week-done-note');
+      const row = (id) => page.getByTestId(`scheduled-week-toggle-${id}`).evaluate((n) => {
+        const ring = n.querySelector('[data-testid^="scheduled-ring-"]');
+        const arc = ring.querySelectorAll('circle')[1];
+        const slots = [...n.querySelectorAll('[data-testid^="scheduled-slot-"]')];
+        const box = ring.getBoundingClientRect();
+        const chevron = n.lastElementChild.getBoundingClientRect();
+        return {
+          ring: ring.dataset.testid.replace(/^scheduled-ring-w-?\d-/, ''),
+          text: ring.innerText.trim(),
+          arc: arc ? `${100 - parseFloat(getComputedStyle(arc).strokeDashoffset)} ${getComputedStyle(arc).stroke}` : null,
+          slots: slots.map((x) => `${x.innerText.trim().split('\n').pop()}:${x.dataset.testid.split('-').pop()}`).join(),
+          tidy: box.width === 56 && box.right < chevron.left && new Set(slots.map((x) => x.getBoundingClientRect().top)).size === 1 && slots[slots.length - 1].getBoundingClientRect().right < box.left,
+        };
+      });
+      let opened = 0;
+      for (let i = 0; i < 6; i++) { opened += await note.count(); await page.waitForTimeout(200); }
+      const [empty, some, started, done] = await Promise.all(['w2', 'w1', 'w0', 'w-1'].map(row));
+      await page.getByTestId('scheduled-weeks-open-import').evaluate((n) => n.scrollIntoView({ block: 'start' }));
+      await page.waitForTimeout(300);
+      await shot(page, `week-ring-list-${size}`);
+      await page.getByTestId('scheduled-week-w-1').evaluate((n) => n.scrollIntoView({ block: 'end' }));
+      await page.waitForTimeout(300);
+      await shot(page, `week-ring-list-end-${size}`);
+
+      // A save that does not finish the week is quiet; the last one plays.
+      const save = async (id, url) => {
+        await page.getByTestId(`scheduled-wod-row-${id}`).click();
+        await page.getByTestId(`scheduled-wod-editor-${id}`).locator('input').nth(3).fill(url);
+        await page.getByTestId('scheduled-wod-save').click();
+      };
+      await page.getByTestId('scheduled-week-toggle-w1').click();
+      await save('thu1', URL_);
+      await page.getByTestId('scheduled-video-thu-yes').waitFor();
+      await page.waitForTimeout(1200);
+      const quiet = await note.count() === 0 && (await row('w1')).text === '4/5';
+      await save('fri1', URL_);
+      await note.waitFor({ state: 'attached' });
+      await page.waitForTimeout(350);
+      await shot(page, `week-ring-filling-${size}`);
+      await page.waitForTimeout(900);
+      const seen = await page.getByTestId('scheduled-week-toggle-w1').evaluate((n) => {
+        const r = n.getBoundingClientRect();
+        return r.top >= 0 && r.bottom < window.innerHeight && n.contains(document.elementFromPoint(r.left + 30, r.top + 30));
+      });
+      const noteOn = await note.evaluate((n) => Number(getComputedStyle(n).opacity));
+      await shot(page, `week-ring-celebrate-${size}`);
+      await note.waitFor({ state: 'detached', timeout: 6000 });
+      const finished = await row('w1');
+      const finishedLine = await page.getByTestId('scheduled-week-videos-w1').innerText();
+      await shot(page, `week-ring-after-${size}`);
+      // Saving a finished week again, or coming back to the list, is quiet.
+      await page.getByTestId('scheduled-wod-save').click();
+      let again = 0;
+      for (let i = 0; i < 6; i++) { await page.waitForTimeout(250); again += await note.count(); }
+      await page.getByTestId('content-tab-wod').click();
+      await page.getByTestId('content-tab-weekly-releases').click();
+      for (let i = 0; i < 6; i++) { await page.waitForTimeout(250); again += await note.count(); }
+      return {
+        empty: empty.text === '0/5' && empty.arc.startsWith('0 ') && empty.slots === 'MON:no,TUE:no,COW:no,THU:no,FRI:no',
+        some: some.text === '3/5' && some.arc === '60 rgb(229, 184, 11)' && some.slots === 'MON:yes,TUE:yes,COW:yes,THU:no,FRI:no',
+        launch: started.text === '1/2' && started.arc.startsWith('50 ') && started.slots === 'THU:yes,FRI:no',
+        done: done.ring === 'done' && done.arc === null && !/no/.test(done.slots),
+        tidy: [empty, some, started, done].every((x) => x.tidy),
+        quietOnOpen: opened === 0,
+        quiet,
+        played: seen && noteOn === 1,
+        finished: finished.ring === 'done' && finished.arc === null && finishedLine === 'WEEK DONE',
+        once: again === 0,
+        _: { empty, some, started, done, opened, quiet, seen, noteOn, finished, finishedLine, again },
       };
     });
     if (size !== '1440x900') check(`library-schedule-${size}`, 'Content Library opens to the release schedule, newest first, with video checks, and its editor is the WEEKLY RELEASES one', async (open) => {
