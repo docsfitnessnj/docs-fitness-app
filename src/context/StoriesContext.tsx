@@ -139,6 +139,12 @@ export function StoriesProvider({ children }: { children: React.ReactNode }) {
   const [posting, setPosting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | 'indeterminate' | null>(null);
   const mountedRef = useRef(true);
+  const postingRef = useRef(false);
+  // Only the newest answer counts. Posting, a live update and coming back to
+  // the app can all ask at once, and an older answer must not land last.
+  const askedRef = useRef(0);
+  // Deleted, but the server keeps them until the UNDO bar is gone.
+  const deletingRef = useRef(new Set<string>());
 
   const fetchStories = useCallback(async () => {
     if (!user) {
@@ -151,12 +157,17 @@ export function StoriesProvider({ children }: { children: React.ReactNode }) {
     // access, while keeping the row (and therefore the ring) visible to
     // everyone, exactly as before. Oldest first -- newest last, the real
     // Instagram-story stacking order (sorted inside the function itself).
+    const asked = ++askedRef.current;
     const { data, error } = await supabase.rpc('stories_feed');
-    if (error || !data) {
-      setStories([]);
-      return;
-    }
-    setStories((data as StoryRow[]).map(rowToStory));
+    if (asked !== askedRef.current) return;
+    // A read that failed says nothing about the stories, so they stay.
+    if (error || !data) return;
+    const next = (data as StoryRow[])
+      .filter((row) => !deletingRef.current.has(row.id))
+      .map(rowToStory)
+      .sort((a, b) => a.createdAt - b.createdAt);
+    // The same stories keep the same list, so nothing is drawn again for them.
+    setStories((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
   }, [user]);
 
   useEffect(() => {
@@ -187,16 +198,25 @@ export function StoriesProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user, fetchStories]);
 
-  const postStory = useCallback(
+  // An installed app is put away and brought back, not reopened, so this is
+  // when it finds a story posted meanwhile.
+  useEffect(() => {
+    if (!user || typeof document === 'undefined') return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') fetchStories();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [user, fetchStories]);
+
+  const checkAndPost = useCallback(
     async (media: MediaAttachment) => {
       if (!user) return;
 
       // PART 5.2 / PART 1 -- a video that's too long is refused up front,
       // before any upload (or even a blob fetch) starts. getVideoDuration
       // reads the local file's own metadata via an off-screen <video>
-      // element -- no network cost, no app state ever set, so a rejected
-      // pick leaves `posting`/the ring exactly as it was, with nothing to
-      // roll back (PART 2).
+      // element -- no network cost.
       if (media.type === 'video') {
         const duration = await getVideoDuration(media.uri);
         if (duration !== null && duration > MAX_STORY_VIDEO_DURATION_SECONDS) {
@@ -205,8 +225,7 @@ export function StoriesProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      // PART 1 -- the real byte size check, BEFORE setPosting(true) and
-      // BEFORE any upload is attempted. fetch() against a local blob:/
+      // PART 1 -- the real byte size check, BEFORE any upload is attempted. fetch() against a local blob:/
       // object: URI never touches the network (it's the same document that
       // created it), so this is a cheap, instant read, not a real request.
       let blob: Blob;
@@ -221,7 +240,6 @@ export function StoriesProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      setPosting(true);
       // Real progress is only known once uploadFileWithProgress's own real
       // xhr.upload.onprogress events start arriving -- 'indeterminate'
       // until then (and permanently, if a progress-tracked upload couldn't
@@ -268,17 +286,33 @@ export function StoriesProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         // PART 2 -- nothing optimistic was ever set above (the story list
         // is only ever updated by fetchStories, after a real successful
-        // insert) -- the finally block below is the ENTIRE rollback this
+        // insert) -- postStory's own finally is the ENTIRE rollback this
         // needs: posting/uploadProgress reset to exactly their pre-attempt
         // values, with no stale story, no stuck spinner, no disabled
         // control left behind.
         showAlert("Couldn't Post Story", describeStoryFailure(err));
+      }
+    },
+    [user, fetchStories]
+  );
+
+  // The plus shows it is working from the moment a file is chosen, not only
+  // once the checks before the upload are done, and always goes back.
+  const postStory = useCallback(
+    async (media: MediaAttachment) => {
+      if (postingRef.current) return;
+      postingRef.current = true;
+      setPosting(true);
+      setUploadProgress('indeterminate');
+      try {
+        await checkAndPost(media);
       } finally {
+        postingRef.current = false;
         setPosting(false);
         setUploadProgress(null);
       }
     },
-    [user, fetchStories]
+    [checkAndPost]
   );
 
   // PART 4 -- admin-only in the UI (StoryViewer gates its own DELETE
@@ -306,10 +340,13 @@ export function StoriesProvider({ children }: { children: React.ReactNode }) {
     (id: string) => {
       const removed = stories.find((s) => s.id === id);
       if (!removed) return;
-      const restoreLocally = () =>
+      deletingRef.current.add(id);
+      const restoreLocally = () => {
+        deletingRef.current.delete(id);
         setStories((prev) =>
           prev.some((s) => s.id === id) ? prev : [...prev, removed].sort((a, b) => a.createdAt - b.createdAt)
         );
+      };
       setStories((prev) => prev.filter((s) => s.id !== id));
       showUndoToast('Story deleted.', restoreLocally, async () => {
         const { error } = await supabase.from('stories').delete().eq('id', id);

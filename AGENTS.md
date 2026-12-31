@@ -5155,3 +5155,18 @@ The background read when the app opens does the same. Reactions come with the pa
 **Checked, needed nothing:** the inbox's thread list, the Community feed, notifications and stories already replace everything with the server's answer, and only the first of them is saved on the device.
 
 **Checks.** `cache-purge-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. The full older suite was not run.
+
+## Round 197 (migration_081): STORIES THAT ALL PLAY, GRANT BADGE, HUNDRED DOWN with Somble classes
+
+**Stories.** The viewer always opened at the oldest story, and on iPhone the next video could not start: it got a new `<video>`, and Safari only plays sound by itself in one a tap started. `StoryViewer` now reuses one element for videos in a row and offers a play button if the browser still refuses. `StoryRing` opens at the first story not watched yet, and is gold while there is one.
+- `stories` was never in the `supabase_realtime` publication, so an open app never heard of a new one. migration_081 adds it, and stories are also read again on return to the app and on opening the ring.
+- Posting always ends in a story or an alert. Reading a video's length is given 5 seconds.
+
+**GRANT BADGE** (`MemberBadges` in Member Manager) writes ordinary `badge_grants` rows with `granted_by` set. The policies already let only an admin do that; migration_081 only lets the table hold `crew` and `founding_50`. Those two are for show: they give no access and take no Founding 50 spot.
+- **A row with `granted_by` must make the badge show for its owner too** (`docGave` in `BadgeContext`), because several badges are otherwise worked out live.
+- A weekly key is midnight Monday on the phone that wrote it, so read one with `isCurrentWeekKey`, never by comparing it exactly.
+- COW CHAMP goes to the newest COW, one per COW. A removed badge that was really earned comes back when that member opens the app.
+
+**HUNDRED DOWN** is `hundredDownCount`: workouts logged plus `legacy_starting_count`. The share card number is still `totalWorkoutsLogged` alone.
+
+**Checks.** `story-two-`, `grant-badge-` and `hundred-down-` in `verify-composer-and-menus.js`, with `admin-crew-`, `admin-switchover-`, `legacy-first-load-` and `week-every-week-counts-`, pass at both sizes in WebKit. Videos do play in this container's WebKit once GStreamer's plugins are added from nix. The migration was run twice on a local Postgres, as an admin, a member and a visitor. The full older suite was not run.

@@ -82,11 +82,15 @@ function VideoSegment({
   uri,
   progressAnim,
   onEnd,
+  onNeedsTap,
 }: {
   uri: string;
   progressAnim: Animated.Value;
   onEnd: () => void;
+  // The way to start the video, while the browser is waiting for a tap.
+  onNeedsTap: (start: (() => void) | null) => void;
 }) {
+  const [codecVerdict, setCodecVerdict] = useState<CodecVerdict>('checking');
   // `useVideoPlayer`'s own setup callback runs synchronously inside
   // useMemo, during render -- strictly BEFORE VideoView's own child
   // useEffect has mounted the real <video> element (confirmed directly
@@ -111,11 +115,41 @@ function VideoSegment({
   // exactly the "stalls and never finishes" symptom a real device
   // reported, even on a video that may well have been playing (or had
   // already ended) just fine.
-  const player = useVideoPlayer(uri, (p) => {
+  //
+  // One player, and so one <video>, for every video in a row. An iPhone only
+  // lets a video with sound start by itself in an element a tap already
+  // started, so a new element for the next story would sit there black.
+  const firstUri = useRef(uri).current;
+  const player = useVideoPlayer(firstUri, (p) => {
     p.muted = false;
     p.timeUpdateEventInterval = 0.25;
   });
-  const [codecVerdict, setCodecVerdict] = useState<CodecVerdict>('checking');
+  // On web VideoView puts the player's src on the element as it draws, so it
+  // has to be the new one by then. player.replace() would load it twice.
+  if (Platform.OS === 'web') (player as unknown as { src: { uri: string } }).src = { uri };
+  const viewRef = useRef<{ nativeRef?: React.RefObject<HTMLVideoElement | null> } | null>(null);
+  // The browser would not start it without a tap, so a play button shows.
+  const [refused, setRefused] = useState(false);
+  const start = () => {
+    const el = viewRef.current?.nativeRef?.current;
+    if (!el) {
+      player.play();
+      return;
+    }
+    el.play()
+      .then(() => setRefused(false))
+      .catch((err: { name?: string }) => {
+        if (err?.name === 'NotAllowedError') setRefused(true);
+      });
+  };
+  const needsTap = refused && codecVerdict !== 'known-undecodable';
+  useEffect(() => {
+    onNeedsTap(needsTap ? start : null);
+    return () => onNeedsTap(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needsTap]);
+  const onEndRef = useRef(onEnd);
+  onEndRef.current = onEnd;
   // Round 68 FINDING 2: see the module-level comment on FRAME_READY_FALLBACK_MS
   // above -- the video stays invisible (the viewer's own black background
   // shows through) until the browser has genuinely decoded a real first
@@ -154,8 +188,12 @@ function VideoSegment({
 
   useEffect(() => {
     progressAnim.setValue(0);
-    player.play();
-    const endSub = player.addListener('playToEnd', onEnd);
+    setFrameReady(false);
+    setBuffering(false);
+    setRefused(false);
+    if (Platform.OS !== 'web' && uri !== firstUri) player.replace(uri);
+    start();
+    const endSub = player.addListener('playToEnd', () => onEndRef.current());
     const timeSub = player.addListener('timeUpdate', ({ currentTime }: { currentTime: number }) => {
       const duration = player.duration;
       if (duration > 0) progressAnim.setValue(Math.min(1, currentTime / duration));
@@ -169,7 +207,7 @@ function VideoSegment({
       statusSub.remove();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [player]);
+  }, [player, uri]);
 
   // Round 68 FINDING 2: a safety net only -- onFirstFrameRender (the real,
   // typed expo-video hook bound to the native loadeddata event) almost
@@ -196,10 +234,10 @@ function VideoSegment({
       useNativeDriver: false,
     });
     animation.start(({ finished }) => {
-      if (finished) onEnd();
+      if (finished) onEndRef.current();
     });
     return () => animation.stop();
-  }, [codecVerdict, progressAnim, onEnd]);
+  }, [codecVerdict, progressAnim]);
 
   return (
     <View style={StyleSheet.absoluteFill}>
@@ -220,6 +258,7 @@ function VideoSegment({
           zones/close/admin-delete, never a scrub or skip control of any
           kind. */}
       <VideoView
+        ref={viewRef as never}
         player={player}
         style={[StyleSheet.absoluteFill, styles.videoStretch, !frameReady && styles.hiddenUntilReady]}
         nativeControls={false}
@@ -233,10 +272,10 @@ function VideoSegment({
           invisible (above), this spinner fills exactly the same window
           instead of the plain black backdrop showing through with no
           signal at all that anything is loading. */}
-      {!frameReady && codecVerdict !== 'known-undecodable' && (
+      {!frameReady && !refused && codecVerdict !== 'known-undecodable' && (
         <MediaLoadingOverlay tone="dark" testID="story-video-loading" />
       )}
-      {frameReady && buffering && codecVerdict !== 'known-undecodable' && (
+      {frameReady && !refused && buffering && codecVerdict !== 'known-undecodable' && (
         <View style={styles.bufferingOverlay} testID="story-buffering" pointerEvents="none">
           <ActivityIndicator color={colors.white} size="small" />
         </View>
@@ -295,22 +334,34 @@ type Props = {
 
 export function StoryViewer({ stories, startIndex, onClose, isAdmin = false }: Props) {
   const { markViewed, deleteStory } = useStories();
-  const [index, setIndex] = useState(startIndex);
-  const progressAnims = useRef(stories.map(() => new Animated.Value(0))).current;
+  // Which story is open is remembered by its id, not its place. A story can be
+  // posted, deleted or run out while this is open, and none of that may skip
+  // one, show one twice, or close the viewer early.
+  const [currentId, setCurrentId] = useState(stories[startIndex]?.id);
+  const lastIndex = useRef(startIndex);
+  const found = stories.findIndex((s) => s.id === currentId);
+  const index = found >= 0 ? found : Math.min(lastIndex.current, stories.length - 1);
+  lastIndex.current = Math.max(0, index);
+  const latest = useRef({ stories, index });
+  latest.current = { stories, index };
+  const anims = useRef(new Map<string, Animated.Value>()).current;
+  const progressOf = (id: string) => {
+    if (!anims.has(id)) anims.set(id, new Animated.Value(0));
+    return anims.get(id)!;
+  };
   const dragY = useRef(new Animated.Value(0)).current;
+  const [playNow, setPlayNow] = useState<{ start: () => void } | null>(null);
+  const onNeedsTap = (start: (() => void) | null) => setPlayNow(start && { start });
 
   const goNext = () => {
-    setIndex((prev) => {
-      if (prev >= stories.length - 1) {
-        onClose();
-        return prev;
-      }
-      return prev + 1;
-    });
+    const next = latest.current.stories[latest.current.index + 1];
+    if (next) setCurrentId(next.id);
+    else onClose();
   };
 
   const goBack = () => {
-    setIndex((prev) => Math.max(0, prev - 1));
+    const { stories: list, index: at } = latest.current;
+    setCurrentId(list[Math.max(0, at - 1)]?.id);
   };
 
   // PART 4: the owner's own "posted by mistake" escape hatch. EDIT
@@ -327,16 +378,10 @@ export function StoryViewer({ stories, startIndex, onClose, isAdmin = false }: P
     const target = stories[index];
     if (!target) return;
     deleteStory(target.id);
-    const remainingCount = stories.length - 1;
-    if (remainingCount <= 0) {
-      onClose();
-    } else if (index >= remainingCount) {
-      setIndex(remainingCount - 1);
-    }
-    // else: index stays put -- the next render (once the parent passes the
-    // real, now-shorter stories array) shows what was the next segment,
-    // the same "delete this one, advance to the next" shape Instagram's
-    // own stories use.
+    // The next one, or the one before when the last was deleted.
+    const show = stories[index + 1] ?? stories[index - 1];
+    if (show) setCurrentId(show.id);
+    else onClose();
   };
 
   useEffect(() => {
@@ -344,18 +389,13 @@ export function StoryViewer({ stories, startIndex, onClose, isAdmin = false }: P
     if (!current) return;
     markViewed(current.id);
 
-    progressAnims.forEach((anim, i) => {
-      if (i < index) anim.setValue(1);
-      else if (i > index) anim.setValue(0);
-    });
-
-    progressAnims[index].setValue(0);
+    stories.forEach((story, i) => progressOf(story.id).setValue(i < index ? 1 : 0));
 
     // A video segment drives its own progress/auto-advance off the real
     // playback (VideoSegment, above) -- nothing to start here for it.
     if (current.mediaType === 'video') return;
 
-    const animation = Animated.timing(progressAnims[index], {
+    const animation = Animated.timing(progressOf(current.id), {
       toValue: 1,
       duration: ITEM_DURATION_MS,
       useNativeDriver: false,
@@ -366,7 +406,7 @@ export function StoryViewer({ stories, startIndex, onClose, isAdmin = false }: P
 
     return () => animation.stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [index]);
+  }, [stories[index]?.id]);
 
   const panResponder = useRef(
     PanResponder.create({
@@ -385,6 +425,12 @@ export function StoryViewer({ stories, startIndex, onClose, isAdmin = false }: P
   ).current;
 
   const current = stories[index];
+  // The last one ran out or was deleted somewhere else.
+  const nothingLeft = !current;
+  useEffect(() => {
+    if (nothingLeft) onClose();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nothingLeft]);
   if (!current) return null;
 
   return (
@@ -395,13 +441,13 @@ export function StoryViewer({ stories, startIndex, onClose, isAdmin = false }: P
         {...panResponder.panHandlers}
       >
         <View style={styles.progressRow}>
-          {stories.map((story, i) => (
-            <View key={story.id} style={styles.progressTrack}>
+          {stories.map((story) => (
+            <View key={story.id} style={styles.progressTrack} testID="story-progress">
               <Animated.View
                 style={[
                   styles.progressFill,
                   {
-                    width: progressAnims[i].interpolate({
+                    width: progressOf(story.id).interpolate({
                       inputRange: [0, 1],
                       outputRange: ['0%', '100%'],
                     }),
@@ -457,7 +503,7 @@ export function StoryViewer({ stories, startIndex, onClose, isAdmin = false }: P
           <ScreenErrorBoundary label="DOC'S STORIES">
             <StoryMediaCrashTestHook />
             {current.mediaType === 'video' ? (
-              <VideoSegment key={current.id} uri={current.mediaUri} progressAnim={progressAnims[index]} onEnd={goNext} />
+              <VideoSegment uri={current.mediaUri} progressAnim={progressOf(current.id)} onEnd={goNext} onNeedsTap={onNeedsTap} />
             ) : (
               // PART 3: the same house rule as the About page's own crew photo
               // -- media renders at its natural aspect ratio, never cropped to
@@ -481,6 +527,14 @@ export function StoryViewer({ stories, startIndex, onClose, isAdmin = false }: P
           <Pressable style={styles.tapZoneLeft} onPress={goBack} testID="story-tap-left" />
           <Pressable style={styles.tapZoneRight} onPress={goNext} testID="story-tap-right" />
         </View>
+        {/* Over the tap zones, or a tap on it would skip the story. */}
+        {playNow && (
+          <View style={styles.playWrap} pointerEvents="box-none">
+            <Pressable onPress={playNow.start} style={styles.playButton} accessibilityRole="button" accessibilityLabel="Play the story" testID="story-play">
+              <Ionicons name="play" size={34} color={colors.white} style={styles.playIcon} />
+            </Pressable>
+          </View>
+        )}
       </Animated.View>
     </AppModal>
   );
@@ -591,6 +645,28 @@ const styles = StyleSheet.create({
     bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  playWrap: {
+    position: 'absolute',
+    top: 90,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playButton: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderWidth: 2,
+    borderColor: colors.white,
+  },
+  playIcon: {
+    marginLeft: 5,
   },
   undecodableBanner: {
     position: 'absolute',

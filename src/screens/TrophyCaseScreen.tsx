@@ -65,7 +65,7 @@ export function TrophyCaseScreen({ visible, onClose, onVerifyJoker }: Props) {
       case 'hundred_down':
         return badges.hundredDownEarned && badges.hundredDownEarnedAt
           ? `EARNED ${formatEarnedDate(badges.hundredDownEarnedAt)}`
-          : `${badges.totalWorkoutsLogged} of ${HUNDRED_DOWN_TARGET} workouts`;
+          : `${badges.hundredDownCount} of ${HUNDRED_DOWN_TARGET} workouts`;
       case 'cow_champ': {
         if (!badges.cowChampEarned || !badges.cowChampEarnedAt) return 'NOT YET EARNED';
         const first = `EARNED ${formatEarnedDate(badges.cowChampEarnedAt)}`;
