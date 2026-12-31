@@ -6644,6 +6644,30 @@ create policy "only admins use their own post drafts"
 
 
 -- ============================================================================
+-- WEEKLY RELEASES CHECKLIST (migration_079), admin only. One row is one day
+-- bubble Doc has ticked; no row means not ticked.
+-- ============================================================================
+create table if not exists public.scheduled_week_ticks (
+  week_id uuid not null references public.scheduled_weeks (id) on delete cascade,
+  slot text not null check (slot in ('mon', 'tue', 'cow', 'thu', 'fri')),
+  ticked_at timestamptz not null default now(),
+  primary key (week_id, slot)
+);
+
+alter table public.scheduled_week_ticks enable row level security;
+revoke all on public.scheduled_week_ticks from anon, authenticated;
+-- An admin signs in as "authenticated" too, so the role gets the table and the
+-- policy lets only an admin through.
+grant select, insert, delete on public.scheduled_week_ticks to authenticated;
+
+drop policy if exists "only admins use the weekly checklist" on public.scheduled_week_ticks;
+create policy "only admins use the weekly checklist"
+  on public.scheduled_week_ticks for all
+  to authenticated
+  using (public.is_admin(auth.uid()))
+  with check (public.is_admin(auth.uid()));
+
+-- ============================================================================
 -- RUN THIS BLOCK SEPARATELY AFTER DOC CREATES HIS OWN ACCOUNT IN THE APP
 -- ============================================================================
 -- Sign up for a real account in the app first (the normal WELCOME screen —
