@@ -2280,6 +2280,8 @@ create table if not exists public.switchover_list (
   linked_user_id uuid references public.profiles (id) on delete set null,
   done boolean not null default false,
   done_at timestamptz,
+  -- When Doc ticked that he cancelled this person's old Somble plan (migration_078).
+  somble_cancelled_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -2310,7 +2312,8 @@ returns table (
   done boolean,
   done_at timestamptz,
   created_at timestamptz,
-  signup_status text
+  signup_status text,
+  somble_cancelled_at timestamptz
 )
 language sql
 security definer
@@ -2335,7 +2338,8 @@ as $$
       when sl.linked_user_id is not null then 'signed_up'
       when exists (select 1 from auth.users u where lower(u.email) = sl.email) then 'signed_up'
       else 'not_signed_up'
-    end as signup_status
+    end as signup_status,
+    sl.somble_cancelled_at
   from public.switchover_list sl
   left join public.profiles lp on lp.id = sl.linked_user_id
   where public.is_admin(auth.uid())
@@ -2352,10 +2356,18 @@ set search_path = public
 as $$
 declare
   v_count integer;
+  v_ticks jsonb;
 begin
   if not public.is_admin(auth.uid()) then
     raise exception 'FORBIDDEN';
   end if;
+
+  -- The rows below are replaced, so Doc's own SOMBLE CANCELLED ticks are
+  -- remembered first and put back on the same email and type.
+  select coalesce(jsonb_agg(jsonb_build_object('email', email, 'type', type, 'at', somble_cancelled_at)), '[]'::jsonb)
+  into v_ticks
+  from public.switchover_list
+  where done = false and somble_cancelled_at is not null;
 
   delete from public.switchover_list where done = false;
 
@@ -2376,12 +2388,46 @@ begin
     updated_at = now()
   where switchover_list.done = false;
 
+  update public.switchover_list sl
+  set somble_cancelled_at = (t ->> 'at')::timestamptz
+  from jsonb_array_elements(v_ticks) as t
+  where sl.email = t ->> 'email' and sl.type = t ->> 'type' and sl.somble_cancelled_at is null;
+
   select count(*) into v_count from public.switchover_list where done = false;
   return v_count;
 end;
 $$;
 
 grant execute on function public.admin_switchover_replace_pending(jsonb) to authenticated;
+
+-- Doc's own tick for "I cancelled this person's old Somble plan" (migration_078).
+-- Nothing else reads it.
+create or replace function public.admin_switchover_set_somble_cancelled(p_row_id uuid, p_cancelled boolean)
+returns timestamptz
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_at timestamptz;
+begin
+  if not public.is_admin(auth.uid()) then
+    raise exception 'FORBIDDEN';
+  end if;
+
+  update public.switchover_list
+  set somble_cancelled_at = case when p_cancelled then coalesce(somble_cancelled_at, now()) end
+  where id = p_row_id
+  returning somble_cancelled_at into v_at;
+  if not found then
+    raise exception 'NOT_FOUND';
+  end if;
+  return v_at;
+end;
+$$;
+
+revoke execute on function public.admin_switchover_set_somble_cancelled(uuid, boolean) from public, anon;
+grant execute on function public.admin_switchover_set_somble_cancelled(uuid, boolean) to authenticated;
 
 -- Shared grant logic for a class_pack row -- not granted to
 -- authenticated/anon at all, reachable only via a function-to-function
