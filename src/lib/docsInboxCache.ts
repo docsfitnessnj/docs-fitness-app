@@ -29,6 +29,7 @@
 // history before anyone's asked for it.
 import { MediaAttachment } from './media';
 import { convertVoiceNoteForUpload } from './voiceNoteFormat';
+import { moreOlderAfter, reconcileMessages } from './reconcileMessages';
 import { supabase } from './supabaseClient';
 import { loadJSON, saveJSON } from './storage';
 import { REACTION_EMOJIS } from '../context/CommunityContext';
@@ -130,29 +131,26 @@ export function rowToMessage(row: MessageRow, viewerId: string | undefined): Doc
   };
 }
 
-// TUNE UP 14, item 2 -- the same "a reaction placed while this device
-// wasn't mounted/subscribed never reaches the live realtime handlers"
-// gap groupChatCache.ts's own refreshReactionsFor() already fixed for
-// group chat, applied here: re-queries doc_message_cheers directly for
-// exactly the message ids already held, and returns the real, current
-// reaction state for each. Called by prefetchMyThread's cached branch
-// below, right alongside its own "what's new" messages fetch.
-export async function refreshReactionsFor(
-  messageIds: string[],
-  viewerId: string | undefined
-): Promise<Map<string, { reactions: Record<string, number>; myReactions: string[] }>> {
-  const result = new Map<string, { reactions: Record<string, number>; myReactions: string[] }>();
-  if (messageIds.length === 0) return result;
-  const { data, error } = await supabase.from('doc_message_cheers').select('message_id, member_id, emoji').in('message_id', messageIds);
-  if (error || !data) return result; // best-effort -- a failed refresh just leaves whatever reaction state was already cached
-  const byMessage = new Map<string, CheerRow[]>();
-  (data as { message_id: string; member_id: string; emoji: string }[]).forEach((r) => {
-    const list = byMessage.get(r.message_id) ?? [];
-    list.push({ member_id: r.member_id, emoji: r.emoji });
-    byMessage.set(r.message_id, list);
-  });
-  for (const id of messageIds) result.set(id, reactionsOf(byMessage.get(id), viewerId));
-  return result;
+// Unsent, but the real delete waits for the UNDO bar, so the server still has
+// them. They must not come back if the conversation is opened again meanwhile.
+export const unsentMessageIds = new Set<string>();
+
+// The newest page, reactions included. Asked for the same way with or without
+// a cache: only the whole page can show that a cached message is gone.
+export function fetchNewestPage(memberId: string) {
+  return supabase
+    .from('doc_messages')
+    .select(MESSAGE_SELECT)
+    .eq('member_id', memberId)
+    .order('created_at', { ascending: false })
+    .limit(DOC_THREAD_PAGE_SIZE);
+}
+
+export function pageOf(rows: MessageRow[], viewerId: string): DocMessage[] {
+  return rows
+    .filter((r) => !unsentMessageIds.has(r.id))
+    .map((r) => rowToMessage(r, viewerId))
+    .reverse();
 }
 
 type ThreadSummaryRow = {
@@ -270,44 +268,15 @@ export function prefetchMyThread(userId: string): Promise<void> {
     try {
       ensureMyThreadHydrated();
       const cachedAtStart = myThreadMemoryCache;
-      const query = cachedAtStart
-        ? supabase
-            .from('doc_messages')
-            .select(MESSAGE_SELECT)
-            .eq('member_id', userId)
-            .gt('created_at', new Date(cachedAtStart.messages[cachedAtStart.messages.length - 1]?.createdAt ?? 0).toISOString())
-            .order('created_at', { ascending: true })
-        : supabase.from('doc_messages').select(MESSAGE_SELECT).eq('member_id', userId).order('created_at', { ascending: false }).limit(DOC_THREAD_PAGE_SIZE);
-      const { data, error } = await query;
+      const { data, error } = await fetchNewestPage(userId);
       if (error) return;
       const rows = (data as unknown as MessageRow[]) ?? [];
-      if (cachedAtStart) {
-        // TUNE UP 14, item 2 -- refresh reaction counts on the already-
-        // cached page too, not just fetch what's new, the identical fix
-        // groupChatCache.ts's own prefetchGroupChat already applies.
-        const refreshed = await refreshReactionsFor(
-          cachedAtStart.messages.map((m) => m.id),
-          userId
-        );
-        const refreshedMessages =
-          refreshed.size === 0
-            ? cachedAtStart.messages
-            : cachedAtStart.messages.map((m) => {
-                const next = refreshed.get(m.id);
-                return next ? { ...m, reactions: next.reactions, myReactions: next.myReactions } : m;
-              });
-        if (rows.length === 0) {
-          if (refreshedMessages !== cachedAtStart.messages) {
-            persistMyThreadState({ messages: refreshedMessages, hasMoreOlder: cachedAtStart.hasMoreOlder });
-          }
-          return;
-        }
-        const existingIds = new Set(cachedAtStart.messages.map((m) => m.id));
-        const fresh = rows.filter((r) => !existingIds.has(r.id)).map((r) => rowToMessage(r, userId));
-        persistMyThreadState({ messages: [...refreshedMessages, ...fresh], hasMoreOlder: cachedAtStart.hasMoreOlder });
-      } else {
-        persistMyThreadState({ messages: [...rows].reverse().map((r) => rowToMessage(r, userId)), hasMoreOlder: rows.length === DOC_THREAD_PAGE_SIZE });
-      }
+      const page = pageOf(rows, userId);
+      const pageIsFull = rows.length === DOC_THREAD_PAGE_SIZE;
+      // The conversation may have been opened and changed since this was asked for.
+      const cachedNow = myThreadMemoryCache;
+      const messages = reconcileMessages(cachedNow?.messages ?? [], cachedAtStart?.messages ?? [], page, { pageIsFull });
+      persistMyThreadState({ messages, hasMoreOlder: moreOlderAfter(messages, page, pageIsFull, cachedNow?.hasMoreOlder ?? true) });
     } catch {
       // Best-effort — a failed prefetch just leaves whatever cache already existed.
     } finally {
