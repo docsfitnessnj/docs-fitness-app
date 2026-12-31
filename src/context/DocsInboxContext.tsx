@@ -1,8 +1,8 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { useCanModerate } from './ProfileContext';
 import { fastRemoveChannel } from '../lib/deferredRealtimeChannel';
-import { DocThreadSummary, getThreadSummariesMemoryCache, prefetchThreadSummaries } from '../lib/docsInboxCache';
+import { DocThreadSummary, getThreadSummariesMemoryCache, prefetchThreadSummaries, refetchThreadSummaries } from '../lib/docsInboxCache';
 import { supabase } from '../lib/supabaseClient';
 
 export type { DocMessage, DocThreadSummary, SendMessageInput, VoiceNote } from '../lib/docsInboxCache';
@@ -34,7 +34,26 @@ type DocsInboxContextValue = {
   // identical two-column shape doc_threads has always had, just reached
   // through one function instead of two differently-named ones.
   markRead: (memberId: string) => Promise<void>;
+  // Doc only: reads the thread list again. Needs no realtime.
+  refreshThreads: () => Promise<void>;
+  // Doc only: makes sure this member has a doc_threads row, without which
+  // the list cannot find the conversation. Never changes an existing row.
+  ensureThread: (memberId: string) => Promise<boolean>;
+  // The conversation on screen right now, which is never shown as unread.
+  setOpenThread: (memberId: string | null) => void;
 };
+
+// Rows that did not change keep their object, so the list redraws only what
+// is new, and nothing at all when nothing is.
+function mergeThreads(prev: DocThreadSummary[], fresh: DocThreadSummary[], openThread: string | null) {
+  const old = new Map(prev.map((t) => [t.memberId, t]));
+  const next = fresh.map((t) => {
+    const now = t.memberId === openThread && t.unread ? { ...t, unread: false } : t;
+    const before = old.get(t.memberId);
+    return before && JSON.stringify(before) === JSON.stringify(now) ? before : now;
+  });
+  return next.length === prev.length && next.every((t, i) => t === prev[i]) ? prev : next;
+}
 
 const DocsInboxContext = createContext<DocsInboxContextValue | undefined>(undefined);
 
@@ -52,6 +71,25 @@ export function DocsInboxProvider({ children }: { children: React.ReactNode }) {
   const [threadsLoading, setThreadsLoading] = useState(() => !initialThreads);
   const [myThreadUnread, setMyThreadUnread] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const openThreadRef = useRef<string | null>(null);
+  const setOpenThread = useCallback((memberId: string | null) => {
+    openThreadRef.current = memberId;
+  }, []);
+
+  const refreshThreads = useCallback(async () => {
+    if (!isAdmin) return;
+    const fresh = await refetchThreadSummaries();
+    if (!fresh) return;
+    setThreads((prev) => mergeThreads(prev, fresh, openThreadRef.current));
+    setError(null);
+  }, [isAdmin]);
+
+  const ensureThread = useCallback(async (memberId: string) => {
+    const { error: writeError } = await supabase
+      .from('doc_threads')
+      .upsert({ member_id: memberId }, { onConflict: 'member_id', ignoreDuplicates: true });
+    return !writeError;
+  }, []);
 
   // ADMIN — the thread list. Cache-first (above, via initialThreads), then
   // a real fetch; kept live by a realtime subscription that simply
@@ -68,7 +106,7 @@ export function DocsInboxProvider({ children }: { children: React.ReactNode }) {
     prefetchThreadSummaries().then((fresh) => {
       if (cancelled) return;
       if (fresh) {
-        setThreads(fresh);
+        setThreads((prev) => mergeThreads(prev, fresh, openThreadRef.current));
         setError(null);
       } else if (!initialThreads) {
         setError("Can't load messages right now.");
@@ -76,8 +114,8 @@ export function DocsInboxProvider({ children }: { children: React.ReactNode }) {
       setThreadsLoading(false);
     });
     const refetchSummaries = () => {
-      prefetchThreadSummaries().then((fresh) => {
-        if (!cancelled && fresh) setThreads(fresh);
+      refetchThreadSummaries().then((fresh) => {
+        if (!cancelled && fresh) setThreads((prev) => mergeThreads(prev, fresh, openThreadRef.current));
       });
     };
     const channel = supabase
@@ -123,7 +161,7 @@ export function DocsInboxProvider({ children }: { children: React.ReactNode }) {
       .channel(`doc-thread-my-unread-${user.id}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'doc_messages', filter: `member_id=eq.${user.id}` }, (payload) => {
         const row = payload.new as { sender_id: string };
-        if (row.sender_id !== user.id) setMyThreadUnread(true);
+        if (row.sender_id !== user.id && openThreadRef.current !== user.id) setMyThreadUnread(true);
       })
       .subscribe();
     return () => {
@@ -145,8 +183,8 @@ export function DocsInboxProvider({ children }: { children: React.ReactNode }) {
   );
 
   const value = useMemo<DocsInboxContextValue>(
-    () => ({ loading: threadsLoading, error, threads, myThreadUnread, markRead }),
-    [threadsLoading, error, threads, myThreadUnread, markRead]
+    () => ({ loading: threadsLoading, error, threads, myThreadUnread, markRead, refreshThreads, ensureThread, setOpenThread }),
+    [threadsLoading, error, threads, myThreadUnread, markRead, refreshThreads, ensureThread, setOpenThread]
   );
 
   return <DocsInboxContext.Provider value={value}>{children}</DocsInboxContext.Provider>;

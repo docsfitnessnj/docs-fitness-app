@@ -162,6 +162,13 @@ export function useDocThread(memberId: string | null, active: boolean) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, authReady, user, memberId]);
 
+  useEffect(() => {
+    if (!active || !memberId) return;
+    inbox.setOpenThread(memberId);
+    return () => inbox.setOpenThread(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, memberId]);
+
   // Opening this thread is "read everything up to now" — clears whichever
   // side's unread dot this thread drives, immediately, same as
   // useGroupChat calling markRead() on becoming active.
@@ -293,6 +300,9 @@ export function useDocThread(memberId: string | null, active: boolean) {
     if (!text && !input.media && !input.voice) return false;
     setSending(true);
     try {
+      // Doc writing to somebody who is not in the list yet. Before the message,
+      // because a new row starts the member as having read everything up to now.
+      if (!mine && !inbox.threads.some((t) => t.memberId === memberId) && !(await inbox.ensureThread(memberId))) return false;
       let mediaUrl: string | null = null;
       let mediaType: 'image' | 'video' | null = null;
       if (input.media) {
@@ -326,6 +336,7 @@ export function useDocThread(memberId: string | null, active: boolean) {
         persist({ messages: next, hasMoreOlder });
         return next;
       });
+      if (!mine) inbox.refreshThreads();
       return true;
     } catch {
       // A failed SEND is never the same as a failed LOAD — `error` above

@@ -311,7 +311,7 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
         db[table] = db[table].filter((r) => r.id !== id);
         return json(route, []);
       }
-      let rows = db[table].filter((r) => !r.deleted);
+      let rows = db[table].filter((r) => !r.deleted && (!eq(url, 'member_id') || r.member_id === eq(url, 'member_id')));
       for (const v of url.searchParams.getAll('created_at')) {
         const t = new Date(v.slice(3)).getTime();
         rows = rows.filter((r) => (v.startsWith('gt.') ? new Date(r.created_at) > t : new Date(r.created_at) < t));
@@ -5308,6 +5308,75 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       };
       const [m, previewed, seen] = await Promise.all([manager(), trophy('online_free').then((r) => r.held), asMember()]);
       return { ...m, previewed, ...seen };
+    });
+
+    // Doc starts a conversation from the pencil and finds it at the top of his
+    // inbox on BACK. The sockets are closed here, so nothing arrives live.
+    if (viewport.width < 1000) check(`inbox-new-${size}`, 'a conversation Doc starts is at the top of his inbox on BACK, and opening the inbox reads the list again, with nothing arriving live', async (open) => {
+      const db = createBackend();
+      const threads = { [MEMBER]: { member_id: MEMBER, admin_last_read_at: ago(1) } };
+      const order = [];
+      db.doc_messages = [docMessage('d1', MEMBER, 'An older question', 90)];
+      const doc = await open(db, DOC, viewport, async (p, json) => {
+        await p.route('**/rpc/admin_list_members*', (route) => json(route, [MEMBER, OTHER].map((id) => ({
+          id, display_name: NAMES[id], email: `${id}@example.com`, is_admin: false, created_at: ago(9000),
+        }))));
+        await p.route('**/rest/v1/doc_threads*', (route) => {
+          if (route.request().method() === 'POST') {
+            const body = [].concat(route.request().postDataJSON())[0];
+            // The first write, made on opening, is lost, so sending has to make the row.
+            if (body.admin_last_read_at && body.member_id === OTHER && !threads[OTHER]) return json(route, { message: 'refused' }, 500);
+            order.push(`row ${body.member_id === OTHER ? 'new' : 'old'}`);
+            threads[body.member_id] = { ...body, ...threads[body.member_id] };
+          }
+          return json(route, []);
+        });
+        await p.route('**/rest/v1/doc_messages*', (route) => {
+          if (route.request().method() === 'POST') order.push('message');
+          return route.fallback();
+        });
+        // As doc_thread_summaries() does it: a conversation without a row is not found.
+        await p.route('**/rpc/doc_thread_summaries*', (route) => json(route, Object.values(threads).flatMap((t) => {
+          const last = db.doc_messages.filter((m) => m.member_id === t.member_id).pop();
+          return last ? [{
+            member_id: t.member_id, member_name: NAMES[t.member_id], member_avatar_url: null, last_message_id: last.id, last_text: last.body, last_has_voice: false,
+            last_media_type: null, last_sender_id: last.sender_id, last_created_at: last.created_at, member_last_read_at: null, admin_last_read_at: t.admin_last_read_at || null,
+          }] : [];
+        }).sort((a, b) => b.last_created_at.localeCompare(a.last_created_at))));
+      });
+      doc.setDefaultTimeout(8000);
+      const rows = () => doc.locator('[data-testid^="docs-inbox-thread-"]').evaluateAll((all) => all.map((n) => n.innerText.split('\n').filter(Boolean).join(' | ')));
+      await doc.getByTestId('open-sidebar').click();
+      await doc.getByTestId('sidebar-docs-inbox').click();
+      await doc.getByTestId(`docs-inbox-thread-${MEMBER}`).waitFor();
+      const before = await rows();
+      await doc.getByTestId('docs-inbox-new-message').click();
+      await doc.getByText(NAMES[OTHER], { exact: true }).last().click();
+      await doc.getByTestId('docs-inbox-thread-back').waitFor();
+      await doc.waitForTimeout(500);
+      await shot(doc, `inbox-new-1-started-${size}`);
+      await doc.locator('#message-draft-input').fill('Hey, checking in on your week');
+      await doc.getByTestId('send-message-button').click();
+      await doc.getByText('Hey, checking in on your week', { exact: true }).last().waitFor();
+      await doc.waitForTimeout(400);
+      await shot(doc, `inbox-new-2-sent-${size}`);
+      await doc.getByTestId('docs-inbox-thread-back').click();
+      await doc.waitForTimeout(300);
+      const after = await rows();
+      await shot(doc, `inbox-new-3-back-${size}`);
+      // Something written while the inbox is shut is there on the next opening.
+      await doc.getByTestId('close-docs-inbox').click();
+      db.doc_messages.push(docMessage('d2', MEMBER, 'Written while it was shut', 0));
+      await doc.getByTestId('sidebar-docs-inbox').click();
+      await doc.waitForTimeout(700);
+      const reopened = await rows();
+      return {
+        startsWithout: before.length === 1,
+        newOnTop: after.length === 2 && after[0].includes(NAMES[OTHER]) && after[0].endsWith('Hey, checking in on your week'),
+        rowBeforeMessage: order.indexOf('row new') > -1 && order.indexOf('row new') < order.indexOf('message'),
+        freshOnOpen: reopened.length === 2 && reopened[0].endsWith('Written while it was shut'),
+        _: { before, after, reopened, order },
+      };
     });
   }
 

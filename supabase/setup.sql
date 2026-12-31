@@ -1970,6 +1970,18 @@ $$;
 
 grant execute on function public.doc_thread_summaries() to authenticated;
 
+-- migration_080: new and unsent messages reach an open app live. Row level
+-- security above still decides who is sent what.
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'doc_messages'
+  ) then
+    alter publication supabase_realtime add table public.doc_messages;
+  end if;
+end $$;
+
 -- ----------------------------------------------------------------------------
 -- STORAGE: message-media bucket
 -- Photo/video attachments and voice notes sent through MESSAGE DOC, so a
