@@ -5217,3 +5217,13 @@ No migration. `ReactedLine` under a post's reactions, in the feed and on POST, n
 **Names** come with the feed query (`REACTION_SELECT`), so there is never a query per post. Photos in the list come from the shared member list. Names change when counts do: after a reaction of your own, and whenever the feed is read again. Reactions are not in realtime, as before.
 
 **Checks.** `reactors-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. Older checks that tap a used reaction to react will need updating. The full older suite was not run.
+
+## Round 203: BADGE BUBBLE, tap a badge row to see every badge that person holds
+
+No migration. Every `PostAuthorBadges` row (feed, POST, comments, group chat, and the CREW banner) opens `BadgeBubble` above it, or below when there is no room. It lists every badge in Trophy Case order from `getBadgesForAuthor`, so there is no query. A badge in it opens `BadgeDetailModal`, with SHARE only when `authorId` is the signed in member.
+
+**One bubble for the whole app**, opened with `openBadgeBubble`. It has no cover behind it, so the page still scrolls under it, and any scroll closes it. Its document listeners are attached once and check a ref (Round 133). **A tap outside only closes it**; it never reaches what is under the finger, the row itself included. `passTouches` on `AppModal` is what leaves the page live.
+
+The row takes taps 9px above and below itself through padding and an equal negative margin, so no layout moved.
+
+**Checks.** `badge-bubble-` in `verify-composer-and-menus.js`, with `reactors-line-` and `badge-trophy-share-`, pass at both sizes in WebKit. The taps were not timed again. The full older suite was not run.
