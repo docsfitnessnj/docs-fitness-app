@@ -133,7 +133,10 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
     if (table === 'badge_grants') {
       if (method === 'POST') db.badge_grants.push(...[].concat(body).map((g) => ({ granted_at: ago(0), profiles: { display_name: NAMES[g.user_id] || NAMES[userId] }, ...g })));
       if (method === 'DELETE') db.badge_grants = db.badge_grants.filter((g) => !['user_id', 'badge_id', 'period_key'].every((k) => String(g[k]) === (eq(url, k) || '')));
-      return json(route, method === 'GET' ? db.badge_grants : []);
+      // The monthly recap asks for one month of them by date.
+      const [from, to] = ['gte.', 'lt.'].map((op) => url.searchParams.getAll('granted_at').find((v) => v.startsWith(op))?.slice(op.length));
+      if (from && db.refuseRecap) return json(route, { message: 'refused' }, 500);
+      return json(route, method !== 'GET' ? [] : from ? db.badge_grants.filter((g) => new Date(g.granted_at) >= new Date(from) && new Date(g.granted_at) < new Date(to)) : db.badge_grants);
     }
     if (table === 'class_bookings') {
       // Like the server: a cancelled booking keeps its row.
@@ -672,7 +675,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^reactors/.test(name) ? 'reactors' : /^(horizon|share-line|badge-(horizon|share-lines))/.test(name) ? 'uxround198' : /^(story-two|grant-badge|hundred-down)/.test(name) ? 'uxround197' : /^(cache-purge|one-time|add-class)/.test(name) ? 'livefix' : /^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^recap/.test(name) ? 'recap' : /^reactors/.test(name) ? 'reactors' : /^(horizon|share-line|badge-(horizon|share-lines))/.test(name) ? 'uxround198' : /^(story-two|grant-badge|hundred-down)/.test(name) ? 'uxround197' : /^(cache-purge|one-time|add-class)/.test(name) ? 'livefix' : /^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -3533,6 +3536,108 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
         post('other', 30),
       ] });
     };
+    // The one Doc's app posted on January 1, 2027, in the older wording.
+    const MANY = ['AJ Holland', 'Charlie Dunn', 'Bo Oakley', 'Maximiliana Featherstonehaugh Worthington', 'Smith, Jr', ...Array.from({ length: 30 }, (_, i) => `Member Number ${i + 1}`)];
+    const recapPost = (body, over) => makePost('recap', 5, {
+      author_id: DOC, profiles: { display_name: 'Doc', avatar_url: null, is_admin: true }, category: 'Announcement',
+      title: 'THE TROPHY CASE · JANUARY RECAP', body, ...over,
+    });
+    const headings = (at) => at.locator('[data-testid^="trophy-recap-"]:not([data-testid="trophy-recap-name"])').evaluateAll((n) => n.map((x) => x.innerText.split('\n').filter((t) => /^[A-Z0-9 ]{4,}$/.test(t)).pop()));
+    const inside = (at) => at.getByTestId('trophy-recap-name').evaluateAll((n) => n.every((x) => {
+      const b = x.getBoundingClientRect();
+      const t = x.firstElementChild;
+      return b.left >= 0 && b.right <= innerWidth && t.scrollWidth <= t.clientWidth && t.scrollHeight <= t.clientHeight + 1;
+    }));
+
+    check(`recap-card-${size}`, 'the recap post is one section per badge with name chips, on the feed and POST, a name opens that profile, and BACK returns', async (open) => {
+      const db = Object.assign(createBackend(), {
+        extraMembers: MANY.map((name, i) => [`x${i}`, name]),
+        posts: [
+          recapPost('ON FIRE all 4 weeks: Jordan Smith\nCOW KILLERs: Jordan Smith, Jordan Stone, Other Member\nTHE REGULARs: Jordan Stone\nNew JOKERs: Doc\nNew DAY ONE DOUGs: AJ Holland, Charlie Dunn, Jordan Smith, Jordan Stone, Other Member, Gone Member\nNew HUNDRED DOWNs: Jordan Smith, Bo Oakley'),
+          makePost('plain', 9, { title: 'Morning crew', body: 'COW KILLERs: this one is only words.\nSee you at the boathouse.' }),
+          makePost('doc', 12, { author_id: DOC, profiles: { display_name: 'Doc', avatar_url: null, is_admin: true }, category: 'Announcement', title: 'Holiday hours', body: 'We open at 9:30 on Monday.' }),
+        ],
+      });
+      const page = await open(db, MEMBER, viewport);
+      const card = page.getByTestId('post-card-recap');
+      await card.getByTestId('trophy-recap').waitFor();
+      await page.locator('#docs-fitness-splash').waitFor({ state: 'detached' });
+      await page.waitForTimeout(600);
+      const want = 'ON FIRE|COW KILLER|THE REGULAR|THE JOKER|DAY ONE DOUG|HUNDRED DOWN';
+      const feed = (await headings(card)).join('|');
+      const feedFits = await inside(card);
+      const chips = await card.getByTestId('trophy-recap-name').count();
+      await card.evaluate((n) => n.scrollIntoView({ block: 'start' }));
+      await shot(page, `recap-feed-${size}`);
+      await page.getByTestId('post-card-plain').evaluate((n) => n.scrollIntoView({ block: 'center' }));
+      await shot(page, `recap-regular-post-${size}`);
+      const plain = await page.locator('[data-testid="post-card-plain"] [data-testid="trophy-recap"], [data-testid="post-card-doc"] [data-testid="trophy-recap"]').count();
+      const words = (await page.getByTestId('post-card-plain').innerText()).includes('COW KILLERs: this one is only words.');
+      const profile = async () => {
+        const name = await page.getByTestId('member-profile-name').innerText();
+        await page.getByTestId('close-profile').last().click();
+        await page.waitForTimeout(500);
+        return name;
+      };
+      await card.getByText('Jordan Stone').first().click();
+      const fromFeed = await profile();
+      const notPost = await page.getByTestId('close-post-detail').count() === 0;
+      await card.getByText('THE TROPHY CASE').click();
+      await page.getByTestId('close-post-detail').waitFor();
+      await page.waitForTimeout(600);
+      const detail = page.getByTestId('trophy-recap').last();
+      const onPost = (await headings(detail)).join('|');
+      await shot(page, `recap-post-${size}`);
+      await detail.getByText('Jordan Smith').first().click();
+      const fromPost = await profile();
+      return {
+        feed: feed === want, feedFits, chips: chips === 14, regularUnchanged: plain === 0 && words,
+        fromFeed: fromFeed === 'Jordan Stone', notPost, onPost: onPost === want, fromPost: fromPost === 'Jordan Smith',
+        backToPost: await page.getByTestId('close-post-detail').isVisible(), _: { feed, onPost, chips, fromFeed, fromPost },
+      };
+    });
+
+    check(`recap-long-${size}`, 'a long list of names wraps with nothing cut off', async (open) => {
+      const db = Object.assign(createBackend(), { extraMembers: MANY.map((name, i) => [`x${i}`, name]), posts: [recapPost(`New DAY ONE DOUGs: ${MANY.join(', ')}\nNew OGs: Bo Oakley`)] });
+      const page = await open(db, MEMBER, viewport);
+      const card = page.getByTestId('post-card-recap');
+      await card.getByTestId('trophy-recap').waitFor();
+      await page.locator('#docs-fitness-splash').waitFor({ state: 'detached' });
+      await page.waitForTimeout(600);
+      await card.evaluate((n) => n.scrollIntoView({ block: 'start' }));
+      await shot(page, `recap-long-${size}`);
+      const names = await card.getByTestId('trophy-recap-name').allInnerTexts();
+      await card.getByText('THE TROPHY CASE').click();
+      await page.getByTestId('close-post-detail').waitFor();
+      await page.waitForTimeout(600);
+      await shot(page, `recap-long-post-${size}`);
+      return { all: names.map((n) => n.trim()).join('|') === [...MANY, 'Bo Oakley'].join('|'), fits: await inside(card), fitsOnPost: await inside(page.getByTestId('trophy-recap').last()) };
+    });
+
+    check(`recap-month-${size}`, 'on the 1st Doc\'s app posts last month\'s recap with only what was earned that month, and posts nothing if it cannot read it', async (open) => {
+      const grant = (user_id, badge_id, at, period_key = '') => ({ user_id, badge_id, period_key, granted_at: at, profiles: { display_name: NAMES[user_id] } });
+      const run = async (over) => {
+        const db = Object.assign(createBackend(), over);
+        const page = await open(db, DOC, viewport, startClock('2027-01-01T10:00:00'));
+        await page.getByTestId('composer-bar').waitFor().catch(() => {});
+        await page.waitForTimeout(2500);
+        return db.inserts.filter((i) => i.title?.startsWith('THE TROPHY CASE'));
+      };
+      const busy = await run({ badge_grants: [
+        grant(JORDAN_STONE, 'cow_killer', '2026-12-09T12:00:00Z', 'w1'), grant(JORDAN_STONE, 'cow_killer', '2026-12-16T12:00:00Z', 'w2'),
+        grant(JORDAN_SMITH, 'cow_killer', '2026-12-30T12:00:00Z', 'w3'), grant(MEMBER, 'cow_killer', '2026-11-30T12:00:00Z', 'w0'),
+        grant(OTHER, 'day_one_doug', '2026-11-02T12:00:00Z'), grant(MEMBER, 'day_one_doug', '2026-12-20T12:00:00Z'),
+        grant(JORDAN_SMITH, 'og', '2027-01-01T06:00:00Z'), grant(OTHER, 'legacy', '2026-12-21T12:00:00Z', '50'), grant(DOC, 'upstairs', '2026-12-21T12:00:00Z', 'w2'),
+      ] });
+      const quiet = await run({ badge_grants: [grant(OTHER, 'joker', '2026-10-02T12:00:00Z')] });
+      const refused = await run({ refuseRecap: true });
+      return {
+        once: busy.length === 1, title: busy[0]?.title === 'THE TROPHY CASE · DECEMBER RECAP',
+        body: busy[0]?.body === 'COW KILLERs: Jordan Smith, Jordan Stone\nUPSTAIRS: Doc\nNew DAY ONE DOUGs: Test Member\nNew LEGACYs: Other Member',
+        quiet: quiet[0]?.body === 'No standouts to report yet this month. Go earn one.', refused: refused.length === 0, _: [busy, quiet],
+      };
+    });
+
     const openPins = (page) => page.locator('[data-testid^="post-pin-close-"]').count();
     const closedPins = (page) => page.locator('[data-testid^="post-pin-open-"]').count();
     const again = async (page) => {

@@ -5217,3 +5217,13 @@ No migration. `ReactedLine` under a post's reactions, in the feed and on POST, n
 **Names** come with the feed query (`REACTION_SELECT`), so there is never a query per post. Photos in the list come from the shared member list. Names change when counts do: after a reaction of your own, and whenever the feed is read again. Reactions are not in realtime, as before.
 
 **Checks.** `reactors-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. Older checks that tap a used reaction to react will need updating. The full older suite was not run.
+
+## Round 203: THE TROPHY CASE RECAP, a card with sections, only what was earned that month
+
+No migration, no post changed. Everything is in `trophyRecap.ts` (`buildRecap`, `parseRecap`) and `TrophyRecapBody.tsx`.
+
+**The card.** An Announcement by an admin whose title starts with THE TROPHY CASE is drawn as one section per badge, with names as chips, on the feed and POST. The body is still saved as plain text, one badge per line, so older recaps show the new way too. **Rule: a new badge line must be `LABEL: name, name`, with the badge's own name in the label**, or it stays plain text. The post holds names, not accounts, so a chip finds its member by name; somebody who changed theirs is a chip that does nothing. From POST, the profile opens once the post closes, and BACK reopens it (`memberProfileBack`).
+
+**What it says.** The recap posted on the 1st is about the month before, by Doc's own clock. It asks the server for that month's grants by `granted_at`, and for Founding 50 spots by `joined_at`, never from what the app has loaded, so it can no longer post before badges are in. If it cannot read them it posts nothing and the next open that day tries again. CREW is left out, since it is a current plan. UPSTAIRS and COW CHAMP, missing before, are in.
+
+**Checks.** `recap-` and `pinned-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. The full older suite was not run.

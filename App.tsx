@@ -85,7 +85,7 @@ import { useScheduleModalState } from './src/lib/scheduleModal';
 import { useMovementVaultModalState } from './src/lib/movementVaultModal';
 import { useDeckCardModalState } from './src/lib/deckCardModal';
 import { closePostDetails, openPostDetail, usePostDetailModalState } from './src/lib/postDetailModal';
-import { useMemberProfileModalState } from './src/lib/memberProfileModal';
+import { memberProfileBack, useMemberProfileModalState } from './src/lib/memberProfileModal';
 import { openMemberships, useMembershipsModalState } from './src/lib/membershipsModal';
 import { useCheckoutRedirect } from './src/lib/checkoutRedirect';
 import {
@@ -1350,7 +1350,7 @@ function MainApp({
           Workouts/Close Friends -- this isn't keyboard-driven, so the tab
           bar stays visible underneath. */}
       <ScreenOverlay visible={!!searchMemberId} topBasePadding={60}>
-        <ProfileScreen visible={!!searchMemberId} memberId={searchMemberId} onClose={() => setSearchMemberId(null)} />
+        <ProfileScreen visible={!!searchMemberId} memberId={searchMemberId} onClose={() => { setSearchMemberId(null); memberProfileBack(); }} />
       </ScreenOverlay>
       <ScreenOverlay visible={sidebarOpen} fullBleed topFillColor={colors.green} topBasePadding={60}>
         <StillMenu visible={sidebarOpen} {...menuActions} />

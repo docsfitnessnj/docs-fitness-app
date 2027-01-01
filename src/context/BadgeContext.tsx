@@ -11,6 +11,7 @@ import { useWorkoutLog } from './WorkoutLogContext';
 import { BADGE_DEFS, BadgeId, isOgOpen, sortBadgeIds } from '../data/badges';
 import { getCurrentWeek, getWeekStart, isThisWeek } from '../data/content';
 import { loadJSON, saveJSON } from '../lib/storage';
+import { buildRecap } from '../lib/trophyRecap';
 import { isBackendUnavailableError, supabase } from '../lib/supabaseClient';
 
 export const HUNDRED_DOWN_TARGET = 100;
@@ -345,6 +346,7 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
   );
   const addTextPostRef = useRef(addTextPost);
   addTextPostRef.current = addTextPost;
+  const recapInFlightRef = useRef(false);
   const attemptedGrantsRef = useRef<Set<string>>(new Set());
 
   const myGrantedIds = useMemo(
@@ -697,7 +699,9 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
         setFoundingFiftyGrants((prev) => ({ ...prev, [name]: { granted: true, grantedAt: Date.now() } })),
       previewMonthlyRecap: () => {
         if (!realAdmin) return;
-        addTextPostRef.current('Doc', buildRecapTitle(), buildRecapBody({ getBadgesForAuthor, displayName, grants }), 'Announcement');
+        void buildRecap(new Date()).then((recap) => {
+          if (recap) addTextPostRef.current('Doc', recap.title, recap.body, 'Announcement');
+        });
       },
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -711,56 +715,19 @@ export function BadgeProvider({ children }: { children: React.ReactNode }) {
     const now = new Date();
     if (now.getDate() !== 1) return;
     const key = `${now.getFullYear()}-${now.getMonth() + 1}`;
-    if (lastRecapMonthKey === key) return;
-    addTextPost('Doc', buildRecapTitle(now), buildRecapBody({ getBadgesForAuthor: value.getBadgesForAuthor, displayName, grants }), 'Announcement');
-    setLastRecapMonthKey(key);
+    if (lastRecapMonthKey === key || recapInFlightRef.current) return;
+    recapInFlightRef.current = true;
+    void buildRecap(now).then((recap) => {
+      recapInFlightRef.current = false;
+      // Nothing is posted without the real list; the next open tries again.
+      if (!recap) return;
+      addTextPostRef.current('Doc', recap.title, recap.body, 'Announcement');
+      setLastRecapMonthKey(key);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastRecapMonthKey, realAdmin]);
 
   return <BadgeContext.Provider value={value}>{children}</BadgeContext.Provider>;
-}
-
-const MONTH_NAMES = [
-  'JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE', 'JULY',
-  'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER',
-];
-
-function buildRecapTitle(d: Date = new Date()): string {
-  return `THE TROPHY CASE · ${MONTH_NAMES[d.getMonth()]} RECAP`;
-}
-
-function buildRecapBody({
-  getBadgesForAuthor,
-  displayName,
-  grants,
-}: {
-  getBadgesForAuthor: (name: string) => BadgeId[];
-  displayName: string;
-  grants: GrantRow[];
-}): string {
-  // Every real member who holds at least one badge, plus whoever's
-  // signed in now (in case they don't hold one yet) — no more standing in
-  // for the rest of the gym with a hardcoded cast of names.
-  const roster = Array.from(new Set([...grants.map((g) => nameOf(g.profiles)), displayName]));
-
-  const holdersOf = (id: BadgeId) => roster.filter((name) => getBadgesForAuthor(name).includes(id));
-
-  const lines: string[] = [];
-  const onFire = holdersOf('on_fire');
-  if (onFire.length) lines.push(`ON FIRE all 4 weeks: ${onFire.join(', ')}`);
-  const cowKillers = holdersOf('cow_killer');
-  if (cowKillers.length) lines.push(`COW KILLERs: ${cowKillers.join(', ')}`);
-  const regulars = holdersOf('the_regular');
-  if (regulars.length) lines.push(`THE REGULARs: ${regulars.join(', ')}`);
-  const jokers = holdersOf('joker');
-  if (jokers.length) lines.push(`New JOKERs: ${jokers.join(', ')}`);
-  const dayOnes = holdersOf('day_one_doug');
-  if (dayOnes.length) lines.push(`New DAY ONE DOUGs: ${dayOnes.join(', ')}`);
-  const hundreds = holdersOf('hundred_down');
-  if (hundreds.length) lines.push(`New HUNDRED DOWNs: ${hundreds.join(', ')}`);
-
-  if (lines.length === 0) return 'No standouts to report yet this month. Go earn one.';
-  return lines.join('\n');
 }
 
 export function useBadges() {
