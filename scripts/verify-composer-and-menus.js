@@ -225,6 +225,16 @@ async function openAs(browser, db, userId, base, viewport, beforeLoad) {
       await new Promise((done) => setTimeout(done, db.commentDelay || 0));
       if (db.refuseComments) return json(route, { code: '42501', message: 'new row violates row-level security policy' }, 403);
     }
+    if (table === 'community_reactions' || table === 'community_comment_reactions') {
+      db.reactionCalls = [...(db.reactionCalls || []), method];
+      const key = table === 'community_reactions' ? 'post_id' : 'comment_id';
+      const id = body[key] || eq(url, key);
+      const on = key === 'post_id' ? db.posts.find((p) => p.id === id) : db.posts.flatMap((p) => p.community_comments).find((c) => c.id === id);
+      const same = (r) => r.author_id === userId && r.emoji === (body.emoji || eq(url, 'emoji'));
+      if (method === 'POST') on[table].push({ emoji: body.emoji, author_id: userId, created_at: new Date().toISOString(), profiles: { display_name: NAMES[userId] } });
+      if (method === 'DELETE') on[table] = on[table].filter((r) => !same(r));
+      return json(route, []);
+    }
     if (table === 'community_posts' && method === 'GET') db.feedLoads = (db.feedLoads || 0) + 1;
     if (table === 'community_comments' && method === 'GET') return json(route, db.posts.find((x) => x.id === eq(url, 'post_id'))?.community_comments || []);
     if ((table === 'community_posts' || table === 'community_comments') && method === 'POST') {
@@ -662,7 +672,7 @@ async function postIt(page) {
   await page.waitForTimeout(1300);
 }
 
-const roundOf = (name) => (/^(horizon|share-line|badge-(horizon|share-lines))/.test(name) ? 'uxround198' : /^(story-two|grant-badge|hundred-down)/.test(name) ? 'uxround197' : /^(cache-purge|one-time|add-class)/.test(name) ? 'livefix' : /^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
+const roundOf = (name) => (/^reactors/.test(name) ? 'reactors' : /^(horizon|share-line|badge-(horizon|share-lines))/.test(name) ? 'uxround198' : /^(story-two|grant-badge|hundred-down)/.test(name) ? 'uxround197' : /^(cache-purge|one-time|add-class)/.test(name) ? 'livefix' : /^drafts/.test(name) ? 'postdrafts' : /^links/.test(name) ? 'postlinks' : /^results/.test(name) ? 'uxround38' : /^search/.test(name) ? 'uxround37' : /^posted-stays/.test(name) ? 'uxround36' : /^(comment-|post-follows)/.test(name) ? 'uxround35' : /^(founding-faq|pinned)/.test(name) ? 'uxround27' : name.startsWith('expand') ? 'uxround26' : /^(card-collected|deck-(shuffle|browse|collected)|share-card|badge-share)/.test(name) ? 'uxround25' : name.startsWith('vertical') ? 'uxround22' : /^(library|cow-schedule)/.test(name) ? 'uxround21' : /^release-weeks/.test(name) ? 'uxround20' : /^(import|admin-locks)/.test(name) ? 'uxround19' : name.startsWith('fixes-') ? 'uxround15' : /^gym-cancel/.test(name) ? 'uxround12' : name.startsWith('logs-') ? 'tuneup15' : /^(attempts|post-media|mention-caret)/.test(name) ? 'tuneup17' : /^menu-schedule/.test(name) ? 'uxround14' : /^menu-boathouse/.test(name) ? 'uxround13' : /^(badge|menu-order)/.test(name) ? 'uxround4' : /^(week|again|search)/.test(name) ? 'tuneup18' : /^visit/.test(name) ? 'uxround6' : /^dots/.test(name) ? 'uxround1' : /^(cancel-spot|first-class)/.test(name) ? 'uxround10' : /^swipe/.test(name) ? 'uxround11' : /^(booked|confirming)/.test(name) ? 'uxround9' : /^schedule/.test(name) ? 'uxround7' : /^(deck-browse|share)/.test(name) ? 'uxround3' : /^(community|tour|story|home|deck)/.test(name) ? 'uxround2' : 'tuneup14');
 
 // Mondays at local midnight, `n` weeks from the one the test clock starts in.
 const TEST_MONDAY = '2026-12-28T09:00:00';
@@ -6136,6 +6146,115 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
       await tryScreen('deck');
       const shell = await page.evaluate(() => document.documentElement.hasAttribute('data-keyboard-shell'));
       return { community: stuck.community === '', workout: stuck.workout === '', deck: stuck.deck === '', shellOff: !shell, _: stuck };
+    });
+  }
+
+  for (const [size, viewport] of SIZES) {
+    const LONG = 'Maximiliana Featherstonehaugh Cholmondeley';
+    const FIRE = '\u{1F525}';
+    const crew = [['r1', 'Casey Long'], ['r2', 'Dana Hill'], ['r3', 'Sam Ortiz'], ['r4', 'Riley Park'], ['r5', 'Jo Kim']];
+    // The lowest minutes is the newest. Listed oldest first, so the order on screen is the app's own.
+    const by = ([id, name], emoji, minutes) => ({ emoji, author_id: id, created_at: new Date(new Date(TEST_MONDAY) - minutes * 60000).toISOString(), profiles: { display_name: name } });
+    const reactorsDb = () => Object.assign(createBackend(), {
+      posts: [
+        makePost('five', 10, { community_reactions: [...crew.map((m, i) => by(m, i % 2 ? FIRE : HEART, 50 - i * 10)), by(crew[4], FIRE, 5)],
+          community_comments: [{ id: 'c1', body: 'Great one', created_at: ago(5), author_id: OTHER, media_url: null, edited_at: null, parent_comment_id: null, profiles: { display_name: NAMES[OTHER] }, community_comment_reactions: [by(crew[0], HEART, 3)] }] }),
+        makePost('two', 20, { community_reactions: [by(crew[0], HEART, 9), by(crew[1], HEART, 4)] }),
+        makePost('one', 30, { community_reactions: [by(crew[2], HEART, 9)] }),
+        makePost('none', 40),
+        makePost('long', 50, { community_reactions: [by(crew[0], HEART, 9), by(['r6', LONG], HEART, 4), by(['r7', LONG + ' Two'], HEART, 3)] }),
+      ],
+    });
+    const writes = (db) => (db.reactionCalls || []).filter((m) => m !== 'GET').length;
+    const people = (page) => page.getByTestId('reactions-sheet-list').evaluate((n) => [...n.querySelectorAll('[data-testid^="reactions-person-"]')].map((p) => p.dataset.testid.slice(17)).join());
+
+    check(`reactors-line-${size}`, 'each post says who reacted, on one line, and a used reaction opens the list without reacting', async (open) => {
+      const db = reactorsDb();
+      const page = await open(db, MEMBER, viewport);
+      const line = (id) => page.getByTestId(`reacted-line-${id}`);
+      await line('five').waitFor();
+      const text = Object.fromEntries(await Promise.all(['five', 'two', 'one', 'long'].map(async (id) => [id, await line(id).evaluate((n) => n.textContent)])));
+      const noLine = (await line('none').count()) === 0;
+      await line('five').scrollIntoViewIfNeeded();
+      await shot(page, `reactors-feed-5-${size}`);
+      await page.getByTestId('post-card-two').scrollIntoViewIfNeeded();
+      await page.getByTestId('post-card-none').scrollIntoViewIfNeeded();
+      await shot(page, `reactors-feed-2-and-1-${size}`);
+      await line('long').scrollIntoViewIfNeeded();
+      const longFits = await line('long').evaluate((n) => {
+        const card = n.parentElement.getBoundingClientRect();
+        const r = n.getBoundingClientRect();
+        const end = n.lastElementChild.getBoundingClientRect();
+        return r.height < 32 && r.right <= card.right - 10 && end.right <= r.right + 1 && n.firstElementChild.scrollWidth > n.firstElementChild.clientWidth;
+      });
+      await shot(page, `reactors-feed-long-${size}`);
+      const loads = db.feedLoads;
+      await page.getByTestId(`post-card-reaction-five-${HEART}`).click();
+      await page.getByTestId('reactions-sheet').waitFor();
+      const hearts = await people(page);
+      await shot(page, `reactors-sheet-${size}`);
+      await page.getByTestId(`reactions-tab-${FIRE}`).click();
+      const fires = await people(page);
+      await page.waitForTimeout(400);
+      const reactedByAccident = writes(db);
+      await page.getByTestId('reactions-sheet-close').click();
+      const feedStill = (await page.getByTestId('post-detail-comment-input-field').count()) === 0;
+      await line('five').click();
+      const all = await people(page);
+      const noButton = (await page.getByTestId('reactions-toggle-mine').count()) === 0;
+      await shot(page, `reactors-sheet-all-${size}`);
+      await page.getByTestId('reactions-sheet-backdrop').click({ position: { x: 20, y: 20 } });
+      const closed = (await page.getByTestId('reactions-sheet').count()) === 0;
+      return {
+        one: text.one === 'Sam Ortiz', two: text.two === 'Dana Hill and Casey Long', five: text.five === 'Jo Kim, Riley Park and 3 others', long: text.long.endsWith(' and 1 other'), longFits, noLine,
+        hearts: hearts === 'r5,r3,r1', fires: fires === 'r5,r4,r2', all: all === 'r5,r4,r3,r2,r1', noButton, noReaction: reactedByAccident === 0, feedStill, closed, noExtraLoads: db.feedLoads === loads, _: text,
+      };
+    });
+
+    check(`reactors-add-${size}`, 'ADD YOURS and REMOVE YOURS work from the list, an unused reaction still reacts with one tap, on posts and comments', async (open) => {
+      const db = reactorsDb();
+      const page = await open(db, MEMBER, viewport);
+      await page.getByTestId(`post-card-reaction-two-${HEART}`).click();
+      const button = page.getByTestId('reactions-toggle-mine');
+      const before = await button.innerText();
+      await button.click();
+      await page.getByText('REMOVE YOURS').waitFor();
+      const added = await people(page);
+      await shot(page, `reactors-added-${size}`);
+      const lineAdded = await page.getByTestId('reacted-line-two').evaluate((n) => n.textContent);
+      await button.click();
+      await page.getByText('ADD YOURS').waitFor();
+      const removed = await people(page);
+      await page.getByTestId('reactions-sheet-close').click();
+      const afterSheet = writes(db);
+      await page.getByTestId(`post-card-reaction-none-${FIRE}`).click();
+      await page.getByTestId('reacted-line-none').waitFor();
+      const oneTap = writes(db) === afterSheet + 1 && (await page.getByTestId('reactions-sheet').count()) === 0;
+
+      await page.getByTestId('post-card-five').click({ position: { x: 120, y: 75 } });
+      await page.getByTestId(`post-detail-reaction-${HEART}`).waitFor();
+      await shot(page, `reactors-detail-${size}`);
+      const inPost = page.getByTestId('reacted-line-five').last();
+      const detailLine = await inPost.evaluate((n) => n.textContent);
+      const quiet = writes(db);
+      await page.getByTestId(`post-detail-reaction-${HEART}`).click();
+      const detailSheet = await people(page);
+      await page.getByTestId('reactions-sheet-close').click();
+      await page.getByTestId(`comment-reaction-c1-${HEART}`).click();
+      const commentSheet = await people(page);
+      const noReaction = writes(db) === quiet;
+      await shot(page, `reactors-comment-sheet-${size}`);
+      await button.click();
+      await page.getByText('REMOVE YOURS').waitFor();
+      const commentAdded = await people(page);
+      await page.getByTestId('reactions-sheet-close').click();
+      const count = await page.getByTestId(`comment-reaction-c1-${HEART}`).innerText();
+      await page.getByTestId(`comment-reaction-c1-${FIRE}`).click();
+      await page.waitForFunction((id) => /1/.test(document.querySelector(`[data-testid="${id}"]`).textContent), `comment-reaction-c1-${FIRE}`);
+      return {
+        before: before === 'ADD YOURS', added: added === `${MEMBER},r2,r1`, lineAdded: lineAdded === 'Test Member, Dana Hill and 1 other', removed: removed === 'r2,r1', oneTap,
+        detailLine: detailLine === 'Jo Kim, Riley Park and 3 others', detailSheet: detailSheet === 'r5,r3,r1', commentSheet: commentSheet === 'r1', noReaction, commentAdded: commentAdded === `${MEMBER},r1`, count: count.includes('2'),
+      };
     });
   }
 
