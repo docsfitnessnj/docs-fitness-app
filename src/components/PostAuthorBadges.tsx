@@ -1,8 +1,11 @@
 import React, { useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { AppPressable } from './AppPressable';
 import { BadgeIcon } from './icons/BadgeIcon';
 import { BadgeId, INLINE_BADGE_CAP } from '../data/badges';
 import { useBadges } from '../context/BadgeContext';
+import { openBadgeBubble } from '../lib/badgeBubble';
+import { preventBlurOnPress } from '../lib/preventBlurOnPress';
 import { colors, fonts } from '../theme';
 
 const INLINE_SIZE = 18;
@@ -10,6 +13,8 @@ const INLINE_GAP = 3;
 const FITTED_GAP = 2;
 const SMALLEST_SIZE = 13;
 const OVERFLOW_WIDTH = 20;
+// The row is small, so it takes taps a little above and below itself too.
+const TAP_ROOM = 9;
 
 // The biggest badges that fit in `width`, and how many of them. Badges get a
 // little smaller first; only when that is not enough do some move into "+N".
@@ -25,6 +30,8 @@ function fitBadges(count: number, width: number): { size: number; shown: number 
 // Small badge row next to an author's name on a post or comment — earned
 // badges only (never unearned/gray here), THE JOKER first, then currently-
 // held weeklies, then permanent milestones, capped with a +N overflow.
+//
+// A tap opens BadgeBubble with every badge this person holds.
 //
 // `exclude` lets a specific display context drop a badge from just its own
 // row (e.g. the status banner hiding Day One Doug, which assumes a first
@@ -70,7 +77,18 @@ export function PostAuthorBadges({
   const overflow = ids.length - shown.length;
 
   return (
-    <View style={[styles.row, fit && styles.rowFitted]}>
+    <AppPressable
+      style={[styles.row, fit && styles.rowFitted]}
+      onPress={(e) => {
+        e.stopPropagation();
+        const { left, right, top, bottom } = (e.currentTarget as any).getBoundingClientRect();
+        openBadgeBubble({ author, authorId, row: { left, right, top: top + TAP_ROOM, bottom: bottom - TAP_ROOM } });
+      }}
+      {...preventBlurOnPress}
+      accessibilityRole="button"
+      accessibilityLabel={`See every badge ${author} holds`}
+      testID="author-badges"
+    >
       {shown.map((id: BadgeId) => (
         <BadgeIcon
           key={id}
@@ -86,7 +104,7 @@ export function PostAuthorBadges({
           <Text style={styles.overflowText}>+{overflow}</Text>
         </View>
       )}
-    </View>
+    </AppPressable>
   );
 }
 
@@ -96,6 +114,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: INLINE_GAP,
     marginLeft: 6,
+    paddingVertical: TAP_ROOM,
+    marginVertical: -TAP_ROOM,
   },
   rowFitted: {
     gap: FITTED_GAP,

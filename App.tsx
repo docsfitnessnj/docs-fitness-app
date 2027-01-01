@@ -76,6 +76,7 @@ import { CheckoutRedirectLoadingScreen } from './src/components/CheckoutRedirect
 import { MemberStateErrorScreen } from './src/components/MemberStateErrorScreen';
 import { CardCollectedOverlay } from './src/components/CardCollectedOverlay';
 import { BadgeCelebrationOverlay } from './src/components/BadgeCelebrationOverlay';
+import { BadgeBubble } from './src/components/BadgeBubble';
 import { ReactionsSheet } from './src/components/ReactionsSheet';
 import { CompletionShareCardOverlay } from './src/components/CompletionShareCardOverlay';
 import { DeckCardDetailModal } from './src/components/DeckCardDetailModal';
@@ -696,6 +697,7 @@ const GlobalPostDetail = React.memo(function GlobalPostDetail() {
 const StillInvite = React.memo(InviteFriendModal);
 const StillBadgeCelebration = React.memo(BadgeCelebrationOverlay);
 const StillCardCollected = React.memo(CardCollectedOverlay);
+const StillBadgeBubble = React.memo(BadgeBubble);
 const StillReactionsSheet = React.memo(ReactionsSheet);
 const StillShareCard = React.memo(CompletionShareCardOverlay);
 const StillHomeScreenGuide = React.memo(AddToHomeScreenGuideOverlay);
@@ -1340,6 +1342,7 @@ function MainApp({
       <StillBadgeCelebration />
       <StillCardCollected />
       <StillReactionsSheet />
+      <StillBadgeBubble />
       <StillShareCard />
       <GlobalPostDetail />
       {/* Reuses the exact same ProfileScreen the signed-in member edits
