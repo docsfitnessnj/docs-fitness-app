@@ -22,6 +22,10 @@ import { openCompletionShareCard } from '../lib/completionShareCard';
 import { openReactions } from '../lib/reactionsSheet';
 import { MentionPicker } from './MentionPicker';
 import { MentionText } from './MentionText';
+import { TrophyRecapBody } from './TrophyRecapBody';
+import { openMemberProfile } from '../lib/memberProfileModal';
+import { openPostDetail } from '../lib/postDetailModal';
+import { parseRecap } from '../lib/trophyRecap';
 import { useMentionPicker } from '../lib/useMentionPicker';
 import { syncAutoGrowHeight } from '../lib/autoGrowTextInput';
 import { closeKeyboard } from '../lib/closeKeyboard';
@@ -398,6 +402,8 @@ function PostDetail({ post, onClose, canInteract, scrollToCommentId }: Props & {
     ]);
   };
 
+  const recap = parseRecap(post);
+
   return (
     <AppModal visible animationType="slide" onRequestClose={onClose}>
       <View style={styles.container} nativeID="post-detail-safe-top">
@@ -469,9 +475,20 @@ function PostDetail({ post, onClose, canInteract, scrollToCommentId }: Props & {
           ) : (
             <>
               <Text style={styles.postTitle}>{post.title}</Text>
-              <Text style={styles.postText}>
-                {post.isWeeklyRelease ? renderWeeklyReleaseBody(post.text, onClose) : <MentionText text={post.text} links={post.authorIsAdmin} />}
-              </Text>
+              {recap ? (
+                <TrophyRecapBody
+                  sections={recap}
+                  onOpenProfile={(id) => {
+                    // This screen covers profiles, so it closes and BACK reopens it.
+                    onClose();
+                    openMemberProfile(id, () => openPostDetail(post.id));
+                  }}
+                />
+              ) : (
+                <Text style={styles.postText}>
+                  {post.isWeeklyRelease ? renderWeeklyReleaseBody(post.text, onClose) : <MentionText text={post.text} links={post.authorIsAdmin} />}
+                </Text>
+              )}
             </>
           )}
 

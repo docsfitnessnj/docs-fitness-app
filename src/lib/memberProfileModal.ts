@@ -7,8 +7,18 @@ import { useEffect, useState } from 'react';
 // the app yet, so there's no local/per-screen instance to coordinate with.
 let openRef: ((memberId: string) => void) | null = null;
 
-export function openMemberProfile(memberId: string) {
+// What BACK on the profile returns to, for a screen that had to close first.
+let onBack: (() => void) | undefined;
+
+export function openMemberProfile(memberId: string, back?: () => void) {
+  onBack = back;
   openRef?.(memberId);
+}
+
+export function memberProfileBack() {
+  const back = onBack;
+  onBack = undefined;
+  back?.();
 }
 
 export function useMemberProfileModalState() {

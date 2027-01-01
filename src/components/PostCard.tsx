@@ -6,6 +6,7 @@ import { Avatar } from './Avatar';
 import { CreatePostModal } from './CreatePostModal';
 import { FeedMediaThumbnail, rememberFeedCardWidth } from './FeedMediaThumbnail';
 import { MentionText } from './MentionText';
+import { TrophyRecapBody } from './TrophyRecapBody';
 import { PostAuthorBadges } from './PostAuthorBadges';
 import { PostDetailModal } from './PostDetailModal';
 import { ReactedLine } from './ReactedLine';
@@ -17,6 +18,7 @@ import { splitResultsLine } from '../context/WorkoutLogContext';
 import { showAlert } from '../lib/alert';
 import { afterPaint } from '../lib/afterPaint';
 import { openCompletionShareCard } from '../lib/completionShareCard';
+import { parseRecap } from '../lib/trophyRecap';
 import { openReactions } from '../lib/reactionsSheet';
 import { useClosePostDetail } from '../lib/postDetailModal';
 import { useIsDesktop } from '../lib/responsive';
@@ -115,6 +117,7 @@ export const PostCard = React.memo(function PostCard({
     : 'NO COMMENTS YET';
   const footerRightGold = post.unread && !!lastComment;
 
+  const recap = parseRecap(post);
   // Doc's automatic posts have no title, so their first line stands in.
   const pinTitle = post.title || post.text.trim().split('\n')[0] || post.author;
 
@@ -269,9 +272,13 @@ export const PostCard = React.memo(function PostCard({
               {post.unread && <View style={styles.unreadDot} />}
               <Text style={[styles.postTitle, isDesktop && styles.postTitleDesktop]}>{post.title}</Text>
             </View>
-            <Text style={[styles.postText, isDesktop && styles.postTextDesktop]} numberOfLines={3}>
-              {post.isWeeklyRelease ? renderWeeklyReleaseBody(post.text) : <MentionText text={post.text} links={post.authorIsAdmin} />}
-            </Text>
+            {recap ? (
+              <TrophyRecapBody sections={recap} />
+            ) : (
+              <Text style={[styles.postText, isDesktop && styles.postTextDesktop]} numberOfLines={3}>
+                {post.isWeeklyRelease ? renderWeeklyReleaseBody(post.text) : <MentionText text={post.text} links={post.authorIsAdmin} />}
+              </Text>
+            )}
             {post.media && (
               <FeedMediaThumbnail media={post.media} containerWidth={cardWidth} testID={`post-media-${post.id}`} />
             )}
