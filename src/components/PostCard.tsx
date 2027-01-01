@@ -8,6 +8,7 @@ import { FeedMediaThumbnail, rememberFeedCardWidth } from './FeedMediaThumbnail'
 import { MentionText } from './MentionText';
 import { PostAuthorBadges } from './PostAuthorBadges';
 import { PostDetailModal } from './PostDetailModal';
+import { ReactedLine } from './ReactedLine';
 import { renderWeeklyReleaseBody } from './WeeklyReleasePostBody';
 import { Post, REACTION_EMOJIS, useCommunity, useCommunityActions } from '../context/CommunityContext';
 import { useAuth } from '../context/AuthContext';
@@ -16,6 +17,7 @@ import { splitResultsLine } from '../context/WorkoutLogContext';
 import { showAlert } from '../lib/alert';
 import { afterPaint } from '../lib/afterPaint';
 import { openCompletionShareCard } from '../lib/completionShareCard';
+import { openReactions } from '../lib/reactionsSheet';
 import { useClosePostDetail } from '../lib/postDetailModal';
 import { useIsDesktop } from '../lib/responsive';
 import { colors, fonts } from '../theme';
@@ -286,7 +288,9 @@ export const PostCard = React.memo(function PostCard({
               style={[styles.reactionPill, mine && styles.reactionPillActive]}
               onPress={(e) => {
                 e.stopPropagation();
-                canInteract ? addReaction(post.id, emoji) : interactionBlockedNudge();
+                // One somebody already used shows who, and never reacts.
+                if (post.reactions[emoji] > 0) openReactions({ postId: post.id, emoji, canInteract });
+                else canInteract ? addReaction(post.id, emoji) : interactionBlockedNudge();
               }}
               testID={`post-card-reaction-${post.id}-${emoji}`}
             >
@@ -298,8 +302,9 @@ export const PostCard = React.memo(function PostCard({
           );
         })}
       </View>
+      <ReactedLine postId={post.id} reactors={post.reactors} canInteract={canInteract} />
 
-      <View style={styles.postFooter}>
+      <View style={[styles.postFooter, post.reactors.length > 0 && styles.postFooterAfterLine]}>
         <AppPressable
           style={styles.footerButton}
           onPress={(e) => {
@@ -632,7 +637,6 @@ const styles = StyleSheet.create({
   reactionRow: {
     flexDirection: 'row',
     marginTop: 4,
-    marginBottom: 8,
   },
   reactionPill: {
     flexDirection: 'row',
@@ -665,6 +669,11 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: colors.hairline,
     paddingTop: 10,
+    marginTop: 8,
+  },
+  // The line of names above brings its own space.
+  postFooterAfterLine: {
+    marginTop: 2,
   },
   footerButton: {
     flexDirection: 'row',

@@ -11,6 +11,7 @@ import { MediaViewer } from './MediaViewer';
 import { ModalHeader } from './ModalHeader';
 import { SafeAreaBottomFill } from './SafeAreaBottomFill';
 import { PostAuthorBadges } from './PostAuthorBadges';
+import { ReactedLine } from './ReactedLine';
 import { renderWeeklyReleaseBody } from './WeeklyReleasePostBody';
 import { Comment, Post, REACTION_EMOJIS, useCommunity } from '../context/CommunityContext';
 import { useAuth } from '../context/AuthContext';
@@ -18,6 +19,7 @@ import { useCanModerate, useDisplayName, useProfile } from '../context/ProfileCo
 import { splitResultsLine } from '../context/WorkoutLogContext';
 import { showAlert } from '../lib/alert';
 import { openCompletionShareCard } from '../lib/completionShareCard';
+import { openReactions } from '../lib/reactionsSheet';
 import { MentionPicker } from './MentionPicker';
 import { MentionText } from './MentionText';
 import { useMentionPicker } from '../lib/useMentionPicker';
@@ -288,9 +290,11 @@ function PostDetail({ post, onClose, canInteract, scrollToCommentId }: Props & {
   // after. All of them at once when there is one to scroll straight to.
   const rows = useRowsToDraw(topLevel.length, scrollToCommentId ? topLevel.length : 4, 10, post.id);
   const onMenu = useStable((comment: Comment) => openCommentMenu(comment));
-  const onReact = useStable((comment: Comment, emoji: (typeof REACTION_EMOJIS)[number]) =>
-    canInteract ? addCommentReaction(post.id, comment.id, emoji) : interactionBlockedNudge()
-  );
+  // A reaction somebody already used shows who, and never reacts.
+  const onReact = useStable((comment: Comment, emoji: (typeof REACTION_EMOJIS)[number]) => {
+    if (comment.reactions[emoji] > 0) openReactions({ postId: post.id, commentId: comment.id, emoji, canInteract });
+    else canInteract ? addCommentReaction(post.id, comment.id, emoji) : interactionBlockedNudge();
+  });
   const onReply = useStable((comment: Comment) => (canInteract ? startReply(comment) : interactionBlockedNudge()));
 
   const interactionBlockedNudge = () => showAlert('Join to Participate', 'Sign up to like, comment, and post in the community.');
@@ -489,7 +493,10 @@ function PostDetail({ post, onClose, canInteract, scrollToCommentId }: Props & {
                 <AppPressable
                   key={emoji}
                   style={[styles.reactionPill, mine && styles.reactionPillActive]}
-                  onPress={() => (canInteract ? addReaction(post.id, emoji) : interactionBlockedNudge())}
+                  onPress={() => {
+                    if (post.reactions[emoji] > 0) openReactions({ postId: post.id, emoji, canInteract });
+                    else canInteract ? addReaction(post.id, emoji) : interactionBlockedNudge();
+                  }}
                   testID={`post-detail-reaction-${emoji}`}
                 >
                   <Text style={styles.reactionEmoji}>{emoji}</Text>
@@ -500,8 +507,9 @@ function PostDetail({ post, onClose, canInteract, scrollToCommentId }: Props & {
               );
             })}
           </View>
+          <ReactedLine postId={post.id} reactors={post.reactors} canInteract={canInteract} />
 
-          <View style={styles.statsRow}>
+          <View style={[styles.statsRow, post.reactors.length > 0 && styles.statsRowAfterLine]}>
             <Text style={styles.footerButtonText}>
               {post.comments.length} comment{post.comments.length === 1 ? '' : 's'}
             </Text>
@@ -836,6 +844,9 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.hairline,
     paddingVertical: 10,
     marginTop: 12,
+  },
+  statsRowAfterLine: {
+    marginTop: 4,
   },
   footerButtonText: {
     color: colors.textMuted,

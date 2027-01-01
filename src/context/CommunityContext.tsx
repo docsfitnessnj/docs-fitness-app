@@ -11,6 +11,9 @@ import { showUndoToast } from '../lib/undoToast';
 
 const LAST_VIEWED_STORAGE_KEY = 'docsfitness.communityLastViewed.v1';
 
+// Who placed one reaction. Newest first wherever there is a list of them.
+export type Reactor = { id: string; name: string; emoji: string };
+
 export type Comment = {
   id: string;
   author: string;
@@ -26,6 +29,7 @@ export type Comment = {
   // below, just scoped to this one comment.
   reactions: Record<string, number>;
   myReactions: string[];
+  reactors: Reactor[];
   // GIPHY-powered (see lib/giphy.ts) — the only media kind a comment
   // supports. GIPHY's own CDN URL, never uploaded anywhere.
   mediaUrl?: string | null;
@@ -82,6 +86,7 @@ export type Post = {
   // addReaction below). The heart ❤️ is just REACTION_EMOJIS[0]; there's no
   // separate "like" concept anymore.
   myReactions: string[];
+  reactors: Reactor[];
   comments: Comment[];
   pinned: boolean;
   kind: 'text' | 'wod';
@@ -145,7 +150,8 @@ type CommunityContextValue = {
   // Toggles the given reaction off if this viewer already placed it, on
   // otherwise — the ❤️ pill is this feed's "like," using the exact same
   // call as every other emoji.
-  addReaction: (postId: string, emoji: string) => void;
+  // Resolves once the feed shows the change.
+  addReaction: (postId: string, emoji: string) => Promise<void>;
   // CHECKPOINT 8 TUNE UP 8, item 9 — parentCommentId, when set, is always
   // the real top-level ancestor's id (the comment this reply attaches
   // under), never a second reply's id. PostDetailModal flattens a
@@ -162,7 +168,7 @@ type CommunityContextValue = {
   // comment (migration_018.sql's community_comment_reactions) — replaces
   // the old single-heart like, which was decorative only and never had a
   // working tap handler.
-  addCommentReaction: (postId: string, commentId: string, emoji: string) => void;
+  addCommentReaction: (postId: string, commentId: string, emoji: string) => Promise<void>;
   // Resolves true if the pin/unpin actually went through — false if the
   // database rejected it (pin limit reached, or not actually an admin).
   togglePin: (postId: string) => Promise<boolean>;
@@ -203,7 +209,7 @@ function avatarUrlOf(ref: ProfileRef): string | null {
   return profile?.avatar_url ?? null;
 }
 
-type ReactionRow = { emoji: string; author_id: string };
+type ReactionRow = { emoji: string; author_id: string; created_at?: string; profiles?: ProfileRef };
 
 type CommentRow = {
   id: string;
@@ -228,7 +234,7 @@ type CommentRow = {
 // Shared by posts and comments (same shape: a row with an emoji + who
 // placed it) — tallies per-emoji counts and which of them this viewer
 // placed themselves.
-function reactionsOf(rows: ReactionRow[], userId: string | undefined): { reactions: Record<string, number>; myReactions: string[] } {
+function reactionsOf(rows: ReactionRow[], userId: string | undefined): Pick<Post, 'reactions' | 'myReactions' | 'reactors'> {
   const reactions: Record<string, number> = {};
   for (const emoji of REACTION_EMOJIS) reactions[emoji] = 0;
   const myReactions: string[] = [];
@@ -236,7 +242,10 @@ function reactionsOf(rows: ReactionRow[], userId: string | undefined): { reactio
     reactions[r.emoji] = (reactions[r.emoji] ?? 0) + 1;
     if (r.author_id === userId) myReactions.push(r.emoji);
   }
-  return { reactions, myReactions };
+  const reactors = [...rows]
+    .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+    .map((r) => ({ id: r.author_id, name: nameOf(r.profiles ?? null), emoji: r.emoji }));
+  return { reactions, myReactions, reactors };
 }
 
 type PostRow = {
@@ -268,10 +277,13 @@ type PostRow = {
 // and parent_comment_id added to the comments embed (item 9) — the one
 // shared select string every read in this file goes through, so both
 // fixes land everywhere a post or comment renders at once.
+// Names come with the feed itself. Photos do not: only the sheet of who
+// reacted shows them, and it has the shared member list (memberDirectory.ts).
+const REACTION_SELECT = 'emoji, author_id, created_at, profiles(display_name)';
 const COMMENT_SELECT =
-  'id, body, created_at, author_id, media_url, edited_at, parent_comment_id, profiles(display_name, avatar_url), community_comment_reactions(emoji, author_id)';
+  `id, body, created_at, author_id, media_url, edited_at, parent_comment_id, profiles(display_name, avatar_url), community_comment_reactions(${REACTION_SELECT})`;
 const POST_SELECT =
-  `id, title, body, category, kind, media_url, media_type, workout_title, workout_notes, workout_results_line, is_pb, pinned, is_weekly_release, linked_workout_day_key, created_at, edited_at, author_id, profiles(display_name, avatar_url, is_admin), community_comments(${COMMENT_SELECT}), community_reactions(emoji, author_id)`;
+  `id, title, body, category, kind, media_url, media_type, workout_title, workout_notes, workout_results_line, is_pb, pinned, is_weekly_release, linked_workout_day_key, created_at, edited_at, author_id, profiles(display_name, avatar_url, is_admin), community_comments(${COMMENT_SELECT}), community_reactions(${REACTION_SELECT})`;
 
 function relativeTimeLabel(ms: number): string {
   const diffMs = Date.now() - ms;
@@ -285,7 +297,7 @@ function relativeTimeLabel(ms: number): string {
 }
 
 function rowToPost(row: PostRow, userId: string | undefined, lastViewedAt: Record<string, number>): Post {
-  const { reactions, myReactions } = reactionsOf(row.community_reactions, userId);
+  const { reactions, myReactions, reactors } = reactionsOf(row.community_reactions, userId);
 
   const comments: Comment[] = [...row.community_comments]
     .sort((a, b) => Number(!!a.pending) - Number(!!b.pending) || new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
@@ -300,6 +312,7 @@ function rowToPost(row: PostRow, userId: string | undefined, lastViewedAt: Recor
         timeLabel: relativeTimeLabel(new Date(c.created_at).getTime()),
         reactions: commentReactions.reactions,
         myReactions: commentReactions.myReactions,
+        reactors: commentReactions.reactors,
         mediaUrl: c.media_url ?? null,
         edited: !!c.edited_at,
         parentCommentId: c.parent_comment_id ?? null,
@@ -324,6 +337,7 @@ function rowToPost(row: PostRow, userId: string | undefined, lastViewedAt: Recor
     media: row.media_url ? { uri: row.media_url, type: row.media_type ?? 'image' } : null,
     reactions,
     myReactions,
+    reactors,
     comments,
     pinned: row.pinned,
     kind: row.kind,
@@ -626,7 +640,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
         } else {
           await supabase.from('community_reactions').insert({ post_id: postId, author_id: user.id, emoji });
         }
-        refetch();
+        await refetch();
       },
       addComment: async (postId, author, text, gifUrl, parentCommentId, mentionedIds) => {
         if (!user) return false;
@@ -695,7 +709,7 @@ export function CommunityProvider({ children }: { children: React.ReactNode }) {
         } else {
           await supabase.from('community_comment_reactions').insert({ comment_id: commentId, author_id: user.id, emoji });
         }
-        refetch();
+        await refetch();
       },
       // EDIT EVERYTHING ROUND, item 4 — same immediate-removal + shared undo
       // bar shape as deletePost above, just reaching one level deeper into
