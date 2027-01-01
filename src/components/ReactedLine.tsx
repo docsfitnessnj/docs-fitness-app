@@ -25,7 +25,7 @@ export function ReactedLine({ postId, reactors, canInteract }: { postId: string;
       <Text style={[styles.text, styles.names]} numberOfLines={1}>
         {others > 0 ? names.slice(0, 2).join(', ') : names.join(' and ')}
       </Text>
-      {others > 0 && <Text style={styles.text}>{` and ${others} ${others === 1 ? 'other' : 'others'}`}</Text>}
+      {others > 0 && <Text style={[styles.text, styles.count]}>{` and ${others} ${others === 1 ? 'other' : 'others'}`}</Text>}
     </AppPressable>
   );
 }
@@ -39,6 +39,9 @@ const styles = StyleSheet.create({
   },
   names: {
     flexShrink: 1,
+  },
+  count: {
+    flexShrink: 0,
   },
   text: {
     color: colors.textMuted,

@@ -5206,3 +5206,14 @@ No migration. `BadgeDetailModal` has a SHARE button when the badge is earned and
 - COW CHAMP won more than once gets the app's usual x2 pill on the card (`drawCountPill`). Only the Trophy Case passes the count.
 
 **Checks.** `badge-trophy-share-` and `badge-share-lines-` in `verify-composer-and-menus.js` pass at both sizes in WebKit. `badge-celebrates-` passes in Chromium; this container's WebKit crashes loading it, and does the same on the version before this round. The full older suite was not run.
+
+
+## Round 202: WHO REACTED, names under reactions, a list instead of an accidental reaction
+
+No migration. `ReactedLine` under a post's reactions, in the feed and on POST, names the newest two people and counts the rest. Somebody who used two reactions is one person. Very long names are cut short, never the count.
+
+**A reaction with a count opens the list and never reacts**, on posts and comments. One nobody has used yet still reacts with one tap. `ReactionsSheet` is one for the whole app, opened with `openReactions`; its ADD YOURS and REMOVE YOURS use the same calls as before. To take your own back, open the list.
+
+**Names** come with the feed query (`REACTION_SELECT`), so there is never a query per post. Photos in the list come from the shared member list. Names change when counts do: after a reaction of your own, and whenever the feed is read again. Reactions are not in realtime, as before.
+
+**Checks.** `reactors-` in `verify-composer-and-menus.js` passes at both sizes in WebKit. Older checks that tap a used reaction to react will need updating. The full older suite was not run.
