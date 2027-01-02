@@ -6258,6 +6258,154 @@ async function run(browser, record, { base, screenshotDir = null, filter = '' })
     });
   }
 
+  for (const [size, viewport] of SIZES) {
+    const LONG = 'Alexandra Montgomery';
+    const week = String(weekday(0).getTime());
+    const grant = (name, badge_id, period_key = '') => ({ user_id: name === 'Test Member' ? MEMBER : OTHER, badge_id, period_key, granted_at: ago(900), granted_by: DOC, profiles: { display_name: name } });
+    const ORDER = ['crew', 'founding_50', 'og', 'horizon', 'day_one_doug', 'hundred_down', 'joker', 'cow_champ', 'legacy', 'on_fire', 'cow_killer', 'the_regular', 'upstairs'];
+    const all = (name) => ORDER.map((id) => grant(name, id, id === 'legacy' ? '250' : id === 'cow_champ' ? 'a' : ['on_fire', 'cow_killer', 'the_regular', 'upstairs'].includes(id) ? week : ''));
+    const bubbleDb = () => Object.assign(createBackend(), {
+      badge_grants: [...all('Other Member'), ...all(LONG), grant('Test Member', 'joker'), grant('Test Member', 'horizon')],
+      group_chat_messages: [chatMessage('g1', OTHER, 'See you at 9:30', 20)],
+      posts: [
+        makePost('mine', 5, { author_id: MEMBER, profiles: { display_name: 'Test Member', avatar_url: null } }),
+        makePost('full', 10, { community_comments: [{ id: 'c1', body: 'Great one', created_at: ago(5), author_id: OTHER, media_url: null, edited_at: null, parent_comment_id: null, profiles: { display_name: NAMES[OTHER] }, community_comment_reactions: [] }] }),
+        makePost('edge', 15, { profiles: { display_name: LONG, avatar_url: null } }),
+        ...[1, 2, 3, 4, 5, 6].map((n) => makePost(`p${n}`, 20 + n)),
+      ],
+    });
+    const bubbleOf = (page) => page.getByTestId('badge-bubble');
+    const isOpen = async (page) => { await page.waitForTimeout(250); return (await bubbleOf(page).count()) === 1; };
+    const postOpen = async (page) => (await page.getByTestId('post-detail-comment-input').count()) > 0;
+    const rowIn = (page, id) => page.getByTestId(`post-card-${id}`).getByTestId('author-badges');
+    // To `y` from the top, and still before the tap, because a scroll closes the bubble.
+    const bring = async (row, y) => {
+      await row.evaluate((n, to) => {
+        let box = n.parentElement;
+        while (!(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+        box.scrollTop += n.getBoundingClientRect().top - to;
+      }, y);
+      await row.page().waitForTimeout(250);
+    };
+    const facts = (page, row) => row.evaluate((n) => {
+      const b = document.querySelector('[data-testid="badge-bubble"]').getBoundingClientRect();
+      const p = document.querySelector('[data-testid="badge-bubble-pointer"]').getBoundingClientRect();
+      const r = n.getBoundingClientRect();
+      const names = [...document.querySelectorAll('[data-testid^="badge-bubble-"]')].map((x) => x.dataset.testid.slice(13)).filter((x) => x !== 'pointer').join();
+      const middle = (p.left + p.right) / 2;
+      return {
+        names, onScreen: b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight, small: b.height < innerHeight * 0.5,
+        above: b.bottom <= r.top + 9, below: b.top >= r.bottom - 9, points: middle >= r.left && middle <= r.right, rowRight: r.right, box: [b.left, b.top, b.right, b.bottom].map(Math.round),
+      };
+    });
+
+    check(`badge-bubble-open-${size}`, 'tapping a badge row lists every badge in Trophy Case order, on screen and pointing at the row, and nothing else opens', async (open) => {
+      const db = bubbleDb();
+      const page = await open(db, MEMBER, viewport);
+      const row = rowIn(page, 'full');
+      await row.waitFor();
+      const loads = db.feedLoads;
+      await bring(row, viewport.height * 0.6);
+      await shot(page, `bubble-row-${size}`);
+      const plus = await row.innerText();
+      const rowHeight = await row.evaluate((n) => n.parentElement.getBoundingClientRect().height);
+      await row.getByText(/^\+\d+$/).tap();
+      const a = await isOpen(page) && await facts(page, row);
+      await shot(page, `bubble-above-${size}`);
+      const noPost = !(await postOpen(page));
+      await row.tap();
+      const rowCloses = !(await isOpen(page));
+      await row.click();
+      await isOpen(page);
+      await row.click();
+      const mouseCloses = !(await isOpen(page));
+
+      const edge = rowIn(page, 'edge');
+      await bring(edge, viewport.height * 0.6);
+      await edge.tap();
+      const e = await isOpen(page) && await facts(page, edge);
+      await shot(page, `bubble-edge-${size}`);
+      await page.getByTestId('post-card-edge').tap({ position: { x: 60, y: 80 } });
+      const outsideOnlyCloses = !(await isOpen(page)) && !(await postOpen(page));
+      await bring(edge, 130);
+      await edge.tap();
+      const b = await isOpen(page) && await facts(page, edge);
+      await shot(page, `bubble-below-${size}`);
+      await edge.evaluate((n) => {
+        let box = n.parentElement;
+        while (!(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+        box.scrollTop += 20;
+      });
+      const scrollCloses = !(await isOpen(page));
+      await page.getByTestId('post-card-full').getByText('Other Member', { exact: true }).tap();
+      const nameOpensPost = await page.getByTestId('post-detail-comment-input').waitFor({ timeout: 5000 }).then(() => true, () => false);
+      const want = ORDER.join();
+      return {
+        plus: plus.endsWith('+9'), rowHeight: rowHeight < 30, names: a.names === want, above: a.above && a.onScreen && a.small && a.points, noPost, rowCloses, mouseCloses,
+        edge: e.names === want && e.above && e.onScreen && e.points, outsideOnlyCloses, below: b.below && b.onScreen && b.points, scrollCloses, nameOpensPost, noQueries: db.feedLoads === loads, _: { plus, rowHeight, a, e, b },
+      };
+    });
+
+    check(`badge-bubble-detail-${size}`, 'a badge in the bubble opens its own sheet, with SHARE only on your own, from the feed, a post, a comment, the group chat and the crew banner', async (open) => {
+      const page = await open(bubbleDb(), MEMBER, viewport);
+      const close = async () => { await page.getByTestId('badge-detail-close').tap(); await page.waitForTimeout(200); };
+      const pick = async (row, id) => {
+        await row.tap();
+        await page.getByTestId(`badge-bubble-${id}`).tap();
+        await page.getByTestId('badge-detail-close').waitFor();
+        await page.waitForTimeout(200);
+        const share = await page.getByTestId('badge-detail-share').count();
+        return { share, bubbleGone: (await bubbleOf(page).count()) === 0 };
+      };
+      const row = rowIn(page, 'full');
+      await row.waitFor();
+      await bring(row, viewport.height * 0.6);
+      const theirs = await pick(row, 'legacy');
+      await shot(page, `bubble-detail-${size}`);
+      await close();
+      const feedStill = !(await postOpen(page));
+      await bring(rowIn(page, 'mine'), viewport.height * 0.6);
+      const mine = await pick(rowIn(page, 'mine'), 'horizon');
+      await shot(page, `bubble-detail-mine-${size}`);
+      await close();
+      await bring(page.getByTestId('crew-card'), 150);
+      const banner = await pick(page.getByTestId('crew-card').getByTestId('author-badges'), 'joker');
+      await close();
+      await page.getByTestId('post-card-full').getByText('Other Member', { exact: true }).tap();
+      await page.getByTestId('post-detail-comment-input').waitFor();
+      await page.waitForTimeout(600);
+      const inPost = page.getByTestId('author-badges');
+      const comment = page.locator('#post-detail-comment-c1').getByTestId('author-badges');
+      await comment.tap();
+      const c = await isOpen(page) && await facts(page, comment);
+      await shot(page, `bubble-comment-${size}`);
+      await page.getByTestId('badge-bubble-upstairs').tap();
+      await page.getByTestId('badge-detail-close').waitFor();
+      const commentShare = await page.getByTestId('badge-detail-share').count();
+      await close();
+      const stillInPost = await postOpen(page);
+      const postRow = inPost.nth((await inPost.count()) - 2);
+      const p = await pick(postRow, 'crew');
+      await close();
+      await page.getByTestId('close-post-detail').tap().catch(() => page.getByText('BACK', { exact: true }).last().tap());
+      await page.waitForTimeout(400);
+      await page.getByTestId('open-group-chat').tap();
+      const chat = page.getByTestId('group-chat-message-g1').getByTestId('author-badges');
+      await chat.waitFor();
+      await page.waitForTimeout(900);
+      await chat.tap();
+      const g = await isOpen(page) && await facts(page, chat);
+      await shot(page, `bubble-chat-${size}`);
+      await page.getByTestId('badge-bubble-og').tap();
+      await page.getByTestId('badge-detail-close').waitFor();
+      const chatShare = await page.getByTestId('badge-detail-share').count();
+      return {
+        theirs: theirs.share === 0 && theirs.bubbleGone, feedStill, mine: mine.share === 1, banner: banner.share === 1, comment: c.onScreen && c.points && commentShare === 0, stillInPost,
+        post: p.share === 0, chat: g.onScreen && g.points && chatShare === 0, _: { c, g },
+      };
+    });
+  }
+
   // Independent checks, each in its own browser contexts, a few at a time.
   const queue = [...jobs];
   await Promise.all([0, 1, 2].map(async () => {

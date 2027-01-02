@@ -6,6 +6,7 @@ type Props = {
   transparent?: boolean;
   animationType?: 'none' | 'slide' | 'fade';
   onRequestClose?: () => void;
+  passTouches?: boolean; // web only
   children: React.ReactNode;
 };
 
